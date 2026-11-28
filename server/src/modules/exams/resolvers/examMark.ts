@@ -139,7 +139,7 @@ builder.queryField("examPaperRoster", (t) =>
           name: s.name,
           rollNumber: s.rollNumber ?? null,
         }))
-        .sort((a, b) => a.schoolId.localeCompare(b.schoolId));
+        .sort((a, b) => Number(a.schoolId) - Number(b.schoolId) || a.schoolId.localeCompare(b.schoolId));
     },
   }),
 );

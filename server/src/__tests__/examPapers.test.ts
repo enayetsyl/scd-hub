@@ -14,6 +14,8 @@
  *               removed; ADD inserts a REVIEWER item after the anchor; reject leaves the paper;
  *               FINAL blocks further review
  *   drafts      every committed draft file passes the server validator
+ *   loop (EF-4) full review loop to FINAL; gates; reviewer-only final; edit clears approval;
+ *               default reviewer on import + apply-to-all; notifications per round
  *
  * In-memory MongoDB, real services; Drive and pdftoppm stubbed.
  */
@@ -58,6 +60,7 @@ import { Notification } from "../modules/notifications/models/Notification";
 import { ReferencePaper } from "../modules/exam-papers/models/ReferencePaper";
 import { ExamPaperDraft } from "../modules/exam-papers/models/ExamPaperDraft";
 import { ExamPaperSuggestion } from "../modules/exam-papers/models/ExamPaperSuggestion";
+import { ExamPaperConfig } from "../modules/exam-papers/models/ExamPaperConfig";
 import {
   assertReferencePaperFileReadAccess,
   clearReferencePageCache,
@@ -71,8 +74,14 @@ import {
   validateReferenceUpload,
 } from "../modules/exam-papers/services/ReferencePaperService";
 import {
+  applyDefaultExamPaperReviewer,
+  approveExamPaperFinal,
+  approveExamPaperItems,
   assignExamPaperReviewer,
   confirmExamSectionSyllabus,
+  examPaperDefaultReviewer,
+  returnExamPaperToReviewer,
+  setExamPaperDefaultReviewer,
   examPaperDraft,
   examPaperDrafts,
   finalizeExamPaper,
@@ -102,7 +111,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await Promise.all(
-    [User, StoredFile, Notification, ReferencePaper, ExamPaperDraft, ExamPaperSuggestion].map((m) =>
+    [User, StoredFile, Notification, ReferencePaper, ExamPaperDraft, ExamPaperSuggestion, ExamPaperConfig].map((m) =>
       (m as unknown as mongoose.Model<unknown>).deleteMany({}),
     ),
   );
@@ -308,7 +317,11 @@ describe("draft papers", () => {
     d = await submitExamPaperReview(fida, a.id, "সব ঠিক আছে");
     expect(d.status).toBe("REVIEWED");
 
-    d = await finalizeExamPaper(principal, a.id, true);
+    // EF-4: the Principal can no longer mark a paper final directly; the loop decides.
+    await expect(finalizeExamPaper(principal, a.id, true)).rejects.toThrow();
+    d = await approveExamPaperItems(principal, a.id, null, true);
+    d = await returnExamPaperToReviewer(principal, a.id);
+    d = await approveExamPaperFinal(fida, a.id);
     expect(d.status).toBe("FINAL");
     await expect(setExamItemSyllabusMatch(fida, a.id, "s1-1", true)).rejects.toThrow();
     d = await finalizeExamPaper(principal, a.id, false);
@@ -322,6 +335,150 @@ describe("draft papers", () => {
     await assignExamPaperReviewer(principal, [a.id], fida.auth!.userId);
     const [n] = await Notification.find({ recipientUserId: fida.auth!.userId });
     expect(n.refs?.examPaperId).toBe(a.id);
+  });
+});
+
+describe("review loop (EF-4, D-#1693)", () => {
+  /** A paper with the reviewer submitted, ready for the Principal. */
+  async function reviewed(key = "loop") {
+    const principal = await staff("PRINCIPAL", "Principal");
+    const office = await staff("OFFICE", "Office");
+    const fida = await staff("TEACHER", "Fida");
+    const p = await importExamPaperDraft(principal, draft(key));
+    await assignExamPaperReviewer(principal, [p.id], fida.auth!.userId);
+    await submitExamPaperReview(fida, p.id, "ok");
+    return { principal, office, fida, id: p.id };
+  }
+
+  test("full loop with a second round: suggestions, approval, return, re-submit, return, final", async () => {
+    const { principal, office, fida, id } = await reviewed();
+    expect((await Notification.find({ kind: "EXAM_PAPER_REVIEW_SUBMITTED" })).map((n) => String(n.recipientUserId))).toEqual([principal.auth!.userId]);
+
+    // Approval is the Principal's alone; the reviewer and Office cannot.
+    await expect(approveExamPaperItems(fida, id, null, true)).rejects.toThrow();
+    await expect(approveExamPaperItems(office, id, null, true)).rejects.toThrow();
+
+    // One approved question, then a return is refused (the others are not approved).
+    let d = await approveExamPaperItems(principal, id, ["s1-1"], true);
+    expect(d.approvedCount).toBe(1);
+    expect(d.sections[0].items[0].principalApproved).toBe(true);
+    expect(d.sections[0].items[0].principalApprovedByName).toBe("Principal");
+    await expect(returnExamPaperToReviewer(principal, id)).rejects.toThrow(/অনুমোদন/);
+    // An open suggestion also blocks the return.
+    d = await suggestExamPaperChange(fida, { paperId: id, kind: "EDIT", sectionSeq: 1, itemKey: "s1-2", proposedText: "প্রশ্ন ২ (ঠিক)" });
+    d = await approveExamPaperItems(principal, id, null, true);
+    expect(d.approvedCount).toBe(d.itemCount);
+    await expect(returnExamPaperToReviewer(principal, id)).rejects.toThrow(/প্রস্তাব/);
+    // Accepting the edit clears THAT question's approval only.
+    d = await resolveExamPaperSuggestion(principal, d.suggestions.find((s) => s.status === "OPEN")!.id, { accept: true });
+    expect(d.sections[0].items.find((i) => i.key === "s1-2")!.principalApproved).toBe(false);
+    expect(d.sections[0].items.find((i) => i.key === "s1-1")!.principalApproved).toBe(true);
+    expect(d.approvedCount).toBe(d.itemCount - 1);
+    await expect(returnExamPaperToReviewer(principal, id)).rejects.toThrow(/অনুমোদন/);
+    d = await approveExamPaperItems(principal, id, ["s1-2"], true);
+
+    // Return: the reviewer is told (round 2); only the Principal may return it.
+    await expect(returnExamPaperToReviewer(fida, id)).rejects.toThrow();
+    d = await returnExamPaperToReviewer(principal, id);
+    expect(d.status).toBe("BACK_TO_REVIEWER");
+    expect(d.reviewRound).toBe(2);
+    const back = await Notification.find({ kind: "EXAM_PAPER_BACK_TO_REVIEWER" });
+    expect(back.map((n) => String(n.recipientUserId))).toEqual([fida.auth!.userId]);
+    expect(back[0].refs?.examPaperId).toBe(id);
+    // The Principal's approval buttons are closed while it waits for the reviewer.
+    await expect(approveExamPaperItems(principal, id, null, false)).rejects.toThrow();
+
+    // The reviewer raises a new suggestion and re-submits: back to the Principal, notified AGAIN.
+    d = await suggestExamPaperChange(fida, { paperId: id, kind: "DELETE", sectionSeq: 2, itemKey: "s2-3", reason: "না" });
+    await expect(approveExamPaperFinal(fida, id)).rejects.toThrow(/প্রস্তাব/);
+    d = await submitExamPaperReview(fida, id, "আবার");
+    expect(d.status).toBe("REVIEWED");
+    expect(await Notification.countDocuments({ kind: "EXAM_PAPER_REVIEW_SUBMITTED" })).toBe(2);
+    d = await resolveExamPaperSuggestion(principal, d.suggestions.find((s) => s.status === "OPEN")!.id, { accept: true });
+    d = await returnExamPaperToReviewer(principal, id);
+    expect(d.reviewRound).toBe(3);
+    expect(await Notification.countDocuments({ kind: "EXAM_PAPER_BACK_TO_REVIEWER" })).toBe(2);
+
+    // Final: reviewer only. Principal and Office are told.
+    await expect(approveExamPaperFinal(principal, id)).rejects.toThrow();
+    await expect(approveExamPaperFinal(office, id)).rejects.toThrow();
+    d = await approveExamPaperFinal(fida, id);
+    expect(d.status).toBe("FINAL");
+    const stored = await ExamPaperDraft.findById(id).lean();
+    expect(String(stored!.finalizedBy)).toBe(fida.auth!.userId);
+    const fin = await Notification.find({ kind: "EXAM_PAPER_FINAL" });
+    expect(fin.map((n) => String(n.recipientUserId)).sort()).toEqual([principal.auth!.userId, office.auth!.userId].sort());
+    await expect(approveExamPaperFinal(fida, id)).rejects.toThrow();
+  });
+
+  test("final needs the return step; the shortcut is gone; reopen keeps working", async () => {
+    const { principal, fida, id } = await reviewed("gate");
+    await expect(finalizeExamPaper(principal, id, true)).rejects.toThrow();
+    await expect(approveExamPaperFinal(fida, id)).rejects.toThrow(); // still REVIEWED
+    // Reopen is only for a FINAL paper.
+    await expect(finalizeExamPaper(principal, id, false)).rejects.toThrow();
+    await approveExamPaperItems(principal, id, null, true);
+    await returnExamPaperToReviewer(principal, id);
+    await approveExamPaperFinal(fida, id);
+    const d = await finalizeExamPaper(principal, id, false);
+    expect(d.status).toBe("IN_REVIEW");
+    expect(d.approvedCount).toBe(d.itemCount); // approvals survive a reopen
+  });
+
+  test("approval only while REVIEWED; removed questions are skipped", async () => {
+    const principal = await staff("PRINCIPAL", "Principal");
+    const fida = await staff("TEACHER", "Fida");
+    const p = await importExamPaperDraft(principal, draft("early"));
+    await assignExamPaperReviewer(principal, [p.id], fida.auth!.userId);
+    await expect(approveExamPaperItems(principal, p.id, null, true)).rejects.toThrow(); // IN_REVIEW
+    let d = await suggestExamPaperChange(fida, { paperId: p.id, kind: "DELETE", sectionSeq: 1, itemKey: "s1-2", reason: "না" });
+    d = await resolveExamPaperSuggestion(principal, d.suggestions[0].id, { accept: true });
+    await submitExamPaperReview(fida, p.id);
+    d = await approveExamPaperItems(principal, p.id, null, true);
+    expect(d.itemCount).toBe(4);
+    expect(d.approvedCount).toBe(4);
+    await expect(approveExamPaperItems(principal, p.id, ["s1-2"], true)).rejects.toThrow(); // removed
+    await expect(approveExamPaperItems(principal, p.id, ["nope"], true)).rejects.toThrow();
+    d = await approveExamPaperItems(principal, p.id, ["s1-1"], false);
+    expect(d.approvedCount).toBe(3);
+  });
+
+  test("default reviewer: set / clear (manager only), applied on import, apply to every unassigned draft", async () => {
+    const principal = await staff("PRINCIPAL", "Principal");
+    const office = await staff("OFFICE", "Office");
+    const akhtar = await staff("TEACHER", "Akhtar");
+    const other = await staff("TEACHER", "Other");
+
+    // Nothing set: an import stays unassigned.
+    const none = await importExamPaperDraft(principal, draft("none"));
+    expect(none.status).toBe("DRAFT");
+    expect(none.reviewerUserId).toBeNull();
+    expect(await examPaperDefaultReviewer(principal)).toEqual({ userId: null, name: null });
+    await expect(applyDefaultExamPaperReviewer(principal)).rejects.toThrow(/ডিফল্ট/);
+
+    await expect(setExamPaperDefaultReviewer(office, akhtar.auth!.userId)).rejects.toThrow();
+    await expect(setExamPaperDefaultReviewer(principal, String(new Types.ObjectId()))).rejects.toThrow();
+    expect(await setExamPaperDefaultReviewer(principal, akhtar.auth!.userId)).toEqual({ userId: akhtar.auth!.userId, name: "Akhtar" });
+    await expect(examPaperDefaultReviewer(office)).rejects.toThrow();
+
+    // New imports go to the default (one notice per day, not per paper); a paper already given to someone else is left alone.
+    const one = await importExamPaperDraft(principal, draft("one"));
+    const two = await importExamPaperDraft(principal, draft("two"));
+    expect([one.status, one.reviewerName]).toEqual(["IN_REVIEW", "Akhtar"]);
+    expect(two.reviewerUserId).toBe(akhtar.auth!.userId);
+    expect(await Notification.countDocuments({ recipientUserId: akhtar.auth!.userId, kind: "REVIEW_ASSIGNED" })).toBe(1);
+    await assignExamPaperReviewer(principal, [two.id], other.auth!.userId);
+
+    // "ডিফল্ট রিভিউয়ার দিন": only the paper with no reviewer ("none") changes.
+    const applied = await applyDefaultExamPaperReviewer(principal);
+    expect(applied.map((p) => p.key)).toEqual(["none"]);
+    expect((await ExamPaperDraft.findOne({ key: "none" }).lean())!.reviewerUserId?.toString()).toBe(akhtar.auth!.userId);
+    expect((await ExamPaperDraft.findOne({ key: "two" }).lean())!.reviewerUserId?.toString()).toBe(other.auth!.userId);
+    expect(await applyDefaultExamPaperReviewer(principal)).toEqual([]);
+
+    // Clearing the default: later imports are unassigned again.
+    expect(await setExamPaperDefaultReviewer(principal, null)).toEqual({ userId: null, name: null });
+    expect((await importExamPaperDraft(principal, draft("late"))).reviewerUserId).toBeNull();
   });
 });
 

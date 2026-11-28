@@ -1698,6 +1698,14 @@ export const NOTIFICATION_KINDS = [
   // RF-2 (owner 25 Nov 2026): a reviewer asks to change a gold (Principal-approved) plan/question, and the
   // Principal's decision comes back. One kind, both directions; tap -> the Review tab.
   "REVIEW_GOLD_CHANGE",
+  // EF-1 (D-#1690, owner 28 Nov 2026): the seat plan of an exam day is published -> invigilators, support
+  // teachers and the guardians of seated children. Tap -> teacher: my exam duty; guardian: the child's routine.
+  "EXAM_SEAT_PLAN_PUBLISHED",
+  // EF-4 (D-#1693, owner 28 Nov 2026): exam paper review loop. Reviewer submits -> Principal(s);
+  // Principal returns it -> the reviewer; reviewer approves -> Principal + Office. Tap -> the paper.
+  "EXAM_PAPER_REVIEW_SUBMITTED",
+  "EXAM_PAPER_BACK_TO_REVIEWER",
+  "EXAM_PAPER_FINAL",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -1801,6 +1809,10 @@ export const NOTIFICATION_KIND_LABELS_BN: Record<NotificationKind, string> = {
   AS_WEEK_PENDING_REMINDER: "অ্যাসাইনমেন্ট সপ্তাহ নিশ্চিত করা বাকি",
   REVIEW_DAILY_STATS: "আজকের পর্যালোচনার হিসাব",
   REVIEW_GOLD_CHANGE: "চূড়ান্তের পরিবর্তন",
+  EXAM_SEAT_PLAN_PUBLISHED: "পরীক্ষার কক্ষ ও আসন",
+  EXAM_PAPER_REVIEW_SUBMITTED: "প্রশ্নপত্রের রিভিউ জমা",
+  EXAM_PAPER_BACK_TO_REVIEWER: "প্রশ্নপত্র রিভিউয়ারের কাছে ফেরত",
+  EXAM_PAPER_FINAL: "প্রশ্নপত্র চূড়ান্ত",
 };
 export const NOTIFICATION_KIND_LABELS_EN: Record<NotificationKind, string> = {
   BELL_REMINDER: "Bell reminder",
@@ -1902,6 +1914,10 @@ export const NOTIFICATION_KIND_LABELS_EN: Record<NotificationKind, string> = {
   AS_WEEK_PENDING_REMINDER: "Assignment week not confirmed",
   REVIEW_DAILY_STATS: "Today's review statistics",
   REVIEW_GOLD_CHANGE: "Change to a finalised item",
+  EXAM_SEAT_PLAN_PUBLISHED: "Exam room and seat",
+  EXAM_PAPER_REVIEW_SUBMITTED: "Exam paper review submitted",
+  EXAM_PAPER_BACK_TO_REVIEWER: "Exam paper back to the reviewer",
+  EXAM_PAPER_FINAL: "Exam paper final",
 };
 
 /**
@@ -2116,6 +2132,7 @@ export const PRINT_PURPOSES = [
   "ASSIGNMENT",
   "CLASS_TEST",
   "LESSON_PLAN",
+  "EXAM",
   "OTHER",
 ] as const;
 export type PrintPurpose = (typeof PRINT_PURPOSES)[number];
@@ -2126,6 +2143,7 @@ export const PRINT_PURPOSE_LABELS_BN: Record<PrintPurpose, string> = {
   ASSIGNMENT: "অ্যাসাইনমেন্ট",
   CLASS_TEST: "ক্লাস টেস্ট",
   LESSON_PLAN: "পাঠ পরিকল্পনা",
+  EXAM: "পরীক্ষার প্রশ্নপত্র",
   OTHER: "অন্যান্য",
 };
 export const PRINT_PURPOSE_LABELS_EN: Record<PrintPurpose, string> = {
@@ -2134,6 +2152,7 @@ export const PRINT_PURPOSE_LABELS_EN: Record<PrintPurpose, string> = {
   ASSIGNMENT: "Assignment",
   CLASS_TEST: "Class test",
   LESSON_PLAN: "Lesson plan",
+  EXAM: "Exam paper",
   OTHER: "Other",
 };
 
@@ -2141,7 +2160,8 @@ export const PRINT_PURPOSE_LABELS_EN: Record<PrintPurpose, string> = {
  *  (the `StudentAttendanceDay` XOR pattern). No PDF snapshot is taken: an
  *  assembled `AssessmentSet` is LOCKED, so `SET` is already immutable in content;
  *  an `UPLOAD` is self-snapshotting; a `LINK` is external by nature (D-#281). */
-export const PRINT_SOURCES = ["SET", "CONTENT_ARTIFACT", "UPLOAD", "LINK"] as const;
+/** EXAM_PAPER (exam flow EF-5, D-#1694): a FINAL exam paper draft, queued by the server itself when the reviewer approves it. */
+export const PRINT_SOURCES = ["SET", "CONTENT_ARTIFACT", "UPLOAD", "LINK", "EXAM_PAPER"] as const;
 export type PrintSource = (typeof PRINT_SOURCES)[number];
 
 export const PRINT_SOURCE_LABELS_BN: Record<PrintSource, string> = {
@@ -2149,12 +2169,14 @@ export const PRINT_SOURCE_LABELS_BN: Record<PrintSource, string> = {
   CONTENT_ARTIFACT: "পাঠ/অধ্যায় পরিকল্পনা",
   UPLOAD: "আপলোড করা ফাইল",
   LINK: "লিংক",
+  EXAM_PAPER: "পরীক্ষার প্রশ্নপত্র",
 };
 export const PRINT_SOURCE_LABELS_EN: Record<PrintSource, string> = {
   SET: "Question set",
   CONTENT_ARTIFACT: "Chapter / session plan",
   UPLOAD: "Uploaded file",
   LINK: "Link",
+  EXAM_PAPER: "Exam question paper",
 };
 
 /** How the job is printed (live-testing requirement): both are MANDATORY on a request —
@@ -6207,6 +6229,16 @@ export const CT_AGGREGATION_MODE_LABELS_EN: Record<CtAggregationMode, string> = 
   BEST_N: "Best N tests",
 };
 export const CT_AGGREGATION_DEFAULT_BEST_N = 3;
+
+/** How the rechecker works (EF-2, D-#1691). VERIFY: the checker's mark is shown and the rechecker
+ *  confirms the system matches the script (or types the script's figure). BLIND: today's rule, the
+ *  checker's mark stays hidden until the rechecker has typed their own. */
+export const EXAM_RECHECK_MODES = ["VERIFY", "BLIND"] as const;
+export type ExamRecheckMode = (typeof EXAM_RECHECK_MODES)[number];
+export const EXAM_RECHECK_MODE_LABELS_BN: Record<ExamRecheckMode, string> = {
+  VERIFY: "মিলিয়ে দেখা",
+  BLIND: "না দেখে নিজে গোনা",
+};
 
 /** Exam duty assignments (EX-2). These are ASSIGNMENT ROWS, not `ROLES` entries — the
  *  single TEACHER role is never widened (the CO-1 / D-#42 pattern). */

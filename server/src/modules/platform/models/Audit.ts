@@ -136,6 +136,10 @@ export type AuditEventKind =
   | "PRINT_REQUEST_PRINTED"       // Office marked it printed (PQ-1, D-#281)
   | "PRINT_REQUEST_DELIVERED"     // Office handed it back to the requesting teacher (PQ-1, D-#281)
   | "PRINT_REQUEST_CANCELLED"     // requester (while REQUESTED) or Office withdrew it (PQ-1, D-#281)
+  | "PRINT_REQUEST_COPIES_ADJUSTED" // the Office changed a job's copy count, with a reason (EF-5) — meta from/to/reason
+  | "PRINT_REQUEST_ENVELOPE_SET"   // the Office set a job's envelope name / storage place (EF-5)
+  | "EXAM_PAPER_PRINT_QUEUED"      // a final exam paper went to the print queue by itself (EF-5) — meta printRequestId/copies
+  | "EXAM_PAPER_PRINT_WITHDRAWN"   // a reopened exam paper's still-waiting print job was cancelled, or a printed one flagged (EF-5)
   | "PRINT_REQUEST_REPRINTED"     // an already-printed job re-queued from the history, source reused (D-#362)
   | "PRINT_REQUEST_CLASS_TAGGED"  // a person named the class/subject a historical job was for (PQ-9, D-#392)
   | "CLASS_TEST_REQUESTED"        // a teacher filed a class-test print request (CT-1, §5/J1, D-#119)
@@ -417,6 +421,9 @@ export type AuditEventKind =
   | "EXAM_PAPER_REVIEW_SUBMITTED"    // reviewer said the review is done (D-#1032)
   | "EXAM_PAPER_FINALIZED"           // a draft paper marked final (D-#1033)
   | "EXAM_PAPER_REOPENED"            // a final paper opened again (D-#1033)
+  | "EXAM_PAPER_ITEMS_APPROVED"      // Principal approved / un-approved questions of a draft paper (EF-4, D-#1693) — meta.itemKeys/approved
+  | "EXAM_PAPER_RETURNED"            // Principal returned a draft paper to its reviewer (EF-4) — meta.round
+  | "EXAM_PAPER_DEFAULT_REVIEWER_SET" // the school's default paper reviewer chosen / cleared (EF-4) — meta.reviewerUserId
   | "QURAN_EXAM_PAPER_SAVED"      // a Quran exam paper created/edited (D-#874) — meta.level/scheme/fullMarks
   | "QURAN_EXAM_SITTINGS_LOADED"  // sittings created in bulk for an exam (D-#875) — meta.count
   | "QURAN_EXAM_SITTING_MOVED"    // a sitting moved to another examiner (D-#875) — meta.from/to + times
@@ -434,6 +441,11 @@ export type AuditEventKind =
   | "VIVA_SET_DRAWN"              // a child's oral question set drawn at the examiner's tap (D-#1276) — meta.studentId/setKey/counts
   | "EXAM_ROUTINE_SAVED"          // one class's exam routine saved (D-#883) — meta.classId/slots
   | "EXAM_ROUTINE_PUBLISHED"      // the exam routine published or withdrawn (D-#883) — meta.published
+  | "EXAM_SEAT_PLAN_IMPORTED"     // seat plan days loaded from JSON (EF-1, D-#1690) — meta.created/updated/unmatchedSeats
+  | "EXAM_SCRIPT_TAGGED"          // an exam script page added/removed or a student marked khata nei (EF-3, D-#1692) - paperId/studentId + action
+  | "EXAM_SEAT_PLAN_SWAPPED"      // two seats swapped by hand (EF-1) — meta.a/b
+  | "EXAM_SEAT_PLAN_STAFF_SET"     // a room invigilator or the support teachers changed by hand (EF-1) — meta.kind/roomNo/userId
+  | "EXAM_SEAT_PLAN_PUBLISHED"    // one day's seat plan published or withdrawn (EF-1) — meta.published/dateKey
   | "EXAM_SITTING_DUTY_ASSIGNED"          // a teacher put on an exam sitting (D-#1660) — meta.examId/classId/dateKey/subject/kind/seat/teacherId
   | "EXAM_SITTING_DUTY_CHANGED"           // the teacher on a sitting swapped (D-#1660) — meta as above + fromTeacherId/reason
   | "EXAM_SITTING_DUTY_CLEARED"           // a duty removed (D-#1660) — meta as above + fromTeacherId/reason
@@ -441,6 +453,9 @@ export type AuditEventKind =
   // Exams (docs/prd-exams.md, D-#375–#382). The custody rows are the point: the paper
   // sheets carry names and signatures but no counts and no issue/return record, so
   // "how many scripts went out, how many came back" was unanswerable (D-#382).
+  | "EXAM_PAPERS_SETUP"           // papers created from the exam routine (EF-2, D-#1691) — meta.created/kept
+  | "EXAM_RECHECK_MODE_SET"      // exam recheck mode VERIFY/BLIND changed (EF-2) — meta.mode
+  | "EXAM_RECHECK_CONFIRMED"     // rechecker confirmed the system matches the script (EF-2) — meta.count
   | "EXAM_PAPER_UPSERTED"         // a class×subject paper created/re-shaped — meta carries the component split (EX-1, D-#376)
   | "EXAM_STATUS_CHANGED"         // exam lifecycle transition (EX-1)
   | "EXAM_DUTY_ASSIGNED"          // invigilator/checker/rechecker/tabulator put on a paper (EX-2)

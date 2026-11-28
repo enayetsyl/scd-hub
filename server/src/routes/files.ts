@@ -662,6 +662,60 @@ filesRouter.post("/ctscript", parseClassNoteUpload, async (req: Request, res: Re
 });
 
 // ---------------------------------------------------------------------------
+// POST /files/examscript — the Office uploads ONE scanned page (or a whole-script PDF) of a
+// term-exam answer script (EF-3, D-#1692). Same envelope and gate as /files/ctscript
+// (class_test_script:scan); the page is UNTAGGED until attachExamScriptPages binds it.
+// ---------------------------------------------------------------------------
+
+filesRouter.post("/examscript", parseClassNoteUpload, async (req: Request, res: Response) => {
+  const ctx = buildContext(req, res);
+  if (!ctx.auth || !callerHasPermission(ctx.auth, "class_test_script:scan")) {
+    res.status(403).json({ error: FILE_ERRORS_BN.forbidden });
+    return;
+  }
+  const file = req.file;
+  if (!file) {
+    res.status(400).json({ error: "file field missing" });
+    return;
+  }
+  const rejection = validateClassNoteUpload(file.mimetype, file.size);
+  if (rejection) {
+    res.status(422).json({ error: rejection === FILE_ERRORS_BN.tooLarge ? "ফাইলের আকার সর্বোচ্চ ১০ মেগাবাইট" : rejection });
+    return;
+  }
+  try {
+    const driveFileId = await uploadToDrive({
+      name: `${Date.now()}_${decodeUploadName(file.originalname)}`,
+      mime: file.mimetype,
+      data: file.buffer,
+      year: String(new Date().getFullYear()),
+      subfolder: "examscript",
+    });
+    const stored = await StoredFile.create({
+      kind: "exam_script" as StoredFileKind,
+      mime: file.mimetype,
+      sizeBytes: file.size,
+      originalName: decodeUploadName(file.originalname),
+      driveFileId, // server-internal — NOT in the response below
+      uploadedBy: ctx.auth.userId,
+    });
+    res.json({
+      fileId: stored._id.toString(),
+      kind: "exam_script",
+      mime: stored.mime,
+      sizeBytes: stored.sizeBytes,
+      originalName: stored.originalName,
+    });
+  } catch (e) {
+    if (e instanceof DriveUnavailableError) {
+      res.status(503).json({ error: FILE_ERRORS_BN.driveDown });
+      return;
+    }
+    throw e;
+  }
+});
+
+// ---------------------------------------------------------------------------
 // POST /files/assignment — a teacher uploads an assignment sheet/instruction file
 // for the delivery pass (D-#298). Same envelope as /files/classnote: ≤ 10 MB,
 // jpeg/png/pdf, Drive-first. The ≤5-per-item cap is enforced when the ids are
@@ -1633,6 +1687,14 @@ filesRouter.get("/:id", async (req: Request, res: Response) => {
       // A scanned page of ONE student's script (CS-2/CS-3, D-#716): Office always;
       // the child's guardian once results + scripts are published; staff by scope.
       await assertClassTestScriptReadAccess(ctx, file);
+    } else if (file.kind === "exam_script") {
+      // A scanned page of a term-exam script (EF-3, D-#1692): the scan desk and exam readers only.
+      if (
+        !callerHasPermission(ctx.auth, "class_test_script:scan") &&
+        !callerHasPermission(ctx.auth, "exam_results:view")
+      ) {
+        throw new ForbiddenError(FILE_ERRORS_BN.forbidden);
+      }
     } else if (file.kind === "archive_photo") {
       // A bundle photo is operational staff metadata (AR-3): the class-test
       // screens' read audience — `archive:view` (P, T, O by default).

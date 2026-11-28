@@ -16,7 +16,12 @@ import type { ExamTerm } from "@scd/shared";
  *
  * Staff-only, operational plane; no student data; no corpus path (ADR-005).
  */
-export const EXAM_PAPER_STATUSES = ["DRAFT", "IN_REVIEW", "REVIEWED", "FINAL"] as const;
+/**
+ * Review loop (EF-4, D-#1693): IN_REVIEW -> (reviewer submits) REVIEWED -> (Principal resolves every
+ * suggestion + approves every item, returns it) BACK_TO_REVIEWER -> (reviewer approves) FINAL,
+ * or (reviewer raises new suggestions and submits again) REVIEWED.
+ */
+export const EXAM_PAPER_STATUSES = ["DRAFT", "IN_REVIEW", "REVIEWED", "BACK_TO_REVIEWER", "FINAL"] as const;
 export type ExamPaperStatus = (typeof EXAM_PAPER_STATUSES)[number];
 
 /** Where an item came from — the reviewer sees it as a badge. */
@@ -49,6 +54,9 @@ export interface IExamPaperItem {
   removed: boolean;
   syllabusConfirmedBy?: Types.ObjectId | null;
   syllabusConfirmedAt?: Date | null;
+  /** Principal's approval of this question (EF-4); any edit of the item clears it. */
+  principalApprovedBy?: Types.ObjectId | null;
+  principalApprovedAt?: Date | null;
   history: IExamItemHistory[];
 }
 
@@ -97,6 +105,8 @@ export interface IExamPaperDraft extends Document {
   reviewerAssignedAt?: Date | null;
   reviewSubmittedAt?: Date | null;
   reviewSummary?: string | null;
+  /** Loop round, starts at 1, +1 each time the Principal returns the paper to the reviewer (EF-4; notification dedupe). */
+  reviewRound: number;
   finalizedBy?: Types.ObjectId | null;
   finalizedAt?: Date | null;
   importedBy: Types.ObjectId;
@@ -131,6 +141,8 @@ const ItemSchema = new Schema<IExamPaperItem>(
     removed: { type: Boolean, default: false },
     syllabusConfirmedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     syllabusConfirmedAt: { type: Date, default: null },
+    principalApprovedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    principalApprovedAt: { type: Date, default: null },
     history: { type: [HistorySchema], default: [] },
   },
   { _id: false },
@@ -186,6 +198,7 @@ const ExamPaperDraftSchema = new Schema<IExamPaperDraft>(
     reviewerAssignedAt: { type: Date, default: null },
     reviewSubmittedAt: { type: Date, default: null },
     reviewSummary: { type: String, default: null },
+    reviewRound: { type: Number, default: 1 },
     finalizedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     finalizedAt: { type: Date, default: null },
     importedBy: { type: Schema.Types.ObjectId, ref: "User", required: true },

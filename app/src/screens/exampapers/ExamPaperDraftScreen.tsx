@@ -7,17 +7,25 @@
  * and every section has "নতুন প্রশ্নের প্রস্তাব" + "এই অংশের সব প্রশ্ন মিলেছে".
  * A suggestion never changes the paper by itself: a manager (exam_papers:manage) accepts
  * it — optionally rewording — or rejects it with a note. The reviewer finishes with
- * "রিভিউ শেষ"; a manager marks the paper final (or reopens it).
+ * "রিভিউ শেষ"; a manager reopens a final paper.
+ *
+ * Review loop (EF-4, D-#1693): once the reviewer submits, the Principal decides every suggestion,
+ * approves each question (✓ অনুমোদন, or "সব অনুমোদন") and sends the paper back
+ * ("রিভিউয়ারের কাছে ফেরত পাঠান"); the reviewer then gives the "চূড়ান্ত অনুমোদন" (the only way a
+ * paper becomes final) or adds new suggestions and submits again.
  */
 import React, { useState } from "react";
 import { RefreshControl, ScrollView, Text, View } from "react-native";
 import { useMutation, useQuery } from "urql";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
+  APPROVE_EXAM_PAPER_FINAL,
+  APPROVE_EXAM_PAPER_ITEMS,
   CONFIRM_EXAM_SECTION_SYLLABUS,
   EXAM_PAPER_DRAFT_QUERY,
   FINALIZE_EXAM_PAPER,
   RESOLVE_EXAM_PAPER_SUGGESTION,
+  RETURN_EXAM_PAPER_TO_REVIEWER,
   SET_EXAM_ITEM_SYLLABUS_MATCH,
   SUBMIT_EXAM_PAPER_REVIEW,
   SUGGEST_EXAM_PAPER_CHANGE,
@@ -236,6 +244,7 @@ function ItemCard({
   n,
   showAnswers,
   canReview,
+  canApprove,
   myId,
   run,
 }: {
@@ -245,12 +254,15 @@ function ItemCard({
   n: number;
   showAnswers: boolean;
   canReview: boolean;
+  /** The Principal can approve this question (EF-4): manager + paper REVIEWED. */
+  canApprove: boolean;
   myId: string | null;
   run: Runner;
 }): React.ReactElement {
   const colors = useColors();
   const [form, setForm] = useState<"EDIT" | "DELETE" | "ADD" | null>(null);
   const [, setMatch] = useMutation(SET_EXAM_ITEM_SYLLABUS_MATCH);
+  const [, approve] = useMutation(APPROVE_EXAM_PAPER_ITEMS);
   const [, suggest] = useMutation(SUGGEST_EXAM_PAPER_CHANGE);
   const src = sourceBadge(item.source);
   const mine = paper.suggestions.filter((s) => s.itemKey === item.key);
@@ -297,12 +309,32 @@ function ItemCard({
             {item.removed ? <Badge text={STR.epRemoved} tone="danger" /> : null}
             {item.editedCount > 0 ? <Badge text={STR.epEdited} tone="info" /> : null}
             {item.syllabusConfirmed ? <Badge text={STR.epConfirmed} tone="ok" /> : null}
+            {item.principalApproved ? <Badge text={`✓ ${STR.epApproved}`} tone="gold" /> : null}
           </View>
           {item.sourceRef ? <Muted style={{ marginTop: space(1) }}>{item.sourceRef}</Muted> : null}
           {item.note ? <Muted>✎ {item.note}</Muted> : null}
           {item.bookRef ? <Muted>{fill(STR.epBook, { ref: item.bookRef })}</Muted> : null}
           {item.syllabusConfirmed && item.syllabusConfirmedByName ? (
             <Muted>{fill(STR.epConfirmedBy, { name: item.syllabusConfirmedByName })}</Muted>
+          ) : null}
+          {canApprove && !item.removed ? (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
+              <Button
+                title={item.principalApproved ? STR.epUnapprove : `✓ ${STR.epApprove}`}
+                variant={item.principalApproved ? "ghost" : "primary"}
+                onPress={() =>
+                  void run(() =>
+                    approve({ paperId: paper.id, itemKeys: [item.key], approved: !item.principalApproved }).then((r) => ({
+                      data: r.data?.approveExamPaperItems,
+                      error: r.error,
+                    })),
+                  )
+                }
+              />
+            </View>
+          ) : null}
+          {item.principalApproved && item.principalApprovedByName ? (
+            <Muted>{fill(STR.epApprovedBy, { name: item.principalApprovedByName })}</Muted>
           ) : null}
           {canReview && !item.removed ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
@@ -342,6 +374,7 @@ function SectionCard({
   section,
   showAnswers,
   canReview,
+  canApprove,
   myId,
   run,
 }: {
@@ -349,6 +382,7 @@ function SectionCard({
   section: ExamPaperSectionT;
   showAnswers: boolean;
   canReview: boolean;
+  canApprove: boolean;
   myId: string | null;
   run: Runner;
 }): React.ReactElement {
@@ -397,6 +431,7 @@ function SectionCard({
             n={i + 1}
             showAnswers={showAnswers}
             canReview={canReview}
+            canApprove={canApprove}
             myId={myId}
             run={run}
           />
@@ -465,6 +500,9 @@ export default function ExamPaperDraftScreen({ route, navigation }: Props): Reac
   const [summary, setSummary] = useState("");
   const [, submit] = useMutation(SUBMIT_EXAM_PAPER_REVIEW);
   const [, finalize] = useMutation(FINALIZE_EXAM_PAPER);
+  const [, approveAll] = useMutation(APPROVE_EXAM_PAPER_ITEMS);
+  const [, returnBack] = useMutation(RETURN_EXAM_PAPER_TO_REVIEWER);
+  const [, approveFinal] = useMutation(APPROVE_EXAM_PAPER_FINAL);
 
   const fresh = q.data?.examPaperDraft ?? null;
   // A mutation's answer is the newest copy until the query catches up.
@@ -488,6 +526,9 @@ export default function ExamPaperDraftScreen({ route, navigation }: Props): Reac
 
   const canReview = !!paper && (paper.viewerIsReviewer || paper.viewerCanManage) && paper.status !== "FINAL";
   const st = paper ? paperStatus(paper.status) : null;
+  // EF-4: the Principal's approval buttons show only while the paper waits for them.
+  const canApprove = !!paper && paper.viewerCanManage && paper.status === "REVIEWED";
+  const loopOn = !!paper && (paper.status === "REVIEWED" || paper.status === "BACK_TO_REVIEWER");
 
   return (
     <Screen padded={false}>
@@ -510,6 +551,9 @@ export default function ExamPaperDraftScreen({ route, navigation }: Props): Reac
                 <Muted style={{ marginTop: space(1) }}>
                   {fill(STR.epProgress, { c: bnNum(paper.confirmedCount), n: bnNum(paper.itemCount), o: bnNum(paper.openSuggestions) })}
                 </Muted>
+                {loopOn || paper.status === "FINAL" ? (
+                  <Muted>{fill(STR.epApprovalProgress, { a: bnNum(paper.approvedCount), n: bnNum(paper.itemCount) })}</Muted>
+                ) : null}
                 <Muted>{paper.reviewerName ? fill(STR.epReviewer, { name: paper.reviewerName }) : STR.epNoReviewer}</Muted>
                 {paper.reviewSummary ? (
                   <Muted>
@@ -525,13 +569,42 @@ export default function ExamPaperDraftScreen({ route, navigation }: Props): Reac
                 {showNotes && paper.authorNotes ? <Muted style={{ marginTop: space(2) }}>{paper.authorNotes}</Muted> : null}
               </Card>
               {paper.status === "FINAL" ? <Notice tone="ok" message={STR.epFinalNote} /> : null}
+              {paper.status === "REVIEWED" && paper.viewerCanManage ? <Notice tone="info" message={STR.epLoopHintReviewed} /> : null}
+              {paper.status === "BACK_TO_REVIEWER" ? (
+                <Notice tone="info" message={paper.viewerIsReviewer ? STR.epLoopHintBackReviewer : STR.epLoopHintBackManage} />
+              ) : null}
               {error ? <Notice tone="danger" message={error} /> : null}
               {notice ? <Notice tone="ok" message={notice} /> : null}
 
               {paper.sections.map((s) => (
-                <SectionCard key={s.seq} paper={paper} section={s} showAnswers={showAnswers} canReview={canReview} myId={myId} run={run} />
+                <SectionCard
+                  key={s.seq}
+                  paper={paper}
+                  section={s}
+                  showAnswers={showAnswers}
+                  canReview={canReview}
+                  canApprove={canApprove}
+                  myId={myId}
+                  run={run}
+                />
               ))}
 
+              {paper.viewerIsReviewer && paper.status === "BACK_TO_REVIEWER" ? (
+                <Card style={{ marginBottom: space(3) }}>
+                  <Button
+                    title={`✓ ${STR.epApproveFinal}`}
+                    disabled={paper.openSuggestions > 0 || paper.approvedCount < paper.itemCount}
+                    onPress={async () => {
+                      if (!(await confirmAction({ title: STR.epApproveFinal, message: STR.epApproveFinalConfirm }))) return;
+                      const ok = await run(() =>
+                        approveFinal({ paperId: paper.id }).then((r) => ({ data: r.data?.approveExamPaperFinal, error: r.error })),
+                      );
+                      if (ok) setNotice(STR.epApprovedFinalDone);
+                    }}
+                  />
+                  {paper.approvedCount < paper.itemCount ? <Muted>{STR.epFinalNeedsApproval}</Muted> : null}
+                </Card>
+              ) : null}
               {paper.viewerIsReviewer && paper.status !== "FINAL" ? (
                 <Card style={{ marginBottom: space(3) }}>
                   <Field label={STR.epSubmitSummary} value={summary} onChangeText={setSummary} multiline autoCapitalize="sentences" />
@@ -549,22 +622,33 @@ export default function ExamPaperDraftScreen({ route, navigation }: Props): Reac
                 </Card>
               ) : null}
               {paper.viewerCanManage ? (
-                <View style={{ flexDirection: "row", gap: space(2), marginBottom: space(6) }}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginBottom: space(6) }}>
                   {paper.status === "FINAL" ? (
                     <Button
                       title={STR.epReopen}
                       variant="secondary"
                       onPress={() => void run(() => finalize({ paperId: paper.id, final: false }).then((r) => ({ data: r.data?.finalizeExamPaper, error: r.error })))}
                     />
-                  ) : (
+                  ) : null}
+                  {canApprove ? (
                     <Button
-                      title={STR.epFinalize}
+                      title={STR.epApproveAll}
+                      variant="secondary"
+                      onPress={() => void run(() => approveAll({ paperId: paper.id, itemKeys: null, approved: true }).then((r) => ({ data: r.data?.approveExamPaperItems, error: r.error })))}
+                    />
+                  ) : null}
+                  {canApprove ? (
+                    <Button
+                      title={STR.epReturnToReviewer}
+                      disabled={paper.openSuggestions > 0 || paper.approvedCount < paper.itemCount}
                       onPress={async () => {
-                        if (!(await confirmAction({ title: STR.epFinalize, message: STR.epFinalNote }))) return;
-                        await run(() => finalize({ paperId: paper.id, final: true }).then((r) => ({ data: r.data?.finalizeExamPaper, error: r.error })));
+                        if (!(await confirmAction({ title: STR.epReturnToReviewer, message: STR.epReturnConfirm }))) return;
+                        const ok = await run(() => returnBack({ paperId: paper.id }).then((r) => ({ data: r.data?.returnExamPaperToReviewer, error: r.error })));
+                        if (ok) setNotice(STR.epReturned);
                       }}
                     />
-                  )}
+                  ) : null}
+                  {canApprove && (paper.openSuggestions > 0 || paper.approvedCount < paper.itemCount) ? <Muted>{STR.epReturnBlocked}</Muted> : null}
                 </View>
               ) : null}
             </View>

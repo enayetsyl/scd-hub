@@ -92,21 +92,25 @@ export interface ExamPaperSummaryT {
   subject: string;
   titleBn: string;
   fullMarks: number;
-  /** DRAFT | IN_REVIEW | REVIEWED | FINAL */
+  /** DRAFT | IN_REVIEW | REVIEWED | BACK_TO_REVIEWER | FINAL */
   status: string;
+  /** Review-loop round (EF-4): 1, then +1 each time the Principal returns the paper. */
+  reviewRound: number;
   reviewerUserId: string | null;
   reviewerName: string | null;
   reviewSubmittedAt: string | null;
   updatedAt: string;
   itemCount: number;
   confirmedCount: number;
+  /** Questions the Principal approved (EF-4). */
+  approvedCount: number;
   openSuggestions: number;
   acceptedSuggestions: number;
   rejectedSuggestions: number;
 }
 
-const SUMMARY_FIELDS = `id key term year examNameBn classLevel classLabelBn subject titleBn fullMarks status
-  reviewerUserId reviewerName reviewSubmittedAt updatedAt itemCount confirmedCount openSuggestions acceptedSuggestions rejectedSuggestions`;
+const SUMMARY_FIELDS = `id key term year examNameBn classLevel classLabelBn subject titleBn fullMarks status reviewRound
+  reviewerUserId reviewerName reviewSubmittedAt updatedAt itemCount confirmedCount approvedCount openSuggestions acceptedSuggestions rejectedSuggestions`;
 
 export interface ExamPaperItemT {
   key: string;
@@ -124,6 +128,10 @@ export interface ExamPaperItemT {
   syllabusConfirmed: boolean;
   syllabusConfirmedByName: string | null;
   syllabusConfirmedAt: string | null;
+  /** The Principal approved this question (EF-4); an accepted edit clears it. */
+  principalApproved: boolean;
+  principalApprovedByName: string | null;
+  principalApprovedAt: string | null;
   editedCount: number;
 }
 
@@ -178,7 +186,7 @@ export interface ExamPaperDetailT extends ExamPaperSummaryT {
 
 const DETAIL_FIELDS = `${SUMMARY_FIELDS} durationBn authorNotes reviewSummary viewerIsReviewer viewerCanManage
   sections { seq syllabusRowSeq syllabusLabel kind instructionBn count marksEach total choiceNoteBn splitMarks stimulusMd matchRight activeItemCount
-    items { key text options answer marks source sourceRef bookRef needsPicture note removed syllabusConfirmed syllabusConfirmedByName syllabusConfirmedAt editedCount } }
+    items { key text options answer marks source sourceRef bookRef needsPicture note removed syllabusConfirmed syllabusConfirmedByName syllabusConfirmedAt principalApproved principalApprovedByName principalApprovedAt editedCount } }
   suggestions { id kind sectionSeq itemKey proposedText proposedAnswer proposedOptions reason status createdById createdByName createdAt resolvedByName resolvedAt resolutionNote createdItemKey }`;
 
 export const EXAM_PAPER_DRAFTS_QUERY = gql<
@@ -271,6 +279,57 @@ export const SUBMIT_EXAM_PAPER_REVIEW = gql<{ submitExamPaperReview: ExamPaperDe
   }
 `;
 
+// ---------------------------------------------------------------------------
+// Review loop (EF-4, D-#1693) — the Principal approves + returns, the reviewer gives the final approval
+// ---------------------------------------------------------------------------
+
+/** itemKeys null / omitted = every question ("সব অনুমোদন"). */
+export const APPROVE_EXAM_PAPER_ITEMS = gql<
+  { approveExamPaperItems: ExamPaperDetailT },
+  { paperId: string; itemKeys?: string[] | null; approved: boolean }
+>`
+  mutation ApproveExamPaperItems($paperId: String!, $itemKeys: [String!], $approved: Boolean!) {
+    approveExamPaperItems(paperId: $paperId, itemKeys: $itemKeys, approved: $approved) { ${DETAIL_FIELDS} }
+  }
+`;
+
+export const RETURN_EXAM_PAPER_TO_REVIEWER = gql<{ returnExamPaperToReviewer: ExamPaperDetailT }, { paperId: string }>`
+  mutation ReturnExamPaperToReviewer($paperId: String!) {
+    returnExamPaperToReviewer(paperId: $paperId) { ${DETAIL_FIELDS} }
+  }
+`;
+
+export const APPROVE_EXAM_PAPER_FINAL = gql<{ approveExamPaperFinal: ExamPaperDetailT }, { paperId: string }>`
+  mutation ApproveExamPaperFinal($paperId: String!) {
+    approveExamPaperFinal(paperId: $paperId) { ${DETAIL_FIELDS} }
+  }
+`;
+
+export interface ExamPaperDefaultReviewerT {
+  userId: string | null;
+  name: string | null;
+}
+
+export const EXAM_PAPER_DEFAULT_REVIEWER = gql<{ examPaperDefaultReviewer: ExamPaperDefaultReviewerT }>`
+  query ExamPaperDefaultReviewer {
+    examPaperDefaultReviewer { userId name }
+  }
+`;
+
+export const SET_EXAM_PAPER_DEFAULT_REVIEWER = gql<{ setExamPaperDefaultReviewer: ExamPaperDefaultReviewerT }, { userId?: string | null }>`
+  mutation SetExamPaperDefaultReviewer($userId: String) {
+    setExamPaperDefaultReviewer(userId: $userId) { userId name }
+  }
+`;
+
+/** Gives the default reviewer to every non-final draft that has none; returns those papers. */
+export const APPLY_DEFAULT_EXAM_PAPER_REVIEWER = gql<{ applyDefaultExamPaperReviewer: ExamPaperSummaryT[] }>`
+  mutation ApplyDefaultExamPaperReviewer {
+    applyDefaultExamPaperReviewer { ${SUMMARY_FIELDS} }
+  }
+`;
+
+/** Reopen only — a paper becomes FINAL through APPROVE_EXAM_PAPER_FINAL (the reviewer). */
 export const FINALIZE_EXAM_PAPER = gql<{ finalizeExamPaper: ExamPaperDetailT }, { paperId: string; final: boolean }>`
   mutation FinalizeExamPaper($paperId: String!, $final: Boolean!) {
     finalizeExamPaper(paperId: $paperId, final: $final) { ${DETAIL_FIELDS} }

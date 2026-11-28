@@ -101,6 +101,10 @@ const dedupeKeys = {
   coverAssigned: (substitutionId: string) => `COV:${substitutionId}`,
   /** Exam sitting duty (D-#1660): per duty row + its revision + RECIPIENT — a swap tells the new AND the old teacher, and A→B→A tells A again. */
   examDuty: (dutyId: string, rev: number, recipientUserId: string, what: string) => `EXDUTY:${dutyId}:${rev}:${recipientUserId}:${what}`,
+  /** Exam seat plan published (EF-1, D-#1690): once per plan + recipient — a re-publish or a later room edit never repeats it. */
+  examSeatPlan: (planId: string, recipientId: string) => `EXSEAT:${planId}:${recipientId}`,
+  /** Exam paper review loop (EF-4, D-#1693): per paper + recipient + ROUND, so a second loop round tells them again. */
+  examPaperLoop: (what: string, paperId: string, recipientId: string, round: number) => `EXPLOOP:${what}:${paperId}:${recipientId}:${round}`,
   /** One delivered-notice per print job (PQ-5, D-#281). */
   printDelivered: (printRequestId: string) => `PRD:${printRequestId}`,
   /** One new-request notice per print job per operator (D-#296). */
@@ -2669,6 +2673,140 @@ export async function emitStaffMistakeDaily(ev: {
 // D-#1660 — exam sitting duty: the teacher is TOLD when put on, moved, or taken off a sitting.
 // SCHOOL_NOTICE (no new kind — vocab is a contract file); the tap opens "আমার পরীক্ষার ডিউটি".
 // ---------------------------------------------------------------------------
+
+export const EXAM_SEAT_TEACHER_TARGET = "SyllabusTab/MyExamDuty";
+
+export interface ExamSeatPlanPublishedEvent {
+  planId: IdLike;
+  dateKey: string;
+  /** Invigilators and support teachers of the plan. */
+  teacherUserIds: IdLike[];
+  /** Seated students: their login-enabled guardians are told once each. */
+  studentIds: IdLike[];
+}
+
+/**
+ * EF-1 (D-#1690): the seat plan of one exam day is published -> each invigilator / support teacher
+ * and one notice per guardian of a seated child (never one per child). Dedupe is per plan +
+ * recipient, so a re-publish or a later edit never repeats it. No pop-up.
+ */
+export async function emitExamSeatPlanPublished(ev: ExamSeatPlanPublishedEvent): Promise<void> {
+  return bestEffort("exam seat plan published", async () => {
+    const [y, m, d] = ev.dateKey.split("-");
+    const when = bnNum(`${d}/${m}/${y}`);
+    const planId = ev.planId.toString();
+    for (const uid of [...new Set(ev.teacherUserIds.map((u) => u.toString()))]) {
+      await emit({
+        recipientUserId: uid,
+        kind: "EXAM_SEAT_PLAN_PUBLISHED",
+        titleBn: "পরীক্ষার কক্ষের তালিকা প্রকাশ হয়েছে",
+        bodyBn: `${when} তারিখের পরীক্ষার কক্ষ ও আসন ঠিক হয়েছে — আপনার দায়িত্বের কক্ষ দেখুন।`,
+        refs: { screenTarget: EXAM_SEAT_TEACHER_TARGET, date: ev.dateKey },
+        dedupeKey: dedupeKeys.examSeatPlan(planId, uid),
+      });
+    }
+    if (ev.studentIds.length === 0) return;
+    const links = (await GuardianLink.find({ studentId: { $in: ev.studentIds }, active: { $ne: false } })
+      .select("guardianId")
+      .lean()) as unknown as Array<{ guardianId: IdLike }>;
+    const ids = [...new Set(links.map((l) => l.guardianId.toString()))];
+    if (ids.length === 0) return;
+    const guardians = (await Guardian.find({ _id: { $in: ids }, loginEnabled: true, active: true })
+      .select("_id")
+      .lean()) as unknown as Array<{ _id: IdLike }>;
+    await Promise.all(
+      guardians.map((g) =>
+        emit({
+          recipientGuardianId: g._id.toString(),
+          kind: "EXAM_SEAT_PLAN_PUBLISHED",
+          titleBn: "পরীক্ষার কক্ষ ও আসন জানা গেছে",
+          bodyBn: `${when} তারিখে আপনার সন্তানের পরীক্ষার কক্ষ ও আসন দেখুন।`,
+          refs: { date: ev.dateKey },
+          dedupeKey: dedupeKeys.examSeatPlan(planId, g._id.toString()),
+        }),
+      ),
+    );
+  });
+}
+
+export interface ExamPaperLoopEvent {
+  paperId: IdLike;
+  titleBn: string;
+  /** Loop round of the paper (EF-4): the dedupe key carries it. */
+  round: number;
+  /** Who did it — never told about their own action. */
+  actorUserId: IdLike;
+}
+
+async function emitExamPaperLoop(
+  what: "SUBMITTED" | "BACK" | "FINAL",
+  kind: "EXAM_PAPER_REVIEW_SUBMITTED" | "EXAM_PAPER_BACK_TO_REVIEWER" | "EXAM_PAPER_FINAL",
+  titleBn: string,
+  bodyBn: string,
+  recipients: string[],
+  ev: ExamPaperLoopEvent,
+  roundKey: number,
+): Promise<void> {
+  const paperId = ev.paperId.toString();
+  for (const uid of [...new Set(recipients)]) {
+    if (uid === ev.actorUserId.toString()) continue;
+    await emit({
+      recipientUserId: uid,
+      kind,
+      titleBn,
+      bodyBn,
+      refs: { examPaperId: paperId },
+      dedupeKey: dedupeKeys.examPaperLoop(what, paperId, uid, roundKey),
+    });
+  }
+}
+
+/** EF-4 (D-#1693): the reviewer finished (or re-submitted) -> the Principal(s) holding exam_papers:manage. */
+export async function emitExamPaperReviewSubmitted(ev: ExamPaperLoopEvent): Promise<void> {
+  return bestEffort("exam paper review submitted", async () => {
+    const principals = await holderIdsOf("exam_papers:manage");
+    await emitExamPaperLoop(
+      "SUBMITTED",
+      "EXAM_PAPER_REVIEW_SUBMITTED",
+      "প্রশ্নপত্রের রিভিউ জমা হয়েছে",
+      `${ev.titleBn} — রিভিউয়ারের প্রস্তাবগুলো দেখে সিদ্ধান্ত দিন, তারপর প্রশ্নগুলো অনুমোদন করুন।`,
+      principals,
+      ev,
+      ev.round,
+    );
+  });
+}
+
+/** EF-4: the Principal returned the paper -> its reviewer (who then approves it final or raises new suggestions). */
+export async function emitExamPaperBackToReviewer(ev: ExamPaperLoopEvent & { reviewerUserId: IdLike }): Promise<void> {
+  return bestEffort("exam paper back to reviewer", async () => {
+    await emitExamPaperLoop(
+      "BACK",
+      "EXAM_PAPER_BACK_TO_REVIEWER",
+      "প্রশ্নপত্র আপনার কাছে ফেরত এসেছে",
+      `${ev.titleBn} — প্রধান শিক্ষক সব প্রশ্ন অনুমোদন করেছেন। ঠিক থাকলে চূড়ান্ত অনুমোদন দিন, না হলে নতুন প্রস্তাব দিয়ে আবার জমা দিন।`,
+      [ev.reviewerUserId.toString()],
+      ev,
+      ev.round,
+    );
+  });
+}
+
+/** EF-4: the reviewer approved it final -> the Principal(s) and Office (exam_papers:manage / :view). */
+export async function emitExamPaperFinal(ev: ExamPaperLoopEvent): Promise<void> {
+  return bestEffort("exam paper final", async () => {
+    const recipients = [...(await holderIdsOf("exam_papers:manage")), ...(await holderIdsOf("exam_papers:view"))];
+    await emitExamPaperLoop(
+      "FINAL",
+      "EXAM_PAPER_FINAL",
+      "প্রশ্নপত্র চূড়ান্ত হয়েছে",
+      `${ev.titleBn} — রিভিউয়ার চূড়ান্ত অনুমোদন দিয়েছেন।`,
+      recipients,
+      ev,
+      ev.round,
+    );
+  });
+}
 
 export const EXAM_DUTY_TARGET = "SyllabusTab/MyExamDuty";
 

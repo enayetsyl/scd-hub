@@ -283,6 +283,9 @@ import ExamMarkGridScreen from "../screens/exams/ExamMarkGridScreen";
 import ExamRecheckScreen from "../screens/exams/ExamRecheckScreen";
 import ExamCustodyScreen from "../screens/exams/ExamCustodyScreen";
 import ExamReportCardScreen from "../screens/exams/ExamReportCardScreen";
+import ExamSeatPlanScreen from "../screens/exams/ExamSeatPlanScreen";
+import ExamPaperDutiesScreen from "../screens/exams/ExamPaperDutiesScreen";
+import ExamScriptScanScreen from "../screens/exams/ExamScriptScanScreen";
 import ClassTestResultsScreen from "../screens/classtest/ClassTestResultsScreen";
 import ClassTestResultsViewScreen from "../screens/classtest/ClassTestResultsViewScreen";
 import ClassTestPublishScreen from "../screens/classtest/ClassTestPublishScreen";
@@ -1227,6 +1230,9 @@ function ExamsNavigator(): React.ReactElement {
       {/* ExamHome takes NO params and MUST stay first — the initial route of a stack
           cannot require params or the tab crashes on mount (RN initial-route trap). */}
       <ExamsStack.Screen name="ExamHome" component={ExamHomeScreen} options={{ title: STR.exHomeTitle }} />
+      <ExamsStack.Screen name="ExamSeatPlan" component={ExamSeatPlanScreen} options={{ title: STR.espTitle }} />
+      <ExamsStack.Screen name="ExamPaperDuties" component={ExamPaperDutiesScreen} options={{ title: STR.epdTitle }} />
+      <ExamsStack.Screen name="ExamScriptScan" component={ExamScriptScanScreen} options={{ title: STR.escTitle }} />
       <ExamsStack.Screen
         name="ExamMarkGrid"
         component={ExamMarkGridScreen}

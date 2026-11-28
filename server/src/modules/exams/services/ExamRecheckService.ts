@@ -9,14 +9,18 @@
  * no record of who decided.
  *
  * So this module enforces what the paper cannot:
- *   · `recheckWorksheet` HIDES the checker's mark until the rechecker has entered their own;
+ *   · in BLIND mode `recheckWorksheet` HIDES the checker's mark until the rechecker has entered
+ *     their own; in VERIFY mode (EF-2, the default) the rechecker sees it and either confirms the
+ *     system matches the script or types the figure written on the script;
  *   · every disagreement must be explicitly RESOLVED by a named person before tabulation;
  *   · a tabulated paper is edit-locked, and re-opening it is an audited manager action.
  */
 import { Types } from "mongoose";
-import type { MarkEntryStatus, ExamComponent } from "@scd/shared";
+import type { MarkEntryStatus, ExamComponent, ExamRecheckMode } from "@scd/shared";
 import { ExamMark, type IExamMark } from "../models/ExamMark";
 import { ExamPaper, type IExamPaper } from "../models/ExamPaper";
+import { Exam } from "../models/Exam";
+import { examRecheckMode } from "../examDefaults";
 import { Student } from "../../foundation/models/Student";
 import { writeAudit } from "../../platform/services/AuditService";
 import { ExamError } from "./ExamService";
@@ -58,14 +62,22 @@ export interface RecheckWorksheetRow {
   resolvedRawMark: number | null;
 }
 
+/** The recheck mode that applies to a paper (its exam's `recheckMode`; VERIFY when unset). */
+export async function recheckModeForPaper(paperId: string): Promise<ExamRecheckMode> {
+  const paper = await ExamPaper.findById(paperId);
+  if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
+  return examRecheckMode(await Exam.findById(paper.examId));
+}
+
 export async function recheckWorksheet(paperId: string, revealAll = false): Promise<RecheckWorksheetRow[]> {
   const paper = await ExamPaper.findById(paperId);
   if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
+  const verify = examRecheckMode(await Exam.findById(paper.examId)) === "VERIFY";
   const marks = await ExamMark.find({ paperId: new Types.ObjectId(paperId) });
 
   return marks.map((m) => {
     const answered = m.recheckStatus !== undefined && m.recheckStatus !== null;
-    const reveal = revealAll || answered;
+    const reveal = revealAll || verify || answered;
     return {
       studentId: m.studentId.toString(),
       component: m.component,
@@ -133,6 +145,55 @@ export async function enterRecheckMarks(
     meta: { examId: paper.examId.toString(), subject: paper.subject, count: written },
   });
   return written;
+}
+
+/** EF-2 VERIFY mode: the rechecker confirms the checker's figure on these rows matches the script.
+ *  Writes the checker's own status/mark as the recheck, so the row is settled with no divergence.
+ *  Refused in BLIND mode (there the rechecker must type their own count) and on a row the
+ *  checker never filled. */
+export async function confirmRecheckMatches(
+  paperId: string,
+  rows: { studentId: string; component: ExamComponent }[],
+  actorId: string,
+): Promise<number> {
+  const paper = await ExamPaper.findById(paperId);
+  if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
+  if (paper.tabulatedAt) throw new ExamError("সংকলিত বিষয়পত্রে রিচেক বদলানো যাবে না");
+  if (examRecheckMode(await Exam.findById(paper.examId)) !== "VERIFY") {
+    throw new ExamError("এই পরীক্ষায় রিচেক না দেখে নিজে গুনে করতে হয়");
+  }
+
+  let confirmed = 0;
+  for (const r of rows) {
+    const row = await ExamMark.findOne({
+      paperId: paper._id,
+      studentId: new Types.ObjectId(r.studentId),
+      component: r.component,
+    });
+    if (!row) throw new ExamError("এই শিক্ষার্থীর চেককারীর নম্বরই নেই — আগে চেক করতে হবে");
+    await ExamMark.findByIdAndUpdate(
+      row._id,
+      {
+        $set: {
+          recheckStatus: row.status,
+          recheckRawMark: row.status === "ABSENT" ? undefined : row.rawMark ?? undefined,
+          recheckBy: new Types.ObjectId(actorId),
+          recheckAt: new Date(),
+        },
+      },
+      { new: true },
+    );
+    confirmed++;
+  }
+
+  await writeAudit({
+    eventKind: "EXAM_RECHECK_CONFIRMED",
+    actorId,
+    targetId: paper._id,
+    targetKind: "ExamPaper",
+    meta: { examId: paper.examId.toString(), subject: paper.subject, count: confirmed },
+  });
+  return confirmed;
 }
 
 export interface DivergenceRow {

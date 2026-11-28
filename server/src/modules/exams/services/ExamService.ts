@@ -18,13 +18,16 @@ import {
   EXAM_COMPONENTS,
   CT_AGGREGATION_MODES,
   CT_AGGREGATION_DEFAULT_BEST_N,
+  EXAM_RECHECK_MODES,
+  ROUTINE_SUBJECTS,
 } from "@scd/shared";
-import type { ExamTerm, ExamComponent, RoutineSubject, CtAggregationMode, GradeLetter } from "@scd/shared";
+import type { ExamRecheckMode, ExamTerm, ExamComponent, RoutineSubject, CtAggregationMode, GradeLetter } from "@scd/shared";
 import type { AppContext } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
 import { writeAudit } from "../../platform/services/AuditService";
 import { Exam, type IExam, type IGradeBand } from "../models/Exam";
-import { defaultGradeScale, examCtAggregation, examStatus } from "../examDefaults";
+import { defaultGradeScale, examCtAggregation, examStatus, defaultPaperShape } from "../examDefaults";
+import { ExamRoutine } from "../models/ExamRoutine";
 import { ExamPaper, type IExamPaper, type IPaperComponent } from "../models/ExamPaper";
 import { Class } from "../../foundation/models/Class";
 
@@ -340,6 +343,97 @@ export async function setExamStatus(
     targetId: exam._id,
     targetKind: "Exam",
     meta: { from, to: status },
+  });
+  return exam;
+}
+
+export interface SetupPapersResult {
+  created: number;
+  kept: number;
+  /** Written slots whose class or subject could not be used (reported, never silent). */
+  skipped: number;
+}
+
+/**
+ * EF-2: create the ExamPaper for every (class, subject) WRITTEN slot of the exam's routine.
+ * Idempotent — a paper that already exists is kept untouched (its marks and its shape survive);
+ * only missing ones are created, through `upsertExamPaper` with the 2026 default component split
+ * (`defaultPaperShape`). ORAL slots make no paper (the viva/Quran oral have their own marking).
+ */
+export async function setupExamPapersFromRoutine(examId: string, actorId: string): Promise<SetupPapersResult> {
+  const exam = await Exam.findById(examId);
+  if (!exam) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
+  if (!SHAPE_MUTABLE_STATUSES.has(examStatus(exam))) {
+    throw new ExamError("এই পর্যায়ে বিষয়পত্র তৈরি করা যাবে না");
+  }
+  const routine = await ExamRoutine.findOne({ examId: exam._id });
+  if (!routine || routine.slots.length === 0) {
+    throw new ExamError("এই পরীক্ষার রুটিন এখনও তৈরি হয়নি");
+  }
+
+  // One entry per (class, subject); the earliest date wins when a subject sits twice.
+  const wanted = new Map<string, { classId: string; subject: string; dateKey: string }>();
+  let skipped = 0;
+  for (const slot of routine.slots) {
+    if (slot.kind !== "WRITTEN") continue;
+    if (!ROUTINE_SUBJECTS.includes(slot.subject as never)) { skipped++; continue; }
+    const key = `${slot.classId.toString()}|${slot.subject}`;
+    const prev = wanted.get(key);
+    if (!prev || slot.dateKey < prev.dateKey) {
+      wanted.set(key, { classId: slot.classId.toString(), subject: slot.subject, dateKey: slot.dateKey });
+    }
+  }
+
+  const levels = new Map<string, number | null>();
+  let created = 0;
+  let kept = 0;
+  for (const w of wanted.values()) {
+    const existing = await ExamPaper.findOne({ examId: exam._id, classId: new Types.ObjectId(w.classId), subject: w.subject });
+    if (existing) { kept++; continue; }
+    if (!levels.has(w.classId)) {
+      const klass = await Class.findById(w.classId);
+      levels.set(w.classId, klass ? klass.level : null);
+    }
+    const level = levels.get(w.classId);
+    if (level === null || level === undefined) { skipped++; continue; }
+    const shape = defaultPaperShape(level, w.subject);
+    await upsertExamPaper(
+      {
+        examId,
+        classId: w.classId,
+        subject: w.subject as RoutineSubject,
+        components: shape.components,
+        paperFullMarks: shape.paperFullMarks,
+        examDateKey: w.dateKey,
+      },
+      actorId,
+    );
+    created++;
+  }
+
+  await writeAudit({
+    eventKind: "EXAM_PAPERS_SETUP",
+    actorId,
+    targetId: exam._id,
+    targetKind: "Exam",
+    meta: { created, kept, skipped },
+  });
+  return { created, kept, skipped };
+}
+
+/** EF-2: switch the recheck between VERIFY (checker's mark shown, rechecker confirms) and BLIND. */
+export async function setExamRecheckMode(examId: string, mode: ExamRecheckMode, actorId: string): Promise<IExam> {
+  if (!EXAM_RECHECK_MODES.includes(mode)) throw new ExamError("অজানা রিচেকের নিয়ম");
+  const exam = await Exam.findById(examId);
+  if (!exam) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
+  exam.recheckMode = mode;
+  await exam.save();
+  await writeAudit({
+    eventKind: "EXAM_RECHECK_MODE_SET",
+    actorId,
+    targetId: exam._id,
+    targetKind: "Exam",
+    meta: { mode },
   });
   return exam;
 }
