@@ -172,6 +172,7 @@ import "./modules/exams/resolvers/examSyllabus";
 import "./modules/exams/resolvers/examRoutine";
 import "./modules/exams/resolvers/examDuty";
 import "./modules/exams/resolvers/examSeatPlan";
+import "./modules/exams/resolvers/examScript";
 // Exam cycle EX-1..EX-9 (docs/prd-exams.md, D-#375–#382): papers, duties, marks, recheck,
 // report card, custody chain, publish. Extends the one Exam record above.
 import "./modules/exams/resolvers/exam";

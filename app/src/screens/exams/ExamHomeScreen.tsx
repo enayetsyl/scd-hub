@@ -55,6 +55,8 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
   const canSeatPlan = can("exam_routine:manage");
   // EF-2: papers from the routine, checker/rechecker per paper, recheck mode.
   const canPaperDuties = can("exam_results:assign") || can("exam_results:settings");
+  // EF-3: scan every script before it is archived (the class-test scan desk's permission).
+  const canScanScripts = can("class_test_script:scan");
 
   const [examsQ, refetchExams] = useQuery({ query: EXAMS_QUERY, variables: { academicYearId: null } });
   const exams = examsQ.data?.exams ?? [];
@@ -199,6 +201,16 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
                 title: exam.name,
               })
             }
+          />
+        </Card>
+      ) : null}
+
+      {exam && canScanScripts ? (
+        <Card>
+          <Button
+            title={STR.escEntry}
+            variant="secondary"
+            onPress={() => navigation.navigate("ExamScriptScan", { examId: exam.id, title: exam.name })}
           />
         </Card>
       ) : null}

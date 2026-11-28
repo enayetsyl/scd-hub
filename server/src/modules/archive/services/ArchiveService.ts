@@ -24,6 +24,11 @@ import { StorageBox, type IStorageBox } from "../models/StorageBox";
 import { StorageBoxSequence } from "../models/StorageBoxSequence";
 import { ScriptBundle, type IScriptBundle, type IScriptCheckout } from "../models/ScriptBundle";
 import { ClassTest } from "../../trackers/models/ClassTest";
+import { Exam } from "../../exams/models/Exam";
+import { ExamPaper } from "../../exams/models/ExamPaper";
+import { Class } from "../../foundation/models/Class";
+import { assertExamScriptsComplete } from "../../exams/services/ExamScriptService";
+import { ROUTINE_SUBJECT_LABELS_BN } from "@scd/shared";
 import { AcademicYear } from "../../foundation/models/AcademicYear";
 import { User } from "../../foundation/models/User";
 import { writeAudit } from "../../platform/services/AuditService";
@@ -132,7 +137,7 @@ export function bundleShape(b: IScriptBundle): ScriptBundleShape {
     sourceLabel: b.sourceLabel,
     academicYearId: b.academicYearId.toString(),
     classLevel: b.classLevel,
-    sectionId: b.sectionId.toString(),
+    sectionId: b.sectionId ? b.sectionId.toString() : "",
     subject: b.subject,
     testNumber: b.testNumber,
     examDate: b.examDate.toISOString(),
@@ -283,15 +288,55 @@ export async function getBox(boxId: string): Promise<StorageBoxShape | null> {
 // Filing (AR-1)
 // ---------------------------------------------------------------------------
 
-/** Resolve the source row a bundle archives. CLASS_TEST only in v1 — EXAM is
- *  reserved vocabulary (D-#443) and refused until the exams module wires in. */
-async function resolveSource(kind: ArchiveSourceKind, refId: string) {
-  if (kind !== "CLASS_TEST") {
-    throw new Error("EXAM আর্কাইভ এখনো চালু হয়নি (prd-exams.md EX-7)");
+/** The fields a bundle denormalises from its source row, whatever the source kind. */
+interface ResolvedSource {
+  label: string;
+  academicYearId: Types.ObjectId;
+  classLevel: number;
+  sectionId: Types.ObjectId | null;
+  subject: string;
+  testNumber: number;
+  examDate: Date;
+}
+
+/** Resolve the source row a bundle archives: a PRINTED ClassTest, or (EF-3, D-#1692) an
+ *  ExamPaper whose scripts are ALL scanned or marked missing ("সব খাতা স্ক্যান হয়নি" otherwise). */
+async function resolveSource(kind: ArchiveSourceKind, refId: string): Promise<ResolvedSource> {
+  if (kind === "EXAM") {
+    if (!Types.ObjectId.isValid(refId)) throw new Error("বিষয়পত্র পাওয়া যায়নি");
+    const paper = await ExamPaper.findById(refId).lean();
+    if (!paper) throw new Error("বিষয়পত্র পাওয়া যায়নি");
+    const [exam, cls] = await Promise.all([
+      Exam.findById(paper.examId).lean(),
+      Class.findById(paper.classId).select("level").lean(),
+    ]);
+    if (!exam || !cls) throw new Error("পরীক্ষা পাওয়া যায়নি");
+    await assertExamScriptsComplete(refId);
+    const dateKey = paper.examDateKey ?? exam.startDateKey ?? null;
+    return {
+      label: `${exam.name} · ${ROUTINE_SUBJECT_LABELS_BN[paper.subject] ?? paper.subject}`,
+      academicYearId: exam.academicYearId,
+      classLevel: Number(cls.level),
+      sectionId: paper.sectionId ?? null,
+      subject: paper.subject,
+      testNumber: 0,
+      examDate: dateKey ? new Date(`${dateKey}T00:00:00+06:00`) : new Date(),
+    };
   }
   const test = await ClassTest.findById(refId).lean();
   if (!test) throw new Error("ক্লাস টেস্ট পাওয়া যায়নি");
-  return test;
+  if (test.status !== "PRINTED") {
+    throw new Error("শুধু অফিসিয়াল (ছাপা হয়েছে) ক্লাস টেস্টের খাতা সংরক্ষণ করা যায়");
+  }
+  return {
+    label: test.ctId,
+    academicYearId: test.academicYearId,
+    classLevel: test.classLevel as number,
+    sectionId: test.sectionId ?? null,
+    subject: test.subject,
+    testNumber: test.testNumber as number,
+    examDate: test.examDate,
+  };
 }
 
 export async function fileBundle(input: {
@@ -306,9 +351,6 @@ export async function fileBundle(input: {
   actorCanManage: boolean;
 }): Promise<ScriptBundleShape> {
   const test = await resolveSource(input.sourceKind, input.sourceRefId);
-  if (test.status !== "PRINTED") {
-    throw new Error("শুধু অফিসিয়াল (ছাপা হয়েছে) ক্লাস টেস্টের খাতা সংরক্ষণ করা যায়");
-  }
 
   const box = await StorageBox.findById(input.boxId).lean();
   if (!box) throw new Error("বাক্স পাওয়া যায়নি");
@@ -326,14 +368,14 @@ export async function fileBundle(input: {
   if (existing) {
     const inBox = await StorageBox.findById(existing.boxId).select("boxCode").lean();
     throw new Error(
-      `এই টেস্টের খাতা আগেই সংরক্ষিত (বাক্স ${inBox?.boxCode ?? "?"})`,
+      `এই ${input.sourceKind === "EXAM" ? "বিষয়পত্রের" : "টেস্টের"} খাতা আগেই সংরক্ষিত (বাক্স ${inBox?.boxCode ?? "?"})`,
     );
   }
 
   const now = new Date();
   const bundle = await ScriptBundle.create({
     source: { kind: input.sourceKind, refId: input.sourceRefId },
-    sourceLabel: test.ctId,
+    sourceLabel: test.label,
     academicYearId: test.academicYearId,
     classLevel: test.classLevel,
     sectionId: test.sectionId,
@@ -358,7 +400,7 @@ export async function fileBundle(input: {
     meta: {
       sourceKind: input.sourceKind,
       sourceRefId: input.sourceRefId,
-      ctId: test.ctId,
+      ctId: test.label,
       scriptCount: input.scriptCount,
       boxCode: box.boxCode,
       autoAcknowledged: input.actorCanManage,

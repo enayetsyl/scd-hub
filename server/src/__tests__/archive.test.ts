@@ -213,8 +213,8 @@ describe("fileBundle", () => {
     expect(mockBundleCreate).not.toHaveBeenCalled();
   });
 
-  it("refuses the reserved EXAM source kind (unwired in v1)", async () => {
-    await expect(fileBundle(input({ sourceKind: "EXAM" }))).rejects.toThrow(/EXAM/);
+  it("refuses an EXAM source whose paper id is not valid (EXAM filing is gated by the script scan, EF-3)", async () => {
+    await expect(fileBundle(input({ sourceKind: "EXAM", sourceRefId: "not-an-id" }))).rejects.toThrow(/বিষয়পত্র/);
   });
 
   it("refuses a RETIRED box", async () => {
