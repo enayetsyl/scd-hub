@@ -540,6 +540,7 @@ export type ExamsStackParamList = {
   ExamCustody: { examId: string; paperId?: string; title?: string };
   ExamReportCard: { examId: string; studentId: string; title?: string };
   ExamSeatPlan: { examId: string; title?: string };
+  ExamPaperDuties: { examId: string; academicYearId: string; title?: string };
 };
 
 export type ClassTestStackParamList = {

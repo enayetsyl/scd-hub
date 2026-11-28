@@ -7,7 +7,7 @@
  * purpose (no mongoose import), so a test that mocks the model still exercises them.
  */
 import { CT_AGGREGATION_DEFAULT_BEST_N, DEFAULT_GRADE_SCALE } from "@scd/shared";
-import type { CtAggregationMode, ExamStatus, GradeLetter } from "@scd/shared";
+import type { CtAggregationMode, ExamRecheckMode, ExamStatus, GradeLetter } from "@scd/shared";
 
 export interface GradeBand {
   letter: GradeLetter;
@@ -46,3 +46,33 @@ export const examGradeScale = (e: object): GradeBand[] => {
 
 /** The exam's CT rule; a row with none averages every test (MEAN). */
 export const examCtAggregation = (e: object): CtAggregation => (e as ExamFields).ctAggregation ?? defaultCtAggregation();
+
+/** EF-2: a row with no recheckMode is VERIFY. */
+export const examRecheckMode = (e: object | null | undefined): ExamRecheckMode =>
+  ((e as { recheckMode?: ExamRecheckMode | null } | null | undefined)?.recheckMode) ?? "VERIFY";
+
+export interface DefaultPaperShape {
+  components: { component: "CT" | "ADAB" | "FINAL"; maxMarks: number }[];
+  paperFullMarks: number;
+}
+
+/**
+ * EF-2: the component split a paper starts with when it is created from the routine, from the
+ * 2026 half-yearly cards (ExamPaper.ts): Nursery FINAL/100; KG and Class-3 Maths ADAB/10 + FINAL/90;
+ * everything else CT/10 + ADAB/10 + FINAL/80. `paperFullMarks` starts at the FINAL maximum (what the
+ * script is marked out of); the Office re-shapes a paper afterwards where the script differs.
+ * `level` is the roster level (-1 Nursery, 0 KG, 1..5).
+ */
+export function defaultPaperShape(level: number, subject: string): DefaultPaperShape {
+  if (level < 0) return { components: [{ component: "FINAL", maxMarks: 100 }], paperFullMarks: 100 };
+  if (level === 0 || (level === 3 && subject === "MATH")) {
+    return {
+      components: [{ component: "ADAB", maxMarks: 10 }, { component: "FINAL", maxMarks: 90 }],
+      paperFullMarks: 90,
+    };
+  }
+  return {
+    components: [{ component: "CT", maxMarks: 10 }, { component: "ADAB", maxMarks: 10 }, { component: "FINAL", maxMarks: 80 }],
+    paperFullMarks: 80,
+  };
+}

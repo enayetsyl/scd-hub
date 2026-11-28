@@ -448,6 +448,9 @@ export type AuditEventKind =
   // Exams (docs/prd-exams.md, D-#375–#382). The custody rows are the point: the paper
   // sheets carry names and signatures but no counts and no issue/return record, so
   // "how many scripts went out, how many came back" was unanswerable (D-#382).
+  | "EXAM_PAPERS_SETUP"           // papers created from the exam routine (EF-2, D-#1691) — meta.created/kept
+  | "EXAM_RECHECK_MODE_SET"      // exam recheck mode VERIFY/BLIND changed (EF-2) — meta.mode
+  | "EXAM_RECHECK_CONFIRMED"     // rechecker confirmed the system matches the script (EF-2) — meta.count
   | "EXAM_PAPER_UPSERTED"         // a class×subject paper created/re-shaped — meta carries the component split (EX-1, D-#376)
   | "EXAM_STATUS_CHANGED"         // exam lifecycle transition (EX-1)
   | "EXAM_DUTY_ASSIGNED"          // invigilator/checker/rechecker/tabulator put on a paper (EX-2)

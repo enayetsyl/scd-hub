@@ -565,6 +565,9 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   EXAM_SITTING_DUTY_CHANGED: { bn: "পরীক্ষার ডিউটির শিক্ষক বদলেছেন", en: "Changed the teacher on an exam duty", group: "EXAM" },
   EXAM_SITTING_DUTY_CLEARED: { bn: "পরীক্ষার ডিউটি তুলে নিয়েছেন", en: "Removed an exam duty", group: "EXAM" },
   // Exam cycle EX-1..EX-9 (docs/prd-exams.md, D-#375–#382).
+  EXAM_PAPERS_SETUP: { bn: "রুটিন থেকে বিষয়পত্র তৈরি করেছেন", en: "Created exam papers from the routine", group: "EXAM" },
+  EXAM_RECHECK_MODE_SET: { bn: "রিচেকের নিয়ম বদলেছেন", en: "Changed the exam recheck mode", group: "EXAM" },
+  EXAM_RECHECK_CONFIRMED: { bn: "রিচেকে নম্বর মিলেছে বলে নিশ্চিত করেছেন", en: "Confirmed marks match the script", group: "EXAM" },
   EXAM_PAPER_UPSERTED: { bn: "বিষয়পত্রের অংশ ও পূর্ণমান ঠিক করেছেন", en: "Set up an exam paper", group: "EXAM" },
   EXAM_STATUS_CHANGED: { bn: "পরীক্ষার ধাপ বদলেছেন", en: "Moved an exam to another stage", group: "EXAM" },
   EXAM_DUTY_ASSIGNED: { bn: "পরীক্ষার দায়িত্ব দিয়েছেন", en: "Assigned an exam duty", group: "EXAM" },

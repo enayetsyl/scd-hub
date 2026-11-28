@@ -6323,6 +6323,16 @@ export const CT_AGGREGATION_MODE_LABELS_EN: Record<CtAggregationMode, string> = 
 };
 export const CT_AGGREGATION_DEFAULT_BEST_N = 3;
 
+/** How the rechecker works (EF-2, D-#1691). VERIFY: the checker's mark is shown and the rechecker
+ *  confirms the system matches the script (or types the script's figure). BLIND: today's rule, the
+ *  checker's mark stays hidden until the rechecker has typed their own. */
+export const EXAM_RECHECK_MODES = ["VERIFY", "BLIND"] as const;
+export type ExamRecheckMode = (typeof EXAM_RECHECK_MODES)[number];
+export const EXAM_RECHECK_MODE_LABELS_BN: Record<ExamRecheckMode, string> = {
+  VERIFY: "মিলিয়ে দেখা",
+  BLIND: "না দেখে নিজে গোনা",
+};
+
 /** Exam duty assignments (EX-2). These are ASSIGNMENT ROWS, not `ROLES` entries — the
  *  single TEACHER role is never widened (the CO-1 / D-#42 pattern). */
 export const EXAM_DUTY_ROLES = [
