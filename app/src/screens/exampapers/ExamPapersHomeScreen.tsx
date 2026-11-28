@@ -162,7 +162,7 @@ export default function ExamPapersHomeScreen({ navigation }: Props): React.React
       setMsg({ tone: "danger", text: friendlyError(res.error) });
       return;
     }
-    setMsg({ tone: "ok", text: fill(STR.epDefaultApplied, { n: bnNum(res.data?.applyDefaultExamPaperReviewer.length ?? 0) }) });
+    setMsg({ tone: "ok", text: fill(STR.epDefaultApplied, { n: bnNum(res.data?.applyDefaultExamPaperReviewer?.length ?? 0) }) });
     refetch();
   };
 

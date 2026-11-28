@@ -199,6 +199,11 @@ export const EXPECTED_ERROR_NAMES: ReadonlySet<string> = new Set([
   "ExamRoutineError",
   // Exam duty roster (D-#1660): a sitting not in the routine, a swap without a reason — the Office's input.
   "ExamDutyError",
+  // Exam flow EF-1/EF-3/EF-5 (D-#1690/#1692/#1694): a bad seat move, a script page for the wrong
+  // student, a paper PDF that is not final yet — a person's input, never a fault.
+  "ExamSeatPlanError",
+  "ExamScriptError",
+  "ExamPaperPdfError",
   // Exam cycle EX-1..EX-9 (D-#375–#382): components not summing to 100, a locked paper, not on
   // duty, a custody count that does not balance — a person's input, never a fault.
   "ExamError",
