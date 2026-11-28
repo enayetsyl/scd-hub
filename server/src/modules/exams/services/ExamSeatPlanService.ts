@@ -470,7 +470,7 @@ function seatShape(h: Hydrated, id: Types.ObjectId | null | undefined): SeatShap
 /**
  * Neighbours who write the SAME paper (copying risk): the other seat of the table, the table
  * behind on the same side, and across the aisle. On an Arabic day the paper is the book, so two
- * classmates on different books are fine. A floor circle checks the next child round the ring.
+ * classmates on different books are fine. A floor circle is never flagged.
  */
 export function computeFlags(rooms: RoomShape[]): FlagShape[] {
   const flags: FlagShape[] = [];
@@ -482,12 +482,8 @@ export function computeFlags(rooms: RoomShape[]): FlagShape[] {
         flags.push({ kind, roomNo: room.no, label: a.label, a: { t: ta.t, i: ia, name: a.name }, b: { t: tb.t, i: ib, name: b.name } });
       }
     };
-    if (room.layout === "CIRCLE") {
-      const ts = [...room.tables].sort((x, y) => x.t - y.t);
-      for (let i = 0; i + 1 < ts.length; i += 1) push("SIDE", ts[i]!, 0, ts[i + 1]!, 0);
-      if (ts.length > 2) push("SIDE", ts[ts.length - 1]!, 0, ts[0]!, 0);
-      continue;
-    }
+    // A floor circle (Nursery) is one class sitting together by design (owner 28 Nov) — no copy flags there.
+    if (room.layout === "CIRCLE") continue;
     const grid = new Map(room.tables.map((t) => [`${t.row}|${t.side}`, t]));
     for (const t of room.tables) {
       push("SIDE", t, 0, t, 1);
