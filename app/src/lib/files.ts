@@ -793,7 +793,10 @@ export const uploadHomeworkQuestionWebFiles = (files: File[], maxFiles: number):
 /** A whole class's scripts in one go — generous, the server caps per-file size. */
 export const CT_SCRIPT_MAX_FILES = 200;
 
-async function uploadCtScriptAsset(asset: DocumentPicker.DocumentPickerAsset): Promise<UploadedFile> {
+async function uploadCtScriptAsset(
+  asset: DocumentPicker.DocumentPickerAsset,
+  endpoint: "ctscript" | "examscript" = "ctscript",
+): Promise<UploadedFile> {
   const form = new FormData();
   if (Platform.OS === "web") {
     const blob = await fetch(asset.uri).then((r) => r.blob());
@@ -806,7 +809,7 @@ async function uploadCtScriptAsset(asset: DocumentPicker.DocumentPickerAsset): P
     } as unknown as Blob);
   }
   const token = getToken();
-  const res = await fetch(`${REST_BASE}/files/ctscript`, {
+  const res = await fetch(`${REST_BASE}/files/${endpoint}`, {
     method: "POST",
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     body: form,
@@ -830,7 +833,10 @@ async function uploadCtScriptAsset(asset: DocumentPicker.DocumentPickerAsset): P
  * scanner names its output scan_0001, scan_0002 … in roll order, and the roll-order
  * auto-match depends on that order. Per-file failures never sink the rest.
  */
-export async function pickAndUploadCtScripts(maxFiles = CT_SCRIPT_MAX_FILES): Promise<MultiUploadResult> {
+export async function pickAndUploadCtScripts(
+  maxFiles = CT_SCRIPT_MAX_FILES,
+  endpoint: "ctscript" | "examscript" = "ctscript",
+): Promise<MultiUploadResult> {
   const picked = await DocumentPicker.getDocumentAsync({
     type: FILE_MIMES,
     multiple: true,
@@ -843,7 +849,7 @@ export async function pickAndUploadCtScripts(maxFiles = CT_SCRIPT_MAX_FILES): Pr
   const failures: string[] = sorted.slice(Math.max(0, maxFiles)).map((a) => `${a.name}: limit`);
   for (const asset of take) {
     try {
-      uploaded.push(await uploadCtScriptAsset(asset));
+      uploaded.push(await uploadCtScriptAsset(asset, endpoint));
     } catch (e) {
       failures.push(`${asset.name}: ${e instanceof FileUploadError ? e.message : String(e)}`);
     }

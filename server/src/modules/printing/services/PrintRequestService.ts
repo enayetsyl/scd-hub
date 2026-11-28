@@ -54,11 +54,14 @@ export interface CreatePrintRequestInput {
   linkUrl?: string | null;
   /** AL-4: the class homework / assignment paper ("প্রিন্টে পাঠান"), for sourceType MASTERY_PAPER. */
   masteryPaperId?: string | null;
+  /** EF-5: the FINAL exam paper draft, for sourceType EXAM_PAPER (internal `trusted` path only). */
+  examPaperDraftId?: string | null;
   /** Mandatory on a teacher's request; defaulted on the internal (trusted) path. */
   colour?: string | null;
   sides?: string | null;
   copies?: number | null;
-  /** D-#294: FIXED (typed number, default) | CLASS_PRESENT (per student present on the use day). */
+  /** D-#294: FIXED (typed number, default) | CLASS_PRESENT (per student present on the use day)
+   *  | CLASS_ENROLLED (EF-5: every active student of the class, counted when the job is filed). */
   copiesMode?: string | null;
   copiesClassId?: string | null;
   neededByKey?: string | null;
@@ -143,6 +146,11 @@ export function validateSource(input: CreatePrintRequestInput): void {
         throw new PrintRequestError("A MASTERY_PAPER request needs a masteryPaperId");
       }
       break;
+    case "EXAM_PAPER":
+      if (!input.examPaperDraftId || !Types.ObjectId.isValid(input.examPaperDraftId)) {
+        throw new PrintRequestError("An EXAM_PAPER request needs an examPaperDraftId");
+      }
+      break;
   }
 }
 
@@ -196,6 +204,8 @@ async function assertSourceResolves(input: CreatePrintRequestInput): Promise<voi
       break; // an external link cannot be verified — validated syntactically above
     case "MASTERY_PAPER":
       break; // resolved (and the tagging defaulted from the paper) by `resolveMasteryPaperSource` below
+    case "EXAM_PAPER":
+      break; // internal only (`trusted`) — the exam-paper service has already checked the draft is FINAL
   }
 }
 
@@ -236,6 +246,10 @@ export async function createPrintRequest(input: CreatePrintRequestInput): Promis
     throw new PrintRequestError("Invalid purpose");
   }
   validateSource(input);
+  // EF-5: an exam paper is queued by the server when the reviewer approves it — never from a request arg.
+  if (input.sourceType === "EXAM_PAPER" && !input.trusted) {
+    throw new PrintRequestError("An exam paper is sent to print automatically when it is final");
+  }
   if (input.sourceType === "MASTERY_PAPER") {
     input = { ...input };
     await resolveMasteryPaperSource(input);
@@ -261,9 +275,12 @@ export async function createPrintRequest(input: CreatePrintRequestInput): Promis
 
   // D-#294: a per-class-present job needs the CLASS and the USE DATE — the count
   // resolves from that day's attendance when the Office prints.
-  const copiesMode = (input.copiesMode ?? "FIXED") as "FIXED" | "CLASS_PRESENT";
-  if (copiesMode !== "FIXED" && copiesMode !== "CLASS_PRESENT") {
+  const copiesMode = (input.copiesMode ?? "FIXED") as "FIXED" | "CLASS_PRESENT" | "CLASS_ENROLLED";
+  if (copiesMode !== "FIXED" && copiesMode !== "CLASS_PRESENT" && copiesMode !== "CLASS_ENROLLED") {
     throw new PrintRequestError("Invalid copiesMode");
+  }
+  if (copiesMode === "CLASS_ENROLLED" && !input.copiesClassId) {
+    throw new PrintRequestError("An enrolled-count job needs the class");
   }
   if (copiesMode === "CLASS_PRESENT") {
     if (!input.copiesClassId) throw new PrintRequestError("A per-class-present job needs the class");
@@ -293,11 +310,12 @@ export async function createPrintRequest(input: CreatePrintRequestInput): Promis
     ...(source === "UPLOAD" ? { fileIds: input.fileIds!.map((id) => new Types.ObjectId(id)) } : {}),
     ...(source === "LINK" ? { linkUrl: input.linkUrl! } : {}),
     ...(source === "MASTERY_PAPER" ? { masteryPaperId: new Types.ObjectId(input.masteryPaperId!) } : {}),
+    ...(source === "EXAM_PAPER" ? { examPaperDraftId: new Types.ObjectId(input.examPaperDraftId!) } : {}),
     colour,
     sides,
     copies,
     copiesMode,
-    ...(copiesMode === "CLASS_PRESENT" ? { copiesClassId: new Types.ObjectId(input.copiesClassId!) } : {}),
+    ...(copiesMode === "CLASS_PRESENT" || copiesMode === "CLASS_ENROLLED" ? { copiesClassId: new Types.ObjectId(input.copiesClassId!) } : {}),
     ...(input.neededByKey ? { neededByKey: input.neededByKey } : {}),
     ...(input.classId ? { classId: new Types.ObjectId(input.classId) } : {}),
     ...(input.sectionId ? { sectionId: new Types.ObjectId(input.sectionId) } : {}),
@@ -587,6 +605,73 @@ export async function cancelPrintRequest(
     await (await import("../../mastery/services/HomeworkPaperService")).onPrintCancelled(doc.masteryPaperId, doc._id);
   }
   publishRealtime("print_queue", { op: "cancelled", id: doc._id.toString() });
+  return doc;
+}
+
+/**
+ * EF-5: the Office changes how many copies a REQUESTED job prints (an exam job starts at the class's
+ * enrolled count; a spare set, a new admission or an absent-by-leave child changes it). The reason is
+ * mandatory and every change is kept on `copiesChanges` (from → to, who, when). Not for a CLASS_PRESENT
+ * job — that count comes from the use day's attendance, or the manual count at "printed".
+ */
+export async function adjustPrintCopies(
+  id: string,
+  actorId: string,
+  copies: number,
+  reason: string | null | undefined,
+): Promise<IPrintRequest> {
+  const doc = await require_(id);
+  if (doc.status !== "REQUESTED") {
+    throw new PrintRequestError(`Only a REQUESTED job's copies can be changed (it is ${doc.status})`);
+  }
+  if (doc.copiesMode === "CLASS_PRESENT") {
+    throw new PrintRequestError("A per-present job's count comes from attendance — print with a manual count instead");
+  }
+  if (!Number.isInteger(copies) || copies < 1 || copies > 1000) {
+    throw new PrintRequestError("copies must be a whole number from 1 to 1000");
+  }
+  const why = (reason ?? "").trim();
+  if (!why) throw new PrintRequestError("কপির সংখ্যা বদলাতে কারণ লিখতে হবে");
+  if (copies === doc.copies) throw new PrintRequestError("কপির সংখ্যা আগের মতোই আছে");
+  const from = doc.copies;
+  const entry = { from, to: copies, reason: why.slice(0, 300), by: new Types.ObjectId(actorId), at: new Date() };
+  doc.copies = copies;
+  doc.copiesChanges = [...(doc.copiesChanges ?? []), entry];
+  await doc.save();
+  await writeAudit({
+    eventKind: "PRINT_REQUEST_COPIES_ADJUSTED",
+    actorId,
+    targetId: doc._id,
+    targetKind: "PrintRequest",
+    meta: { from, to: copies, reason: entry.reason },
+  });
+  publishRealtime("print_queue", { op: "adjusted", id: doc._id.toString() });
+  return doc;
+}
+
+/** EF-5: the envelope the printed papers are put into and where it is kept (Office, any live job). */
+export async function setPrintEnvelope(
+  id: string,
+  actorId: string,
+  envelopeName: string | null | undefined,
+  storageLocation: string | null | undefined,
+): Promise<IPrintRequest> {
+  const doc = await require_(id);
+  if (doc.status === "CANCELLED") throw new PrintRequestError("A cancelled job has no envelope");
+  const name = (envelopeName ?? "").trim();
+  const place = (storageLocation ?? "").trim();
+  if (name.length > 100 || place.length > 200) throw new PrintRequestError("Envelope name or place is too long");
+  doc.envelopeName = name || undefined;
+  doc.storageLocation = place || undefined;
+  await doc.save();
+  await writeAudit({
+    eventKind: "PRINT_REQUEST_ENVELOPE_SET",
+    actorId,
+    targetId: doc._id,
+    targetKind: "PrintRequest",
+    meta: { envelopeName: name, storageLocation: place },
+  });
+  publishRealtime("print_queue", { op: "envelope", id: doc._id.toString() });
   return doc;
 }
 
@@ -900,6 +985,9 @@ export function historyKey(doc: IPrintRequest): string {
     case "MASTERY_PAPER":
       src = `paper:${doc.masteryPaperId?.toString() ?? ""}`;
       break;
+    case "EXAM_PAPER":
+      src = `exam-paper:${doc.examPaperDraftId?.toString() ?? ""}`;
+      break;
     default:
       src = `${doc.sourceType}:${doc._id.toString()}`; // unknown source → never grouped
   }
@@ -1078,7 +1166,7 @@ async function groupPrintHistory(docs: IPrintRequest[]): Promise<PrintHistoryRow
 /** What the grouping reads off a job. The paged scan projects to these, so reading the
  *  whole printed history stays light; only a page's `latest` jobs are loaded in full. */
 const HISTORY_GROUP_FIELDS =
-  "sourceType setId contentArtifactId fileIds linkUrl masteryPaperId classId copiesClassId sectionId subject purpose printedAt requestedAt requestedBy";
+  "sourceType setId contentArtifactId fileIds linkUrl masteryPaperId examPaperDraftId classId copiesClassId sectionId subject purpose printedAt requestedAt requestedBy";
 
 export interface PrintHistoryPageFilter extends Omit<PrintHistoryFilter, "limit"> {
   /** The Office's teacher chip: documents this person printed AT LEAST ONCE. Row-level,
@@ -1436,7 +1524,9 @@ export async function reprintPrintRequest(input: ReprintInput): Promise<IPrintRe
   // D-#294: the count mode carries over unless the reprint overrides it. A CLASS_PRESENT
   // clone IGNORES `copies` (it resolves from the use day's attendance and finalizes at
   // markPrinted), so a typed number is only honoured under FIXED — hence the override.
-  const copiesMode = (input.copiesMode ?? original.copiesMode ?? "FIXED") as "FIXED" | "CLASS_PRESENT";
+  // EF-5: an enrolled-count job reprints as a typed number (FIXED) unless the caller says otherwise.
+  const rawMode = input.copiesMode ?? (original.copiesMode === "CLASS_ENROLLED" ? "FIXED" : original.copiesMode) ?? "FIXED";
+  const copiesMode = rawMode as "FIXED" | "CLASS_PRESENT";
   if (copiesMode !== "FIXED" && copiesMode !== "CLASS_PRESENT") {
     throw new PrintRequestError("Invalid copiesMode");
   }
@@ -1449,6 +1539,15 @@ export async function reprintPrintRequest(input: ReprintInput): Promise<IPrintRe
       original.sectionId?.toString(),
       original.subject,
     );
+  }
+
+  // EF-5: a stale or reopened exam paper must never be reprinted.
+  if (original.sourceType === "EXAM_PAPER") {
+    const { ExamPaperDraft } = await import("../../exam-papers/models/ExamPaperDraft");
+    const draft = await ExamPaperDraft.findById(original.examPaperDraftId).select("status").lean();
+    if (!draft || draft.status !== "FINAL" || original.examPaperStale) {
+      throw new PrintRequestError("প্রশ্নপত্রটি চূড়ান্ত নয় বা পরিবর্তিত হয়েছে — পুরোনো কপি আবার ছাপা যাবে না");
+    }
   }
 
   // The source must still resolve — but by EXISTENCE only (no uploader check, see above).
@@ -1464,6 +1563,7 @@ export async function reprintPrintRequest(input: ReprintInput): Promise<IPrintRe
     ...(source === "UPLOAD" ? { fileIds: original.fileIds } : {}),
     ...(source === "LINK" ? { linkUrl: original.linkUrl } : {}),
     ...(source === "MASTERY_PAPER" ? { masteryPaperId: original.masteryPaperId } : {}),
+    ...(source === "EXAM_PAPER" ? { examPaperDraftId: original.examPaperDraftId } : {}),
     colour: original.colour,
     sides: original.sides,
     copies,
@@ -1510,7 +1610,7 @@ export async function reprintPrintRequest(input: ReprintInput): Promise<IPrintRe
 /** Existence-only source check for a reprint (the ownership/status rules that apply to a
  *  FRESH request were already satisfied when the original was printed). */
 async function assertReprintSourceExists(
-  original: Pick<IPrintRequest, "sourceType" | "setId" | "contentArtifactId" | "fileIds" | "masteryPaperId">,
+  original: Pick<IPrintRequest, "sourceType" | "setId" | "contentArtifactId" | "fileIds" | "masteryPaperId" | "examPaperDraftId">,
 ): Promise<void> {
   switch (original.sourceType as PrintSource) {
     case "SET": {
@@ -1537,6 +1637,13 @@ async function assertReprintSourceExists(
       const { MasteryPaper } = await import("../../mastery/models/MasteryPaper");
       if (!(await MasteryPaper.exists({ _id: original.masteryPaperId }))) {
         throw new PrintRequestError("প্রশ্নভিত্তিক শিটটি আর নেই — নতুন অনুরোধ করুন");
+      }
+      break;
+    }
+    case "EXAM_PAPER": {
+      const { ExamPaperDraft } = await import("../../exam-papers/models/ExamPaperDraft");
+      if (!(await ExamPaperDraft.exists({ _id: original.examPaperDraftId }))) {
+        throw new PrintRequestError("প্রশ্নপত্রটি আর নেই — নতুন অনুরোধ করুন");
       }
       break;
     }

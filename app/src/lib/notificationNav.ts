@@ -218,6 +218,18 @@ export function notificationTarget(
     // RF-2: a gold-change request (Principal) / its decision (reviewer) -> the Review home, where both lists live.
     case "REVIEW_GOLD_CHANGE":
       return { tab: "ReviewTab", screen: "ReviewHome" };
+    // EF-4 (D-#1693): the exam paper review loop — the tap opens that paper (the refs carry examPaperId).
+    case "EXAM_PAPER_REVIEW_SUBMITTED":
+    case "EXAM_PAPER_BACK_TO_REVIEWER":
+    case "EXAM_PAPER_FINAL":
+      return refs?.examPaperId
+        ? { tab: "ExamPapersTab", screen: "ExamPaperDraft", params: { paperId: refs.examPaperId } }
+        : { tab: "ExamPapersTab", screen: "ExamPapersHome" };
+    // EF-1 (D-#1690): a teacher opens "আমার পরীক্ষার ডিউটি"; a family opens the child's exam routine (room + seat).
+    case "EXAM_SEAT_PLAN_PUBLISHED":
+      return guardian
+        ? { tab: "GuardianSyllabusTab", screen: "ChildExamRoutine" }
+        : { tab: "SyllabusTab", screen: "MyExamDuty" };
     case "ASSIGNMENT_CHASE":
       return guardian
         ? { tab: "GuardianAssignmentsTab", screen: "ChildAssignments" }

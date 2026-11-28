@@ -14,6 +14,8 @@ import type { AppContext } from "../../../context";
 import {
   recheckWorksheet,
   enterRecheckMarks,
+  confirmRecheckMatches,
+  recheckModeForPaper,
   divergenceReport,
   resolveDivergence,
   tabulationReadiness,
@@ -121,6 +123,20 @@ builder.queryField("examRecheckWorksheet", (t) =>
   }),
 );
 
+builder.queryField("examRecheckModeForPaper", (t) =>
+  t.string({
+    description: "EF-2: VERIFY or BLIND — how the rechecker works on this paper.",
+    authScopes: { hasAnyPermission: ["exam_results:enter_marks", "exam_results:edit_all"] },
+    args: { paperId: t.arg.string({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      await assertDuty(ctx, args.paperId, ["RECHECKER", "TABULATOR", "MARK_RECHECKER"]);
+      try {
+        return await recheckModeForPaper(args.paperId);
+      } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
 builder.queryField("examDivergences", (t) =>
   t.field({
     type: [DivergenceRef],
@@ -185,6 +201,36 @@ builder.mutationField("enterExamRecheckMarks", (t) =>
             status: args.statuses[i] as never,
             rawMark: args.rawMarks?.[i] ?? null,
           })),
+          ctx.auth!.userId,
+        );
+      } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+builder.mutationField("confirmExamRecheckMatches", (t) =>
+  t.int({
+    description:
+      "EF-2 VERIFY mode: the rechecker confirms the checker's figures match the script. Writes the " +
+      "checker's own figure as the recheck. Refused in BLIND mode. Requires a RECHECKER assignment. Audited.",
+    authScopes: { hasAnyPermission: ["exam_results:enter_marks", "exam_results:edit_all"] },
+    args: {
+      paperId: t.arg.string({ required: true }),
+      studentIds: t.arg.stringList({ required: true }),
+      components: t.arg.stringList({ required: true }),
+    },
+    resolve: async (_root, args, ctx) => {
+      await assertDuty(ctx, args.paperId, ["RECHECKER"]);
+      if (args.components.length !== args.studentIds.length) {
+        throw new ForbiddenError("শিক্ষার্থী ও অংশের সংখ্যা মিলছে না");
+      }
+      for (const c of args.components) {
+        if (!EXAM_COMPONENTS.includes(c as never)) throw new ForbiddenError(`অজানা অংশ: ${c}`);
+      }
+      try {
+        return await confirmRecheckMatches(
+          args.paperId,
+          args.studentIds.map((studentId, i) => ({ studentId, component: args.components[i] as never })),
           ctx.auth!.userId,
         );
       } catch (err) { rethrow(err); }

@@ -196,7 +196,7 @@ async function chapterRows(
 async function examPaperRows(ctx: AppContext): Promise<ReviewHubRow[]> {
   const papers = await examPaperDrafts(ctx, { mine: true });
   return papers
-    .filter((p) => p.status === "DRAFT" || p.status === "IN_REVIEW")
+    .filter((p) => p.status === "DRAFT" || p.status === "IN_REVIEW" || p.status === "BACK_TO_REVIEWER") // BACK_TO_REVIEWER: the Principal returned it (EF-4)
     .map((p) => ({
       key: `EXAM_PAPER:${p.id}`,
       kind: "EXAM_PAPER" as const,

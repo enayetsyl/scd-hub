@@ -16,7 +16,7 @@ import { callerHasPermission } from "@scd/shared";
 import type { AppContext } from "../../../context";
 import { Types } from "mongoose";
 import { Exam, type ICtAggregation, type IGradeBand } from "../models/Exam";
-import { examCtAggregation, examGradeScale, examStatus } from "../examDefaults";
+import { examCtAggregation, examGradeScale, examStatus, examRecheckMode } from "../examDefaults";
 import { createExam, updateExam } from "../services/ExamService";
 import { assertExamPicker } from "../services/ExamSyllabusReadService";
 
@@ -33,6 +33,7 @@ export interface ExamShape {
   failRule: string;
   ctAggregationMode: string;
   ctAggregationBestN: number | null;
+  recheckMode: string;
   publishedAt: string | null;
   publishedVersion: number;
   createdAt: string | null;
@@ -79,6 +80,7 @@ ExamRef.implement({
     failRule: t.string({ nullable: true, resolve: (r, _a, ctx) => (seesCycle(ctx) ? r.failRule : null) }),
     ctAggregationMode: t.string({ nullable: true, resolve: (r, _a, ctx) => (seesCycle(ctx) ? r.ctAggregationMode : null) }),
     ctAggregationBestN: t.int({ nullable: true, resolve: (r, _a, ctx) => (seesCycle(ctx) ? r.ctAggregationBestN : null) }),
+    recheckMode: t.string({ nullable: true, resolve: (r, _a, ctx) => (seesCycle(ctx) ? r.recheckMode : null) }),
     publishedAt: t.string({ nullable: true, resolve: (r, _a, ctx) => (seesCycle(ctx) ? r.publishedAt : null) }),
     publishedVersion: t.int({ nullable: true, resolve: (r, _a, ctx) => (seesCycle(ctx) ? r.publishedVersion : null) }),
     createdAt: t.string({ nullable: true, resolve: (r) => r.createdAt }),
@@ -97,6 +99,7 @@ export interface ExamRowLike {
   gradeScale?: IGradeBand[] | null;
   failRule?: string | null;
   ctAggregation?: ICtAggregation | null;
+  recheckMode?: string | null;
   publishedAt?: Date | null;
   publishedVersion?: number | null;
   createdAt?: Date | null;
@@ -116,6 +119,7 @@ export function toShape(r: ExamRowLike): ExamShape {
     failRule: r.failRule ?? "ANY_SUBJECT_F",
     ctAggregationMode: ct.mode,
     ctAggregationBestN: ct.bestN ?? null,
+    recheckMode: examRecheckMode(r),
     publishedAt: r.publishedAt ? new Date(r.publishedAt).toISOString() : null,
     publishedVersion: r.publishedVersion ?? 0,
     createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : null,

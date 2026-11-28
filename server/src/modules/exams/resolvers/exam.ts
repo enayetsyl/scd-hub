@@ -11,11 +11,14 @@
  */
 import { builder } from "../../../schema";
 import { ForbiddenError } from "../../../middleware/authz";
-import { callerHasPermission, EXAM_COMPONENTS, ROUTINE_SUBJECTS } from "@scd/shared";
+import { callerHasPermission, EXAM_COMPONENTS, EXAM_RECHECK_MODES, ROUTINE_SUBJECTS } from "@scd/shared";
 import type { AppContext } from "../../../context";
 import {
   upsertExamPaper,
   setExamStatus,
+  setupExamPapersFromRoutine,
+  setExamRecheckMode,
+  type SetupPapersResult,
   examById,
   papersForExam,
   paperById,
@@ -79,6 +82,16 @@ ExamPaperRef.implement({
     examDateKey: t.string({ nullable: true, resolve: (p) => p.examDateKey ?? null }),
     ctAggregationMode: t.string({ nullable: true, resolve: (p) => p.ctAggregationOverride?.mode ?? null }),
     tabulatedAt: t.string({ nullable: true, resolve: (p) => p.tabulatedAt?.toISOString() ?? null }),
+  }),
+});
+
+const SetupPapersRef = builder.objectRef<SetupPapersResult>("ExamPapersSetupResult");
+SetupPapersRef.implement({
+  description: "What `setupExamPapersFromRoutine` did: papers created, papers that already existed, slots it could not use.",
+  fields: (t) => ({
+    created: t.exposeInt("created"),
+    kept: t.exposeInt("kept"),
+    skipped: t.exposeInt("skipped"),
   }),
 });
 
@@ -183,6 +196,43 @@ builder.mutationField("upsertExamPaper", (t) =>
           },
           ctx.auth!.userId,
         );
+      } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+builder.mutationField("setupExamPapersFromRoutine", (t) =>
+  t.field({
+    type: SetupPapersRef,
+    description:
+      "EF-2: create the missing class x subject papers for every WRITTEN slot of the exam's routine, " +
+      "with the 2026 default component split. Idempotent: papers that exist are kept untouched. " +
+      "Office/Principal (exam_results:settings). Audited.",
+    authScopes: { hasPermission: "exam_results:settings" },
+    args: { examId: t.arg.string({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      assertExamManager(ctx);
+      try {
+        return await setupExamPapersFromRoutine(args.examId, ctx.auth!.userId);
+      } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+builder.mutationField("setExamRecheckMode", (t) =>
+  t.field({
+    type: ExamRef,
+    description:
+      "EF-2: VERIFY (the rechecker sees the checker's mark and confirms it matches the script) or " +
+      "BLIND (the checker's mark stays hidden). Office/Principal (exam_results:settings). Audited.",
+    authScopes: { hasPermission: "exam_results:settings" },
+    args: { examId: t.arg.string({ required: true }), mode: t.arg.string({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      assertExamManager(ctx);
+      if (!EXAM_RECHECK_MODES.includes(args.mode as never)) throw new ForbiddenError("অজানা রিচেকের নিয়ম");
+      try {
+        const exam = await setExamRecheckMode(args.examId, args.mode as never, ctx.auth!.userId);
+        return toShape(exam as unknown as ExamRowLike);
       } catch (err) { rethrow(err); }
     },
   }),
