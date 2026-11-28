@@ -231,6 +231,18 @@ describe("exam seat plan (EF-1)", () => {
     expect(row!.studentCount).toBe(1);
   });
 
+  it("a floor circle of one class is never flagged (Nursery sits together by design)", async () => {
+    const s = await setup();
+    const tables = [
+      { t: 1, row: 0, side: "C", seats: [seat("Amina Rahman", "C2", s.amina)] },
+      { t: 2, row: 0, side: "C", seats: [seat("Barira Noor", "C2", s.barira)] },
+    ];
+    await importExamSeatPlans(manager(), s.examId, JSON.stringify([day(D1, tables, { layout: "circle" })]), false);
+    const [row] = await examSeatPlans(manager(), s.examId);
+    const plan = await examSeatPlan(manager(), row!.id);
+    expect(plan.flags).toEqual([]);
+  });
+
   it("two written papers on one day count as two envelope columns", async () => {
     const s = await setup();
     await ExamRoutine.collection.updateOne(
