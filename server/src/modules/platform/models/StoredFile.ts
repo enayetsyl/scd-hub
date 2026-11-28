@@ -61,6 +61,9 @@ export type StoredFileKind =
    *  §6, D-#716). Staff-read via tracker:read / roster:manage; a guardian reads only
    *  their own child's page, only once the results AND the scripts are published. */
   | "classtest_script"
+  /** One scanned page of a student's term-exam answer script (EF-3, D-#1692). Read by the scan desk
+   *  (class_test_script:scan) and exam readers (exam_results:view); NEVER a guardian. */
+  | "exam_script"
   /** One page image of a class book (D-#870, docs/prd-class-books.md). The book PDF is
    *  rendered to JPEG pages at upload and is never stored or served; readers get pages.
    *  Staff read via class_books:view/manage; a guardian only for their own child's class. */
@@ -123,6 +126,7 @@ export const STORED_FILE_KINDS: readonly StoredFileKind[] = [
   "book_pdf",
   "archive_photo",
   "classtest_script",
+  "exam_script",
   "class_book_page",
   "bookpdf_page",
   "storybook_page",

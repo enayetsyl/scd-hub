@@ -139,7 +139,10 @@ describe("A. isDivergent", () => {
 // B. The independence rule
 // ===========================================================================
 
-describe("B. recheckWorksheet hides the checker's figure", () => {
+describe("B. recheckWorksheet hides the checker's figure (BLIND mode)", () => {
+  // EF-2: VERIFY is now the default; the independence rule is the BLIND mode.
+  beforeEach(() => { mockExams.push({ _id: { toString: () => EXAM }, recheckMode: "BLIND" }); });
+
   test("an UNANSWERED row hides the checker's mark from the rechecker", async () => {
     seedMark({ rawMark: 70 });
     const rows = await RS.recheckWorksheet(PAPER, false);

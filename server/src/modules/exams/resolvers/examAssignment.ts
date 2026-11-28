@@ -21,6 +21,7 @@ import { pageRef } from "../../../pageRef";
 import { ExamError } from "../services/ExamService";
 import type { IExamAssignment } from "../models/ExamAssignment";
 import { User } from "../../foundation/models/User";
+import { personName } from "../../../lib/personName";
 
 function assertExamManager(ctx: AppContext): void {
   if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
@@ -122,6 +123,24 @@ builder.queryField("myExamDutiesPage", (t) =>
       assertExamReader(ctx);
       const p = await myExamDutiesPage(ctx.auth!.userId, args.examId ?? null, { page: args.page, pageSize: args.pageSize });
       return { ...p, rows: await decorate(p.rows) };
+    },
+  }),
+);
+
+const DutyStaffRef = builder.objectRef<{ userId: string; name: string }>("ExamDutyStaffCandidate");
+DutyStaffRef.implement({ fields: (t) => ({ userId: t.exposeString("userId"), name: t.exposeString("name") }) });
+
+builder.queryField("examDutyStaffCandidates", (t) =>
+  t.field({
+    type: [DutyStaffRef],
+    description: "EF-2: active teachers/principal/office a checker or rechecker can be picked from (exam_results:assign).",
+    authScopes: { hasPermission: "exam_results:assign" },
+    resolve: async (_root, _args, ctx) => {
+      assertExamManager(ctx);
+      const users = await User.find({ role: { $in: ["TEACHER", "PRINCIPAL", "OFFICE"] }, active: true }, { name: 1, nameBn: 1 }).lean();
+      return users
+        .map((u) => ({ userId: String(u._id), name: personName(u as { name?: string; nameBn?: string }, "—") }))
+        .sort((a, b) => a.name.localeCompare(b.name));
     },
   }),
 );

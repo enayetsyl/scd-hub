@@ -15,6 +15,8 @@ export interface PrintSourceRef {
   setId: string | null;
   contentArtifactId: string | null;
   linkUrl: string | null;
+  /** EF-5: a FINAL exam paper — rendered by `/pdf/exam-paper/:id`. */
+  examPaperDraftId?: string | null;
 }
 
 /**
@@ -32,6 +34,10 @@ export async function openPrintSource(r: PrintSourceRef): Promise<boolean> {
   // pdfkit + NotoSansBengali pipeline the question sets use.
   if (r.sourceType === "CONTENT_ARTIFACT" && r.contentArtifactId) {
     await openPdf(`/pdf/artifact/${r.contentArtifactId}`);
+    return true;
+  }
+  if (r.sourceType === "EXAM_PAPER" && r.examPaperDraftId) {
+    await openPdf(`/pdf/exam-paper/${r.examPaperDraftId}`);
     return true;
   }
   if (r.sourceType === "LINK" && r.linkUrl) {

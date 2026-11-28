@@ -20,6 +20,8 @@ export function paperStatus(status: string): { label: string; tone: Tone } {
       return { label: STR.epStatusInReview, tone: "warn" };
     case "REVIEWED":
       return { label: STR.epStatusReviewed, tone: "info" };
+    case "BACK_TO_REVIEWER":
+      return { label: STR.epStatusBack, tone: "gold" };
     case "FINAL":
       return { label: STR.epStatusFinal, tone: "ok" };
     default:

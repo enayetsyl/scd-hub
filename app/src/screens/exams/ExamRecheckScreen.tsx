@@ -2,7 +2,11 @@
  * ExamRecheckScreen (EX-4) — the rechecker's worksheet, the divergence list and the
  * tabulation gate.
  *
- * The independence rule is enforced SERVER-side (`examRecheckWorksheet` returns
+ * EF-2: the exam's recheck mode decides the view. VERIFY (default) shows the checker's mark and the
+ * rechecker ticks "✓ মিলেছে" per row (or "all the rest match"), or types the mark written on the
+ * script when it differs. BLIND keeps the independence rule below.
+ *
+ * The independence rule (BLIND) is enforced SERVER-side (`examRecheckWorksheet` returns
  * `checkerRawMark: null` on rows this rechecker has not answered). The screen simply
  * shows what it is given — it must never fetch the checker's figure by another route,
  * because that would reintroduce exactly the side-by-side-columns problem the paper
@@ -21,6 +25,7 @@ import {
   RESOLVE_EXAM_DIVERGENCE,
   TABULATE_EXAM_PAPER,
 } from "../../graphql/operations";
+import { EXAM_RECHECK_MODE_FOR_PAPER, CONFIRM_EXAM_RECHECK_MATCHES } from "../../graphql/examDutiesSetup";
 import { Screen, Card, Body, Muted, Button, Badge, Chip, Loader, Notice, Field, Divider } from "../../components/ui";
 import { STR, bnNum, examComponentLabel } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
@@ -48,7 +53,11 @@ export default function ExamRecheckScreen({ route }: Props): React.ReactElement 
   const [readyQ, refetchReady] = useQuery({ query: EXAM_TABULATION_READINESS_QUERY, variables: { paperId } });
   const readiness = readyQ.data?.examTabulationReadiness ?? null;
 
+  const [modeQ] = useQuery({ query: EXAM_RECHECK_MODE_FOR_PAPER, variables: { paperId } });
+  const verifyMode = (modeQ.data?.examRecheckModeForPaper ?? "VERIFY") === "VERIFY";
+
   const [, enterRecheck] = useMutation(ENTER_EXAM_RECHECK_MARKS);
+  const [, confirmMatches] = useMutation(CONFIRM_EXAM_RECHECK_MATCHES);
   const [, resolveDiv] = useMutation(RESOLVE_EXAM_DIVERGENCE);
   const [, tabulate] = useMutation(TABULATE_EXAM_PAPER);
 
@@ -84,6 +93,20 @@ export default function ExamRecheckScreen({ route }: Props): React.ReactElement 
     setOpenKey(null);
     setValue("");
     setIsAbsent(false);
+    refetchAll();
+  }
+
+  async function onConfirm(items: { studentId: string; component: string }[]): Promise<void> {
+    if (items.length === 0) return;
+    setError(null); setOk(null); setBusy(true);
+    const res = await confirmMatches({
+      paperId,
+      studentIds: items.map((i) => i.studentId),
+      components: items.map((i) => i.component),
+    });
+    setBusy(false);
+    if (res.error) return setError(friendlyError(res.error));
+    setOk(STR.exSaved);
     refetchAll();
   }
 
@@ -226,7 +249,24 @@ export default function ExamRecheckScreen({ route }: Props): React.ReactElement 
 
       <Card>
         <Body style={{ fontWeight: "700" }}>{STR.exRecheckTitle}</Body>
-        <Muted>{STR.exRecheckHidden}</Muted>
+        <Muted>{verifyMode ? STR.rcvIntro : STR.exRecheckHidden}</Muted>
+        {verifyMode && rows.some((r) => r.recheckStatus === null && r.checkerStatus !== null) ? (
+          <View style={{ marginTop: space(2) }}>
+            <Button
+              title={STR.rcvMatchAll}
+              variant="secondary"
+              onPress={() =>
+                onConfirm(
+                  rows
+                    .filter((r) => r.recheckStatus === null && r.checkerStatus !== null)
+                    .map((r) => ({ studentId: r.studentId, component: r.component })),
+                )
+              }
+              loading={busy}
+              disabled={busy}
+            />
+          </View>
+        ) : null}
       </Card>
 
       {rows.map((r) => {
@@ -260,9 +300,17 @@ export default function ExamRecheckScreen({ route }: Props): React.ReactElement 
             </Muted>
 
             {!isOpen ? (
-              <View style={{ marginTop: space(2) }}>
+              <View style={{ marginTop: space(2), flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
+                {verifyMode && !answered && r.checkerStatus !== null ? (
+                  <Button
+                    title={STR.rcvMatch}
+                    onPress={() => onConfirm([{ studentId: r.studentId, component: r.component }])}
+                    loading={busy}
+                    disabled={busy}
+                  />
+                ) : null}
                 <Button
-                  title={answered ? STR.exEdit : STR.exRecheckMark}
+                  title={verifyMode && !answered ? STR.rcvDiffer : answered ? STR.exEdit : STR.exRecheckMark}
                   variant="secondary"
                   onPress={() => {
                     setOpenKey(k);
@@ -278,7 +326,12 @@ export default function ExamRecheckScreen({ route }: Props): React.ReactElement 
                   <Chip label={STR.exAbsent} selected={isAbsent} onPress={() => setIsAbsent(true)} />
                 </View>
                 {!isAbsent ? (
-                  <Field label={STR.exRecheckMark} value={value} onChangeText={setValue} keyboardType="numeric" />
+                  <Field
+                    label={verifyMode ? STR.rcvScriptMark : STR.exRecheckMark}
+                    value={value}
+                    onChangeText={setValue}
+                    keyboardType="numeric"
+                  />
                 ) : null}
                 <View style={{ flexDirection: "row", gap: space(2), marginTop: space(2) }}>
                   <Button

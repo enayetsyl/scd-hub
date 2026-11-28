@@ -21,10 +21,18 @@ export interface PrintRequestT {
   fileIds: string[];
   files: PrintFileT[];
   linkUrl: string | null;
+  /** EF-5: the FINAL exam paper for an EXAM_PAPER job — opens /pdf/exam-paper/:id. */
+  examPaperDraftId: string | null;
+  /** EF-5: the paper was reopened after this job printed — the printed copies are stale. */
+  examPaperStale: boolean;
+  copiesChanges: Array<{ from: number; to: number; reason: string; at: string }>;
+  envelopeName: string | null;
+  storageLocation: string | null;
   colour: string;
   sides: string;
   copies: number;
-  /** D-#294: FIXED (typed number) | CLASS_PRESENT (per student present on the use day). */
+  /** D-#294: FIXED (typed number) | CLASS_PRESENT (per student present on the use day)
+   *  | CLASS_ENROLLED (EF-5: every active student of the class, "ভর্তি অনুযায়ী"). */
   copiesMode: string;
   copiesClassId: string | null;
   copiesClassLevel: number | null;
@@ -55,6 +63,8 @@ export interface PrintRequestT {
 
 const PRINT_REQUEST_FIELDS = `
   id title purpose sourceType setId contentArtifactId fileIds linkUrl
+  examPaperDraftId examPaperStale envelopeName storageLocation
+  copiesChanges { from to reason at }
   files { id name mime }
   colour sides copies copiesMode copiesClassId copiesClassLevel copiesSectionNameBn effectiveCopies copiesPending
   neededByKey classId classLevel sectionId sectionNameBn subject classTestId notes status
@@ -317,6 +327,26 @@ export const REPRINT_PRINT_REQUEST = gql<
     ) {
       ${PRINT_REQUEST_FIELDS}
     }
+  }
+`;
+
+/** EF-5: the Office changes a REQUESTED job's copies — a reason is mandatory. printing:process. */
+export const ADJUST_PRINT_COPIES = gql<
+  { adjustPrintCopies: PrintRequestT },
+  { id: string; copies: number; reason: string }
+>`
+  mutation AdjustPrintCopies($id: String!, $copies: Int!, $reason: String!) {
+    adjustPrintCopies(id: $id, copies: $copies, reason: $reason) { ${PRINT_REQUEST_FIELDS} }
+  }
+`;
+
+/** EF-5: the envelope name and where it is kept. printing:process. */
+export const SET_PRINT_ENVELOPE = gql<
+  { setPrintEnvelope: PrintRequestT },
+  { id: string; envelopeName?: string | null; storageLocation?: string | null }
+>`
+  mutation SetPrintEnvelope($id: String!, $envelopeName: String, $storageLocation: String) {
+    setPrintEnvelope(id: $id, envelopeName: $envelopeName, storageLocation: $storageLocation) { ${PRINT_REQUEST_FIELDS} }
   }
 `;
 

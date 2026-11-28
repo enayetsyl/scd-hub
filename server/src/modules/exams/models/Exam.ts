@@ -25,13 +25,14 @@
 import { Schema, model, Document, Types } from "mongoose";
 import { defaultGradeScale, defaultCtAggregation } from "../examDefaults";
 import {
+  EXAM_RECHECK_MODES,
   EXAM_TERMS,
   EXAM_STATUSES,
   GRADE_LETTERS,
   CT_AGGREGATION_MODES,
   CT_AGGREGATION_DEFAULT_BEST_N,
 } from "@scd/shared";
-import type { ExamTerm, ExamStatus, GradeLetter, CtAggregationMode } from "@scd/shared";
+import type { ExamRecheckMode, ExamTerm, ExamStatus, GradeLetter, CtAggregationMode } from "@scd/shared";
 
 /** One band of the grade scale. `maxPercent` is INCLUSIVE. */
 export interface IGradeBand {
@@ -63,6 +64,8 @@ export interface IExam extends Document {
   /** Only rule implemented; named so the card can explain the 0.00/F. */
   failRule: "ANY_SUBJECT_F";
   ctAggregation: ICtAggregation;
+  /** EF-2: VERIFY (default) shows the checker's mark to the rechecker; BLIND hides it. */
+  recheckMode?: ExamRecheckMode;
   /** EX-9 publish gate (the CT-8 / CO-8 shape): guardian-visible iff publishedAt != null. */
   submittedAt?: Date;
   submittedBy?: Types.ObjectId;
@@ -110,6 +113,7 @@ const ExamSchema = new Schema<IExam>(
     gradeScale: { type: [GradeBandSchema], default: defaultGradeScale },
     failRule: { type: String, enum: ["ANY_SUBJECT_F"], required: true, default: "ANY_SUBJECT_F" },
     ctAggregation: { type: CtAggregationSchema, default: defaultCtAggregation },
+    recheckMode: { type: String, enum: EXAM_RECHECK_MODES, default: "VERIFY" },
     submittedAt: { type: Date },
     submittedBy: { type: Schema.Types.ObjectId },
     approvedAt: { type: Date },

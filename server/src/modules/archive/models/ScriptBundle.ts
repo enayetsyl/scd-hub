@@ -55,7 +55,9 @@ export interface IScriptBundle extends Document {
   sourceLabel: string;
   academicYearId: Types.ObjectId;
   classLevel: number;
-  sectionId: Types.ObjectId;
+  /** Null for an EXAM paper that has no section (the whole class, D-#379). */
+  sectionId?: Types.ObjectId | null;
+  /** HW_SUBJECTS for a class test; an exam paper may also carry QURAN (ROUTINE_SUBJECTS). */
   subject: HwSubject;
   testNumber: number;
   examDate: Date;
@@ -104,8 +106,15 @@ const ScriptBundleSchema = new Schema<IScriptBundle>(
     sourceLabel: { type: String, required: true },
     academicYearId: { type: Schema.Types.ObjectId, ref: "AcademicYear", required: true },
     classLevel: { type: Number, required: true },
-    sectionId: { type: Schema.Types.ObjectId, ref: "Section", required: true },
-    subject: { type: String, enum: HW_SUBJECTS, required: true },
+    sectionId: {
+      type: Schema.Types.ObjectId,
+      ref: "Section",
+      default: null,
+      required: function (this: { source?: { kind?: string } }) {
+        return this.source?.kind !== "EXAM";
+      },
+    },
+    subject: { type: String, enum: [...HW_SUBJECTS, "QURAN"], required: true },
     testNumber: { type: Number, required: true },
     examDate: { type: Date, required: true },
     scriptCount: { type: Number, required: true, min: 1 },

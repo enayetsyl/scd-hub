@@ -10247,6 +10247,8 @@ export interface ExamT {
   failRule: string | null;
   ctAggregationMode: string | null;
   ctAggregationBestN: number | null;
+  /** EF-2: "VERIFY" | "BLIND" (null for a caller who does not see the marking cycle). */
+  recheckMode: string | null;
   publishedAt: string | null;
   publishedVersion: number | null;
   createdAt: string | null;
@@ -10255,7 +10257,7 @@ export interface ExamT {
 const EXAM_FIELDS = `
   id academicYearId term name status startDateKey endDateKey
   gradeScale { letter point minPercent maxPercent }
-  failRule ctAggregationMode ctAggregationBestN publishedAt publishedVersion createdAt
+  failRule ctAggregationMode ctAggregationBestN recheckMode publishedAt publishedVersion createdAt
 `;
 
 export const EXAMS_QUERY = gql<{ exams: ExamT[] }, { academicYearId?: string | null }>`

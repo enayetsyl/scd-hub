@@ -28,6 +28,8 @@ import {
   MARK_PRINT_REQUEST_PRINTED,
   MARK_PRINT_REQUEST_DELIVERED,
   CANCEL_PRINT_REQUEST,
+  ADJUST_PRINT_COPIES,
+  SET_PRINT_ENVELOPE,
   type PrintRequestT,
 } from "../../graphql/printing";
 import { RECON_REPORT_QUERY } from "../../graphql/operations";
@@ -153,6 +155,12 @@ export default function PrintHomeScreen({ navigation }: Props): React.ReactEleme
   // is still pending — expands inline under that row's Mark-printed action.
   const [manualFor, setManualFor] = useState<string | null>(null);
   const [manualCount, setManualCount] = useState("");
+  // EF-5: the exam job's inline panel — change copies (with a reason) and the envelope name + place.
+  const [examPanelFor, setExamPanelFor] = useState<string | null>(null);
+  const [panelCopies, setPanelCopies] = useState("");
+  const [panelReason, setPanelReason] = useState("");
+  const [panelEnvelope, setPanelEnvelope] = useState("");
+  const [panelPlace, setPanelPlace] = useState("");
 
   // cache-and-network: advancing a job moves it BETWEEN buckets, so the destination
   // tab's cached list is stale the moment we act. Without this, "Mark printed" left the
@@ -198,6 +206,8 @@ export default function PrintHomeScreen({ navigation }: Props): React.ReactEleme
   const [, markPrinted] = useMutation(MARK_PRINT_REQUEST_PRINTED);
   const [, markDelivered] = useMutation(MARK_PRINT_REQUEST_DELIVERED);
   const [, cancelRequest] = useMutation(CANCEL_PRINT_REQUEST);
+  const [, adjustCopies] = useMutation(ADJUST_PRINT_COPIES);
+  const [, setEnvelope] = useMutation(SET_PRINT_ENVELOPE);
 
   const refresh = useCallback((): void => {
     if (isOffice) refetchQueue({ requestPolicy: "network-only" });
@@ -285,6 +295,7 @@ export default function PrintHomeScreen({ navigation }: Props): React.ReactEleme
           ) : (
             <Muted>
               {bnNum(r.copies)} {STR.prCopiesShort}
+              {r.copiesMode === "CLASS_ENROLLED" && r.copiesChanges.length === 0 ? ` · ${STR.prCopiesEnrolled}` : ""}
               {r.copiesMode === "CLASS_PRESENT" && r.copiesClassLevel !== null
                 ? ` · ${STR.prCopiesFromPresent}${countedFor(r)}`
                 : ""}
@@ -308,6 +319,19 @@ export default function PrintHomeScreen({ navigation }: Props): React.ReactEleme
               {STR.prRequester}: {r.requesterName}
             </Muted>
           ) : null}
+          {r.copiesChanges.length > 0 ? (
+            <Muted>
+              {r.copiesChanges.map((c) => `${STR.prCopiesWas} ${bnNum(c.from)} → ${bnNum(c.to)}: ${c.reason}`).join("\n")}
+            </Muted>
+          ) : null}
+          {r.envelopeName || r.storageLocation ? (
+            <Muted>
+              {r.envelopeName ? `${STR.prEnvelopeName}: ${r.envelopeName}` : ""}
+              {r.envelopeName && r.storageLocation ? " · " : ""}
+              {r.storageLocation ? `${STR.prStorageLocation}: ${r.storageLocation}` : ""}
+            </Muted>
+          ) : null}
+          {r.examPaperStale ? <Muted style={{ fontWeight: "600" }}>{STR.prExamPaperStale}</Muted> : null}
           {r.notes ? <Muted>{r.notes}</Muted> : null}
         </View>
         <Badge text={bucketLabel(r.status)} tone={statusTone(r.status)} />
@@ -361,6 +385,24 @@ export default function PrintHomeScreen({ navigation }: Props): React.ReactEleme
             disabled={busy}
           />
         ) : null}
+        {office && canProcess && r.sourceType === "EXAM_PAPER" && r.status !== "CANCELLED" ? (
+          <Button
+            title={STR.prEnvelopeOpen}
+            variant="secondary"
+            disabled={busy}
+            onPress={() => {
+              if (examPanelFor === r.id) {
+                setExamPanelFor(null);
+                return;
+              }
+              setPanelCopies(String(r.copies));
+              setPanelReason("");
+              setPanelEnvelope(r.envelopeName ?? "");
+              setPanelPlace(r.storageLocation ?? "");
+              setExamPanelFor(r.id);
+            }}
+          />
+        ) : null}
         {office && canProcess && r.status === "PRINTED" ? (
           <Button
             title={STR.prMarkDelivered}
@@ -398,6 +440,46 @@ export default function PrintHomeScreen({ navigation }: Props): React.ReactEleme
           />
         ) : null}
       </View>
+
+      {/* EF-5: exam job — change copies (reason required) and record the envelope + where it is kept. */}
+      {office && canProcess && examPanelFor === r.id && r.sourceType === "EXAM_PAPER" ? (
+        <View style={{ marginTop: space(2), gap: space(2) }}>
+          {r.status === "REQUESTED" ? (
+            <>
+              <Field label={STR.prNewCopies} value={panelCopies} onChangeText={setPanelCopies} keyboardType="number-pad" />
+              <Field label={STR.prChangeReason} value={panelReason} onChangeText={setPanelReason} />
+              <Button
+                title={STR.prChangeSave}
+                disabled={
+                  busy ||
+                  !panelReason.trim() ||
+                  !Number.isInteger(Number(panelCopies)) ||
+                  Number(panelCopies) < 1 ||
+                  Number(panelCopies) === r.copies
+                }
+                onPress={() =>
+                  run(
+                    () => adjustCopies({ id: r.id, copies: Number(panelCopies), reason: panelReason.trim() }),
+                    STR.prCopiesChangedOk,
+                  )
+                }
+              />
+            </>
+          ) : null}
+          <Field label={STR.prEnvelopeName} value={panelEnvelope} onChangeText={setPanelEnvelope} />
+          <Field label={STR.prStorageLocation} value={panelPlace} onChangeText={setPanelPlace} />
+          <Button
+            title={STR.prEnvelopeSave}
+            disabled={busy}
+            onPress={() =>
+              run(
+                () => setEnvelope({ id: r.id, envelopeName: panelEnvelope.trim(), storageLocation: panelPlace.trim() }),
+                STR.prEnvelopeSavedOk,
+              )
+            }
+          />
+        </View>
+      ) : null}
 
       {/* D-#294: manual count for a pending CLASS_PRESENT job — attendance for the
           use day isn't in yet, so the Office types the number it printed. */}

@@ -10,7 +10,10 @@
  *   examPaperDrafts / examPaperDraft — view/manage see every paper; a reviewer
  *     (exam_papers:review, SELF) sees only the papers given to them (service-checked).
  *   importExamPaperDraft / assignExamPaperReviewer / resolveExamPaperSuggestion /
- *     finalizeExamPaper / examPaperReviewerOptions — exam_papers:manage
+ *     finalizeExamPaper (reopen only) / examPaperReviewerOptions — exam_papers:manage
+ *   EF-4 review loop: examPaperDefaultReviewer / setExamPaperDefaultReviewer /
+ *     applyDefaultExamPaperReviewer / approveExamPaperItems / returnExamPaperToReviewer —
+ *     exam_papers:manage; approveExamPaperFinal — the paper's reviewer (exam_papers:review, service-checked)
  *   setExamItemSyllabusMatch / confirmExamSectionSyllabus / suggestExamPaperChange /
  *     withdrawExamPaperSuggestion / submitExamPaperReview — the paper's reviewer (or a manager)
  */
@@ -25,8 +28,15 @@ import {
   type ReferencePaperShape,
 } from "../services/ReferencePaperService";
 import {
+  applyDefaultExamPaperReviewer,
+  approveExamPaperFinal,
+  approveExamPaperItems,
   assignExamPaperReviewer,
   confirmExamSectionSyllabus,
+  examPaperDefaultReviewer,
+  returnExamPaperToReviewer,
+  setExamPaperDefaultReviewer,
+  type DefaultReviewerShape,
   examPaperDraft,
   examPaperDrafts,
   examPaperReviewerOptions,
@@ -161,6 +171,7 @@ builder.mutationField("deleteReferencePaper", (t) =>
 const progressFields = (t: any) => ({
   itemCount: t.exposeInt("itemCount"),
   confirmedCount: t.exposeInt("confirmedCount"),
+  approvedCount: t.exposeInt("approvedCount"),
   openSuggestions: t.exposeInt("openSuggestions"),
   acceptedSuggestions: t.exposeInt("acceptedSuggestions"),
   rejectedSuggestions: t.exposeInt("rejectedSuggestions"),
@@ -177,8 +188,9 @@ const summaryFields = (t: any) => ({
   subject: t.exposeString("subject"),
   titleBn: t.exposeString("titleBn"),
   fullMarks: t.exposeFloat("fullMarks"),
-  // DRAFT | IN_REVIEW | REVIEWED | FINAL
+  // DRAFT | IN_REVIEW | REVIEWED | BACK_TO_REVIEWER | FINAL
   status: t.exposeString("status"),
+  reviewRound: t.exposeInt("reviewRound"),
   reviewerUserId: t.string({ nullable: true, resolve: (r: ExamPaperSummaryShape) => r.reviewerUserId }),
   reviewerName: t.string({ nullable: true, resolve: (r: ExamPaperSummaryShape) => r.reviewerName }),
   reviewSubmittedAt: t.string({ nullable: true, resolve: (r: ExamPaperSummaryShape) => r.reviewSubmittedAt }),
@@ -207,6 +219,9 @@ ExamPaperItemRef.implement({
     syllabusConfirmed: t.exposeBoolean("syllabusConfirmed"),
     syllabusConfirmedByName: t.string({ nullable: true, resolve: (r) => r.syllabusConfirmedByName }),
     syllabusConfirmedAt: t.string({ nullable: true, resolve: (r) => r.syllabusConfirmedAt }),
+    principalApproved: t.exposeBoolean("principalApproved"),
+    principalApprovedByName: t.string({ nullable: true, resolve: (r) => r.principalApprovedByName }),
+    principalApprovedAt: t.string({ nullable: true, resolve: (r) => r.principalApprovedAt }),
     editedCount: t.exposeInt("editedCount"),
   }),
 });
@@ -279,6 +294,14 @@ ReviewerOptionRef.implement({
   }),
 });
 
+const DefaultReviewerRef = builder.objectRef<DefaultReviewerShape>("ExamPaperDefaultReviewer");
+DefaultReviewerRef.implement({
+  fields: (t) => ({
+    userId: t.string({ nullable: true, resolve: (r) => r.userId }),
+    name: t.string({ nullable: true, resolve: (r) => r.name }),
+  }),
+});
+
 builder.queryField("examPaperDrafts", (t) =>
   t.field({
     type: [ExamPaperSummaryRef],
@@ -308,6 +331,63 @@ builder.queryField("examPaperReviewerOptions", (t) =>
     type: [ReviewerOptionRef],
     authScopes: { hasPermission: "exam_papers:manage" },
     resolve: () => examPaperReviewerOptions(),
+  }),
+);
+
+builder.queryField("examPaperDefaultReviewer", (t) =>
+  t.field({
+    type: DefaultReviewerRef,
+    authScopes: { hasPermission: "exam_papers:manage" },
+    resolve: (_r, _a, ctx) => examPaperDefaultReviewer(ctx),
+  }),
+);
+
+builder.mutationField("setExamPaperDefaultReviewer", (t) =>
+  t.field({
+    type: DefaultReviewerRef,
+    authScopes: { hasPermission: "exam_papers:manage" },
+    args: { userId: t.arg.string({ required: false }) },
+    resolve: (_r, args, ctx) => setExamPaperDefaultReviewer(ctx, args.userId ?? null),
+  }),
+);
+
+builder.mutationField("applyDefaultExamPaperReviewer", (t) =>
+  t.field({
+    type: [ExamPaperSummaryRef],
+    authScopes: { hasPermission: "exam_papers:manage" },
+    resolve: (_r, _a, ctx) => applyDefaultExamPaperReviewer(ctx),
+  }),
+);
+
+builder.mutationField("approveExamPaperItems", (t) =>
+  t.field({
+    type: ExamPaperDetailRef,
+    authScopes: { hasPermission: "exam_papers:manage" },
+    args: {
+      paperId: t.arg.string({ required: true }),
+      // null / omitted = every question ("সব অনুমোদন")
+      itemKeys: t.arg.stringList({ required: false }),
+      approved: t.arg.boolean({ required: true }),
+    },
+    resolve: (_r, args, ctx) => approveExamPaperItems(ctx, args.paperId, args.itemKeys ?? null, args.approved),
+  }),
+);
+
+builder.mutationField("returnExamPaperToReviewer", (t) =>
+  t.field({
+    type: ExamPaperDetailRef,
+    authScopes: { hasPermission: "exam_papers:manage" },
+    args: { paperId: t.arg.string({ required: true }) },
+    resolve: (_r, args, ctx) => returnExamPaperToReviewer(ctx, args.paperId),
+  }),
+);
+
+builder.mutationField("approveExamPaperFinal", (t) =>
+  t.field({
+    type: ExamPaperDetailRef,
+    authScopes: { hasPermission: "exam_papers:review" },
+    args: { paperId: t.arg.string({ required: true }) },
+    resolve: (_r, args, ctx) => approveExamPaperFinal(ctx, args.paperId),
   }),
 );
 
