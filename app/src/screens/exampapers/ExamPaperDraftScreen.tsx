@@ -593,7 +593,7 @@ export default function ExamPaperDraftScreen({ route, navigation }: Props): Reac
                 <Card style={{ marginBottom: space(3) }}>
                   <Button
                     title={`✓ ${STR.epApproveFinal}`}
-                    disabled={paper.openSuggestions > 0}
+                    disabled={paper.openSuggestions > 0 || paper.approvedCount < paper.itemCount}
                     onPress={async () => {
                       if (!(await confirmAction({ title: STR.epApproveFinal, message: STR.epApproveFinalConfirm }))) return;
                       const ok = await run(() =>
@@ -602,6 +602,7 @@ export default function ExamPaperDraftScreen({ route, navigation }: Props): Reac
                       if (ok) setNotice(STR.epApprovedFinalDone);
                     }}
                   />
+                  {paper.approvedCount < paper.itemCount ? <Muted>{STR.epFinalNeedsApproval}</Muted> : null}
                 </Card>
               ) : null}
               {paper.viewerIsReviewer && paper.status !== "FINAL" ? (

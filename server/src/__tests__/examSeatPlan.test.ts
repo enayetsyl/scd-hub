@@ -31,6 +31,8 @@ import {
   importExamSeatPlans,
   myExamSeatDuties,
   publishExamSeatPlan,
+  setRoomInvigilator,
+  setSupport,
   swapSeats,
 } from "../modules/exams/services/ExamSeatPlanService";
 
@@ -218,6 +220,42 @@ describe("exam seat plan (EF-1)", () => {
     expect(plan2.envelopes.labels.map((l) => [l.label, l.count]).sort()).toEqual([["আরবি — Book 1", 1], ["আরবি — Book 2", 2]]);
     expect(plan2.flags.map((f) => f.kind)).toEqual(["AISLE"]);
     expect(plan2.flags[0]!.label).toBe("আরবি — Book 2");
+  });
+
+  it("a circle room keeps one seat per place; a second seat is reported", async () => {
+    const s = await setup();
+    const tables = [{ t: 1, row: 0, side: "C", seats: [seat("Amina Rahman", "C2", s.amina), seat("Barira Noor", "C2", s.barira)] }];
+    const rep = await importExamSeatPlans(manager(), s.examId, JSON.stringify([day(D1, tables, { layout: "circle" })]), false);
+    expect(rep.unmatchedSeats.map((x) => x.name)).toEqual(["Barira Noor"]);
+    const [row] = await examSeatPlans(manager(), s.examId);
+    expect(row!.studentCount).toBe(1);
+  });
+
+  it("two written papers on one day count as two envelope columns", async () => {
+    const s = await setup();
+    await ExamRoutine.collection.updateOne(
+      { examId: new Types.ObjectId(s.examId) },
+      { $push: { slots: { classId: new Types.ObjectId(s.c2), dateKey: D1, subject: "MATH", kind: "WRITTEN", start: "11:00", end: "12:00", note: "" } } } as never,
+    );
+    const tables = [{ t: 1, row: 0, side: "L", seats: [seat("Amina Rahman", "C2", s.amina), seat("Barira Noor", "C2", s.barira)] }];
+    await importExamSeatPlans(manager(), s.examId, JSON.stringify([day(D1, tables)]), false);
+    const rows = await examSeatPlans(manager(), s.examId);
+    const plan = await examSeatPlan(manager(), rows[0]!.id);
+    const labels = plan.envelopes.labels.map((l) => l.label);
+    expect(labels.some((l) => l.includes(" + "))).toBe(false);
+    expect(plan.envelopes.labels.every((l) => l.count === 2)).toBe(true);
+    expect(labels).toHaveLength(2);
+  });
+
+  it("setting an invigilator or the support teachers is audited", async () => {
+    const s = await setup();
+    const razia = await teacher("Razia");
+    const tables = [{ t: 1, row: 0, side: "L", seats: [seat("Amina Rahman", "C2", s.amina), null] }];
+    await importExamSeatPlans(manager(), s.examId, JSON.stringify([day(D1, tables)]), false);
+    const [row] = await examSeatPlans(manager(), s.examId);
+    await setRoomInvigilator(manager(), row!.id, 1, razia);
+    await setSupport(manager(), row!.id, razia, null);
+    expect(await Audit.countDocuments({ eventKind: "EXAM_SEAT_PLAN_STAFF_SET" })).toBe(2);
   });
 
   it("unpublished is invisible to teacher and guardian; a guardian sees only the own child", async () => {

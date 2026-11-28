@@ -116,16 +116,21 @@ export default function ExamPaperDutiesScreen({ route }: Props): React.ReactElem
   async function onPick(paperId: string, role: Duty, userId: string): Promise<void> {
     setError(null); setOk(null); setBusy(true);
     const current = byPaperRole.get(`${paperId}|${role}`);
-    if (current) {
-      const rv = await revoke({ assignmentId: current.id });
-      if (rv.error) { setBusy(false); return setError(friendlyError(rv.error)); }
-    }
+    if (current?.userId === userId) { setBusy(false); return; }
+    const other = byPaperRole.get(`${paperId}|${role === "CHECKER" ? "RECHECKER" : "CHECKER"}`);
+    if (other?.userId === userId) { setBusy(false); return setError(STR.epdSamePerson); }
+    // Assign first; only then drop the old holder, so a refused assign never leaves the duty empty.
     const res = await assign({ examId, paperId, userId, role });
-    setBusy(false);
     if (res.error) {
+      setBusy(false);
       refetchAssign({ requestPolicy: "network-only" });
       return setError(friendlyError(res.error));
     }
+    if (current) {
+      const rv = await revoke({ assignmentId: current.id });
+      if (rv.error) { setBusy(false); refetchAssign({ requestPolicy: "network-only" }); return setError(friendlyError(rv.error)); }
+    }
+    setBusy(false);
     refetchAssign({ requestPolicy: "network-only" });
   }
 

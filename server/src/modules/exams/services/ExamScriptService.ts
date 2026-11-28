@@ -33,7 +33,7 @@ export interface ExamScriptStudent {
   studentId: string;
   name: string;
   nameBn: string | null;
-  rollNumber: string | null;
+  schoolId: string;
   pages: ExamScriptPage[];
   missing: boolean;
   missingNote: string | null;
@@ -69,7 +69,7 @@ export interface ExamScriptSheet {
   students: ExamScriptStudent[];
 }
 
-type RosterStudent = { _id: Types.ObjectId; name: string; nameBn?: string; rollNumber?: string };
+type RosterStudent = { _id: Types.ObjectId; name: string; nameBn?: string; schoolId?: string };
 
 async function loadPaper(paperId: string): Promise<IExamPaper> {
   if (!Types.ObjectId.isValid(paperId)) throw new ExamScriptError("বিষয়পত্রটি পাওয়া যায়নি");
@@ -80,16 +80,17 @@ async function loadPaper(paperId: string): Promise<IExamPaper> {
 
 async function rosterOf(paper: IExamPaper): Promise<RosterStudent[]> {
   return (await Student.find({ classId: paper.classId, active: true })
-    .select("name nameBn rollNumber")
+    .select("name nameBn schoolId")
     .lean()) as unknown as RosterStudent[];
 }
 
-function rollOrder(a: { rollNumber: string | null; name: string }, b: { rollNumber: string | null; name: string }): number {
-  const ra = a.rollNumber ? Number(a.rollNumber) : NaN;
-  const rb = b.rollNumber ? Number(b.rollNumber) : NaN;
+/** Student-ID order: ids are mixed ("0059" / "103"), so compare numerically; the school has no roll numbers. */
+function idOrder(a: { schoolId: string; name: string }, b: { schoolId: string; name: string }): number {
+  const ra = /^\d+$/.test(a.schoolId) ? Number(a.schoolId) : NaN;
+  const rb = /^\d+$/.test(b.schoolId) ? Number(b.schoolId) : NaN;
   if (Number.isFinite(ra) && Number.isFinite(rb) && ra !== rb) return ra - rb;
   if (Number.isFinite(ra) !== Number.isFinite(rb)) return Number.isFinite(ra) ? -1 : 1;
-  return (a.rollNumber ?? "").localeCompare(b.rollNumber ?? "") || a.name.localeCompare(b.name);
+  return a.schoolId.localeCompare(b.schoolId) || a.name.localeCompare(b.name);
 }
 
 function countsFrom(rosterIds: string[], scripts: IExamScript[]): ExamScriptCounts {
@@ -233,7 +234,7 @@ export async function examScriptSheet(paperId: string): Promise<ExamScriptSheet>
       studentId: st._id.toString(),
       name: st.name,
       nameBn: st.nameBn ?? null,
-      rollNumber: st.rollNumber ?? null,
+      schoolId: st.schoolId ?? "",
       pages: (s?.fileIds ?? []).map((id) => {
         const f = fileById.get(id.toString());
         return { fileId: id.toString(), mime: f?.mime ?? "application/octet-stream", originalName: f?.originalName ?? "" };
@@ -242,7 +243,7 @@ export async function examScriptSheet(paperId: string): Promise<ExamScriptSheet>
       missingNote: s?.missingNote ?? null,
     };
   });
-  students.sort(rollOrder);
+  students.sort(idOrder);
   return {
     paper: rowFor(paper, roster.map((s) => s._id.toString()), scripts, info.get(paper.classId.toString()), archived.has(paper._id.toString())),
     students,

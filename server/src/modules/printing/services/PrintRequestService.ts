@@ -1541,6 +1541,15 @@ export async function reprintPrintRequest(input: ReprintInput): Promise<IPrintRe
     );
   }
 
+  // EF-5: a stale or reopened exam paper must never be reprinted.
+  if (original.sourceType === "EXAM_PAPER") {
+    const { ExamPaperDraft } = await import("../../exam-papers/models/ExamPaperDraft");
+    const draft = await ExamPaperDraft.findById(original.examPaperDraftId).select("status").lean();
+    if (!draft || draft.status !== "FINAL" || original.examPaperStale) {
+      throw new PrintRequestError("প্রশ্নপত্রটি চূড়ান্ত নয় বা পরিবর্তিত হয়েছে — পুরোনো কপি আবার ছাপা যাবে না");
+    }
+  }
+
   // The source must still resolve — but by EXISTENCE only (no uploader check, see above).
   await assertReprintSourceExists(original);
 

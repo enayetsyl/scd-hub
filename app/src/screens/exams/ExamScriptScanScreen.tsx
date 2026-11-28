@@ -180,8 +180,8 @@ export default function ExamScriptScanScreen({ route }: Props): React.ReactEleme
                 return (
                   <Card key={s.studentId}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: space(2) }}>
-                      <Text style={{ ...typeScale.bodyStrong, color: colors.textPrimary, width: 32 }}>
-                        {s.rollNumber ? bnNum(s.rollNumber) : "—"}
+                      <Text style={{ ...typeScale.bodyStrong, color: colors.textPrimary, width: 56 }}>
+                        {s.schoolId ? bnNum(s.schoolId) : "—"}
                       </Text>
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Body numberOfLines={2}>{personName(s)}</Body>

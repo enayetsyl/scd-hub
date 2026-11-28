@@ -305,6 +305,11 @@ export async function importExamSeatPlans(ctx: AppContext, examId: string, json:
         const seats = [0, 1].map((i) => {
           const s = tb.seats?.[i] ?? null;
           if (!s) return null;
+          // A floor circle seats one child per place: a second seat is reported, never placed.
+          if (layout === "CIRCLE" && i === 1) {
+            report.unmatchedSeats.push({ dateKey, roomNo, name: s.name ?? "", cls: s.cls ?? "", reason: "গোল কক্ষে প্রতি আসনে একজন" });
+            return null;
+          }
           const found = resolveStudent(s, classByLevel, byId, bySchoolNum, byClassName);
           if (!found.student) {
             report.unmatchedSeats.push({ dateKey, roomNo, name: s.name ?? "", cls: s.cls ?? "", reason: found.reason });
@@ -508,9 +513,11 @@ export function computeEnvelopes(rooms: RoomShape[]): EnvelopesShape {
     for (const t of r.tables) {
       for (const s of t.seats) {
         if (!s.studentId) continue;
-        const label = s.label || "—";
-        counts.set(label, (counts.get(label) ?? 0) + 1);
-        totals.set(label, (totals.get(label) ?? 0) + 1);
+        // A class with two WRITTEN papers that day (label "A + B") needs one envelope column per paper.
+        for (const label of (s.label || "—").split(" + ")) {
+          counts.set(label, (counts.get(label) ?? 0) + 1);
+          totals.set(label, (totals.get(label) ?? 0) + 1);
+        }
       }
     }
     const list = [...counts.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => a.label.localeCompare(b.label));
@@ -638,7 +645,7 @@ async function mustStaff(userId: string): Promise<Types.ObjectId> {
 }
 
 export async function setRoomInvigilator(ctx: AppContext, planId: string, roomNo: number, userId: string | null): Promise<SeatPlanShape> {
-  must(ctx, "exam_routine:manage");
+  const auth = must(ctx, "exam_routine:manage");
   const plan = await mustPlan(planId);
   const room = plan.rooms.find((r) => r.no === roomNo);
   if (!room) throw new ExamSeatPlanError("কক্ষটি পাওয়া যায়নি।");
@@ -646,6 +653,13 @@ export async function setRoomInvigilator(ctx: AppContext, planId: string, roomNo
   room.invigilatorUserId = next;
   plan.markModified("rooms");
   await plan.save();
+  await writeAudit({
+    eventKind: "EXAM_SEAT_PLAN_STAFF_SET",
+    actorId: auth.userId,
+    targetId: plan._id,
+    targetKind: "ExamSeatPlan",
+    meta: { kind: "INVIGILATOR", roomNo, userId: userId ?? null },
+  });
   // A published plan already told its teachers: a newly named one hears now (once per plan).
   if (plan.publishedAt && next) {
     await emitExamSeatPlanPublished({ planId: plan._id, dateKey: plan.dateKey, teacherUserIds: [next], studentIds: [] });
@@ -659,12 +673,19 @@ export async function setSupport(
   boysUserId: string | null,
   girlsUserId: string | null,
 ): Promise<SeatPlanShape> {
-  must(ctx, "exam_routine:manage");
+  const auth = must(ctx, "exam_routine:manage");
   const plan = await mustPlan(planId);
   const b = boysUserId ? await mustStaff(boysUserId) : null;
   const g = girlsUserId ? await mustStaff(girlsUserId) : null;
   plan.support = { boysUserId: b, girlsUserId: g };
   await plan.save();
+  await writeAudit({
+    eventKind: "EXAM_SEAT_PLAN_STAFF_SET",
+    actorId: auth.userId,
+    targetId: plan._id,
+    targetKind: "ExamSeatPlan",
+    meta: { kind: "SUPPORT", boysUserId: boysUserId ?? null, girlsUserId: girlsUserId ?? null },
+  });
   if (plan.publishedAt) {
     await emitExamSeatPlanPublished({
       planId: plan._id,

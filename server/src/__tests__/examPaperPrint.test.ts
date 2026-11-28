@@ -38,6 +38,7 @@ import {
   adjustPrintCopies,
   createPrintRequest,
   markPrinted,
+  reprintPrintRequest,
   setPrintEnvelope,
 } from "../modules/printing/services/PrintRequestService";
 import { examPaperPdfRouter } from "../modules/exam-papers/routes/examPaperPdf";
@@ -158,6 +159,30 @@ describe("EF-5 exam paper print job", () => {
     expect(after.status).toBe("PRINTED");
     expect(after.examPaperStale).toBe(true);
     expect(after.notes).toMatch(/আবার খোলা/);
+  });
+
+  test("reprint needs a FINAL, non-stale paper; re-final after a reprint still makes an enrolled job", async () => {
+    await seedClass(3);
+    const { principal, office, fida, id } = await loopTo("annual-2026-L3-BAN-c");
+    await approveExamPaperFinal(fida, id);
+    const job = (await PrintRequest.findOne({}))!;
+    await markPrinted(String(job._id), office.auth!.userId);
+    const reprint = await reprintPrintRequest({
+      sourceRequestId: String(job._id), neededByKey: "2026-11-20", actorId: office.auth!.userId, isOffice: true,
+    });
+    expect(reprint.copiesMode).toBe("FIXED");
+    // Reopen: the original is flagged stale and the draft is no longer FINAL.
+    await finalizeExamPaper(principal, id, false);
+    await expect(
+      reprintPrintRequest({ sourceRequestId: String(job._id), neededByKey: "2026-11-20", actorId: office.auth!.userId, isOffice: true }),
+    ).rejects.toThrow(/চূড়ান্ত নয়/);
+    // Back to FINAL: the FIXED reprint must not hide the need for a fresh enrolled job.
+    await submitExamPaperReview(fida, id, "again");
+    await approveExamPaperItems(principal, id, null, true);
+    await returnExamPaperToReviewer(principal, id);
+    await approveExamPaperFinal(fida, id);
+    const enrolled = await PrintRequest.find({ copiesMode: "CLASS_ENROLLED", status: "REQUESTED" });
+    expect(enrolled).toHaveLength(1);
   });
 
   test("the request mutation path cannot file an EXAM_PAPER job", async () => {

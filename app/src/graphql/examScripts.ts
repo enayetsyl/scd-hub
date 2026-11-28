@@ -32,7 +32,7 @@ export interface ExamScriptStudentT {
   studentId: string;
   name: string;
   nameBn: string | null;
-  rollNumber: string | null;
+  schoolId: string;
   pages: ExamScriptPageT[];
   missing: boolean;
   missingNote: string | null;
@@ -50,7 +50,7 @@ const ROW_FIELDS = `
 
 const SHEET_FIELDS = `
   paper { ${ROW_FIELDS} }
-  students { studentId name nameBn rollNumber missing missingNote pages { fileId mime originalName } }
+  students { studentId name nameBn schoolId missing missingNote pages { fileId mime originalName } }
 `;
 
 export const EXAM_SCRIPT_QUEUE = gql<{ examScriptQueue: ExamScriptPaperRowT[] }, { examId: string }>`

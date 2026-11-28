@@ -43,6 +43,7 @@ export async function queueExamPaperPrint(paper: IExamPaperDraft, actorId: strin
   // One live job per draft: a REQUESTED one, or a printed one that is still current (not flagged stale).
   const existing = await PrintRequest.findOne({
     examPaperDraftId: paper._id,
+    copiesMode: "CLASS_ENROLLED",
     $or: [{ status: "REQUESTED" }, { status: { $in: ["PRINTED", "DELIVERED"] }, examPaperStale: { $ne: true } }],
   });
   if (existing) return existing;
@@ -81,8 +82,10 @@ export async function queueExamPaperPrint(paper: IExamPaperDraft, actorId: strin
 
 /** A paper was reopened: cancel its still-waiting job, flag a printed one. Returns what happened. */
 export async function withdrawExamPaperPrint(paper: IExamPaperDraft, actorId: string): Promise<"cancelled" | "flagged" | "none"> {
-  const waiting = await PrintRequest.findOne({ examPaperDraftId: paper._id, status: "REQUESTED" });
-  if (waiting) {
+  // Both can exist at once (a printed original plus a waiting reprint): cancel the waiting ones AND flag the printed ones.
+  let result: "cancelled" | "flagged" | "none" = "none";
+  const waitingJobs = await PrintRequest.find({ examPaperDraftId: paper._id, status: "REQUESTED" });
+  for (const waiting of waitingJobs) {
     waiting.status = "CANCELLED";
     waiting.cancelledBy = new Types.ObjectId(actorId);
     waiting.cancelledAt = new Date();
@@ -96,10 +99,10 @@ export async function withdrawExamPaperPrint(paper: IExamPaperDraft, actorId: st
       meta: { printRequestId: String(waiting._id), result: "cancelled" },
     });
     publishRealtime("print_queue", { op: "cancelled", id: String(waiting._id) });
-    return "cancelled";
+    result = "cancelled";
   }
-  const printed = await PrintRequest.findOne({ examPaperDraftId: paper._id, status: { $in: ["PRINTED", "DELIVERED"] }, examPaperStale: { $ne: true } });
-  if (printed) {
+  const printedJobs = await PrintRequest.find({ examPaperDraftId: paper._id, status: { $in: ["PRINTED", "DELIVERED"] }, examPaperStale: { $ne: true } });
+  for (const printed of printedJobs) {
     printed.examPaperStale = true;
     const note = "⚠ প্রশ্নপত্রটি ছাপার পরে আবার খোলা হয়েছে — ছাপা কপি পুরোনো হতে পারে।";
     printed.notes = [printed.notes, note].filter(Boolean).join("\n").slice(0, 2000);
@@ -112,7 +115,7 @@ export async function withdrawExamPaperPrint(paper: IExamPaperDraft, actorId: st
       meta: { printRequestId: String(printed._id), result: "flagged" },
     });
     publishRealtime("print_queue", { op: "flagged", id: String(printed._id) });
-    return "flagged";
+    if (result === "none") result = "flagged";
   }
-  return "none";
+  return result;
 }

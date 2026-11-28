@@ -61,7 +61,7 @@ StudentRef.implement({
     studentId: t.exposeString("studentId"),
     name: t.exposeString("name"),
     nameBn: t.exposeString("nameBn", { nullable: true }),
-    rollNumber: t.exposeString("rollNumber", { nullable: true }),
+    schoolId: t.exposeString("schoolId"),
     pages: t.field({ type: [PageRef], resolve: (x) => x.pages }),
     missing: t.exposeBoolean("missing"),
     missingNote: t.exposeString("missingNote", { nullable: true }),

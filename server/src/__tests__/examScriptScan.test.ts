@@ -113,6 +113,18 @@ describe("exam script scan (EF-3)", () => {
     expect(rows[0]).toMatchObject({ scannedCount: 1, missingCount: 1, pendingCount: 0, pageCount: 2, complete: true });
   });
 
+  it("the roster shows the student ID and sorts it numerically (mixed 0059 / 103)", async () => {
+    const s = await setup();
+    const cls = (await ExamPaper.findById(s.paperId))!.classId;
+    for (const id of ["103", "0059"]) {
+      await Student.collection.insertOne({ name: `Kid ${id}`, schoolId: id, classId: cls, gender: "male", active: true });
+    }
+    const sheet = await examScriptSheet(s.paperId);
+    const ids = sheet.students.map((x) => x.schoolId);
+    expect(ids.indexOf("0059")).toBeLessThan(ids.indexOf("103"));
+    expect(ids.every((x) => typeof x === "string" && x.length > 0)).toBe(true);
+  });
+
   it("a page binds to one student only, and only an exam_script file", async () => {
     const s = await setup();
     const p = await page();
