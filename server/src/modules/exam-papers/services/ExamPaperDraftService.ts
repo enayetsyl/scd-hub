@@ -12,6 +12,12 @@
  *
  * A suggestion never changes the paper by itself; accepting it does, and the item keeps
  * its old wording in `history`.
+ *
+ * Review loop (EF-4, D-#1693): the reviewer submits (REVIEWED) -> the Principal resolves every
+ * OPEN suggestion and approves every question (per question or all) -> returns the paper to the
+ * reviewer (BACK_TO_REVIEWER) -> the reviewer gives the final approval (FINAL, finalizedBy =
+ * reviewer) or raises new suggestions and submits again. An accepted edit clears that question's
+ * approval. The Principal can no longer mark a paper final directly; reopening a final paper stays.
  */
 import crypto from "node:crypto";
 import { Types } from "mongoose";
@@ -22,6 +28,8 @@ import { ForbiddenError } from "../../../middleware/authz";
 import { User } from "../../foundation/models/User";
 import { writeAudit } from "../../platform/services/AuditService";
 import { emit } from "../../notifications/services/NotificationService";
+import { emitExamPaperBackToReviewer, emitExamPaperFinal, emitExamPaperReviewSubmitted } from "../../notifications/services/emitters";
+import { dhakaDayKey } from "../../../lib/dhakaDay";
 import {
   ExamPaperDraft,
   EXAM_ITEM_SOURCES,
@@ -30,6 +38,7 @@ import {
   type IExamPaperItem,
   type IExamPaperSection,
 } from "../models/ExamPaperDraft";
+import { ExamPaperConfig } from "../models/ExamPaperConfig";
 import {
   ExamPaperSuggestion,
   EXAM_SUGGESTION_KINDS,
@@ -54,6 +63,13 @@ export const EXAM_PAPER_ERRORS_BN = {
   noReviewer: "আগে একজন রিভিউয়ার ঠিক করুন",
   exists: "এই প্রশ্নপত্রটি আগেই যোগ করা হয়েছে",
   badPayload: "প্রশ্নপত্রের ফাইলটি সঠিক নয়",
+  finalByReviewer: "প্রশ্নপত্র চূড়ান্ত করবেন রিভিউয়ার — প্রধান শিক্ষক সব প্রশ্ন অনুমোদন করে রিভিউয়ারের কাছে ফেরত পাঠান",
+  notFinal: "প্রশ্নপত্রটি চূড়ান্ত নয়",
+  needReviewed: "রিভিউয়ার রিভিউ জমা দেওয়ার পরই প্রশ্ন অনুমোদন করা যাবে",
+  noDefault: "আগে একজন ডিফল্ট রিভিউয়ার ঠিক করুন",
+  openSuggestions: "এখনো সিদ্ধান্ত হয়নি এমন প্রস্তাব আছে — আগে সব প্রস্তাবে সিদ্ধান্ত দিন",
+  notApproved: "সব প্রশ্ন অনুমোদন করা হয়নি",
+  notBack: "প্রশ্নপত্রটি রিভিউয়ারের কাছে ফেরত আসেনি",
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -153,6 +169,8 @@ function findItem(p: IExamPaperDraft, key: string): { section: IExamPaperSection
 export interface ExamPaperProgress {
   itemCount: number;
   confirmedCount: number;
+  /** Questions the Principal approved (EF-4); removed questions are not counted. */
+  approvedCount: number;
   openSuggestions: number;
   acceptedSuggestions: number;
   rejectedSuggestions: number;
@@ -170,6 +188,7 @@ export interface ExamPaperSummaryShape extends ExamPaperProgress {
   titleBn: string;
   fullMarks: number;
   status: string;
+  reviewRound: number;
   reviewerUserId: string | null;
   reviewerName: string | null;
   reviewSubmittedAt: string | null;
@@ -191,6 +210,9 @@ export interface ExamPaperItemShape {
   syllabusConfirmed: boolean;
   syllabusConfirmedByName: string | null;
   syllabusConfirmedAt: string | null;
+  principalApproved: boolean;
+  principalApprovedByName: string | null;
+  principalApprovedAt: string | null;
   editedCount: number;
 }
 
@@ -251,15 +273,18 @@ async function namesOf(ids: (Types.ObjectId | string | null | undefined)[]): Pro
 function progressOf(p: IExamPaperDraft, sugg: Pick<IExamPaperSuggestion, "status">[]): ExamPaperProgress {
   let itemCount = 0;
   let confirmedCount = 0;
+  let approvedCount = 0;
   for (const s of p.sections)
     for (const i of s.items) {
       if (i.removed) continue;
       itemCount++;
       if (i.syllabusConfirmedAt) confirmedCount++;
+      if (i.principalApprovedAt) approvedCount++;
     }
   return {
     itemCount,
     confirmedCount,
+    approvedCount,
     openSuggestions: sugg.filter((x) => x.status === "OPEN").length,
     acceptedSuggestions: sugg.filter((x) => x.status === "ACCEPTED").length,
     rejectedSuggestions: sugg.filter((x) => x.status === "REJECTED").length,
@@ -279,6 +304,7 @@ function summaryOf(p: IExamPaperDraft, sugg: Pick<IExamPaperSuggestion, "status"
     titleBn: p.titleBn,
     fullMarks: p.fullMarks,
     status: p.status,
+    reviewRound: p.reviewRound ?? 1,
     reviewerUserId: p.reviewerUserId ? p.reviewerUserId.toString() : null,
     reviewerName: p.reviewerUserId ? (names.get(p.reviewerUserId.toString()) ?? null) : null,
     reviewSubmittedAt: p.reviewSubmittedAt ? new Date(p.reviewSubmittedAt).toISOString() : null,
@@ -352,7 +378,7 @@ export async function examPaperDraft(ctx: AppContext, id: string): Promise<ExamP
 
 async function detailOf(ctx: AppContext, p: IExamPaperDraft): Promise<ExamPaperDetailShape> {
   const sugg = (await ExamPaperSuggestion.find({ paperId: p._id }).sort({ createdAt: 1 }).lean()) as unknown as IExamPaperSuggestion[];
-  const confirmers = p.sections.flatMap((s) => s.items.map((i) => i.syllabusConfirmedBy));
+  const confirmers = p.sections.flatMap((s) => s.items.flatMap((i) => [i.syllabusConfirmedBy, i.principalApprovedBy]));
   const names = await namesOf([
     p.reviewerUserId,
     ...confirmers,
@@ -396,6 +422,9 @@ async function detailOf(ctx: AppContext, p: IExamPaperDraft): Promise<ExamPaperD
         syllabusConfirmed: !!i.syllabusConfirmedAt,
         syllabusConfirmedByName: i.syllabusConfirmedBy ? (names.get(i.syllabusConfirmedBy.toString()) ?? null) : null,
         syllabusConfirmedAt: i.syllabusConfirmedAt ? new Date(i.syllabusConfirmedAt).toISOString() : null,
+        principalApproved: !!i.principalApprovedAt,
+        principalApprovedByName: i.principalApprovedBy ? (names.get(i.principalApprovedBy.toString()) ?? null) : null,
+        principalApprovedAt: i.principalApprovedAt ? new Date(i.principalApprovedAt).toISOString() : null,
         editedCount: (i.history ?? []).length,
       })),
     })),
@@ -485,7 +514,76 @@ export async function importExamPaperDraft(ctx: AppContext, payload: unknown): P
     targetKind: "ExamPaperDraft",
     meta: { key: doc.key, classLevel: doc.classLevel, subject: doc.subject },
   });
+  // EF-4: a draft imported without a reviewer goes to the school's default reviewer (if one is set and still active).
+  const defId = await defaultReviewerId();
+  const def = defId ? await activeReviewer(defId) : null;
+  if (defId && def) {
+    await assignCore(ctx.auth!.userId, [doc], defId, "IMPORT");
+    return summaryOf(doc, [], new Map([[defId, def.name]]));
+  }
   return summaryOf(doc, [], new Map());
+}
+
+// ---------------------------------------------------------------------------
+// Default reviewer (EF-4) — a school-wide setting, ExamPaperConfig (SINGLETON)
+// ---------------------------------------------------------------------------
+
+async function defaultReviewerId(): Promise<string | null> {
+  const row = (await ExamPaperConfig.findOne({ key: "SINGLETON" })
+    .select("examPaperDefaultReviewerUserId")
+    .lean()) as unknown as { examPaperDefaultReviewerUserId?: Types.ObjectId | null } | null;
+  return row?.examPaperDefaultReviewerUserId ? String(row.examPaperDefaultReviewerUserId) : null;
+}
+
+async function activeReviewer(userId: string): Promise<{ name: string } | null> {
+  if (!Types.ObjectId.isValid(userId)) return null;
+  return (await User.findOne({ _id: userId, active: true, role: { $in: ["TEACHER", "OFFICE", "PRINCIPAL"] } })
+    .select("name")
+    .lean()) as unknown as { name: string } | null;
+}
+
+export interface DefaultReviewerShape {
+  userId: string | null;
+  name: string | null;
+}
+
+export async function examPaperDefaultReviewer(ctx: AppContext): Promise<DefaultReviewerShape> {
+  assertManage(ctx);
+  const id = await defaultReviewerId();
+  if (!id) return { userId: null, name: null };
+  const names = await namesOf([id]);
+  return { userId: id, name: names.get(id) ?? null };
+}
+
+/** Choose (or clear, with null) the school's default paper reviewer. */
+export async function setExamPaperDefaultReviewer(ctx: AppContext, userId: string | null): Promise<DefaultReviewerShape> {
+  assertManage(ctx);
+  if (userId && !(await activeReviewer(userId))) throw new Error(EXAM_PAPER_ERRORS_BN.badReviewer);
+  await ExamPaperConfig.findOneAndUpdate(
+    { key: "SINGLETON" },
+    { $set: { examPaperDefaultReviewerUserId: userId ? new Types.ObjectId(userId) : null, updatedBy: new Types.ObjectId(ctx.auth!.userId) } },
+    { upsert: true },
+  );
+  await writeAudit({
+    eventKind: "EXAM_PAPER_DEFAULT_REVIEWER_SET",
+    actorId: ctx.auth!.userId,
+    targetKind: "ExamPaperConfig",
+    meta: { reviewerUserId: userId },
+  });
+  return examPaperDefaultReviewer(ctx);
+}
+
+/** Give the default reviewer to every non-final draft that has no reviewer yet (one notification). */
+export async function applyDefaultExamPaperReviewer(ctx: AppContext): Promise<ExamPaperSummaryShape[]> {
+  assertManage(ctx);
+  const id = await defaultReviewerId();
+  if (!id) throw new Error(EXAM_PAPER_ERRORS_BN.noDefault);
+  const reviewer = await activeReviewer(id);
+  if (!reviewer) throw new Error(EXAM_PAPER_ERRORS_BN.badReviewer);
+  const papers = await ExamPaperDraft.find({ status: { $ne: "FINAL" }, reviewerUserId: null });
+  if (!papers.length) return [];
+  await assignCore(ctx.auth!.userId, papers, id, "MANUAL");
+  return papers.map((p) => summaryOf(p, [], new Map([[id, reviewer.name]])));
 }
 
 /** Choose (or change) the reviewer of one or more papers; the reviewer gets ONE notification. */
@@ -499,10 +597,20 @@ export async function assignExamPaperReviewer(ctx: AppContext, paperIds: string[
   const ids = [...new Set(paperIds)].filter((x) => Types.ObjectId.isValid(x));
   const papers = await ExamPaperDraft.find({ _id: { $in: ids } });
   if (!papers.length) throw new Error(EXAM_PAPER_ERRORS_BN.notFound);
+  if (papers.some((p) => p.status === "FINAL")) throw new Error(EXAM_PAPER_ERRORS_BN.final);
+  await assignCore(ctx.auth!.userId, papers, reviewerUserId, "MANUAL");
+  const names = new Map([[reviewerUserId, reviewer.name]]);
+  return papers.map((p) => summaryOf(p, [], names));
+}
+
+/**
+ * Save the reviewer on each paper and tell them: ONE notification for a manual / default
+ * assignment of several papers; on import a day-wide dedupe so importing 30 papers is one notice.
+ */
+async function assignCore(actorId: string, papers: IExamPaperDraft[], reviewerUserId: string, mode: "MANUAL" | "IMPORT"): Promise<void> {
   const now = new Date();
   const changed: IExamPaperDraft[] = [];
   for (const p of papers) {
-    if (p.status === "FINAL") throw new Error(EXAM_PAPER_ERRORS_BN.final);
     const same = p.reviewerUserId?.toString() === reviewerUserId;
     p.reviewerUserId = new Types.ObjectId(reviewerUserId);
     if (!same) {
@@ -515,12 +623,21 @@ export async function assignExamPaperReviewer(ctx: AppContext, paperIds: string[
   }
   await writeAudit({
     eventKind: "EXAM_PAPER_REVIEWER_ASSIGNED",
-    actorId: ctx.auth!.userId,
+    actorId,
     targetId: papers[0]._id,
     targetKind: "ExamPaperDraft",
     meta: { reviewerUserId, paperIds: papers.map((p) => String(p._id)), keys: papers.map((p) => p.key) },
   });
-  if (changed.length) {
+  if (changed.length && mode === "IMPORT") {
+    await emit({
+      recipientUserId: reviewerUserId,
+      kind: "REVIEW_ASSIGNED",
+      titleBn: "প্রশ্নপত্র রিভিউ করতে দেওয়া হয়েছে",
+      bodyBn: "নতুন প্রশ্নপত্র রিভিউ করতে দেওয়া হয়েছে — প্রতিটি প্রশ্ন সিলেবাসের সাথে মিলিয়ে দেখুন।",
+      refs: { examPaperId: "list" },
+      dedupeKey: `exam-paper-review:${reviewerUserId}:import:${dhakaDayKey(now)}`,
+    }).catch((err) => console.warn("exam paper review notice failed:", (err as Error)?.message));
+  } else if (changed.length) {
     const digest = crypto.createHash("sha1").update(changed.map((p) => String(p._id)).sort().join(",")).digest("hex").slice(0, 16);
     const one = changed.length === 1 ? changed[0] : null;
     await emit({
@@ -534,30 +651,129 @@ export async function assignExamPaperReviewer(ctx: AppContext, paperIds: string[
       dedupeKey: `exam-paper-review:${reviewerUserId}:${digest}:${now.toISOString().slice(0, 10)}`,
     }).catch((err) => console.warn("exam paper review notice failed:", (err as Error)?.message));
   }
-  const names = new Map([[reviewerUserId, reviewer.name]]);
-  return papers.map((p) => summaryOf(p, [], names));
 }
 
+/**
+ * Reopen a FINAL paper (it goes back to its reviewer, status IN_REVIEW; the Principal's approvals
+ * stay, an edit clears its own). The old "mark final" shortcut is gone (EF-4): a paper becomes FINAL
+ * only through `approveExamPaperFinal` by its reviewer, after the Principal returned it.
+ */
 export async function finalizeExamPaper(ctx: AppContext, paperId: string, final: boolean): Promise<ExamPaperDetailShape> {
   assertManage(ctx);
+  if (final) throw new Error(EXAM_PAPER_ERRORS_BN.finalByReviewer);
   const p = await loadPaper(paperId);
-  if (final) {
-    p.status = "FINAL";
-    p.finalizedBy = new Types.ObjectId(ctx.auth!.userId);
-    p.finalizedAt = new Date();
-  } else {
-    p.status = p.reviewerUserId ? "IN_REVIEW" : "DRAFT";
-    p.finalizedBy = null;
-    p.finalizedAt = null;
-  }
+  if (p.status !== "FINAL") throw new Error(EXAM_PAPER_ERRORS_BN.notFinal);
+  p.status = p.reviewerUserId ? "IN_REVIEW" : "DRAFT";
+  p.finalizedBy = null;
+  p.finalizedAt = null;
   await p.save();
   await writeAudit({
-    eventKind: final ? "EXAM_PAPER_FINALIZED" : "EXAM_PAPER_REOPENED",
+    eventKind: "EXAM_PAPER_REOPENED",
     actorId: ctx.auth!.userId,
     targetId: p._id,
     targetKind: "ExamPaperDraft",
     meta: { key: p.key },
   });
+  return detailOf(ctx, p);
+}
+
+/**
+ * The Principal approves questions: the given keys, or every non-removed question when `itemKeys`
+ * is null ("সব অনুমোদন"). Only while the paper waits for the Principal (REVIEWED).
+ */
+export async function approveExamPaperItems(ctx: AppContext, paperId: string, itemKeys: string[] | null, approved: boolean): Promise<ExamPaperDetailShape> {
+  assertManage(ctx);
+  const p = await loadPaper(paperId);
+  if (p.status === "FINAL") throw new Error(EXAM_PAPER_ERRORS_BN.final);
+  if (p.status !== "REVIEWED") throw new Error(EXAM_PAPER_ERRORS_BN.needReviewed);
+  const now = new Date();
+  const by = new Types.ObjectId(ctx.auth!.userId);
+  const touched: string[] = [];
+  const set = (item: IExamPaperItem): void => {
+    item.principalApprovedAt = approved ? now : null;
+    item.principalApprovedBy = approved ? by : null;
+    touched.push(item.key);
+  };
+  if (itemKeys === null) {
+    for (const s of p.sections) for (const i of s.items) if (!i.removed) set(i);
+  } else {
+    for (const key of new Set(itemKeys)) {
+      const hit = findItem(p, key);
+      if (!hit || hit.item.removed) throw new Error(EXAM_PAPER_ERRORS_BN.noItem);
+      set(hit.item);
+    }
+  }
+  p.markModified("sections");
+  await p.save();
+  await writeAudit({
+    eventKind: "EXAM_PAPER_ITEMS_APPROVED",
+    actorId: ctx.auth!.userId,
+    targetId: p._id,
+    targetKind: "ExamPaperDraft",
+    meta: { key: p.key, approved, count: touched.length, all: itemKeys === null },
+  });
+  return detailOf(ctx, p);
+}
+
+/** Count the OPEN suggestions of a paper and the non-removed questions the Principal has not approved. */
+async function loopGate(p: IExamPaperDraft): Promise<{ open: number; unapproved: number }> {
+  const open = await ExamPaperSuggestion.countDocuments({ paperId: p._id, status: "OPEN" });
+  let unapproved = 0;
+  for (const s of p.sections) for (const i of s.items) if (!i.removed && !i.principalApprovedAt) unapproved++;
+  return { open, unapproved };
+}
+
+/** The Principal sends a fully approved paper back to its reviewer for the final approval. */
+export async function returnExamPaperToReviewer(ctx: AppContext, paperId: string): Promise<ExamPaperDetailShape> {
+  assertManage(ctx);
+  const p = await loadPaper(paperId);
+  if (p.status === "FINAL") throw new Error(EXAM_PAPER_ERRORS_BN.final);
+  if (p.status !== "REVIEWED") throw new Error(EXAM_PAPER_ERRORS_BN.needReviewed);
+  if (!p.reviewerUserId) throw new Error(EXAM_PAPER_ERRORS_BN.noReviewer);
+  const gate = await loopGate(p);
+  if (gate.open > 0) throw new Error(EXAM_PAPER_ERRORS_BN.openSuggestions);
+  if (gate.unapproved > 0) throw new Error(EXAM_PAPER_ERRORS_BN.notApproved);
+  p.status = "BACK_TO_REVIEWER";
+  p.reviewRound = (p.reviewRound ?? 1) + 1;
+  await p.save();
+  await writeAudit({
+    eventKind: "EXAM_PAPER_RETURNED",
+    actorId: ctx.auth!.userId,
+    targetId: p._id,
+    targetKind: "ExamPaperDraft",
+    meta: { key: p.key, round: p.reviewRound },
+  });
+  await emitExamPaperBackToReviewer({
+    paperId: p._id,
+    titleBn: p.titleBn,
+    round: p.reviewRound,
+    actorUserId: ctx.auth!.userId,
+    reviewerUserId: p.reviewerUserId,
+  });
+  return detailOf(ctx, p);
+}
+
+/** The paper's reviewer gives the final approval — the only way a paper becomes FINAL. */
+export async function approveExamPaperFinal(ctx: AppContext, paperId: string): Promise<ExamPaperDetailShape> {
+  const p = await loadPaper(paperId);
+  if (!isReviewer(ctx, p)) throw new ForbiddenError(EXAM_PAPER_ERRORS_BN.notReviewer);
+  if (p.status === "FINAL") throw new Error(EXAM_PAPER_ERRORS_BN.final);
+  if (p.status !== "BACK_TO_REVIEWER") throw new Error(EXAM_PAPER_ERRORS_BN.notBack);
+  const gate = await loopGate(p);
+  if (gate.open > 0) throw new Error(EXAM_PAPER_ERRORS_BN.openSuggestions);
+  if (gate.unapproved > 0) throw new Error(EXAM_PAPER_ERRORS_BN.notApproved);
+  p.status = "FINAL";
+  p.finalizedBy = new Types.ObjectId(ctx.auth!.userId);
+  p.finalizedAt = new Date();
+  await p.save();
+  await writeAudit({
+    eventKind: "EXAM_PAPER_FINALIZED",
+    actorId: ctx.auth!.userId,
+    targetId: p._id,
+    targetKind: "ExamPaperDraft",
+    meta: { key: p.key, byReviewer: true },
+  });
+  await emitExamPaperFinal({ paperId: p._id, titleBn: p.titleBn, round: p.reviewRound ?? 1, actorUserId: ctx.auth!.userId });
   return detailOf(ctx, p);
 }
 
@@ -595,9 +811,11 @@ export async function resolveExamPaperSuggestion(ctx: AppContext, suggestionId: 
         if (text) item.text = text;
         if (answer !== null && answer !== undefined) item.answer = answer;
         if (options) item.options = options;
-        // The wording changed: the old confirmation no longer speaks for it.
+        // The wording changed: the old confirmation and the Principal's approval no longer speak for it.
         item.syllabusConfirmedAt = null;
         item.syllabusConfirmedBy = null;
+        item.principalApprovedAt = null;
+        item.principalApprovedBy = null;
       }
     } else {
       const section = p.sections.find((x) => x.seq === s.sectionSeq);
@@ -621,6 +839,8 @@ export async function resolveExamPaperSuggestion(ctx: AppContext, suggestionId: 
         removed: false,
         syllabusConfirmedBy: null,
         syllabusConfirmedAt: null,
+        principalApprovedBy: null,
+        principalApprovedAt: null,
         history: [],
       };
       const after = s.itemKey ? section.items.findIndex((i) => i.key === s.itemKey) : -1;
@@ -765,5 +985,6 @@ export async function submitExamPaperReview(ctx: AppContext, paperId: string, su
     targetKind: "ExamPaperDraft",
     meta: { key: p.key },
   });
+  await emitExamPaperReviewSubmitted({ paperId: p._id, titleBn: p.titleBn, round: p.reviewRound ?? 1, actorUserId: ctx.auth!.userId });
   return detailOf(ctx, p);
 }

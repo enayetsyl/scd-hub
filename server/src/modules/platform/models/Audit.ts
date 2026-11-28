@@ -421,6 +421,9 @@ export type AuditEventKind =
   | "EXAM_PAPER_REVIEW_SUBMITTED"    // reviewer said the review is done (D-#1032)
   | "EXAM_PAPER_FINALIZED"           // a draft paper marked final (D-#1033)
   | "EXAM_PAPER_REOPENED"            // a final paper opened again (D-#1033)
+  | "EXAM_PAPER_ITEMS_APPROVED"      // Principal approved / un-approved questions of a draft paper (EF-4, D-#1693) — meta.itemKeys/approved
+  | "EXAM_PAPER_RETURNED"            // Principal returned a draft paper to its reviewer (EF-4) — meta.round
+  | "EXAM_PAPER_DEFAULT_REVIEWER_SET" // the school's default paper reviewer chosen / cleared (EF-4) — meta.reviewerUserId
   | "QURAN_EXAM_PAPER_SAVED"      // a Quran exam paper created/edited (D-#874) — meta.level/scheme/fullMarks
   | "QURAN_EXAM_SITTINGS_LOADED"  // sittings created in bulk for an exam (D-#875) — meta.count
   | "QURAN_EXAM_SITTING_MOVED"    // a sitting moved to another examiner (D-#875) — meta.from/to + times

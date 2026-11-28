@@ -6,15 +6,21 @@
  *  - exam_papers:manage also selects papers and assigns the reviewer (one notification
  *    to the reviewer per assignment).
  *  - exam_papers:view_reference gets a link to the Mohammadpur papers shelf.
+ *  - EF-4 (D-#1693): a manager also sets the school's DEFAULT REVIEWER (given to new drafts
+ *    without one) and can give it to every unassigned draft; status chips show the review loop
+ *    (…, রিভিউ শেষ → রিভিউয়ারের কাছে ফেরত → চূড়ান্ত).
  */
 import React, { useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useMutation, useQuery } from "urql";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
+  APPLY_DEFAULT_EXAM_PAPER_REVIEWER,
   ASSIGN_EXAM_PAPER_REVIEWER,
+  EXAM_PAPER_DEFAULT_REVIEWER,
   EXAM_PAPER_DRAFTS_QUERY,
   EXAM_PAPER_REVIEWER_OPTIONS,
+  SET_EXAM_PAPER_DEFAULT_REVIEWER,
   type ExamPaperSummaryT,
 } from "../../graphql/examPapers";
 import { Badge, Body, Button, Card, Chip, ChipRow, EmptyState, Muted, Notice, Screen, Select } from "../../components/ui";
@@ -102,6 +108,11 @@ export default function ExamPapersHomeScreen({ navigation }: Props): React.React
   const { refreshing, onRefresh } = usePullRefresh(q.fetching, refetch);
   const [optQ] = useQuery({ query: EXAM_PAPER_REVIEWER_OPTIONS, pause: !manage });
   const [assignState, assign] = useMutation(ASSIGN_EXAM_PAPER_REVIEWER);
+  const [defQ, refetchDef] = useQuery({ query: EXAM_PAPER_DEFAULT_REVIEWER, pause: !manage, requestPolicy: "cache-and-network" });
+  const [setDefState, setDefault] = useMutation(SET_EXAM_PAPER_DEFAULT_REVIEWER);
+  const [applyState, applyDefault] = useMutation(APPLY_DEFAULT_EXAM_PAPER_REVIEWER);
+  const [defPick, setDefPick] = useState<string | null>(null);
+  const def = defQ.data?.examPaperDefaultReviewer ?? null;
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [reviewer, setReviewer] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
@@ -132,6 +143,29 @@ export default function ExamPapersHomeScreen({ navigation }: Props): React.React
     refetch();
   };
 
+  const saveDefault = async (userId: string | null): Promise<void> => {
+    setMsg(null);
+    const res = await setDefault({ userId });
+    if (res.error) {
+      setMsg({ tone: "danger", text: friendlyError(res.error) });
+      return;
+    }
+    setDefPick(null);
+    setMsg({ tone: "ok", text: STR.epDefaultSaved });
+    refetchDef({ requestPolicy: "network-only" });
+  };
+
+  const giveDefault = async (): Promise<void> => {
+    setMsg(null);
+    const res = await applyDefault({});
+    if (res.error) {
+      setMsg({ tone: "danger", text: friendlyError(res.error) });
+      return;
+    }
+    setMsg({ tone: "ok", text: fill(STR.epDefaultApplied, { n: bnNum(res.data?.applyDefaultExamPaperReviewer.length ?? 0) }) });
+    refetch();
+  };
+
   return (
     <Screen padded={false}>
       <ScrollView
@@ -146,6 +180,26 @@ export default function ExamPapersHomeScreen({ navigation }: Props): React.React
           </Card>
         ) : null}
         {msg ? <Notice tone={msg.tone} message={msg.text} /> : null}
+        {manage ? (
+          <Card style={{ marginBottom: space(3) }}>
+            <Body style={{ fontWeight: "700", marginBottom: space(1) }}>{STR.epDefaultTitle}</Body>
+            <Muted>{def?.userId ? fill(STR.epDefaultCurrent, { name: def.name ?? "—" }) : STR.epDefaultNone}</Muted>
+            <Muted style={{ marginBottom: space(2) }}>{STR.epDefaultHint}</Muted>
+            <Select label={STR.epDefaultPick} value={defPick} options={options} onChange={setDefPick} searchable />
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
+              <Button
+                title={STR.epDefaultSave}
+                disabled={!defPick || defPick === def?.userId}
+                loading={setDefState.fetching}
+                onPress={() => void saveDefault(defPick)}
+              />
+              {def?.userId ? <Button title={STR.epDefaultClear} variant="ghost" onPress={() => void saveDefault(null)} /> : null}
+              {def?.userId ? (
+                <Button title={STR.epDefaultApply} variant="secondary" loading={applyState.fetching} onPress={() => void giveDefault()} />
+              ) : null}
+            </View>
+          </Card>
+        ) : null}
         {manage ? (
           <Card style={{ marginBottom: space(3) }}>
             <Body style={{ fontWeight: "700", marginBottom: space(2) }}>{STR.epAssignTitle}</Body>

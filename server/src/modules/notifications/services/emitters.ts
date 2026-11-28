@@ -103,6 +103,8 @@ const dedupeKeys = {
   examDuty: (dutyId: string, rev: number, recipientUserId: string, what: string) => `EXDUTY:${dutyId}:${rev}:${recipientUserId}:${what}`,
   /** Exam seat plan published (EF-1, D-#1690): once per plan + recipient — a re-publish or a later room edit never repeats it. */
   examSeatPlan: (planId: string, recipientId: string) => `EXSEAT:${planId}:${recipientId}`,
+  /** Exam paper review loop (EF-4, D-#1693): per paper + recipient + ROUND, so a second loop round tells them again. */
+  examPaperLoop: (what: string, paperId: string, recipientId: string, round: number) => `EXPLOOP:${what}:${paperId}:${recipientId}:${round}`,
   /** One delivered-notice per print job (PQ-5, D-#281). */
   printDelivered: (printRequestId: string) => `PRD:${printRequestId}`,
   /** One new-request notice per print job per operator (D-#296). */
@@ -2852,6 +2854,85 @@ export async function emitExamSeatPlanPublished(ev: ExamSeatPlanPublishedEvent):
           dedupeKey: dedupeKeys.examSeatPlan(planId, g._id.toString()),
         }),
       ),
+    );
+  });
+}
+
+export interface ExamPaperLoopEvent {
+  paperId: IdLike;
+  titleBn: string;
+  /** Loop round of the paper (EF-4): the dedupe key carries it. */
+  round: number;
+  /** Who did it — never told about their own action. */
+  actorUserId: IdLike;
+}
+
+async function emitExamPaperLoop(
+  what: "SUBMITTED" | "BACK" | "FINAL",
+  kind: "EXAM_PAPER_REVIEW_SUBMITTED" | "EXAM_PAPER_BACK_TO_REVIEWER" | "EXAM_PAPER_FINAL",
+  titleBn: string,
+  bodyBn: string,
+  recipients: string[],
+  ev: ExamPaperLoopEvent,
+  roundKey: number,
+): Promise<void> {
+  const paperId = ev.paperId.toString();
+  for (const uid of [...new Set(recipients)]) {
+    if (uid === ev.actorUserId.toString()) continue;
+    await emit({
+      recipientUserId: uid,
+      kind,
+      titleBn,
+      bodyBn,
+      refs: { examPaperId: paperId },
+      dedupeKey: dedupeKeys.examPaperLoop(what, paperId, uid, roundKey),
+    });
+  }
+}
+
+/** EF-4 (D-#1693): the reviewer finished (or re-submitted) -> the Principal(s) holding exam_papers:manage. */
+export async function emitExamPaperReviewSubmitted(ev: ExamPaperLoopEvent): Promise<void> {
+  return bestEffort("exam paper review submitted", async () => {
+    const principals = await holderIdsOf("exam_papers:manage");
+    await emitExamPaperLoop(
+      "SUBMITTED",
+      "EXAM_PAPER_REVIEW_SUBMITTED",
+      "প্রশ্নপত্রের রিভিউ জমা হয়েছে",
+      `${ev.titleBn} — রিভিউয়ারের প্রস্তাবগুলো দেখে সিদ্ধান্ত দিন, তারপর প্রশ্নগুলো অনুমোদন করুন।`,
+      principals,
+      ev,
+      ev.round,
+    );
+  });
+}
+
+/** EF-4: the Principal returned the paper -> its reviewer (who then approves it final or raises new suggestions). */
+export async function emitExamPaperBackToReviewer(ev: ExamPaperLoopEvent & { reviewerUserId: IdLike }): Promise<void> {
+  return bestEffort("exam paper back to reviewer", async () => {
+    await emitExamPaperLoop(
+      "BACK",
+      "EXAM_PAPER_BACK_TO_REVIEWER",
+      "প্রশ্নপত্র আপনার কাছে ফেরত এসেছে",
+      `${ev.titleBn} — প্রধান শিক্ষক সব প্রশ্ন অনুমোদন করেছেন। ঠিক থাকলে চূড়ান্ত অনুমোদন দিন, না হলে নতুন প্রস্তাব দিয়ে আবার জমা দিন।`,
+      [ev.reviewerUserId.toString()],
+      ev,
+      ev.round,
+    );
+  });
+}
+
+/** EF-4: the reviewer approved it final -> the Principal(s) and Office (exam_papers:manage / :view). */
+export async function emitExamPaperFinal(ev: ExamPaperLoopEvent): Promise<void> {
+  return bestEffort("exam paper final", async () => {
+    const recipients = [...(await holderIdsOf("exam_papers:manage")), ...(await holderIdsOf("exam_papers:view"))];
+    await emitExamPaperLoop(
+      "FINAL",
+      "EXAM_PAPER_FINAL",
+      "প্রশ্নপত্র চূড়ান্ত হয়েছে",
+      `${ev.titleBn} — রিভিউয়ার চূড়ান্ত অনুমোদন দিয়েছেন।`,
+      recipients,
+      ev,
+      ev.round,
     );
   });
 }
