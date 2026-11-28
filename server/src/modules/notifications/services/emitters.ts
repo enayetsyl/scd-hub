@@ -101,6 +101,8 @@ const dedupeKeys = {
   coverAssigned: (substitutionId: string) => `COV:${substitutionId}`,
   /** Exam sitting duty (D-#1660): per duty row + its revision + RECIPIENT — a swap tells the new AND the old teacher, and A→B→A tells A again. */
   examDuty: (dutyId: string, rev: number, recipientUserId: string, what: string) => `EXDUTY:${dutyId}:${rev}:${recipientUserId}:${what}`,
+  /** Exam seat plan published (EF-1, D-#1690): once per plan + recipient — a re-publish or a later room edit never repeats it. */
+  examSeatPlan: (planId: string, recipientId: string) => `EXSEAT:${planId}:${recipientId}`,
   /** One delivered-notice per print job (PQ-5, D-#281). */
   printDelivered: (printRequestId: string) => `PRD:${printRequestId}`,
   /** One new-request notice per print job per operator (D-#296). */
@@ -2798,6 +2800,61 @@ export async function emitStaffMistakeDaily(ev: {
 // D-#1660 — exam sitting duty: the teacher is TOLD when put on, moved, or taken off a sitting.
 // SCHOOL_NOTICE (no new kind — vocab is a contract file); the tap opens "আমার পরীক্ষার ডিউটি".
 // ---------------------------------------------------------------------------
+
+export const EXAM_SEAT_TEACHER_TARGET = "SyllabusTab/MyExamDuty";
+
+export interface ExamSeatPlanPublishedEvent {
+  planId: IdLike;
+  dateKey: string;
+  /** Invigilators and support teachers of the plan. */
+  teacherUserIds: IdLike[];
+  /** Seated students: their login-enabled guardians are told once each. */
+  studentIds: IdLike[];
+}
+
+/**
+ * EF-1 (D-#1690): the seat plan of one exam day is published -> each invigilator / support teacher
+ * and one notice per guardian of a seated child (never one per child). Dedupe is per plan +
+ * recipient, so a re-publish or a later edit never repeats it. No pop-up.
+ */
+export async function emitExamSeatPlanPublished(ev: ExamSeatPlanPublishedEvent): Promise<void> {
+  return bestEffort("exam seat plan published", async () => {
+    const [y, m, d] = ev.dateKey.split("-");
+    const when = bnNum(`${d}/${m}/${y}`);
+    const planId = ev.planId.toString();
+    for (const uid of [...new Set(ev.teacherUserIds.map((u) => u.toString()))]) {
+      await emit({
+        recipientUserId: uid,
+        kind: "EXAM_SEAT_PLAN_PUBLISHED",
+        titleBn: "পরীক্ষার কক্ষের তালিকা প্রকাশ হয়েছে",
+        bodyBn: `${when} তারিখের পরীক্ষার কক্ষ ও আসন ঠিক হয়েছে — আপনার দায়িত্বের কক্ষ দেখুন।`,
+        refs: { screenTarget: EXAM_SEAT_TEACHER_TARGET, date: ev.dateKey },
+        dedupeKey: dedupeKeys.examSeatPlan(planId, uid),
+      });
+    }
+    if (ev.studentIds.length === 0) return;
+    const links = (await GuardianLink.find({ studentId: { $in: ev.studentIds }, active: { $ne: false } })
+      .select("guardianId")
+      .lean()) as unknown as Array<{ guardianId: IdLike }>;
+    const ids = [...new Set(links.map((l) => l.guardianId.toString()))];
+    if (ids.length === 0) return;
+    const guardians = (await Guardian.find({ _id: { $in: ids }, loginEnabled: true, active: true })
+      .select("_id")
+      .lean()) as unknown as Array<{ _id: IdLike }>;
+    await Promise.all(
+      guardians.map((g) =>
+        emit({
+          recipientGuardianId: g._id.toString(),
+          kind: "EXAM_SEAT_PLAN_PUBLISHED",
+          titleBn: "পরীক্ষার কক্ষ ও আসন জানা গেছে",
+          bodyBn: `${when} তারিখে আপনার সন্তানের পরীক্ষার কক্ষ ও আসন দেখুন।`,
+          refs: { date: ev.dateKey },
+          dedupeKey: dedupeKeys.examSeatPlan(planId, g._id.toString()),
+        }),
+      ),
+    );
+  });
+}
 
 export const EXAM_DUTY_TARGET = "SyllabusTab/MyExamDuty";
 

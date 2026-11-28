@@ -51,6 +51,8 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
   const canPublish = can("exam_results:publish");
   const canCustody = can("exam_custody:view");
   const canAcknowledge = can("exam_custody:acknowledge");
+  // EF-1: the day-by-day room and seat plan is the Office/Principal's (exam_routine:manage).
+  const canSeatPlan = can("exam_routine:manage");
 
   const [examsQ, refetchExams] = useQuery({ query: EXAMS_QUERY, variables: { academicYearId: null } });
   const exams = examsQ.data?.exams ?? [];
@@ -172,6 +174,16 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
           ) : null}
         </Card>
       )}
+
+      {exam && canSeatPlan ? (
+        <Card>
+          <Button
+            title={STR.espEntry}
+            variant="secondary"
+            onPress={() => navigation.navigate("ExamSeatPlan", { examId: exam.id, title: exam.name })}
+          />
+        </Card>
+      ) : null}
 
       {exam && (canSubmit || canPublish) ? (
         <Card>

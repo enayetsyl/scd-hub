@@ -438,6 +438,9 @@ export type AuditEventKind =
   | "VIVA_SET_DRAWN"              // a child's oral question set drawn at the examiner's tap (D-#1276) — meta.studentId/setKey/counts
   | "EXAM_ROUTINE_SAVED"          // one class's exam routine saved (D-#883) — meta.classId/slots
   | "EXAM_ROUTINE_PUBLISHED"      // the exam routine published or withdrawn (D-#883) — meta.published
+  | "EXAM_SEAT_PLAN_IMPORTED"     // seat plan days loaded from JSON (EF-1, D-#1690) — meta.created/updated/unmatchedSeats
+  | "EXAM_SEAT_PLAN_SWAPPED"      // two seats swapped by hand (EF-1) — meta.a/b
+  | "EXAM_SEAT_PLAN_PUBLISHED"    // one day's seat plan published or withdrawn (EF-1) — meta.published/dateKey
   | "EXAM_SITTING_DUTY_ASSIGNED"          // a teacher put on an exam sitting (D-#1660) — meta.examId/classId/dateKey/subject/kind/seat/teacherId
   | "EXAM_SITTING_DUTY_CHANGED"           // the teacher on a sitting swapped (D-#1660) — meta as above + fromTeacherId/reason
   | "EXAM_SITTING_DUTY_CLEARED"           // a duty removed (D-#1660) — meta as above + fromTeacherId/reason

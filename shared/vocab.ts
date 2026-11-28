@@ -1709,6 +1709,9 @@ export const NOTIFICATION_KINDS = [
   // RF-2 (owner 25 Nov 2026): a reviewer asks to change a gold (Principal-approved) plan/question, and the
   // Principal's decision comes back. One kind, both directions; tap -> the Review tab.
   "REVIEW_GOLD_CHANGE",
+  // EF-1 (D-#1690, owner 28 Nov 2026): the seat plan of an exam day is published -> invigilators, support
+  // teachers and the guardians of seated children. Tap -> teacher: my exam duty; guardian: the child's routine.
+  "EXAM_SEAT_PLAN_PUBLISHED",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -1818,6 +1821,7 @@ export const NOTIFICATION_KIND_LABELS_BN: Record<NotificationKind, string> = {
   AS_WEEK_PENDING_REMINDER: "অ্যাসাইনমেন্ট সপ্তাহ নিশ্চিত করা বাকি",
   REVIEW_DAILY_STATS: "আজকের পর্যালোচনার হিসাব",
   REVIEW_GOLD_CHANGE: "চূড়ান্তের পরিবর্তন",
+  EXAM_SEAT_PLAN_PUBLISHED: "পরীক্ষার কক্ষ ও আসন",
 };
 export const NOTIFICATION_KIND_LABELS_EN: Record<NotificationKind, string> = {
   BELL_REMINDER: "Bell reminder",
@@ -1925,6 +1929,7 @@ export const NOTIFICATION_KIND_LABELS_EN: Record<NotificationKind, string> = {
   AS_WEEK_PENDING_REMINDER: "Assignment week not confirmed",
   REVIEW_DAILY_STATS: "Today's review statistics",
   REVIEW_GOLD_CHANGE: "Change to a finalised item",
+  EXAM_SEAT_PLAN_PUBLISHED: "Exam room and seat",
 };
 
 /**
