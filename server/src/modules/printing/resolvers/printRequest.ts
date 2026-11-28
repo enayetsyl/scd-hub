@@ -23,6 +23,8 @@ import {
   presentCountFrom,
   createPrintRequest,
   markPrinted,
+  adjustPrintCopies,
+  setPrintEnvelope,
   markDelivered,
   cancelPrintRequest,
   printQueue,
@@ -103,6 +105,23 @@ PrintFileRef.implement({
   }),
 });
 
+interface CopiesChangeView {
+  from: number;
+  to: number;
+  reason: string;
+  at: string;
+}
+const CopiesChangeRef = builder.objectRef<CopiesChangeView>("PrintCopiesChange");
+CopiesChangeRef.implement({
+  description: "One change the Office made to a job's copy count (EF-5) — the reason is mandatory.",
+  fields: (t) => ({
+    from: t.exposeInt("from"),
+    to: t.exposeInt("to"),
+    reason: t.exposeString("reason"),
+    at: t.exposeString("at"),
+  }),
+});
+
 const PrintRequestRef = builder.objectRef<PrintRequestView>("PrintRequest");
 PrintRequestRef.implement({
   description:
@@ -124,6 +143,17 @@ PrintRequestRef.implement({
     linkUrl: t.string({ nullable: true, resolve: (v) => v.doc.linkUrl ?? null }),
     /** AL-4: the class homework / assignment paper for a MASTERY_PAPER job (open /pdf/mastery-homework/:id). */
     masteryPaperId: t.string({ nullable: true, resolve: (v) => v.doc.masteryPaperId?.toString() ?? null }),
+    /** EF-5: the FINAL exam paper for an EXAM_PAPER job (open /pdf/exam-paper/:id). */
+    examPaperDraftId: t.string({ nullable: true, resolve: (v) => v.doc.examPaperDraftId?.toString() ?? null }),
+    /** EF-5: the exam paper was reopened after this job printed — the printed copies are stale. */
+    examPaperStale: t.boolean({ resolve: (v) => v.doc.examPaperStale === true }),
+    /** EF-5: every change the Office made to the copy count, oldest first. */
+    copiesChanges: t.field({
+      type: [CopiesChangeRef],
+      resolve: (v) => (v.doc.copiesChanges ?? []).map((c) => ({ from: c.from, to: c.to, reason: c.reason, at: new Date(c.at).toISOString() })),
+    }),
+    envelopeName: t.string({ nullable: true, resolve: (v) => v.doc.envelopeName ?? null }),
+    storageLocation: t.string({ nullable: true, resolve: (v) => v.doc.storageLocation ?? null }),
     colour: t.string({ resolve: (v) => v.doc.colour }),
     sides: t.string({ resolve: (v) => v.doc.sides }),
     copies: t.int({ resolve: (v) => v.doc.copies }),
@@ -318,6 +348,38 @@ builder.mutationField("markPrintRequestPrinted", (t) =>
     resolve: async (_root, args, ctx) => {
       return decorateOne(await markPrinted(args.id, ctx.auth!.userId, args.copies));
     },
+  }),
+);
+
+builder.mutationField("adjustPrintCopies", (t) =>
+  t.field({
+    type: PrintRequestRef,
+    description:
+      "EF-5: change a REQUESTED job's copy count (an exam job starts at the class's enrolled count). " +
+      "A reason is required and the change is kept on the job. Office/Principal (printing:process). Audited.",
+    authScopes: { hasPermission: "printing:process" },
+    args: {
+      id: t.arg.string({ required: true }),
+      copies: t.arg.int({ required: true }),
+      reason: t.arg.string({ required: true }),
+    },
+    resolve: async (_root, args, ctx) => decorateOne(await adjustPrintCopies(args.id, ctx.auth!.userId, args.copies, args.reason)),
+  }),
+);
+
+builder.mutationField("setPrintEnvelope", (t) =>
+  t.field({
+    type: PrintRequestRef,
+    description:
+      "EF-5: record the envelope name and where it is kept for a job (blank clears). Office/Principal (printing:process). Audited.",
+    authScopes: { hasPermission: "printing:process" },
+    args: {
+      id: t.arg.string({ required: true }),
+      envelopeName: t.arg.string({ required: false }),
+      storageLocation: t.arg.string({ required: false }),
+    },
+    resolve: async (_root, args, ctx) =>
+      decorateOne(await setPrintEnvelope(args.id, ctx.auth!.userId, args.envelopeName, args.storageLocation)),
   }),
 );
 

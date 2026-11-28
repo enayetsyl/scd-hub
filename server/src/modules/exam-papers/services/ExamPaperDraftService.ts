@@ -30,6 +30,7 @@ import { writeAudit } from "../../platform/services/AuditService";
 import { emit } from "../../notifications/services/NotificationService";
 import { emitExamPaperBackToReviewer, emitExamPaperFinal, emitExamPaperReviewSubmitted } from "../../notifications/services/emitters";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
+import { queueExamPaperPrint, withdrawExamPaperPrint } from "./ExamPaperPrintService";
 import {
   ExamPaperDraft,
   EXAM_ITEM_SOURCES,
@@ -674,6 +675,8 @@ export async function finalizeExamPaper(ctx: AppContext, paperId: string, final:
     targetKind: "ExamPaperDraft",
     meta: { key: p.key },
   });
+  // EF-5: the paper is no longer final — withdraw its print job (best-effort).
+  await withdrawExamPaperPrint(p, ctx.auth!.userId).catch((err) => console.error("[exam-paper-print] withdraw failed:", err));
   return detailOf(ctx, p);
 }
 
@@ -774,6 +777,8 @@ export async function approveExamPaperFinal(ctx: AppContext, paperId: string): P
     meta: { key: p.key, byReviewer: true },
   });
   await emitExamPaperFinal({ paperId: p._id, titleBn: p.titleBn, round: p.reviewRound ?? 1, actorUserId: ctx.auth!.userId });
+  // EF-5: FINAL goes to the Office print queue by itself (best-effort — never undoes the approval).
+  await queueExamPaperPrint(p, ctx.auth!.userId).catch((err) => console.error("[exam-paper-print] queue failed:", err));
   return detailOf(ctx, p);
 }
 

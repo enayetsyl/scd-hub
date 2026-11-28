@@ -2155,6 +2155,7 @@ export const PRINT_PURPOSES = [
   "ASSIGNMENT",
   "CLASS_TEST",
   "LESSON_PLAN",
+  "EXAM",
   "OTHER",
 ] as const;
 export type PrintPurpose = (typeof PRINT_PURPOSES)[number];
@@ -2165,6 +2166,7 @@ export const PRINT_PURPOSE_LABELS_BN: Record<PrintPurpose, string> = {
   ASSIGNMENT: "অ্যাসাইনমেন্ট",
   CLASS_TEST: "ক্লাস টেস্ট",
   LESSON_PLAN: "পাঠ পরিকল্পনা",
+  EXAM: "পরীক্ষার প্রশ্নপত্র",
   OTHER: "অন্যান্য",
 };
 export const PRINT_PURPOSE_LABELS_EN: Record<PrintPurpose, string> = {
@@ -2173,6 +2175,7 @@ export const PRINT_PURPOSE_LABELS_EN: Record<PrintPurpose, string> = {
   ASSIGNMENT: "Assignment",
   CLASS_TEST: "Class test",
   LESSON_PLAN: "Lesson plan",
+  EXAM: "Exam paper",
   OTHER: "Other",
 };
 
@@ -2181,7 +2184,8 @@ export const PRINT_PURPOSE_LABELS_EN: Record<PrintPurpose, string> = {
  *  assembled `AssessmentSet` is LOCKED, so `SET` is already immutable in content;
  *  an `UPLOAD` is self-snapshotting; a `LINK` is external by nature (D-#281). */
 /** MASTERY_PAPER (2027 academic loop AL-4, D-#1669/#1672): a homework / assignment paper sent with "প্রিন্টে পাঠান". */
-export const PRINT_SOURCES = ["SET", "CONTENT_ARTIFACT", "UPLOAD", "LINK", "MASTERY_PAPER"] as const;
+/** EXAM_PAPER (exam flow EF-5, D-#1694): a FINAL exam paper draft, queued by the server itself when the reviewer approves it. */
+export const PRINT_SOURCES = ["SET", "CONTENT_ARTIFACT", "UPLOAD", "LINK", "MASTERY_PAPER", "EXAM_PAPER"] as const;
 export type PrintSource = (typeof PRINT_SOURCES)[number];
 
 export const PRINT_SOURCE_LABELS_BN: Record<PrintSource, string> = {
@@ -2190,6 +2194,7 @@ export const PRINT_SOURCE_LABELS_BN: Record<PrintSource, string> = {
   UPLOAD: "আপলোড করা ফাইল",
   LINK: "লিংক",
   MASTERY_PAPER: "বাড়ির কাজ / অ্যাসাইনমেন্টের শিট",
+  EXAM_PAPER: "পরীক্ষার প্রশ্নপত্র",
 };
 export const PRINT_SOURCE_LABELS_EN: Record<PrintSource, string> = {
   SET: "Question set",
@@ -2197,6 +2202,7 @@ export const PRINT_SOURCE_LABELS_EN: Record<PrintSource, string> = {
   UPLOAD: "Uploaded file",
   LINK: "Link",
   MASTERY_PAPER: "Homework / assignment sheet",
+  EXAM_PAPER: "Exam question paper",
 };
 
 /** How the job is printed (live-testing requirement): both are MANDATORY on a request —

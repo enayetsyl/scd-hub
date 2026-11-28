@@ -137,6 +137,10 @@ export type AuditEventKind =
   | "PRINT_REQUEST_PRINTED"       // Office marked it printed (PQ-1, D-#281)
   | "PRINT_REQUEST_DELIVERED"     // Office handed it back to the requesting teacher (PQ-1, D-#281)
   | "PRINT_REQUEST_CANCELLED"     // requester (while REQUESTED) or Office withdrew it (PQ-1, D-#281)
+  | "PRINT_REQUEST_COPIES_ADJUSTED" // the Office changed a job's copy count, with a reason (EF-5) — meta from/to/reason
+  | "PRINT_REQUEST_ENVELOPE_SET"   // the Office set a job's envelope name / storage place (EF-5)
+  | "EXAM_PAPER_PRINT_QUEUED"      // a final exam paper went to the print queue by itself (EF-5) — meta printRequestId/copies
+  | "EXAM_PAPER_PRINT_WITHDRAWN"   // a reopened exam paper's still-waiting print job was cancelled, or a printed one flagged (EF-5)
   | "PRINT_REQUEST_REPRINTED"     // an already-printed job re-queued from the history, source reused (D-#362)
   | "PRINT_REQUEST_CLASS_TAGGED"  // a person named the class/subject a historical job was for (PQ-9, D-#392)
   | "CLASS_TEST_REQUESTED"        // a teacher filed a class-test print request (CT-1, §5/J1, D-#119)

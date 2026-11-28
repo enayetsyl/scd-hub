@@ -311,6 +311,10 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   PRINT_REQUEST_PRINTED: { bn: "প্রিন্ট হয়েছে চিহ্নিত করেছেন", en: "Marked a print request printed", group: "PRINT" },
   PRINT_REQUEST_DELIVERED: { bn: "প্রিন্ট বুঝিয়ে দিয়েছেন", en: "Delivered a print request", group: "PRINT" },
   PRINT_REQUEST_CANCELLED: { bn: "প্রিন্টের অনুরোধ বাতিল করেছেন", en: "Cancelled a print request", group: "PRINT" },
+  PRINT_REQUEST_COPIES_ADJUSTED: { bn: "প্রিন্টের কপির সংখ্যা বদলেছেন", en: "Changed a job's copy count", group: "PRINT" },
+  PRINT_REQUEST_ENVELOPE_SET: { bn: "প্রিন্টের খামের নাম ও রাখার জায়গা দিয়েছেন", en: "Set a job's envelope and place", group: "PRINT" },
+  EXAM_PAPER_PRINT_QUEUED: { bn: "চূড়ান্ত প্রশ্নপত্র প্রিন্ট কিউতে গেছে", en: "Final paper sent to the print queue", group: "EXAM" },
+  EXAM_PAPER_PRINT_WITHDRAWN: { bn: "প্রশ্নপত্র খোলায় প্রিন্ট অনুরোধ তুলে নেওয়া হয়েছে", en: "Withdrew a paper's print job", group: "EXAM" },
   PRINT_REQUEST_REPRINTED: { bn: "আগের প্রিন্ট আবার দিয়েছেন", en: "Reprinted an earlier job", group: "PRINT" },
   PRINT_REQUEST_CLASS_TAGGED: { bn: "প্রিন্টের শ্রেণি/বিষয় চিহ্নিত করেছেন", en: "Tagged a print job's class", group: "PRINT" },
 
