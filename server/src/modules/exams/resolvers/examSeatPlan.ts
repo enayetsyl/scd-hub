@@ -9,6 +9,10 @@
  */
 import { builder } from "../../../schema";
 import {
+  addExamSeatPlanComment,
+  renameExamRoom,
+  resolveExamSeatPlanComment,
+  type CommentShape,
   examSeatPlan,
   examSeatPlans,
   guardianExamSeats,
@@ -108,6 +112,21 @@ EnvelopesRef.implement({
   }),
 });
 
+const CommentRef = builder.objectRef<CommentShape>("ExamSeatComment");
+CommentRef.implement({
+  fields: (t) => ({
+    id: t.exposeString("id"),
+    byUserId: t.exposeString("byUserId"),
+    byName: t.exposeString("byName"),
+    text: t.exposeString("text"),
+    roomNo: t.exposeInt("roomNo"),
+    at: t.exposeString("at"),
+    resolved: t.exposeBoolean("resolved"),
+    resolvedAt: t.string({ nullable: true, resolve: (x) => x.resolvedAt }),
+    resolvedByName: t.exposeString("resolvedByName"),
+  }),
+});
+
 const PlanRef = builder.objectRef<SeatPlanShape>("ExamSeatPlan");
 PlanRef.implement({
   fields: (t) => ({
@@ -123,6 +142,7 @@ PlanRef.implement({
     supportGirlsName: t.exposeString("supportGirlsName"),
     envelopes: t.field({ type: EnvelopesRef, resolve: (x) => x.envelopes }),
     flags: t.field({ type: [FlagRef], resolve: (x) => x.flags }),
+    comments: t.field({ type: [CommentRef], resolve: (x) => x.comments }),
   }),
 });
 
@@ -135,6 +155,7 @@ SummaryRef.implement({
     roomCount: t.exposeInt("roomCount"),
     studentCount: t.exposeInt("studentCount"),
     missingInvigilators: t.exposeInt("missingInvigilators"),
+    openCommentCount: t.exposeInt("openCommentCount"),
   }),
 });
 
@@ -309,5 +330,48 @@ builder.mutationField("publishExamSeatPlan", (t) =>
     authScopes: { hasPermission: "exam_routine:manage" },
     args: { planId: t.arg.string({ required: true }), publish: t.arg.boolean({ required: true }) },
     resolve: (_r, a, ctx) => publishExamSeatPlan(ctx, a.planId, a.publish),
+  }),
+);
+
+builder.mutationField("renameExamRoom", (t) =>
+  t.field({
+    type: PlanRef,
+    description: "Correct a room's number and title (a placeholder gets its real number); allDays = every day of the exam with that room. Works on published plans.",
+    authScopes: { hasPermission: "exam_routine:manage" },
+    args: {
+      planId: t.arg.string({ required: true }),
+      roomNo: t.arg.int({ required: true }),
+      newNo: t.arg.int({ required: true }),
+      title: t.arg.string({ required: true }),
+      allDays: t.arg.boolean({ required: true }),
+    },
+    resolve: (_r, a, ctx) => renameExamRoom(ctx, a.planId, a.roomNo, a.newNo, a.title, a.allDays),
+  }),
+);
+
+builder.mutationField("addExamSeatPlanComment", (t) =>
+  t.field({
+    type: PlanRef,
+    description: "A check comment on one day's seat plan (optionally about one room); the Principal(s) are told.",
+    authScopes: { hasPermission: "exam_routine:manage" },
+    args: {
+      planId: t.arg.string({ required: true }),
+      text: t.arg.string({ required: true }),
+      roomNo: t.arg.int({ required: false }),
+    },
+    resolve: (_r, a, ctx) => addExamSeatPlanComment(ctx, a.planId, a.text, a.roomNo ?? null),
+  }),
+);
+
+builder.mutationField("resolveExamSeatPlanComment", (t) =>
+  t.field({
+    type: PlanRef,
+    authScopes: { hasPermission: "exam_routine:manage" },
+    args: {
+      planId: t.arg.string({ required: true }),
+      commentId: t.arg.string({ required: true }),
+      resolved: t.arg.boolean({ required: true }),
+    },
+    resolve: (_r, a, ctx) => resolveExamSeatPlanComment(ctx, a.planId, a.commentId, a.resolved),
   }),
 );

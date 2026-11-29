@@ -25,6 +25,9 @@ import { SubjectGroupMembership } from "../modules/routine/models/SubjectGroupMe
 import { Notification } from "../modules/notifications/models/Notification";
 import { Audit } from "../modules/platform/models/Audit";
 import {
+  addExamSeatPlanComment,
+  renameExamRoom,
+  resolveExamSeatPlanComment,
   examSeatPlan,
   examSeatPlans,
   guardianExamSeats,
@@ -329,5 +332,106 @@ describe("exam seat plan (EF-1)", () => {
     await importExamSeatPlans(manager(), s.examId, JSON.stringify([day(D1, [{ t: 1, row: 0, side: "L", seats: [null, null] }])]), false);
     const [row] = await examSeatPlans(manager(), s.examId);
     await expect(publishExamSeatPlan(manager(), row!.id, true)).rejects.toThrow("কোনো শিক্ষার্থী নেই");
+  });
+
+  describe("room correction + check comments", () => {
+    const planRooms = (extra: unknown[] = []) => [
+      { no: 12, title: "নতুন কক্ষ", tables: [{ t: 1, row: 0, side: "L", seats: [null, null] }], invigilator: "Razia" },
+      ...extra,
+    ];
+    async function twoDays() {
+      const s = await setup();
+      const body = (dateKey: string, extra: unknown[] = []) => ({ dateKey, rooms: planRooms(extra), support: {} });
+      await importExamSeatPlans(
+        manager(),
+        s.examId,
+        JSON.stringify([body(D1), body(D2, [{ no: 5, title: "কক্ষ ৫", tables: [{ t: 1, row: 0, side: "L", seats: [null, null] }] }])]),
+        false,
+      );
+      const rows = await examSeatPlans(manager(), s.examId);
+      return { s, d1: rows.find((r) => r.dateKey === D1)!.id, d2: rows.find((r) => r.dateKey === D2)!.id };
+    }
+    const principal = async () => {
+      const r = await User.collection.insertOne({ name: "Principal", role: "PRINCIPAL", active: true, phone: `0171${Date.now() % 10000000}` });
+      return r.insertedId.toString();
+    };
+
+    it("renames one day, or all days of the exam; a published day may be corrected", async () => {
+      const { d1, d2 } = await twoDays();
+      let p = await renameExamRoom(manager(), d1, 12, 7, "  কক্ষ ৭  ", false);
+      expect(p.rooms.map((r) => [r.no, r.title])).toEqual([[7, "কক্ষ ৭"]]);
+      expect((await examSeatPlan(manager(), d2)).rooms.map((r) => r.no).sort((a, b) => a - b)).toEqual([5, 12]);
+
+      p = await renameExamRoom(manager(), d2, 12, 9, "কক্ষ ৯", true);
+      expect(p.rooms.map((r) => r.no).sort((a, b) => a - b)).toEqual([5, 9]);
+      // D1 had no room 12 any more (renamed above): it is untouched by the all-days run.
+      expect((await examSeatPlan(manager(), d1)).rooms.map((r) => r.no)).toEqual([7]);
+      expect(await Audit.countDocuments({ eventKind: "EXAM_SEAT_ROOM_RENAMED" })).toBe(2);
+
+      // Published plan: a correction still goes through.
+      await ExamSeatPlan.updateOne({ _id: d1 }, { publishedAt: new Date() });
+      p = await renameExamRoom(manager(), d1, 7, 8, "কক্ষ ৮", false);
+      expect(p.rooms[0]!.no).toBe(8);
+    });
+
+    it("refuses a number that another room already uses (naming the date) and a bad title", async () => {
+      const { d2 } = await twoDays();
+      await expect(renameExamRoom(manager(), d2, 12, 5, "কক্ষ ৫", false)).rejects.toThrow(D2);
+      await expect(renameExamRoom(manager(), d2, 12, 6, "   ", false)).rejects.toThrow("কক্ষের নাম");
+      await expect(renameExamRoom(manager(), d2, 12, 6, "x".repeat(81), false)).rejects.toThrow("কক্ষের নাম");
+      expect((await examSeatPlan(manager(), d2)).rooms.map((r) => r.no).sort((a, b) => a - b)).toEqual([5, 12]);
+    });
+
+    it("all-days collision on ANY affected day refuses the whole change", async () => {
+      const { d1, d2 } = await twoDays();
+      // Renaming room 12 -> 5 on all days: D2 already has a 5.
+      await expect(renameExamRoom(manager(), d1, 12, 5, "কক্ষ ৫", true)).rejects.toThrow(D2);
+      expect((await examSeatPlan(manager(), d1)).rooms.map((r) => r.no)).toEqual([12]);
+      expect(d2).toBeTruthy();
+    });
+
+    it("adds and resolves comments; open count in the summary; newest first", async () => {
+      const { d1 } = await twoDays();
+      let p = await addExamSeatPlanComment(manager(), d1, "  কক্ষ ১২-এর নম্বর ভুল  ", 12);
+      p = await addExamSeatPlanComment(manager(), d1, "সব ঠিক আছে কিনা আবার দেখুন", null);
+      expect(p.comments).toHaveLength(2);
+      expect(p.comments[0]!.text).toBe("সব ঠিক আছে কিনা আবার দেখুন");
+      expect(p.comments[1]!.roomNo).toBe(12);
+      expect(p.comments[1]!.text).toBe("কক্ষ ১২-এর নম্বর ভুল");
+      await expect(addExamSeatPlanComment(manager(), d1, "x", 99)).rejects.toThrow("কক্ষটি");
+      await expect(addExamSeatPlanComment(manager(), d1, "   ", null)).rejects.toThrow("মন্তব্য");
+      expect((await examSeatPlans(manager(), (await ExamSeatPlan.findById(d1))!.examId.toString())).find((r) => r.id === d1)!.openCommentCount).toBe(2);
+
+      p = await resolveExamSeatPlanComment(manager(), d1, p.comments[1]!.id, true);
+      expect(p.comments.find((c) => c.roomNo === 12)!.resolved).toBe(true);
+      expect((await examSeatPlans(manager(), (await ExamSeatPlan.findById(d1))!.examId.toString())).find((r) => r.id === d1)!.openCommentCount).toBe(1);
+      p = await resolveExamSeatPlanComment(manager(), d1, p.comments[1]!.id, false);
+      expect(p.comments.every((c) => !c.resolved)).toBe(true);
+    });
+
+    it("a comment tells the Principal once and never its own author", async () => {
+      const { d1 } = await twoDays();
+      const pr = await principal();
+      await addExamSeatPlanComment(manager(), d1, "ভুল আছে", 12);
+      const rows = await Notification.find({ kind: "EXAM_SEAT_PLAN_COMMENT" });
+      expect(rows).toHaveLength(1);
+      expect(String(rows[0]!.recipientUserId)).toBe(pr);
+      // Resolving does not notify again.
+      const plan = await examSeatPlan(manager(), d1);
+      await resolveExamSeatPlanComment(manager(), d1, plan.comments[0]!.id, true);
+      expect(await Notification.countDocuments({ kind: "EXAM_SEAT_PLAN_COMMENT" })).toBe(1);
+      // The Principal commenting is not told about their own comment.
+      const own = { auth: { userId: pr, role: "PRINCIPAL", permissions: ["exam_routine:manage"] } } as unknown as AppContext;
+      await addExamSeatPlanComment(own, d1, "আমার নিজের মন্তব্য", null);
+      expect(await Notification.countDocuments({ kind: "EXAM_SEAT_PLAN_COMMENT" })).toBe(1);
+    });
+
+    it("a teacher without exam_routine:manage cannot rename or comment", async () => {
+      const { d1 } = await twoDays();
+      const t = teacherCtx(await teacher("Razia"));
+      await expect(renameExamRoom(t, d1, 12, 3, "কক্ষ ৩", false)).rejects.toThrow("অনুমতি");
+      await expect(addExamSeatPlanComment(t, d1, "hi", null)).rejects.toThrow("অনুমতি");
+      await expect(resolveExamSeatPlanComment(t, d1, new Types.ObjectId().toString(), true)).rejects.toThrow("অনুমতি");
+    });
   });
 });

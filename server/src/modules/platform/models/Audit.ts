@@ -449,6 +449,8 @@ export type AuditEventKind =
   | "EXAM_SCRIPT_TAGGED"          // an exam script page added/removed or a student marked khata nei (EF-3, D-#1692) - paperId/studentId + action
   | "EXAM_SEAT_PLAN_SWAPPED"      // two seats swapped by hand (EF-1) — meta.a/b
   | "EXAM_SEAT_PLAN_STAFF_SET"     // a room invigilator or the support teachers changed by hand (EF-1) — meta.kind/roomNo/userId
+  | "EXAM_SEAT_ROOM_RENAMED"      // a room's number/title corrected (one day or all days of the exam) — meta.roomNo/newNo/title/allDays/days
+  | "EXAM_SEAT_PLAN_COMMENTED"    // a check comment added / resolved on one day's seat plan — meta.commentId/roomNo/resolved
   | "EXAM_SEAT_PLAN_PUBLISHED"    // one day's seat plan published or withdrawn (EF-1) — meta.published/dateKey
   | "EXAM_SITTING_DUTY_ASSIGNED"          // a teacher put on an exam sitting (D-#1660) — meta.examId/classId/dateKey/subject/kind/seat/teacherId
   | "EXAM_SITTING_DUTY_CHANGED"           // the teacher on a sitting swapped (D-#1660) — meta as above + fromTeacherId/reason

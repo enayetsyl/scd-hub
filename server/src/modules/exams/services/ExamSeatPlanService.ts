@@ -26,7 +26,7 @@ import { User } from "../../foundation/models/User";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
 import { SubjectGroupMembership } from "../../routine/models/SubjectGroupMembership";
 import { writeAudit } from "../../platform/services/AuditService";
-import { emitExamSeatPlanPublished } from "../../notifications/services/emitters";
+import { emitExamSeatPlanComment, emitExamSeatPlanPublished } from "../../notifications/services/emitters";
 import { Exam } from "../models/Exam";
 import { ExamRoutine, type IExamRoutineSlot } from "../models/ExamRoutine";
 import { ExamSeatPlan, type IExamSeatPlan, type ISeatRoom, type SeatLayout, type SeatSide } from "../models/ExamSeatPlan";
@@ -124,6 +124,21 @@ export interface SeatPlanShape {
   supportGirlsName: string;
   envelopes: EnvelopesShape;
   flags: FlagShape[];
+  /** Newest first. */
+  comments: CommentShape[];
+}
+
+export interface CommentShape {
+  id: string;
+  byUserId: string;
+  byName: string;
+  text: string;
+  /** 0 = the whole day. */
+  roomNo: number;
+  at: string;
+  resolved: boolean;
+  resolvedAt: string | null;
+  resolvedByName: string;
 }
 
 export interface SeatPlanSummaryShape {
@@ -133,6 +148,7 @@ export interface SeatPlanSummaryShape {
   roomCount: number;
   studentCount: number;
   missingInvigilators: number;
+  openCommentCount: number;
 }
 
 export interface MySeatDutyShape {
@@ -529,7 +545,12 @@ export function computeEnvelopes(rooms: RoomShape[]): EnvelopesShape {
 async function shapePlan(plan: IExamSeatPlan): Promise<SeatPlanShape> {
   const [h, names] = await Promise.all([
     hydrate(plan),
-    namesOf([...plan.rooms.map((r) => r.invigilatorUserId), plan.support?.boysUserId, plan.support?.girlsUserId]),
+    namesOf([
+      ...plan.rooms.map((r) => r.invigilatorUserId),
+      plan.support?.boysUserId,
+      plan.support?.girlsUserId,
+      ...(plan.comments ?? []).flatMap((c) => [c.byUserId, c.resolvedBy]),
+    ]),
   ]);
   const rooms: RoomShape[] = [...plan.rooms]
     .sort((a, b) => a.no - b.no)
@@ -565,6 +586,19 @@ async function shapePlan(plan: IExamSeatPlan): Promise<SeatPlanShape> {
     supportGirlsName: g ? names.get(g) ?? "—" : "",
     envelopes: computeEnvelopes(rooms),
     flags: computeFlags(rooms),
+    comments: [...(plan.comments ?? [])]
+      .sort((x, y) => y.at.getTime() - x.at.getTime())
+      .map((c) => ({
+        id: String(c._id),
+        byUserId: String(c.byUserId),
+        byName: names.get(String(c.byUserId)) ?? "—",
+        text: c.text,
+        roomNo: c.roomNo ?? 0,
+        at: c.at.toISOString(),
+        resolved: !!c.resolvedAt,
+        resolvedAt: c.resolvedAt ? c.resolvedAt.toISOString() : null,
+        resolvedByName: c.resolvedBy ? names.get(String(c.resolvedBy)) ?? "—" : "",
+      })),
   };
 }
 
@@ -579,6 +613,7 @@ export async function examSeatPlans(ctx: AppContext, examId: string): Promise<Se
     roomCount: p.rooms.length,
     studentCount: seatIds(p as unknown as { rooms: ISeatRoom[] }).length,
     missingInvigilators: p.rooms.filter((r) => !r.invigilatorUserId).length,
+    openCommentCount: (p.comments ?? []).filter((c) => !c.resolvedAt).length,
   }));
 }
 
@@ -690,6 +725,100 @@ export async function setSupport(
       studentIds: [],
     });
   }
+  return shapePlan(plan);
+}
+
+/**
+ * Correct a room's number and/or title (a placeholder "নতুন কক্ষ" gets its real number). allDays applies
+ * it to every day of the same exam that has a room with that number. Works on published plans too.
+ */
+export async function renameExamRoom(
+  ctx: AppContext,
+  planId: string,
+  roomNo: number,
+  newNo: number,
+  titleRaw: string,
+  allDays: boolean,
+): Promise<SeatPlanShape> {
+  const auth = must(ctx, "exam_routine:manage");
+  const title = (titleRaw ?? "").trim();
+  if (title.length < 1 || title.length > 80) throw new ExamSeatPlanError("কক্ষের নাম ১ থেকে ৮০ অক্ষরের মধ্যে হতে হবে।");
+  if (!Number.isInteger(newNo) || newNo < 1 || newNo > 999) throw new ExamSeatPlanError("কক্ষ নম্বর ১ থেকে ৯৯৯-এর মধ্যে হতে হবে।");
+  const plan = await mustPlan(planId);
+  if (!plan.rooms.some((r) => r.no === roomNo)) throw new ExamSeatPlanError("কক্ষটি পাওয়া যায়নি।");
+  const targets = allDays ? await ExamSeatPlan.find({ examId: plan.examId, "rooms.no": roomNo }) : [plan];
+  if (newNo !== roomNo) {
+    for (const p of targets) {
+      if (p.rooms.some((r) => r.no === newNo)) {
+        throw new ExamSeatPlanError(`${p.dateKey} তারিখে কক্ষ ${newNo} আগে থেকেই আছে — অন্য নম্বর দিন।`);
+      }
+    }
+  }
+  for (const p of targets) {
+    const room = p.rooms.find((r) => r.no === roomNo);
+    if (!room) continue;
+    room.no = newNo;
+    room.title = title;
+    p.markModified("rooms");
+    // Comments pinned to the old number follow the room.
+    for (const c of p.comments ?? []) if (c.roomNo === roomNo) c.roomNo = newNo;
+    await p.save();
+  }
+  await writeAudit({
+    eventKind: "EXAM_SEAT_ROOM_RENAMED",
+    actorId: auth.userId,
+    targetId: plan._id,
+    targetKind: "ExamSeatPlan",
+    meta: { roomNo, newNo, title, allDays, days: targets.map((p) => p.dateKey) },
+  });
+  // With allDays the edited plan is another document of the same _id: reload for a fresh shape.
+  return shapePlan(await mustPlan(planId));
+}
+
+/** A senior teacher notes a mistake (or a check) on one day; the Principal(s) hear once per comment. */
+export async function addExamSeatPlanComment(ctx: AppContext, planId: string, textRaw: string, roomNo?: number | null): Promise<SeatPlanShape> {
+  const auth = must(ctx, "exam_routine:manage");
+  const text = (textRaw ?? "").trim();
+  if (text.length < 1 || text.length > 1000) throw new ExamSeatPlanError("মন্তব্য ১ থেকে ১০০০ অক্ষরের মধ্যে হতে হবে।");
+  const plan = await mustPlan(planId);
+  if (roomNo != null && !plan.rooms.some((r) => r.no === roomNo)) throw new ExamSeatPlanError("কক্ষটি পাওয়া যায়নি।");
+  plan.comments.push({ byUserId: oid(auth.userId), text, roomNo: roomNo ?? null, at: new Date() } as never);
+  await plan.save();
+  const added = plan.comments[plan.comments.length - 1]!;
+  await writeAudit({
+    eventKind: "EXAM_SEAT_PLAN_COMMENTED",
+    actorId: auth.userId,
+    targetId: plan._id,
+    targetKind: "ExamSeatPlan",
+    meta: { commentId: String(added._id), roomNo: roomNo ?? null, dateKey: plan.dateKey },
+  });
+  await emitExamSeatPlanComment({
+    planId: plan._id,
+    examId: plan.examId,
+    commentId: added._id,
+    dateKey: plan.dateKey,
+    roomNo: roomNo ?? null,
+    text,
+    authorUserId: auth.userId,
+  });
+  return shapePlan(plan);
+}
+
+export async function resolveExamSeatPlanComment(ctx: AppContext, planId: string, commentId: string, resolved: boolean): Promise<SeatPlanShape> {
+  const auth = must(ctx, "exam_routine:manage");
+  const plan = await mustPlan(planId);
+  const c = plan.comments.find((x) => String(x._id) === commentId);
+  if (!c) throw new ExamSeatPlanError("মন্তব্যটি পাওয়া যায়নি।");
+  c.resolvedAt = resolved ? new Date() : null;
+  c.resolvedBy = resolved ? oid(auth.userId) : null;
+  await plan.save();
+  await writeAudit({
+    eventKind: "EXAM_SEAT_PLAN_COMMENTED",
+    actorId: auth.userId,
+    targetId: plan._id,
+    targetKind: "ExamSeatPlan",
+    meta: { commentId, resolved, dateKey: plan.dateKey },
+  });
   return shapePlan(plan);
 }
 
