@@ -192,6 +192,10 @@ jest.mock("../modules/lesson-progress/services/SyllabusTargetService", () => ({
   LPBEHIND_MINUTES: 8 * 60 + 30,
   runLessonBehind: () => Promise.resolve({ behind: 0, notified: 0 }),
 }));
+// Owner 29 Nov 2026: the exam-day seat notice reads real plans - stubbed (own tests: examSeatDayNotice.test.ts).
+jest.mock("../modules/exams/services/ExamSeatPlanService", () => ({
+  emitExamSeatDayNotices: () => Promise.resolve(0),
+}));
 jest.mock("../modules/trackers/services/MarkReminderService", () => ({
   MARK_ESCALATION_MINUTES: 9 * 60 + 30,
   runMarkEscalation: (now: unknown) => mockMarkEscalation(now),
