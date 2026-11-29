@@ -14,6 +14,7 @@ import { View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useQuery, useMutation } from "urql";
 import {
+  CURRENT_EXAM_ID_QUERY,
   EXAMS_QUERY,
   EXAM_PAPERS_QUERY,
   MY_EXAM_DUTIES_QUERY,
@@ -61,7 +62,8 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
   const [examsQ, refetchExams] = useQuery({ query: EXAMS_QUERY, variables: { academicYearId: null } });
   const exams = examsQ.data?.exams ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const examId = selectedId ?? exams[0]?.id ?? null;
+  const [curQ] = useQuery({ query: CURRENT_EXAM_ID_QUERY });
+  const examId = selectedId ?? curQ.data?.currentExamId ?? exams[0]?.id ?? null;
   const exam = exams.find((e) => e.id === examId) ?? null;
 
   const [papersQ] = useQuery({
