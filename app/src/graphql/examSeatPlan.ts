@@ -45,6 +45,19 @@ export interface EnvelopeCountT {
   count: number;
 }
 
+export interface SeatCommentT {
+  id: string;
+  byUserId: string;
+  byName: string;
+  text: string;
+  /** 0 = the whole day. */
+  roomNo: number;
+  at: string;
+  resolved: boolean;
+  resolvedAt: string | null;
+  resolvedByName: string;
+}
+
 export interface SeatPlanT {
   id: string;
   examId: string;
@@ -62,6 +75,7 @@ export interface SeatPlanT {
     rooms: { roomNo: number; title: string; total: number; counts: EnvelopeCountT[] }[];
   };
   flags: SeatFlagT[];
+  comments: SeatCommentT[];
 }
 
 export interface SeatPlanSummaryT {
@@ -71,6 +85,7 @@ export interface SeatPlanSummaryT {
   roomCount: number;
   studentCount: number;
   missingInvigilators: number;
+  openCommentCount: number;
 }
 
 export interface MySeatDutyT {
@@ -109,11 +124,12 @@ const PLAN_FIELDS = `
     rooms { roomNo title total counts { label count } }
   }
   flags { kind roomNo label a { t i name } b { t i name } }
+  comments { id byUserId byName text roomNo at resolved resolvedAt resolvedByName }
 `;
 
 export const EXAM_SEAT_PLANS = gql<{ examSeatPlans: SeatPlanSummaryT[] }, { examId: string }>`
   query ExamSeatPlans($examId: String!) {
-    examSeatPlans(examId: $examId) { id dateKey published roomCount studentCount missingInvigilators }
+    examSeatPlans(examId: $examId) { id dateKey published roomCount studentCount missingInvigilators openCommentCount }
   }
 `;
 
@@ -170,6 +186,33 @@ export const SET_EXAM_SEAT_SUPPORT = gql<
 export const PUBLISH_EXAM_SEAT_PLAN = gql<{ publishExamSeatPlan: SeatPlanT }, { planId: string; publish: boolean }>`
   mutation PublishExamSeatPlan($planId: String!, $publish: Boolean!) {
     publishExamSeatPlan(planId: $planId, publish: $publish) { ${PLAN_FIELDS} }
+  }
+`;
+
+export const RENAME_EXAM_ROOM = gql<
+  { renameExamRoom: SeatPlanT },
+  { planId: string; roomNo: number; newNo: number; title: string; allDays: boolean }
+>`
+  mutation RenameExamRoom($planId: String!, $roomNo: Int!, $newNo: Int!, $title: String!, $allDays: Boolean!) {
+    renameExamRoom(planId: $planId, roomNo: $roomNo, newNo: $newNo, title: $title, allDays: $allDays) { ${PLAN_FIELDS} }
+  }
+`;
+
+export const ADD_EXAM_SEAT_PLAN_COMMENT = gql<
+  { addExamSeatPlanComment: SeatPlanT },
+  { planId: string; text: string; roomNo?: number | null }
+>`
+  mutation AddExamSeatPlanComment($planId: String!, $text: String!, $roomNo: Int) {
+    addExamSeatPlanComment(planId: $planId, text: $text, roomNo: $roomNo) { ${PLAN_FIELDS} }
+  }
+`;
+
+export const RESOLVE_EXAM_SEAT_PLAN_COMMENT = gql<
+  { resolveExamSeatPlanComment: SeatPlanT },
+  { planId: string; commentId: string; resolved: boolean }
+>`
+  mutation ResolveExamSeatPlanComment($planId: String!, $commentId: String!, $resolved: Boolean!) {
+    resolveExamSeatPlanComment(planId: $planId, commentId: $commentId, resolved: $resolved) { ${PLAN_FIELDS} }
   }
 `;
 

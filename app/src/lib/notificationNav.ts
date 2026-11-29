@@ -230,6 +230,11 @@ export function notificationTarget(
       return guardian
         ? { tab: "GuardianSyllabusTab", screen: "ChildExamRoutine" }
         : { tab: "SyllabusTab", screen: "MyExamDuty" };
+    // Owner 29 Nov 2026: a check comment on a day's seat plan -> the Principal opens that exam's seat plan.
+    case "EXAM_SEAT_PLAN_COMMENT":
+      return refs?.examId
+        ? { tab: "ExamsTab", screen: "ExamSeatPlan", params: { examId: refs.examId } }
+        : { tab: "ExamsTab", screen: "ExamHome" };
     case "ASSIGNMENT_CHASE":
       return guardian
         ? { tab: "GuardianAssignmentsTab", screen: "ChildAssignments" }

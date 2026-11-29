@@ -7,10 +7,13 @@
  * guardians of seated children. Opened from the exam hub with an `examId`.
  */
 import React, { useState } from "react";
-import { Pressable, RefreshControl, Text, View } from "react-native";
+import { Pressable, RefreshControl, Switch, Text, View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useMutation, useQuery } from "urql";
 import {
+  ADD_EXAM_SEAT_PLAN_COMMENT,
+  RENAME_EXAM_ROOM,
+  RESOLVE_EXAM_SEAT_PLAN_COMMENT,
   EXAM_SEAT_PLAN,
   EXAM_SEAT_PLANS,
   EXAM_SEAT_STAFF,
@@ -154,6 +157,104 @@ function RoomGrid({
   );
 }
 
+/** Inline editor for a room's number and title (a placeholder room gets its real number). */
+function RoomRenameEditor({
+  room,
+  saving,
+  onSave,
+  onCancel,
+}: {
+  room: SeatRoomT;
+  saving: boolean;
+  onSave: (newNo: number, title: string, allDays: boolean) => void;
+  onCancel: () => void;
+}): React.ReactElement {
+  const [no, setNo] = useState(String(room.no));
+  const [title, setTitle] = useState(room.title);
+  const [allDays, setAllDays] = useState(true);
+  const n = Number(no);
+  const ok = Number.isInteger(n) && n >= 1 && title.trim().length > 0;
+  return (
+    <View style={{ gap: space(2), marginVertical: space(2) }}>
+      <Field label={STR.espRenameNo} value={no} onChangeText={setNo} keyboardType="number-pad" />
+      <Field label={STR.espRenameTitle} value={title} onChangeText={setTitle} autoCapitalize="sentences" />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space(2) }}>
+        <Switch value={allDays} onValueChange={setAllDays} />
+        <Body>{STR.espRenameAllDays}</Body>
+      </View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
+        <Button title={STR.espRenameSave} onPress={() => onSave(n, title, allDays)} loading={saving} disabled={!ok} />
+        <Button title={STR.espRenameCancel} variant="ghost" onPress={onCancel} />
+      </View>
+    </View>
+  );
+}
+
+const commentTime = (iso: string): string => {
+  try {
+    return new Date(iso).toLocaleString("bn-BD", { timeZone: "Asia/Dhaka", dateStyle: "short", timeStyle: "short" });
+  } catch {
+    return iso.slice(0, 16).replace("T", " ");
+  }
+};
+
+/** The check comments of one day, with a composer (optional room chip) and a resolve toggle. */
+function CommentsCard({
+  plan,
+  sending,
+  onSend,
+  onResolve,
+}: {
+  plan: SeatPlanT;
+  sending: boolean;
+  onSend: (text: string, roomNo: number | null) => Promise<boolean>;
+  onResolve: (commentId: string, resolved: boolean) => void;
+}): React.ReactElement {
+  const [text, setText] = useState("");
+  const [forRoom, setForRoom] = useState<number | null>(null);
+  const send = async () => {
+    if (await onSend(text.trim(), forRoom)) {
+      setText("");
+      setForRoom(null);
+    }
+  };
+  return (
+    <Card>
+      <H2>{STR.espCommentsTitle}</H2>
+      {plan.comments.length === 0 ? <Muted>{STR.espCommentsNone}</Muted> : null}
+      {plan.comments.map((c) => (
+        <View key={c.id} style={{ gap: space(1), marginTop: space(2), opacity: c.resolved ? 0.6 : 1 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), alignItems: "center" }}>
+            <Text style={{ ...typeScale.bodyStrong }}>{c.byName}</Text>
+            <Muted>{commentTime(c.at)}</Muted>
+            {c.roomNo ? <Badge text={fill(STR.espRoom, { n: bnNum(c.roomNo) })} tone="muted" /> : null}
+          </View>
+          <Body>{c.text}</Body>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), alignItems: "center" }}>
+            {c.resolved ? <Muted>{fill(STR.espCommentResolved, { name: c.resolvedByName })}</Muted> : null}
+            <Button
+              title={c.resolved ? STR.espCommentReopen : STR.espCommentResolve}
+              variant="ghost"
+              onPress={() => onResolve(c.id, !c.resolved)}
+            />
+          </View>
+        </View>
+      ))}
+      <View style={{ gap: space(2), marginTop: space(3) }}>
+        <Muted>{STR.espCommentRoomLabel}</Muted>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
+          <Chip label={STR.espCommentAllRooms} selected={forRoom === null} onPress={() => setForRoom(null)} />
+          {plan.rooms.map((r) => (
+            <Chip key={r.no} label={fill(STR.espRoom, { n: bnNum(r.no) })} selected={forRoom === r.no} onPress={() => setForRoom(r.no)} />
+          ))}
+        </View>
+        <Field value={text} onChangeText={setText} multiline placeholder={STR.espCommentHint} autoCapitalize="sentences" />
+        <Button title={STR.espCommentSend} onPress={send} loading={sending} disabled={!text.trim()} />
+      </View>
+    </Card>
+  );
+}
+
 function EnvelopeTable({ plan }: { plan: SeatPlanT }): React.ReactElement {
   const colors = useColors();
   const labels = plan.envelopes.labels;
@@ -207,6 +308,10 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
   const [, setSupport] = useMutation(SET_EXAM_SEAT_SUPPORT);
   const [publishing, publish] = useMutation(PUBLISH_EXAM_SEAT_PLAN);
   const [importing, importPlans] = useMutation(IMPORT_EXAM_SEAT_PLANS);
+  const [renaming, renameRoom] = useMutation(RENAME_EXAM_ROOM);
+  const [commenting, addComment] = useMutation(ADD_EXAM_SEAT_PLAN_COMMENT);
+  const [, resolveComment] = useMutation(RESOLVE_EXAM_SEAT_PLAN_COMMENT);
+  const [editingRoom, setEditingRoom] = useState(false);
 
   // Mutations return the whole updated plan; keep it so the grid redraws at once.
   const [override, setOverride] = useState<SeatPlanT | null>(null);
@@ -283,6 +388,41 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
     relist({ requestPolicy: "network-only" });
   };
 
+  const onRename = async (newNo: number, title: string, allDays: boolean) => {
+    if (!plan || !room) return;
+    const r = await renameRoom({ planId: plan.id, roomNo: room.no, newNo, title, allDays });
+    if (r.error) return fail(r.error);
+    if (r.data) {
+      setOverride(r.data.renameExamRoom);
+      setRoomNo(newNo);
+      setEditingRoom(false);
+      setMsg(null);
+    }
+    relist({ requestPolicy: "network-only" });
+    // Another day may have been renamed too: drop the cached copy of the plan.
+    if (planId) replan({ requestPolicy: "network-only" });
+  };
+
+  const onSendComment = async (text: string, forRoom: number | null): Promise<boolean> => {
+    if (!plan) return false;
+    const r = await addComment({ planId: plan.id, text, roomNo: forRoom });
+    if (r.error) {
+      fail(r.error);
+      return false;
+    }
+    if (r.data) setOverride(r.data.addExamSeatPlanComment);
+    relist({ requestPolicy: "network-only" });
+    return true;
+  };
+
+  const onResolveComment = async (commentId: string, resolved: boolean) => {
+    if (!plan) return;
+    const r = await resolveComment({ planId: plan.id, commentId, resolved });
+    if (r.error) return fail(r.error);
+    if (r.data) setOverride(r.data.resolveExamSeatPlanComment);
+    relist({ requestPolicy: "network-only" });
+  };
+
   const onImport = async () => {
     const r = await importPlans({ examId, json });
     if (r.error) return fail(r.error);
@@ -342,7 +482,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
               {plans.map((p) => (
                 <Chip
                   key={p.id}
-                  label={`${fullDateLabel(p.dateKey)}${p.published ? " ✓" : ""}`}
+                  label={`${fullDateLabel(p.dateKey)}${p.published ? " ✓" : ""}${p.openCommentCount > 0 ? ` 💬${bnNum(p.openCommentCount)}` : ""}`}
                   selected={p.id === planId}
                   onPress={() => {
                     setChosen(p.id);
@@ -350,6 +490,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
                     setRoomNo(null);
                     setPicked(null);
                     setAsking(false);
+                    setEditingRoom(false);
                   }}
                 />
               ))}
@@ -425,6 +566,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
                     onPress={() => {
                       setRoomNo(r.no);
                       setPicked(null);
+                      setEditingRoom(false);
                     }}
                   />
                 ))}
@@ -436,6 +578,13 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
                     {fill(STR.espRoom, { n: bnNum(room.no) })}
                     {room.title ? ` — ${room.title}` : ""}
                   </Body>
+                  {editingRoom ? (
+                    <RoomRenameEditor key={room.no} room={room} saving={renaming.fetching} onSave={onRename} onCancel={() => setEditingRoom(false)} />
+                  ) : (
+                    <View style={{ flexDirection: "row", marginTop: space(1) }}>
+                      <Button title={STR.espRenameBtn} variant="ghost" onPress={() => setEditingRoom(true)} />
+                    </View>
+                  )}
                   <View style={{ marginVertical: space(2) }}>
                     <Select
                       label={STR.espInvigilator}
@@ -458,6 +607,8 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
                   </View>
                 </Card>
               ) : null}
+
+              <CommentsCard key={plan.id} plan={plan} sending={commenting.fetching} onSend={onSendComment} onResolve={onResolveComment} />
 
               <EnvelopeTable plan={plan} />
             </>

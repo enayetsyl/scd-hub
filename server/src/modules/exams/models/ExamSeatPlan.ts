@@ -37,6 +37,17 @@ export interface ISeatRoom {
   tables: ISeatTable[];
 }
 
+export interface ISeatComment {
+  _id: Types.ObjectId;
+  byUserId: Types.ObjectId;
+  text: string;
+  /** The room the comment is about; null = the whole day. */
+  roomNo?: number | null;
+  at: Date;
+  resolvedAt?: Date | null;
+  resolvedBy?: Types.ObjectId | null;
+}
+
 export interface IExamSeatPlan extends Document {
   _id: Types.ObjectId;
   examId: Types.ObjectId;
@@ -46,6 +57,8 @@ export interface IExamSeatPlan extends Document {
   support: { boysUserId?: Types.ObjectId | null; girlsUserId?: Types.ObjectId | null };
   publishedAt?: Date | null;
   publishedBy?: Types.ObjectId | null;
+  /** A senior teacher's check notes on this day (owner 29 Nov 2026). */
+  comments: ISeatComment[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -71,6 +84,15 @@ const RoomSchema = new Schema<ISeatRoom>(
   { _id: false },
 );
 
+const CommentSchema = new Schema<ISeatComment>({
+  byUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+  text: { type: String, required: true, trim: true, maxlength: 1000 },
+  roomNo: { type: Number, default: null },
+  at: { type: Date, default: () => new Date() },
+  resolvedAt: { type: Date, default: null },
+  resolvedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+});
+
 const ExamSeatPlanSchema = new Schema<IExamSeatPlan>(
   {
     examId: { type: Schema.Types.ObjectId, ref: "Exam", required: true },
@@ -82,6 +104,7 @@ const ExamSeatPlanSchema = new Schema<IExamSeatPlan>(
     },
     publishedAt: { type: Date, default: null },
     publishedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    comments: { type: [CommentSchema], default: [] },
   },
   { timestamps: true },
 );

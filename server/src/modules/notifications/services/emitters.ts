@@ -103,6 +103,8 @@ const dedupeKeys = {
   examDuty: (dutyId: string, rev: number, recipientUserId: string, what: string) => `EXDUTY:${dutyId}:${rev}:${recipientUserId}:${what}`,
   /** Exam seat plan published (EF-1, D-#1690): once per plan + recipient — a re-publish or a later room edit never repeats it. */
   examSeatPlan: (planId: string, recipientId: string) => `EXSEAT:${planId}:${recipientId}`,
+  /** Exam seat plan check comment: per comment + recipient. */
+  examSeatPlanComment: (commentId: string, recipientId: string) => `EXSEATC:${commentId}:${recipientId}`,
   /** Exam paper review loop (EF-4, D-#1693): per paper + recipient + ROUND, so a second loop round tells them again. */
   examPaperLoop: (what: string, paperId: string, recipientId: string, round: number) => `EXPLOOP:${what}:${paperId}:${recipientId}:${round}`,
   /** One delivered-notice per print job (PQ-5, D-#281). */
@@ -2855,6 +2857,37 @@ export async function emitExamSeatPlanPublished(ev: ExamSeatPlanPublishedEvent):
         }),
       ),
     );
+  });
+}
+
+export interface ExamSeatPlanCommentEvent {
+  planId: IdLike;
+  examId: IdLike;
+  commentId: IdLike;
+  dateKey: string;
+  roomNo: number | null;
+  text: string;
+  authorUserId: IdLike;
+}
+
+/** A check comment on a day's seat plan -> the Principal(s), never the author. Tap -> that exam's seat plan screen. */
+export async function emitExamSeatPlanComment(ev: ExamSeatPlanCommentEvent): Promise<void> {
+  return bestEffort("exam seat plan comment", async () => {
+    const [y, m, d] = ev.dateKey.split("-");
+    const when = bnNum(`${d}/${m}/${y}`);
+    const principals = (await User.find(actingAsFilter(["PRINCIPAL"])).select("_id").lean()) as unknown as Array<{ _id: IdLike }>;
+    const body = ev.text.length > 140 ? `${ev.text.slice(0, 140)}…` : ev.text;
+    for (const uid of [...new Set(principals.map((p) => p._id.toString()))]) {
+      if (uid === ev.authorUserId.toString()) continue;
+      await emit({
+        recipientUserId: uid,
+        kind: "EXAM_SEAT_PLAN_COMMENT",
+        titleBn: "আসন পরিকল্পনায় নতুন মন্তব্য",
+        bodyBn: `${when} তারিখ${ev.roomNo ? ` · কক্ষ ${bnNum(String(ev.roomNo))}` : ""} — ${body}`,
+        refs: { examId: ev.examId.toString(), date: ev.dateKey },
+        dedupeKey: dedupeKeys.examSeatPlanComment(ev.commentId.toString(), uid),
+      });
+    }
   });
 }
 
