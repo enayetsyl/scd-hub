@@ -1963,3 +1963,4 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 - 2026-11-28 feat(exams): EF-4 exam paper review loop (reviewer submit, Principal accept/reject and approve per question, reviewer final approval, edit clears approval, finalize shortcut removed, school default reviewer) (D-#1693) — commit bcc561dd
 - 2026-11-28 feat(exams): EF-5 FINAL exam paper goes to the Office print queue (EXAM_PAPER, server PDF, CLASS_ENROLLED copies with reason and history, envelope record, reopen cancels or flags stale, reprint rule) (D-#1694) — commit c41a9029
 - 2026-11-28 fix(exams): review fixes for the exam-flow slices EF-1..EF-5 — commit 55a16a26
+- 2026-11-29 docs(annual-assignment): Nursery বার্ষিক বন্ধের এসাইনমেন্ট live in the app (NUR-2026 v2 text + PDF), KG draft booklet (kg-booklet.html) for the owner's comments, generators build-kg.cjs + gen-content-nur.cjs

@@ -1,0 +1,356 @@
+<title>নার্সারি বার্ষিক খাতা</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Naskh+Arabic:wght@500;700&display=swap">
+<style>
+/* Layout: a stack of A4 sheets (the real print size) on a desk-grey ground; each sheet is one day of the booklet */
+:root{
+  --desk:#e7eaee; --deskInk:#24303d; --deskMuted:#5c6977; --link:#1f5fa0;
+  --paper:#ffffff; --ink:#151b22; --soft:#5d6873; --rule:#9aa4ae; --tint:#eef3f8; --accent:#1f5fa0;
+  --font:"Hind Siliguri","Noto Sans Bengali",system-ui,sans-serif;
+  --ar:"Noto Naskh Arabic","Amiri",serif;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--desk:#161b21;--deskInk:#e3e9ef;--deskMuted:#9aa8b6;--link:#8cc0f0;color-scheme:dark}}
+:root[data-theme="dark"]{--desk:#161b21;--deskInk:#e3e9ef;--deskMuted:#9aa8b6;--link:#8cc0f0;color-scheme:dark}
+body{background:var(--desk);color:var(--deskInk);font-family:var(--font);margin:0}
+.top{max-width:210mm;margin:0 auto;padding-block:20px 8px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:8px}
+.top h1{margin:0;font-size:1.5rem;text-wrap:balance}
+.top p{margin:0;color:var(--deskMuted);font-size:.95rem;line-height:1.6}
+.top a{color:var(--link);font-weight:600}
+.shell{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:8px 40px}
+.book{width:210mm;margin:0 auto;display:grid;gap:10mm}
+
+/* ---------- the sheet (always paper-white: it previews print) ---------- */
+.page{width:210mm;height:297mm;background:var(--paper);color:var(--ink);box-shadow:0 2px 10px rgba(0,0,0,.18);position:relative;overflow:hidden;font-size:11.5pt;line-height:1.5}
+.pc{position:absolute;inset:11mm 12mm 10mm;display:flex;flex-direction:column;gap:3mm}
+.ph{display:flex;justify-content:space-between;font-size:9pt;color:var(--soft);border-bottom:.4mm solid var(--ink);padding-bottom:1mm}
+.dayline{display:flex;align-items:baseline;gap:4mm;flex-wrap:wrap}
+.dn{font-size:20pt;font-weight:700;color:var(--accent)}
+.dd{font-size:11pt;color:var(--soft)}
+.sub{margin-left:auto;font-weight:700;font-size:12.5pt;border:.4mm solid var(--ink);border-radius:2mm;padding:0 3mm}
+.quran{background:var(--tint);border-radius:2mm;padding:1.5mm 3mm;display:flex;justify-content:space-between;gap:3mm;align-items:center}
+.part{display:grid;gap:1.5mm}
+.part h3{margin:0;font-size:12.5pt;display:flex;align-items:center;gap:2mm}
+.pn{display:inline-grid;place-items:center;width:6.5mm;height:6.5mm;border-radius:50%;background:var(--ink);color:var(--paper);font-size:10pt}
+.task{display:grid;grid-template-columns:9mm 1fr;gap:2mm;padding:1.2mm 0;border-top:.2mm dashed var(--rule)}
+.task:first-of-type{border-top:0}
+.tn{font-weight:700;color:var(--accent)}
+.ins{font-weight:600}
+.tb{display:grid;gap:1.5mm;margin-top:1mm}
+.wr{display:flex;flex-wrap:wrap;gap:1.2mm;align-items:center}
+.wr.rtl{direction:rtl}
+.c{display:inline-grid;place-items:center;width:10mm;height:10mm;border:.35mm solid var(--ink);border-radius:1mm;font-size:14pt;font-weight:600}
+.c.f{border-color:transparent;background:var(--tint)}
+.c.s{width:8mm;height:8mm}
+.arr{color:var(--soft);padding:0 1mm}
+.jl{display:flex;gap:2mm;align-items:center;flex-wrap:wrap}
+.jl .lb{width:7mm;color:var(--soft)}
+.jl .ch{font-size:14pt;letter-spacing:2mm;min-width:32mm}
+.ar{font-family:var(--ar);font-size:1.15em;direction:rtl;unicode-bidi:isolate}
+.tk{display:inline-flex;align-items:center;gap:1.5mm;white-space:nowrap;font-size:10.5pt}
+.cb{display:inline-block;width:4.5mm;height:4.5mm;border:.35mm solid var(--ink);border-radius:.8mm}
+.big{font-size:16pt;font-weight:700;letter-spacing:3mm}
+.pics{display:flex;flex-wrap:wrap;gap:3mm}
+.pic{display:grid;justify-items:center;gap:1mm;border:.25mm solid var(--rule);border-radius:2mm;padding:1.5mm 2mm;min-width:22mm}
+.pic .em{font-size:22pt;line-height:1.1}
+.pic .opt{font-size:13pt}
+.pic small{font-size:7.5pt;color:var(--soft)}
+.cnt{display:grid;grid-template-columns:repeat(5,5mm);font-size:10pt;line-height:1.25;justify-content:center}
+.cl{white-space:nowrap;font-size:11pt;letter-spacing:.5mm}
+.match{display:grid;grid-template-columns:auto 30mm auto;row-gap:1.5mm;align-items:center;justify-content:start}
+.match .d1,.match .d2{width:2mm;height:2mm;border-radius:50%;background:var(--ink)}
+.match .mid{display:flex;justify-content:space-between;align-items:center}
+.match .r{border:.3mm solid var(--ink);border-radius:1.5mm;padding:0 4mm;font-size:14pt;font-weight:600;min-width:9mm;text-align:center}
+.draw{flex:1;min-height:28mm;border:.35mm dashed var(--rule);border-radius:2mm;position:relative}
+.draw span{position:absolute;right:2mm;bottom:1mm;font-size:8pt;color:var(--soft)}
+.grow{flex:1;display:flex;flex-direction:column;gap:1.5mm}
+.foot{display:flex;justify-content:space-between;font-size:9.5pt;color:var(--soft);border-top:.25mm solid var(--rule);padding-top:1.5mm;margin-top:auto}
+.sig{display:inline-block;width:45mm;border-bottom:.3mm solid var(--ink)}
+table.tt{width:100%;border-collapse:collapse;font-size:10pt}
+.tt td,.tt th{border:.25mm solid var(--rule);padding:.4mm 2mm;text-align:left;vertical-align:middle}
+.tt th{background:var(--tint)}
+.tt td.ck{width:20mm;text-align:center}
+.cover h1{font-size:23pt;margin:0;color:var(--accent);line-height:1.25}
+.field{display:flex;gap:3mm;align-items:end;font-size:13pt}
+.field .ln{flex:1;border-bottom:.35mm solid var(--ink);height:7mm}
+.notes{list-style-type:bengali;margin:0;padding-left:6mm;display:grid;gap:1.5mm}
+@page{size:A4;margin:0}
+@media print{
+  body{background:#fff}
+  .top{display:none}
+  .shell{padding:0}
+  .book{gap:0;zoom:1!important}
+  .page{box-shadow:none;break-after:page}
+}
+</style>
+
+<div class="top">
+  <h1>নার্সারি · বার্ষিক বন্ধের এসাইনমেন্ট ২০২৬</h1>
+  <p>চূড়ান্ত খাতার ছাপার রূপ: প্রচ্ছদ, ১৯ দিনের পাতা আর শিক্ষকের যাচাই-তালিকা, A4 মাপে। ছবির কাজে এখানে নমুনা ছবি; ছাপার সময় বইয়ের পাতার ছবি বসবে। <a href="nursery-booklet.pdf" target="_blank" rel="noopener">PDF খুলুন</a></p>
+</div>
+<div class="shell"><div class="book" id="book"></div></div>
+
+<script>
+const bn = (n) => String(n).replace(/\d/g, (x) => "০১২৩৪৫৬৭৮৯"[x]);
+const A = (s) => `<span class="ar">${s}</span>`;
+const cb = '<span class="cb"></span>';
+const tick = (t) => `<span class="tk">${cb} ${t}</span>`;
+const box = (s = "", cls = "") => `<span class="c ${s ? "f" : ""} ${cls}">${s}</span>`;
+const boxes = (n, cls = "") => Array(n).fill(box("", cls)).join("");
+// a row of cells; "_" = empty box to write in
+const seq = (str, rtl, cls = "") => `<div class="wr ${rtl ? "rtl" : ""}">${str.split(" ").map((x) => (x === "_" ? box("", cls) : box(rtl ? A(x) : x, cls))).join("")}</div>`;
+const grid = (n, rtl) => `<div class="wr ${rtl ? "rtl" : ""}">${boxes(n)}</div>`;
+const jumble = (lb, letters, n, rtl) => `<div class="jl"><span class="lb">${lb}</span><span class="ch">${rtl ? A(letters) : letters}</span><span class="arr">→</span><span class="wr ${rtl ? "rtl" : ""}">${boxes(n, "s")}</span></div>`;
+const pic = (em, cap, opt) => `<span class="pic"><span class="em">${em}</span>${opt ? `<span class="opt">${opt}</span>` : ""}${cap ? `<small>${cap}</small>` : ""}</span>`;
+const pics = (...p) => `<div class="pics">${p.join("")}</div>`;
+const cnt = (em, n) => `<span class="cnt">${Array(n).fill(`<span>${em}</span>`).join("")}</span>`;
+const cl = (em, n) => `<span class="cl">${em.repeat(n)}</span>`;
+const match = (L, R) => `<div class="match">${L.map((l, i) => `<span>${l}</span><span class="mid"><span class="d1"></span><span class="d2"></span></span><span class="r">${R[i]}</span>`).join("")}</div>`;
+const say = (items, rtl) => `<div class="big">${rtl ? A(items) : items}</div>`;
+const T = (no, ins, body = "", end = "") => ({ no, ins, body, end });
+
+const DAYS = [
+  { n: 1, date: "শনিবার, ১২ ডিসেম্বর", subj: "বাংলা · স্বরবর্ণ",
+    s1: "বাংলা বই পৃষ্ঠা ৪: আম আর আনারসের ছবি দেখে প্রিয় ফলের কথা বলো।",
+    tasks: [
+      T("২.১", "খালি ঘরে সব স্বরবর্ণ মুখস্থ লেখো (অ থেকে ঔ)।", grid(11)),
+      T("২.২", "এলোমেলো স্বরবর্ণ সাজিয়ে লেখো।", jumble("(ক)", "ই আ উ অ ঈ", 5) + jumble("(খ)", "এ ঊ ঋ উ ঐ", 5) + jumble("(গ)", "ও এ ঔ ঐ ঋ", 5)),
+      T("২.৩", "মুখে বলো: প্রতিটি বর্ণ দিয়ে বইয়ের ২টি করে শব্দ।", say("অ আ ই উ এ"), tick("বলেছি")),
+    ],
+    s3: { t: "শীতের প্রিয় খাবারের ছবি আঁকো। আল্লাহ আমাদের এই মজার খাবার দিয়েছেন, তাই বলো “আলহামদুলিল্লাহ”।", draw: true },
+    s4: "খাওয়ার আগে “বিসমিল্লাহ”, পরে “আলহামদুলিল্লাহ” বলেছি।" },
+  { n: 2, date: "রবিবার, ১৩ ডিসেম্বর", subj: "গণিত · ১ থেকে ৫০",
+    s1: "গণিত বইয়ের একটি পাতা দেখে জিনিস গুনে বলো।",
+    tasks: [
+      T("২.১", "খালি ঘরে ১ থেকে ২৫ লেখো।", grid(25)),
+      T("২.২", "খালি ঘর পূরণ করো (২৬ থেকে ৫০)।", seq("২৬ ২৭ _ ২৯ ৩০ _ ৩২ ৩৩ _ ৩৫ ৩৬ _ ৩৮ ৩৯ _ ৪১ ৪২ _ ৪৪ ৪৫ _ ৪৭ ৪৮ _ ৫০")),
+      T("২.৩", "তারা গুনে খালি ঘরে লেখো।", `<div class="wr"><span style="font-size:15pt;letter-spacing:1.5mm">★★★★★★★★</span><span class="arr">=</span>${box()}</div>`),
+    ],
+    s3: { t: "আকাশে আজ কী দেখলে? আকাশের ছবি আঁকো।", draw: true },
+    s4: "ঘরে ঢোকার সময় সালাম দিয়েছি।" },
+  { n: 3, date: "সোমবার, ১৪ ডিসেম্বর", subj: "ইংরেজি · Capital letters",
+    s1: "English book পৃষ্ঠা ১৫ (key, kite) — জিনিসের নাম ইংরেজিতে বলো।",
+    tasks: [
+      T("২.১", "Write A to Z (capital letters).", grid(26)),
+      T("২.২", "Write the small letter.", `<div class="wr">${["A", "B", "D", "G", "H", "M", "R", "T"].map((x) => box(x) + box()).join('<span style="width:2mm"></span>')}</div>`),
+      T("২.৩", "Say 2 words from your book with each letter.", say("A B C D E"), tick("I said it")),
+    ],
+    s3: { t: "আজ হাত দিয়ে কোন ভালো কাজ করলে? বড়োদের বলো, আর যে জিনিসটি গুছিয়েছ তার ছবি আঁকো।", draw: true },
+    s4: "ডাইনিং টেবিলে খাবার সাজাতে আর খাওয়ার পরে গুছাতে সাহায্য করেছি।" },
+  { n: 4, date: "মঙ্গলবার, ১৫ ডিসেম্বর", subj: "আরবি · হরফ",
+    s1: "রওদাতুল আতফাল পৃষ্ঠা ৭৫: আঙুল রেখে সব হরফ পড়ো।",
+    tasks: [
+      T("২.১", `খালি ঘরে আলিফ থেকে ইয়া পর্যন্ত সব হরফ মুখস্থ লেখো (ডান দিক থেকে শুরু)।`, grid(28, true)),
+      T("২.২", "আগের ও পরের হরফ লেখো (ডানে আগের, বাঁয়ে পরের)।", `<div class="wr rtl">${box()}${box(A("ف"))}${box()}<span style="width:8mm"></span>${box()}${box(A("م"))}${box()}</div>`),
+      T("২.৩", "মুখে বলো: প্রতিটি হরফ দিয়ে বইয়ের ২টি করে শব্দ।", say("ب ت ج د ر", true), tick("বলেছি")),
+    ],
+    s3: { t: "সত্য কথা বলা নবীজি (সা.)-এর সুন্নাহ। বড়োরা জিজ্ঞেস করবেন: “ভুল করে কিছু ভেঙে ফেললে তুমি কী বলবে?” মুখে উত্তর দাও।", tick: "বলেছি" },
+    s4: "নিজের জুতা-স্যান্ডেল জায়গামতো রেখেছি।" },
+  { n: 5, date: "বুধবার, ১৬ ডিসেম্বর", subj: "বাংলা · ব্যঞ্জনবর্ণ",
+    s1: "বাংলা বই পৃষ্ঠা ৪৫-এর ফলের ছবি দেখে শুরু করো: ১০টি ফলের নাম আর ১০টি ফুলের নাম বলো।",
+    tasks: [
+      T("২.১", "খালি ঘরে সব ব্যঞ্জনবর্ণ মুখস্থ লেখো (ক থেকে ঁ)।", grid(39)),
+      T("২.২", "এলোমেলো ব্যঞ্জনবর্ণ সাজিয়ে লেখো।", jumble("(ক)", "গ ঙ ক ঘ খ", 5) + jumble("(খ)", "ত ন থ ধ দ", 5) + jumble("(গ)", "স হ শ ষ", 4)),
+      T("২.৩", "মুখে বলো: প্রতিটি বর্ণ দিয়ে বইয়ের ২টি করে শব্দ।", say("ক খ গ চ জ"), tick("বলেছি")),
+    ],
+    s3: { t: "বাড়ির কাছের একটি গাছ আর তার পাতা বা ফলের ছবি আঁকো।", draw: true },
+    s4: "ময়লা ঝুড়িতে ফেলেছি।" },
+  { n: 6, date: "বৃহস্পতিবার, ১৭ ডিসেম্বর", subj: "গণিত · Numbers 1–25",
+    s1: "১ থেকে ২০ বাংলায় আর ইংরেজিতে গুনে বলো।",
+    tasks: [
+      T("২.১", "খালি ঘরে 1 থেকে 25 লেখো (ইংরেজি অঙ্কে)।", grid(25)),
+      T("২.২", "আগের ও পরের সংখ্যা লেখো।", `<div class="wr">${box()}${box("19")}${box()}<span style="width:8mm"></span>${box()}${box("৩০")}${box()}</div>`),
+      T("২.৩", "দাগ টেনে মিল করো।", match(["১২", "২৫", "৪০"], ["40", "12", "25"])),
+    ],
+    s3: { t: "পানি না থাকলে কী অসুবিধা হতো? মুখে বলো, আর পানির একটি জিনিসের ছবি আঁকো (কল, কলসি, বৃষ্টি)।", draw: true },
+    s4: "পানির কল দরকার ছাড়া খোলা রাখিনি।" },
+  { n: 7, date: "শনিবার, ১৯ ডিসেম্বর", subj: "ইংরেজি · Small letters",
+    s1: "English book পৃষ্ঠা ২ (ball, banana) — ছবির নাম বলো।",
+    tasks: [
+      T("২.১", "Write a to z (small letters).", grid(26)),
+      T("২.২", "Rearrange the letters.", jumble("(a)", "D B E A C", 5) + jumble("(b)", "k i l h j", 5)),
+      T("২.৩", "Say 2 words from your book with each letter. Then say 8 colour names.", say("F G H I J"), tick("I said it")),
+    ],
+    s3: { t: "রাতে আকাশ দেখো, চাঁদ আর তারার ছবি আঁকো। এত সুন্দর চাঁদ-তারা আল্লাহ বানিয়েছেন; সুন্দর কিছু দেখে আমরা আল্লাহর প্রশংসা করে বলি “সুবহানাল্লাহ”।", draw: true },
+    s4: "নিজের বিছানা নিজে গুছিয়েছি।" },
+  { n: 8, date: "রবিবার, ২০ ডিসেম্বর", subj: "বাংলা · আগের ও পরের বর্ণ",
+    s1: "বাংলা বই পৃষ্ঠা ২৩: ঘুড়ি আর ঘড়ির ছবি দেখে বলো।",
+    tasks: [
+      T("২.১", "আগের বর্ণ আর পরের বর্ণ লেখো।", `<div class="wr">${["ঈ", "ঐ", "খ", "ঞ", "ম"].map((x) => box() + box(x)).join('<span style="width:3mm"></span>')}</div><div class="wr">${["উ", "ও", "চ", "ড", "য"].map((x) => box(x) + box()).join('<span style="width:3mm"></span>')}</div>`),
+      T("২.২", "খালি ঘরে সঠিক বর্ণ লেখো।", seq("অ আ _ ঈ উ _ ঋ এ _ ও ঔ") + `<div class="wr">${seq("ক খ গ _ ঙ")}<span style="width:4mm"></span>${seq("প ফ _ ভ ম")}<span style="width:4mm"></span>${seq("শ ষ _ হ")}</div>`),
+      T("২.৩", "মুখে বলো: প্রতিটি বর্ণ দিয়ে বইয়ের ২টি করে শব্দ। তারপর ১০টি সবজির নাম।", say("ট ড ত দ ন"), tick("বলেছি")),
+    ],
+    s3: { t: "আজ কাকে কাকে প্রথমে সালাম দিলে? বড়োদের বলো।", tick: "বলেছি" },
+    s4: "বড়োদের আগে নিজে সালাম দিয়েছি।" },
+  { n: 9, date: "সোমবার, ২১ ডিসেম্বর", subj: "গণিত · 26–50 আর সাজানো",
+    s1: "১ থেকে ৫০ বাংলায়, তারপর 1 to 50 ইংরেজিতে গুনে বলো।",
+    tasks: [
+      T("২.১", "খালি ঘরে 26 থেকে 50 লেখো (ইংরেজি অঙ্কে)।", grid(25)),
+      T("২.২", "ছোট থেকে বড় সাজিয়ে লেখো।", jumble("(ক)", "১৮ ৯ ৩৫ ২ ২৭", 5) + jumble("(খ)", "41 14 7 33 20", 5)),
+      T("২.৩", "দশ দশ করে খালি ঘর পূরণ করো।", `<div class="wr">${seq("১০ _ ৩০ _ ৫০")}<span style="width:8mm"></span>${seq("10 20 _ 40 _")}</div>`),
+    ],
+    s3: { t: "প্রতিবেশীর জন্য কী ভালো কাজ করতে পারো? মুখে বলো, আর তাঁকে দেওয়ার মতো একটি উপহারের ছবি আঁকো।", draw: true },
+    s4: "বড়োদের সাথে গিয়ে প্রতিবেশীর খোঁজ নিয়েছি।" },
+  { n: 10, date: "মঙ্গলবার, ২২ ডিসেম্বর", subj: "আরবি · হরফ সাজাই, ছবি দেখে লিখি",
+    s1: `রওদাতুল আতফাল পৃষ্ঠা ৭: ${A("ب")} আর ${A("بَيْتٌ")}-এর ছবি দেখে বলো।`,
+    tasks: [
+      T("২.১", "সঠিক তারতিবে হরফ লেখো।", jumble("(ক)", "ت ا ث ب", 4, true) + jumble("(খ)", "خ ج ح", 3, true) + jumble("(গ)", "ر ذ د ز", 4, true) + jumble("(ঘ)", "ص ش س", 3, true)),
+      T("২.২", "ছবি দেখে শব্দের প্রথম হরফ লেখো।", pics(pic("🏠", "", box()), pic("🐪", "", box()), pic("🐓", "", box()), pic("🐘", "", box()), pic("🍌", "", box()))),
+      T("২.৩", "মুখে বলো: প্রতিটি হরফ দিয়ে বইয়ের ২টি করে শব্দ।", say("س ف ق ل م", true), tick("বলেছি")),
+    ],
+    s3: { t: "বাড়ির কাছের মসজিদের ছবি আঁকো।", draw: true },
+    s4: "কাপড় ভাঁজ করতে সাহায্য করেছি।" },
+  { n: 11, date: "বুধবার, ২৩ ডিসেম্বর", subj: "ইংরেজি · Missing, before, after",
+    s1: "English book পৃষ্ঠা ২৫ (sun, ship) — ছবির নাম বলো।",
+    tasks: [
+      T("২.১", "Fill in the missing small letters.", seq("a b _ d e _ g h _ j k _ m n _ p q _ s t _ v w _ y _", false, "s")),
+      T("২.২", "Write the letter before and the letter after.", `<div class="wr">${["C", "H", "N", "S", "e"].map((x) => box() + box(x)).join('<span style="width:3mm"></span>')}</div><div class="wr">${["F", "L", "R", "j", "u"].map((x) => box(x) + box()).join('<span style="width:3mm"></span>')}</div>`),
+      T("২.৩", "Say 2 words from your book with each letter. Then say the 7 day names.", say("K L M N O"), tick("I said it")),
+    ],
+    s3: { t: "আজ কার সাথে কী ভাগ করে খেলে বা খেললে? বড়োদের বলো।", tick: "বলেছি" },
+    s4: "খাবার বা খেলনা ভাগ করেছি।" },
+  { n: 12, date: "বৃহস্পতিবার, ২৪ ডিসেম্বর", subj: "বাংলা · ছবি দেখে বর্ণ",
+    s1: "বাংলা বই পৃষ্ঠা ৪২: নৌকা আর নদীর ছবি দেখে বলো।",
+    tasks: [
+      T("২.১", "ছবি দেখে প্রথম বর্ণটি লেখো।", pics(pic("🍍", "", box()), pic("🐫", "", box()), pic("⏰", "", box()), pic("🚢", "", box()), pic("⛵", "", box()))),
+      T("২.২", "দাগ টেনে ছবির সাথে শব্দ মিলাও।", match([pic("🪜"), pic("🍎🍌"), pic("📖"), pic("🛖"), pic("🖊️")], ["কলম", "মই", "ঘর", "বই", "ফল"])),
+      T("২.৩", "মুখে বলো: ৪ দিক, ৭ দিন আর ৬ ঋতুর নাম। তারপর ১০টি পাখির নাম।", "", tick("বলেছি")),
+    ],
+    s3: { t: "আল্লাহর কোন সৃষ্টি দেখে অবাক হয়েছ? তার ছবি আঁকো (আকাশ, গাছ, ফুল, পাহাড়, নদী)।", draw: true },
+    s4: "হাঁচির পরে “আলহামদুলিল্লাহ” বলেছি।" },
+  { n: 13, date: "শনিবার, ২৬ ডিসেম্বর", subj: "গণিত · ঘরের জিনিস গুনি",
+    s1: "ঘরে কোন জিনিস অনেক আছে, বড়োদের বলো।",
+    tasks: [
+      T("২", "ঘরের জিনিস গুনে প্রতিটির জন্য একটি করে গোল আঁকো, তারপর সংখ্যা লেখো।",
+        `<table class="tt"><tr><th style="width:28mm">জিনিস</th><th>গোল আঁকো</th><th style="width:20mm">সংখ্যা</th></tr>${["চামচ", "প্লেট", "জানালা", "দরজা", "জুতা"].map((x) => `<tr style="height:12mm"><td>${x}</td><td></td><td class="ck">${box()}</td></tr>`).join("")}</table>`),
+    ],
+    s3: { t: "পরিবারে কাকে কীভাবে সাহায্য করতে পারো? বড়োদের বলো।", tick: "বলেছি" },
+    s4: "খাওয়া শেষে প্লেট জায়গামতো রেখেছি।" },
+  { n: 14, date: "রবিবার, ২৭ ডিসেম্বর", subj: "ইংরেজি · Pictures and letters",
+    s1: "English book-এর একটি পাতা খোলো, একটি জিনিসের নাম বলো।",
+    tasks: [
+      T("২.১", "Look at the pictures and write the first letter.", pics(pic("🍌", "", box()), pic("🐈", "", box()), pic("☕", "", box()), pic("🚢", "", box()), pic("🦓", "", box()))),
+      T("২.২", "Write the small letter. Then write the capital letter.", `<div class="wr">${["G", "N", "R", "W", "Y"].map((x) => box(x) + box()).join('<span style="width:3mm"></span>')}</div><div class="wr">${["b", "d", "h", "q", "u"].map((x) => box(x) + box()).join('<span style="width:3mm"></span>')}</div>`),
+      T("২.৩", "Say 2 words from your book with each letter. Then say the 12 month names.", say("P R S T U"), tick("I said it")),
+    ],
+    s3: { t: "আজ কাউকে একটি দুআ শেখাতে পারো? কাকে, কোন দুআ? বড়োদের বলো।", tick: "বলেছি" },
+    s4: "“জাযাকাল্লাহু খাইরান” বলে ধন্যবাদ দিয়েছি।" },
+  { n: 15, date: "সোমবার, ২৮ ডিসেম্বর", subj: "বাংলা · ছবি আর বর্ণ মিলাই",
+    s1: "বাংলা বই পৃষ্ঠা ২০: ক — কলা। ছবি দেখে বলো।",
+    tasks: [
+      T("২.১", "দাগ টেনে ছবির সাথে বর্ণ মিলাও।", match([pic("🐇"), pic("🍅"), pic("🚆"), pic("🦁"), pic("🚗")], ["র", "গ", "খ", "স", "ট"])),
+      T("২.২", "এলোমেলো ব্যঞ্জনবর্ণ সাজিয়ে লেখো।", jumble("(ক)", "ঝ চ ঞ ছ জ", 5) + jumble("(খ)", "ড ট ণ ঠ ঢ", 5)),
+      T("২.৩", "মুখে বলো: বাংলা ১২ মাসের নাম। তারপর ১০টি রঙের নাম।", "", tick("বলেছি")),
+    ],
+    s3: { t: "শীতে যাদের গরম কাপড় নেই, তাদের জন্য কী করতে পারি? পরিবারের সাথে কথা বলো, অথবা কম্বলের ছবি আঁকো।", draw: true },
+    s4: "গরম কাপড় দানে সাহায্য করেছি।" },
+  { n: 16, date: "মঙ্গলবার, ২৯ ডিসেম্বর", subj: "আরবি · ছবি দেখে হরফ",
+    s1: "রওদাতুল আতফাল পৃষ্ঠা ৭৬: চেনা হরফ আঙুল রেখে বলো।",
+    tasks: [
+      T("২.১", "ছবি দেখে শব্দের প্রথম হরফে গোল দাগ দাও।", pics(pic("🐎", "", A("ج خ ح")), pic("🐺", "", A("ر ذ د")), pic("👨", "", A("ز د ر")), pic("👁️", "", A("غ ع ف")), pic("🐈", "", A("و ه ي")))),
+      T("২.২", "ছবি দেখে সঠিক হরফে টিক (✓) দাও।", pics(pic("🍇", "", A("ت ث ب")), pic("🗡️", "", A("ش س ص")), pic("🐦", "", A("ظ ط ض")), pic("🔒", "", A("ف ق ك")), pic("⭐", "", A("م ن ل")))),
+      T("২.৩", "মুখে বলো: ছবি দেখে আরবি শব্দ।", pics(pic("🧑‍🎓"), pic("☀️"), pic("🕋"), pic("🐇"), pic("✋")), tick("বলেছি")),
+    ],
+    s3: { t: "আজ কে তোমাকে সাহায্য করলেন? তাঁকে “জাযাকাল্লাহু খাইরান” বলেছ? বড়োদের বলো।", tick: "বলেছি" },
+    s4: "বাজারের জিনিস গুছিয়ে রাখতে সাহায্য করেছি।" },
+  { n: 17, date: "বুধবার, ৩০ ডিসেম্বর", subj: "গণিত · ছবি গুনি, মিলাই",
+    s1: "গণিত বইয়ের ছবির একটি পাতা দেখে জিনিস গুনে বলো।",
+    tasks: [
+      T("২.১", "ছবি গুনে খালি ঘরে সংখ্যা লেখো।", pics(pic(cnt("🥭", 7), "", box()), pic(cnt("⭐", 12), "", box()), pic(cnt("🌸", 15), "", box()), pic(cnt("⚽", 18), "", box()), pic(cnt("🍃", 20), "", box()))),
+      T("২.২", "দাগ টেনে ছবির সাথে সংখ্যার মিল করো।", match([cl("🍎", 3), cl("🐟", 6), cl("🎈", 8), cl("🌼", 10), cl("🐤", 4)], ["৮", "৩", "১০", "৪", "৬"])),
+      T("২.৩", "Number-এর পাশে সংখ্যা, সংখ্যার পাশে Number লেখো।", `<div class="wr">${["6", "19", "28", "45"].map((x) => box(x) + box()).join('<span style="width:4mm"></span>')}</div><div class="wr">${["৭", "১৪", "৩৬", "৫০"].map((x) => box(x) + box()).join('<span style="width:4mm"></span>')}</div>`),
+    ],
+    s3: { t: "আজ কোন সালাতের আযান শুনলে? বড়োদের বলো, আর একটি জায়নামাজের ছবি আঁকো।", draw: true },
+    s4: "দাদা-দাদি বা নানা-নানির খোঁজ নিয়েছি।" },
+  { n: 18, date: "বৃহস্পতিবার, ৩১ ডিসেম্বর", subj: "ইংরেজি · Match and rearrange",
+    s1: "English book পৃষ্ঠা ২৯ (umbrella) — ছবির নাম বলো।",
+    tasks: [
+      T("২.১", "Match letters with pictures.", match([pic("🦌"), pic("🔑"), pic("🔒"), pic("🍊"), pic("☂️")], ["O", "D", "U", "K", "L"])),
+      T("২.২", "Rearrange the letters.", jumble("(a)", "I F H G J", 5) + jumble("(b)", "q n p o m", 5)),
+      T("২.৩", "Say 2 words from your book with each letter. Then name 8 body parts and 4 family members.", say("V W Y Z"), tick("I said it")),
+    ],
+    s3: { t: "নতুন বছরে তুমি কোন একটি সুন্নাহ শুরু করতে চাও? (ডান দিক থেকে শুরু করা, ঘুমানোর আগে দুআ) বড়োদের বলো।", tick: "বলেছি" },
+    s4: "নিজের খেলনা আর বইপত্র জায়গামতো গুছিয়ে রেখেছি।" },
+  { n: 19, date: "শনিবার, ২ জানুয়ারি", subj: "সব বিষয় · আমার সেরা পাতা", wk: "শেষ দিন",
+    s1: "ছুটিতে সবচেয়ে ভালো লাগা পাতাটি আবার দেখে বলো।",
+    tasks: [
+      T("২.১", "সেরা পাতা বেছে তার একটি কাজ নিচে আবার সুন্দর করে করো। দিন নম্বর লেখো।", `<div class="wr">দিন ${box()}${box()}</div><div class="draw" style="min-height:40mm"></div>`),
+      T("২.২", "ইংরেজিতে নিজের নাম লেখো।", grid(10)),
+      T("২.৩", "মুখে বলো — বাংলা: ১০টি পশু আর ১০টি মাছের নাম · English: 5 fruits, 3 flowers, 5 animals, 4 birds.", "", tick("বলেছি")),
+    ],
+    extra: `<div class="quran"><span>আমি প্রতিদিন সূরা ফাতিহা, ইখলাস, ফালাক্ব, নাস পড়েছি।</span>${tick("হ্যাঁ")}</div>`,
+    s3: { t: "“রাব্বি যিদনি ইলমা” দুআটি পড়ো। নতুন বছরে কী শিখতে চাও? বড়োদের বলো।", tick: "বলেছি" },
+    s4: "ঘুমানোর দুআ পড়ে সময়মতো ঘুমিয়েছি।" },
+];
+const week = (n) => (n <= 6 ? "সপ্তাহ ১" : n <= 12 ? "সপ্তাহ ২" : n <= 18 ? "সপ্তাহ ৩" : "শেষ দিন") + " · রিভিশন";
+const HEAD = "বার্ষিক বন্ধের এসাইনমেন্ট ২০২৬ · শ্রেণি: নার্সারি";
+const foot = (p) => `<div class="foot"><span>অভিভাবকের সই: <span class="sig"></span></span><span>পাতা ${bn(p)}</span></div>`;
+
+function dayPage(d) {
+  const tasks = d.tasks.map((t) => `<div class="task"><span class="tn">${t.no}</span><div><div class="ins">${t.ins}</div>${t.body || t.end ? `<div class="tb">${t.body}${t.end ? `<div>${t.end}</div>` : ""}</div>` : ""}</div></div>`).join("");
+  const s3 = d.s3.draw
+    ? `<div class="part grow"><h3><span class="pn">৩</span> ভাবনার কোণ</h3><div>${d.s3.t}</div><div class="draw"><span>এখানে আঁকো</span></div></div>`
+    : `<div class="part"><h3><span class="pn">৩</span> ভাবনার কোণ</h3><div>${d.s3.t}</div><div>${tick(d.s3.tick)}</div></div>`;
+  return `<section class="page"><div class="pc">
+    <div class="ph"><span>${HEAD}</span><span>${week(d.n)}</span></div>
+    <div class="dayline"><span class="dn">দিন ${bn(d.n)}</span><span class="dd">${d.date}</span><span class="sub">${d.subj}</span></div>
+    <div class="quran"><span>কুরআন রিভিশন (৫ মিনিট): সূরা ফাতিহা, ইখলাস, ফালাক্ব, নাস</span>${tick("পড়েছি")}</div>
+    <div class="part"><h3><span class="pn">১</span> ছবি দেখে বলি</h3><div style="display:flex;justify-content:space-between;gap:3mm;align-items:baseline"><span>${d.s1}</span>${tick("বলেছি")}</div></div>
+    <div class="part"><h3><span class="pn">২</span> আজকের কাজ</h3>${tasks}</div>
+    ${d.extra || ""}
+    ${s3}
+    <div class="part"><h3><span class="pn">৪</span> আজকের ভালো কাজ</h3><div style="display:flex;justify-content:space-between;gap:3mm;align-items:baseline"><span>${d.s4}</span>${tick("করেছি")}</div></div>
+    ${d.s3.draw ? "" : '<div style="flex:1"></div>'}
+    ${foot(d.n + 1)}
+  </div></section>`;
+}
+
+const cover = `<section class="page cover"><div class="pc" style="gap:4mm">
+  <div class="ph"><span>স্কুল ফর কমিউনিটি ডেভেলপমেন্ট</span><span>১২ ডিসেম্বর ২০২৬ – ২ জানুয়ারি ২০২৭ · প্রতিদিন একটি পাতা</span></div>
+  <div style="display:grid;gap:2mm;margin-top:4mm"><h1>বার্ষিক বন্ধের এসাইনমেন্ট ২০২৬</h1><div style="font-size:16pt;font-weight:600">শ্রেণি: নার্সারি</div></div>
+  <div style="display:grid;gap:4mm">
+    <div class="field">শিক্ষার্থীর নাম:<span class="ln"></span></div>
+    <div class="field">আইডি:<span class="ln" style="flex:0 0 60mm"></span></div>
+  </div>
+  <div class="part"><h3>খাতাটি কীভাবে চলবে</h3>
+    <ol class="notes">
+      <li>এই খাতায় ছুটির ১৯ দিনের কাজ আছে — প্রতিদিন একটি পাতা, মোট প্রায় ৩০ মিনিট: ছবি দেখে বলি (৫ মিনিট), আজকের কাজ (১৫ মিনিট), ভাবনার কোণ (৭ মিনিট), আজকের ভালো কাজ (৩ মিনিট)।</li>
+      <li>শুক্রবার ছুটি — সেদিন কোনো পাতা নেই।</li>
+      <li>প্রতিটি পাতা শেষ হলে নিচের ঘরে সই করুন।</li>
+      <li>খাতাটি রবিবার, ৩ জানুয়ারি ২০২৭ শ্রেণিশিক্ষকের কাছে জমা দিন। পুরো খাতা শেষ করলে উপহার আছে, ইন শা আল্লাহ।</li>
+    </ol></div>
+  <div class="part"><h3>দিনের তালিকা</h3>
+    <table class="tt" style="font-size:9pt;line-height:1.25"><tr><th style="width:12mm">দিন</th><th>তারিখ</th><th>বিষয়</th><th class="ck">শেষ</th></tr>
+    ${DAYS.map((d) => `<tr><td>${bn(d.n)}</td><td>${d.date}</td><td>${d.subj}</td><td class="ck">${cb}</td></tr>`).join("")}</table></div>
+  ${foot(1).replace(/<span>অভিভাবকের সই.*?<\/span><\/span>/, "<span></span>")}
+</div></section>`;
+
+const CHECK = [
+  ["বাংলা", ["স্বরবর্ণ ও ব্যঞ্জনবর্ণ ক্রমে লেখা", "এলোমেলো বর্ণ সাজানো", "আগের ও পরের বর্ণ, খালি ঘর", "ছবি দেখে বর্ণ লেখা ও মিল করা", "বর্ণ দিয়ে ২টি শব্দ বলা; নামের তালিকা বলা"]],
+  ["English", ["A–Z and a–z", "Rearrange, missing letters, before / after", "Capital ↔ small", "Picture → first letter; matching", "2 words per letter; days, months, colours, names"]],
+  ["গণিত", ["১–৫০ বাংলায় লেখা", "1–50 ইংরেজিতে লেখা", "ছোট থেকে বড় সাজানো; আগের ও পরের সংখ্যা", "ছবি গুনে সংখ্যা লেখা ও মিল করা", "Number ও সংখ্যা মিলানো"]],
+  ["আরবি", ["আলিফ থেকে ইয়া লেখা; তারতিবে সাজানো", "আগের ও পরের হরফ", "ছবি দেখে প্রথম হরফ লেখা, বৃত্ত ও টিক", "হরফ দিয়ে ২টি শব্দ বলা; ছবি দেখে শব্দ বলা"]],
+  ["কুরআন", ["সূরা ফাতিহা, ইখলাস, ফালাক্ব, নাস ঠিক আছে"]],
+];
+const checkPage = `<section class="page"><div class="pc">
+  <div class="ph"><span>${HEAD}</span><span>শিক্ষকের পাতা</span></div>
+  <div class="dayline"><span class="dn" style="font-size:16pt">বছরের রিভিশন যাচাই · নার্সারি</span></div>
+  <div>খাতা জমা পড়লে শ্রেণিশিক্ষক পূরণ করবেন।</div>
+  <div class="field" style="font-size:11.5pt">শিক্ষার্থীর নাম:<span class="ln"></span>আইডি:<span class="ln" style="flex:0 0 35mm"></span></div>
+  <table class="tt"><tr><th style="width:22mm">বিষয়</th><th>দক্ষতা</th><th class="ck">পেরেছে</th><th class="ck">আরও অনুশীলন</th></tr>
+  ${CHECK.map(([s, rows]) => rows.map((r, i) => `<tr style="height:8.5mm">${i === 0 ? `<td rowspan="${rows.length}"><b>${s}</b></td>` : ""}<td>${r}</td><td class="ck">${cb}</td><td class="ck">${cb}</td></tr>`).join("")).join("")}</table>
+  <div class="field" style="font-size:11.5pt">দিন শেষ হয়েছে:<span class="ln" style="flex:0 0 20mm"></span>/ ১৯</div>
+  <div class="field" style="font-size:11.5pt">মন্তব্য:<span class="ln"></span></div>
+  <div class="field" style="font-size:11.5pt"><span class="ln" style="height:5mm"></span></div>
+  <div class="foot"><span>শ্রেণিশিক্ষকের সই: <span class="sig"></span></span><span>তারিখ: <span class="sig" style="width:30mm"></span></span></div>
+</div></section>`;
+
+document.getElementById("book").innerHTML = cover + DAYS.map(dayPage).join("") + checkPage;
+
+// fit the A4 sheets to narrow screens (print ignores this)
+function fit() {
+  const avail = document.querySelector(".shell").clientWidth - 32;
+  const s = Math.min(1, avail / 794);
+  document.getElementById("book").style.zoom = s < 1 ? String(s) : "";
+}
+fit(); addEventListener("resize", fit);
+</script>
