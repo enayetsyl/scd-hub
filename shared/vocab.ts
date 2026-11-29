@@ -1701,6 +1701,8 @@ export const NOTIFICATION_KINDS = [
   // EF-1 (D-#1690, owner 28 Nov 2026): the seat plan of an exam day is published -> invigilators, support
   // teachers and the guardians of seated children. Tap -> teacher: my exam duty; guardian: the child's routine.
   "EXAM_SEAT_PLAN_PUBLISHED",
+  // Owner 29 Nov 2026: a senior teacher's check comment on a day's seat plan -> the Principal(s). Tap -> that exam's seat plan.
+  "EXAM_SEAT_PLAN_COMMENT",
   // EF-4 (D-#1693, owner 28 Nov 2026): exam paper review loop. Reviewer submits -> Principal(s);
   // Principal returns it -> the reviewer; reviewer approves -> Principal + Office. Tap -> the paper.
   "EXAM_PAPER_REVIEW_SUBMITTED",
@@ -1810,6 +1812,7 @@ export const NOTIFICATION_KIND_LABELS_BN: Record<NotificationKind, string> = {
   REVIEW_DAILY_STATS: "আজকের পর্যালোচনার হিসাব",
   REVIEW_GOLD_CHANGE: "চূড়ান্তের পরিবর্তন",
   EXAM_SEAT_PLAN_PUBLISHED: "পরীক্ষার কক্ষ ও আসন",
+  EXAM_SEAT_PLAN_COMMENT: "আসন পরিকল্পনায় মন্তব্য",
   EXAM_PAPER_REVIEW_SUBMITTED: "প্রশ্নপত্রের রিভিউ জমা",
   EXAM_PAPER_BACK_TO_REVIEWER: "প্রশ্নপত্র রিভিউয়ারের কাছে ফেরত",
   EXAM_PAPER_FINAL: "প্রশ্নপত্র চূড়ান্ত",
@@ -1915,6 +1918,7 @@ export const NOTIFICATION_KIND_LABELS_EN: Record<NotificationKind, string> = {
   REVIEW_DAILY_STATS: "Today's review statistics",
   REVIEW_GOLD_CHANGE: "Change to a finalised item",
   EXAM_SEAT_PLAN_PUBLISHED: "Exam room and seat",
+  EXAM_SEAT_PLAN_COMMENT: "Comment on an exam seat plan",
   EXAM_PAPER_REVIEW_SUBMITTED: "Exam paper review submitted",
   EXAM_PAPER_BACK_TO_REVIEWER: "Exam paper back to the reviewer",
   EXAM_PAPER_FINAL: "Exam paper final",
