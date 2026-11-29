@@ -17,7 +17,7 @@ import type { AppContext } from "../../../context";
 import { Types } from "mongoose";
 import { Exam, type ICtAggregation, type IGradeBand } from "../models/Exam";
 import { examCtAggregation, examGradeScale, examStatus, examRecheckMode } from "../examDefaults";
-import { createExam, updateExam } from "../services/ExamService";
+import { createExam, currentExamId, updateExam } from "../services/ExamService";
 import { assertExamPicker } from "../services/ExamSyllabusReadService";
 
 export interface ExamShape {
@@ -143,6 +143,17 @@ builder.queryFields((t) => ({
       const rows = (await Exam.find(q).sort({ createdAt: -1 }).lean()) as unknown as ExamRowLike[];
       return rows.map(toShape);
     },
+  }),
+}));
+
+builder.queryFields((t) => ({
+  currentExamId: t.string({
+    nullable: true,
+    description:
+      "The exam the exam screens open on: the one whose routine has a day nearest to today " +
+      "(Dhaka, within the last 21 days or ahead), else the newest exam of the current academic year.",
+    authScopes: { hasAnyPermission: ["exam_results:view", "exam_custody:view", "exam_routine:view"] },
+    resolve: () => currentExamId(),
   }),
 }));
 

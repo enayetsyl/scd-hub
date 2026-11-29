@@ -48,6 +48,7 @@ describe("পরীক্ষা sidebar group (D-#1652)", () => {
       'route: "ClassTestTab", labelKey: "tabClassTest"',
       'screen: "ExamRoutine", perms: ["exam_routine:view", "exam_routine:manage", "exam_routine:publish"]',
       'screen: "ExamDutyRoster", perms: ["exam_routine:manage"]',
+      'route: "ExamsTab", labelKey: "espEntry", icon: "🪑", screen: "ExamSeatPlan"',
       'screen: "MyExamDuty", perms: ["exam_routine:view"]',
       'labelKey: "syRead", icon: "📋", screen: "SyllabusHome" }',
       'screen: "SyllabusEntry", perms: ["exam_syllabus:edit"]',
