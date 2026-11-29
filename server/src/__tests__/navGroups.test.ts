@@ -205,6 +205,7 @@ const NEW_STAFF_LEAVES = [
   "AdminTab:AdminWatch",
   "SyllabusTab:ExamDutyRoster", // D-#1660
   "SyllabusTab:MyExamDuty",
+  "ExamsTab:ExamSeatPlan", // owner 29 Nov 2026: the exam seat plan in the sidebar (exam_routine:manage)
 ];
 // "AdminTab:" (its gate is now split into the four section rows, whose union is the old gate plus routine:edit_calendar —
 // asserted below); "AdminTab:YearChange" lives in Admin ③ (the Admin hub card) now.

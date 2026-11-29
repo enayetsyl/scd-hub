@@ -10409,6 +10409,10 @@ export const EXAMS_QUERY = gql<{ exams: ExamT[] }, { academicYearId?: string | n
   }
 `;
 
+export const CURRENT_EXAM_ID_QUERY = gql<{ currentExamId: string | null }, Record<string, never>>`
+  query CurrentExamId { currentExamId }
+`;
+
 export const EXAM_QUERY = gql<{ exam: ExamT | null }, { id: string }>`
   query Exam($id: String!) {
     exam(id: $id) { ${EXAM_FIELDS} }
