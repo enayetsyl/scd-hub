@@ -52,6 +52,7 @@ import { SubjectGroup } from "../../routine/models/SubjectGroup";
 import type { IRoutineSlot } from "../../routine/models/RoutineSlot";
 import { Section } from "../../foundation/models/Section";
 import { User } from "../../foundation/models/User";
+import { emitExamSeatDayNotices } from "../../exams/services/ExamSeatPlanService";
 import { dateKeyOf } from "../../attendance/dates";
 import { dispatchAttendanceReminders } from "../../attendance/services/AttendanceReminderService";
 import { dispatchLibraryReminders } from "../../library/services/LibraryReminderService";
@@ -303,6 +304,8 @@ export interface TickSummary {
   taskGivenSummaryEmitted: number;
   /** D-#1020: 18:00 end-of-day staff mistake reports sent. */
   staffMistakeDailySent: number;
+  /** Owner 29 Nov 2026: exam-day morning seat notices written this pass (from 06:30, once a day). */
+  examSeatDayEmitted: number;
   /** Support profile (D-#1564, D-#1558): hourly safeguarding re-notices + the daily sweeps. */
   supportProfileSweeps: number;
   /** 11:00 improvement sweep (SP-4, D-#738): Office/Principal digests + class-teacher guardian alerts. */
@@ -369,6 +372,7 @@ export async function runSchedulerTick(now = new Date()): Promise<TickSummary> {
     taskOverdueEmitted: 0,
     taskGivenSummaryEmitted: 0,
     staffMistakeDailySent: 0,
+    examSeatDayEmitted: 0,
     supportProfileSweeps: 0,
     improvementPendingEmitted: 0,
     improvementMissedEmitted: 0,
@@ -418,6 +422,17 @@ export async function runSchedulerTick(now = new Date()): Promise<TickSummary> {
     if (!windowOpen(minutesOfDay(now), STAFF_MISTAKE_DAILY_MINUTES)) return;
     await runOnce(dateKey, "SMDAILY", async () => {
       summary.staffMistakeDailySent = await dispatchStaffMistakeDaily(now);
+    });
+  });
+
+  // Owner 29 Nov 2026: exam-day MORNING seat notice — the invigilator / support teacher get the day's
+  // room, each seated child's guardian gets the child's room. Any calendar day (an exam day may not be an
+  // ordinary school day), hence before the gate. From 06:30 Dhaka, once a day: a tick before 06:30
+  // returns without marking, so it never consumes the day. Per-recipient dedupe makes a restart safe.
+  await family("exam seat day notice", async () => {
+    if (minutesOfDay(now) < 6 * 60 + 30) return;
+    await runOnce(dateKey, "EXSEATDAY", async () => {
+      summary.examSeatDayEmitted = await emitExamSeatDayNotices(now);
     });
   });
 

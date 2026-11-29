@@ -103,6 +103,8 @@ const dedupeKeys = {
   examDuty: (dutyId: string, rev: number, recipientUserId: string, what: string) => `EXDUTY:${dutyId}:${rev}:${recipientUserId}:${what}`,
   /** Exam seat plan published (EF-1, D-#1690): once per plan + recipient — a re-publish or a later room edit never repeats it. */
   examSeatPlan: (planId: string, recipientId: string) => `EXSEAT:${planId}:${recipientId}`,
+  /** Exam-day morning seat notice: per plan + recipient + STUDENT (a guardian with two seated children gets two; teachers pass "-"). */
+  examSeatDay: (planId: string, recipientId: string, studentId: string) => `EXSEATDAY:${planId}:${recipientId}:${studentId}`,
   /** Exam seat plan check comment: per comment + recipient. */
   examSeatPlanComment: (commentId: string, recipientId: string) => `EXSEATC:${commentId}:${recipientId}`,
   /** Exam paper review loop (EF-4, D-#1693): per paper + recipient + ROUND, so a second loop round tells them again. */
@@ -2729,6 +2731,41 @@ export async function emitExamSeatPlanPublished(ev: ExamSeatPlanPublishedEvent):
       ),
     );
   });
+}
+
+export interface ExamSeatDayNoticeEvent {
+  planId: IdLike;
+  dateKey: string;
+  /** Exactly one of the two. */
+  recipientUserId?: IdLike;
+  recipientGuardianId?: IdLike;
+  /** The seated child a guardian notice is about; null for a teacher notice. */
+  studentId: IdLike | null;
+  titleBn: string;
+  bodyBn: string;
+}
+
+/**
+ * The exam-day MORNING notice (owner 29 Nov 2026): that day's room to the invigilator / support
+ * teacher and to each seated child's guardian. Reuses EXAM_SEAT_PLAN_PUBLISHED (no vocab change).
+ * Dedupe is plan + recipient + student, so a rerun repeats nothing and a two-child guardian gets two.
+ * Returns true when a new notice was written.
+ */
+export async function emitExamSeatDayNotice(ev: ExamSeatDayNoticeEvent): Promise<boolean> {
+  let created = false;
+  await bestEffort("exam seat day notice", async () => {
+    const recipientId = (ev.recipientUserId ?? ev.recipientGuardianId)!.toString();
+    const res = await emit({
+      ...(ev.recipientUserId ? { recipientUserId: recipientId } : { recipientGuardianId: recipientId }),
+      kind: "EXAM_SEAT_PLAN_PUBLISHED",
+      titleBn: ev.titleBn,
+      bodyBn: ev.bodyBn,
+      refs: ev.recipientUserId ? { screenTarget: EXAM_SEAT_TEACHER_TARGET, date: ev.dateKey } : { date: ev.dateKey },
+      dedupeKey: dedupeKeys.examSeatDay(ev.planId.toString(), recipientId, ev.studentId ? ev.studentId.toString() : "-"),
+    });
+    created = res.created;
+  });
+  return created;
 }
 
 export interface ExamSeatPlanCommentEvent {
