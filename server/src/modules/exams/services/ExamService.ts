@@ -26,6 +26,8 @@ import type { AppContext } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
 import { writeAudit } from "../../platform/services/AuditService";
 import { Exam, type IExam, type IGradeBand } from "../models/Exam";
+import { AcademicYear } from "../../foundation/models/AcademicYear";
+import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { defaultGradeScale, examCtAggregation, examStatus, defaultPaperShape } from "../examDefaults";
 import { ExamRoutine } from "../models/ExamRoutine";
 import { ExamPaper, type IExamPaper, type IPaperComponent } from "../models/ExamPaper";
@@ -471,3 +473,43 @@ export function componentMax(paper: Pick<IExamPaper, "components">, component: E
 }
 
 export type { IGradeBand, GradeLetter };
+
+/** How far back a routine day may be and still count as "the running exam". */
+const CURRENT_EXAM_LOOKBACK_DAYS = 21;
+
+function shiftDateKey(key: string, days: number): string {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+function dayDiff(a: string, b: string): number {
+  const t = (k: string): number => {
+    const [y, m, d] = k.split("-").map(Number);
+    return Date.UTC(y, m - 1, d);
+  };
+  return Math.abs(t(a) - t(b)) / 86400000;
+}
+
+/**
+ * The exam the exam screens should open on. Among exams with a routine, the one whose routine has a
+ * slot day nearest to today (Dhaka) among days >= today - 21; else the newest exam of the current
+ * academic year; else null. A newer-but-distant exam (next year's, already created) never wins.
+ */
+export async function currentExamId(now: Date = new Date()): Promise<string | null> {
+  const today = dhakaDayKey(now);
+  const floor = shiftDateKey(today, -CURRENT_EXAM_LOOKBACK_DAYS);
+  const routines = await ExamRoutine.find({ "slots.dateKey": { $gte: floor } }, { examId: 1, "slots.dateKey": 1 }).lean();
+  let best: { id: string; dist: number } | null = null;
+  for (const r of routines) {
+    for (const s of r.slots ?? []) {
+      if (s.dateKey < floor) continue;
+      const dist = dayDiff(s.dateKey, today);
+      if (!best || dist < best.dist) best = { id: String(r.examId), dist };
+    }
+  }
+  if (best) return best.id;
+  const year = await AcademicYear.findOne({ current: true }, { _id: 1 }).lean();
+  if (!year) return null;
+  const exam = await Exam.findOne({ academicYearId: year._id }, { _id: 1 }).sort({ createdAt: -1 }).lean();
+  return exam ? String(exam._id) : null;
+}

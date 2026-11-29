@@ -7,7 +7,7 @@
  * guardians of seated children. Opened from the exam hub with an `examId`.
  */
 import React, { useState } from "react";
-import { Pressable, RefreshControl, Switch, Text, View } from "react-native";
+import { Pressable, RefreshControl, Switch, Text, View, useWindowDimensions } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useMutation, useQuery } from "urql";
 import {
@@ -28,6 +28,7 @@ import {
   type SeatT,
   type SeatTableT,
 } from "../../graphql/examSeatPlan";
+import { CURRENT_EXAM_ID_QUERY } from "../../graphql/operations";
 import { Badge, Body, Button, Card, Chip, EmptyState, Field, H2, Muted, Notice, Screen, Select } from "../../components/ui";
 import { QueryGate } from "../../components/QueryGate";
 import { usePullRefresh } from "../../lib/useRefresh";
@@ -103,19 +104,32 @@ function TableCard({
   flagged: Set<string>;
   onSeat: (t: SeatTableT, i: number) => void;
 }): React.ReactElement {
-  const seats = room.layout === "CIRCLE" ? table.seats.slice(0, 1) : table.seats;
+  const colors = useColors();
+  const circle = room.layout === "CIRCLE";
+  const seats = circle ? table.seats.slice(0, 1) : table.seats;
+  const cells = seats.map((s, i) => (
+    <View key={i} style={{ flex: 1, minWidth: 0 }}>
+      <SeatCell
+        seat={s}
+        selected={!!picked && picked.roomNo === room.no && picked.t === table.t && picked.i === i}
+        flagged={flagged.has(`${room.no}|${table.t}|${i}`)}
+        onPress={() => onSeat(table, i)}
+      />
+    </View>
+  ));
+  if (circle) {
+    return (
+      <View style={{ flex: 1, gap: space(1) }}>
+        <Muted>{fill(STR.espTable, { n: bnNum(table.t) })}</Muted>
+        {cells}
+      </View>
+    );
+  }
+  // A real bench: one thin box, the two students side by side.
   return (
-    <View style={{ flex: 1, gap: space(1) }}>
+    <View style={{ flex: 1, minWidth: 0, gap: space(1), borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: space(1) }}>
       <Muted>{fill(STR.espTable, { n: bnNum(table.t) })}</Muted>
-      {seats.map((s, i) => (
-        <SeatCell
-          key={i}
-          seat={s}
-          selected={!!picked && picked.roomNo === room.no && picked.t === table.t && picked.i === i}
-          flagged={flagged.has(`${room.no}|${table.t}|${i}`)}
-          onPress={() => onSeat(table, i)}
-        />
-      ))}
+      <View style={{ flexDirection: "row", gap: space(1) }}>{cells}</View>
     </View>
   );
 }
@@ -131,6 +145,7 @@ function RoomGrid({
   flagged: Set<string>;
   onSeat: (t: SeatTableT, i: number) => void;
 }): React.ReactElement {
+  const { width } = useWindowDimensions();
   if (room.layout === "CIRCLE") {
     return (
       <View style={{ gap: space(2) }}>
@@ -141,12 +156,13 @@ function RoomGrid({
     );
   }
   const rows = [...new Set(room.tables.map((t) => t.row))].sort((a, b) => a - b);
+  const narrow = width < 600;
   return (
     <View style={{ gap: space(3) }}>
       {rows.map((row) => {
         const ts = room.tables.filter((t) => t.row === row).sort((a, b) => (a.side === b.side ? a.t - b.t : a.side === "L" ? -1 : 1));
         return (
-          <View key={row} style={{ flexDirection: "row", gap: space(2) }}>
+          <View key={row} style={{ flexDirection: narrow ? "column" : "row", gap: space(2) }}>
             {ts.map((t) => (
               <TableCard key={t.t} room={room} table={t} picked={picked} flagged={flagged} onSeat={onSeat} />
             ))}
@@ -296,8 +312,10 @@ function EnvelopeTable({ plan }: { plan: SeatPlanT }): React.ReactElement {
 }
 
 export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement {
-  const { examId } = route.params;
-  const [listQ, relist] = useQuery({ query: EXAM_SEAT_PLANS, variables: { examId } });
+  const paramExamId = route.params?.examId ?? null;
+  const [curQ] = useQuery({ query: CURRENT_EXAM_ID_QUERY, pause: paramExamId !== null });
+  const examId = paramExamId ?? curQ.data?.currentExamId ?? "";
+  const [listQ, relist] = useQuery({ query: EXAM_SEAT_PLANS, variables: { examId }, pause: !examId });
   const plans = listQ.data?.examSeatPlans ?? [];
   const [chosen, setChosen] = useState<string | null>(null);
   const planId = chosen && plans.some((p) => p.id === chosen) ? chosen : plans[0]?.id ?? null;
@@ -434,6 +452,14 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
       if (planId) replan({ requestPolicy: "network-only" });
     }
   };
+
+  if (!examId) {
+    return (
+      <Screen scroll>
+        <EmptyState message={STR.espPickExam} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen scroll refreshControl={<RefreshControl refreshing={refresh.refreshing} onRefresh={refresh.onRefresh} />}>

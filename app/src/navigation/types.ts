@@ -530,7 +530,7 @@ export type ExamsStackParamList = {
   ExamRecheck: { paperId: string; title?: string };
   ExamCustody: { examId: string; paperId?: string; title?: string };
   ExamReportCard: { examId: string; studentId: string; title?: string };
-  ExamSeatPlan: { examId: string; title?: string };
+  ExamSeatPlan: { examId?: string; title?: string } | undefined;
   ExamScriptScan: { examId: string; title?: string };
   ExamPaperDuties: { examId: string; academicYearId: string; title?: string };
 };
