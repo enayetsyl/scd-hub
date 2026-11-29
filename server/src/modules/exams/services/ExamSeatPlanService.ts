@@ -17,16 +17,19 @@
 import { Types } from "mongoose";
 import { callerHasPermission, ROUTINE_SUBJECT_LABELS_BN } from "@scd/shared";
 import type { AppContext } from "../../../context";
+import { bnNum } from "../../../lib/bnNum";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { personName } from "../../../lib/personName";
 import { assertGuardianOfStudent } from "../../../middleware/authz";
 import { Class } from "../../foundation/models/Class";
+import { Guardian } from "../../foundation/models/Guardian";
+import { GuardianLink } from "../../foundation/models/GuardianLink";
 import { Student } from "../../foundation/models/Student";
 import { User } from "../../foundation/models/User";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
 import { SubjectGroupMembership } from "../../routine/models/SubjectGroupMembership";
 import { writeAudit } from "../../platform/services/AuditService";
-import { emitExamSeatPlanComment, emitExamSeatPlanPublished } from "../../notifications/services/emitters";
+import { emitExamSeatDayNotice, emitExamSeatPlanComment, emitExamSeatPlanPublished } from "../../notifications/services/emitters";
 import { Exam } from "../models/Exam";
 import { ExamRoutine, type IExamRoutineSlot } from "../models/ExamRoutine";
 import { ExamSeatPlan, type IExamSeatPlan, type ISeatRoom, type SeatLayout, type SeatSide } from "../models/ExamSeatPlan";
@@ -914,4 +917,84 @@ export async function guardianExamSeats(ctx: AppContext, studentId: string): Pro
     }
   }
   return rows.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+}
+
+// --------------------------------------------------------------------------- exam-day morning notice
+
+/**
+ * Owner 29 Nov 2026: each exam day MORNING the invigilator / support teachers get that day's duty and
+ * each seated child's guardian gets that child's room (and table). Only PUBLISHED plans dated today
+ * (Dhaka). Deduped per plan + recipient + student, so the scheduler may call it every tick.
+ * Returns the number of NEW notices written.
+ */
+export async function emitExamSeatDayNotices(now: Date): Promise<number> {
+  const today = dhakaDayKey(now);
+  const plans = await ExamSeatPlan.find({ dateKey: today, publishedAt: { $ne: null } }).lean();
+  let count = 0;
+  for (const p of plans) {
+    const planId = p._id;
+    // students -> where they sit
+    const where = new Map<string, { roomNo: number; roomTitle: string; tableNo: number }>();
+    for (const r of p.rooms) {
+      const n = r.tables.reduce((c, t) => c + (t.seats ?? []).filter(Boolean).length, 0);
+      for (const t of r.tables) {
+        for (const s of t.seats ?? []) {
+          if (s) where.set(String(s), { roomNo: r.no, roomTitle: r.title, tableNo: t.t });
+        }
+      }
+      if (r.invigilatorUserId) {
+        const ok = await emitExamSeatDayNotice({
+          planId,
+          dateKey: today,
+          recipientUserId: r.invigilatorUserId,
+          studentId: `room${r.no}`, // keyed by room: one teacher may hold two rooms on a day
+          titleBn: "আজকের পরীক্ষার দায়িত্ব",
+          bodyBn: `আজ কক্ষ ${bnNum(r.no)} — ${r.title}। শিক্ষার্থী ${bnNum(n)} জন।`,
+        });
+        if (ok) count += 1;
+      }
+    }
+    const supports: [unknown, string, string][] = [
+      [p.support?.boysUserId, "আজ আপনি সহায়ক শিক্ষক — ছাত্র", "supB"],
+      [p.support?.girlsUserId, "আজ আপনি সহায়ক শিক্ষক — ছাত্রী", "supG"],
+    ];
+    for (const [uid, bodyBn, slot] of supports) {
+      if (!uid) continue;
+      const ok = await emitExamSeatDayNotice({
+        planId,
+        dateKey: today,
+        recipientUserId: uid as Types.ObjectId,
+        studentId: slot,
+        titleBn: "আজকের পরীক্ষার দায়িত্ব",
+        bodyBn,
+      });
+      if (ok) count += 1;
+    }
+    const studentIds = [...where.keys()].map((id) => new Types.ObjectId(id));
+    if (!studentIds.length) continue;
+    const [students, links] = await Promise.all([
+      Student.find({ _id: { $in: studentIds } }, { name: 1, nameBn: 1 }).lean(),
+      GuardianLink.find({ studentId: { $in: studentIds }, active: { $ne: false } }, { guardianId: 1, studentId: 1 }).lean(),
+    ]);
+    const name = new Map(students.map((s) => [String(s._id), personName(s)]));
+    const guardianIds = [...new Set(links.map((l) => String(l.guardianId)))];
+    const live = new Set(
+      (await Guardian.find({ _id: { $in: guardianIds }, loginEnabled: true, active: true }, { _id: 1 }).lean()).map((g) => String(g._id)),
+    );
+    for (const l of links) {
+      if (!live.has(String(l.guardianId))) continue;
+      const w = where.get(String(l.studentId));
+      if (!w) continue;
+      const ok = await emitExamSeatDayNotice({
+        planId,
+        dateKey: today,
+        recipientGuardianId: l.guardianId,
+        studentId: l.studentId,
+        titleBn: "আজকের পরীক্ষার কক্ষ",
+        bodyBn: `আজ ${name.get(String(l.studentId)) ?? "আপনার সন্তান"}-এর পরীক্ষা: কক্ষ ${bnNum(w.roomNo)} (${w.roomTitle}), টেবিল ${bnNum(w.tableNo)}।`,
+      });
+      if (ok) count += 1;
+    }
+  }
+  return count;
 }
