@@ -41,8 +41,8 @@ export interface ScriptBatchT {
   savedCount: number;
   /** The return handover's state: PENDING_ACK | ACKNOWLEDGED | DISPUTED; null until the teacher records it. */
   returnCustodyStatus: string | null;
-  returnDeclared: number | null;
-  returnCounted: number | null;
+  scriptsBackDeclared: number | null;
+  scriptsBackCounted: number | null;
 }
 
 const BATCH_FIELDS = `
@@ -50,7 +50,7 @@ const BATCH_FIELDS = `
   students { id schoolId name saved }
   issuedAt acceptedAt acceptedCount submittedAt returnedAt cancelReason
   custodyStatus custodyCounted custodyNote
-  savedCount returnCustodyStatus returnDeclared returnCounted
+  savedCount returnCustodyStatus scriptsBackDeclared scriptsBackCounted
 `;
 
 export const EXAM_SCRIPT_BATCHES_QUERY = gql<{ examScriptBatches: ScriptBatchT[] }, { paperId: string }>`

@@ -182,7 +182,7 @@ export default function ExamScriptBatchesScreen({ route }: Props): React.ReactEl
     const n = Number(recvCount);
     if (!recvCount.trim() || !Number.isInteger(n) || n < 0) return setError(STR.sbtMyCount);
     setError(null); setOk(null); setBusy(true);
-    const res = await receiveBatch({ batchId: b.id, countedCount: n, note: n !== (b.returnDeclared ?? n) ? recvNote : null });
+    const res = await receiveBatch({ batchId: b.id, countedCount: n, note: n !== (b.scriptsBackDeclared ?? n) ? recvNote : null });
     setBusy(false);
     if (res.error) return setError(friendlyError(res.error));
     setOk(STR.mkReceived);
@@ -196,7 +196,7 @@ export default function ExamScriptBatchesScreen({ route }: Props): React.ReactEl
     const res = await refreshScales({ examId });
     setBusy(false);
     if (res.error) return setError(friendlyError(res.error));
-    setOk(`${bnNum(res.data?.refreshExamPaperScales.updated ?? 0)} ${STR.sbtRefreshDone}`);
+    setOk(`${bnNum(res.data?.refreshExamPaperScales?.updated ?? 0)} ${STR.sbtRefreshDone}`);
   }
 
   if (!canAssign) {
@@ -360,10 +360,10 @@ export default function ExamScriptBatchesScreen({ route }: Props): React.ReactEl
                       receiveId === b.id ? (
                         <View style={{ marginTop: space(2) }}>
                           <Muted>
-                            {STR.mkTeacherSaid}: {bnNum(b.returnDeclared ?? 0)}. {STR.sbtAcceptHint}
+                            {STR.mkTeacherSaid}: {bnNum(b.scriptsBackDeclared ?? 0)}. {STR.sbtAcceptHint}
                           </Muted>
                           <Field label={STR.sbtMyCount} value={recvCount} onChangeText={setRecvCount} keyboardType="numeric" />
-                          {recvCount.trim() && Number(recvCount) !== (b.returnDeclared ?? 0) ? (
+                          {recvCount.trim() && Number(recvCount) !== (b.scriptsBackDeclared ?? 0) ? (
                             <Field label={STR.exDisputeNote} value={recvNote} onChangeText={setRecvNote} />
                           ) : null}
                           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
@@ -371,7 +371,7 @@ export default function ExamScriptBatchesScreen({ route }: Props): React.ReactEl
                               title={STR.mkReceive}
                               onPress={() => onReceive(b)}
                               loading={busy}
-                              disabled={busy || !recvCount.trim() || (Number(recvCount) !== (b.returnDeclared ?? 0) && !recvNote.trim())}
+                              disabled={busy || !recvCount.trim() || (Number(recvCount) !== (b.scriptsBackDeclared ?? 0) && !recvNote.trim())}
                             />
                             <Button title={STR.cancel} variant="ghost" onPress={() => setReceiveId(null)} />
                           </View>
