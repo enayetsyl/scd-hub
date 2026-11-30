@@ -43,6 +43,8 @@ export interface RecordHandoverInput {
   stage: CustodyStage;
   itemKind: CustodyItemKind;
   toUserId: string;
+  /** MK-3: the batch take-back records the TEACHER giving scripts back, signed in by the canceller. */
+  fromUserId?: string | null;
   declaredCount: number;
   attachmentFileIds?: string[] | null;
 }
@@ -60,7 +62,8 @@ export async function recordHandover(
   if (!(input.declaredCount >= 0) || !Number.isFinite(input.declaredCount)) {
     throw new ExamError("সংখ্যা সঠিক নয়");
   }
-  if (input.toUserId === actorId) {
+  const fromId = input.fromUserId ?? actorId;
+  if (input.toUserId === fromId) {
     // A handover to yourself has no second signature, so it proves nothing.
     throw new ExamError("নিজের কাছে হস্তান্তর নথিভুক্ত করা যাবে না");
   }
@@ -82,7 +85,7 @@ export async function recordHandover(
     paperId,
     stage: input.stage,
     itemKind: input.itemKind,
-    fromUserId: new Types.ObjectId(actorId),
+    fromUserId: new Types.ObjectId(fromId),
     toUserId: new Types.ObjectId(input.toUserId),
     declaredCount: input.declaredCount,
     status: "PENDING_ACK",
@@ -132,6 +135,9 @@ export async function acknowledgeHandover(
   countedCount: number,
   discrepancyNote: string | null,
   actorId: string,
+  /** `anyActor` (MK-3): Office/Principal receiving a returned script batch — any holder of the
+   *  assign permission may sign for the named receiver; their own id is kept as `acknowledgedBy`. */
+  opts: { anyActor?: boolean } = {},
 ): Promise<IExamCustodyEvent> {
   const row = await ExamCustodyEvent.findById(eventId);
   if (!row) throw new ExamError("হস্তান্তর পাওয়া যায়নি");
@@ -141,7 +147,7 @@ export async function acknowledgeHandover(
   }
   // ONLY the named receiver. Not the giver, not a manager, not a bystander — otherwise the
   // second signature means nothing.
-  if (row.toUserId.toString() !== actorId) {
+  if (!opts.anyActor && row.toUserId.toString() !== actorId) {
     throw new ExamError("যাঁর কাছে হস্তান্তর, কেবল তিনিই গ্রহণ স্বীকার করতে পারবেন");
   }
   if (!(countedCount >= 0) || !Number.isFinite(countedCount)) throw new ExamError("সংখ্যা সঠিক নয়");
@@ -195,12 +201,18 @@ export async function acknowledgeHandover(
 }
 
 /** The giver may withdraw a handover the receiver has not yet answered. An acknowledged or
- *  disputed one may NOT be cancelled — it is a record of something that happened. */
-export async function cancelHandover(eventId: string, actorId: string): Promise<IExamCustodyEvent> {
+ *  disputed one may NOT be cancelled — it is a record of something that happened.
+ *  `anyActor` lets the script-batch take-back (MK-2) void the pending handover Office issued,
+ *  whichever Office/Principal user does it. */
+export async function cancelHandover(
+  eventId: string,
+  actorId: string,
+  opts: { anyActor?: boolean } = {},
+): Promise<IExamCustodyEvent> {
   const row = await ExamCustodyEvent.findById(eventId);
   if (!row) throw new ExamError("হস্তান্তর পাওয়া যায়নি");
   if (row.status !== "PENDING_ACK") throw new ExamError("নিষ্পত্তি হওয়া হস্তান্তর বাতিল করা যাবে না");
-  if (row.fromUserId.toString() !== actorId) throw new ExamError("যিনি হস্তান্তর করেছেন কেবল তিনিই বাতিল করতে পারবেন");
+  if (!opts.anyActor && row.fromUserId.toString() !== actorId) throw new ExamError("যিনি হস্তান্তর করেছেন কেবল তিনিই বাতিল করতে পারবেন");
 
   row.status = "CANCELLED";
   row.cancelledAt = new Date();

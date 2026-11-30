@@ -24,6 +24,8 @@ import { ClassTest } from "../../trackers/models/ClassTest";
 import { ClassTestResult } from "../../trackers/models/ClassTestResult";
 import { writeAudit } from "../../platform/services/AuditService";
 import { ExamError } from "./ExamService";
+import { questionsForPaper } from "./ExamPaperQuestionService";
+import { validateParts, type MarkPartInput } from "../examPaperQuestions";
 import { effectiveCtAggregation } from "./ExamService";
 
 /** The scale a component's `rawMark` is ENTERED on.
@@ -58,6 +60,8 @@ export interface MarkEntryInput {
   component: ExamComponent;
   status: MarkEntryStatus;
   rawMark?: number | null;
+  /** MK-1: per-question marks (FINAL only). When given, `rawMark` is derived as their sum. */
+  parts?: MarkPartInput[] | null;
   overrideReason?: string | null;
 }
 
@@ -82,6 +86,19 @@ function validateEntry(paper: IExamPaper, e: MarkEntryInput): void {
   }
 }
 
+/** MK-3: a FINAL entry that carries only a total, with the same status and the same figure the row
+ *  already holds, changes nothing — the old mark grid re-sends every box, and that must neither
+ *  wipe per-question parts nor trip the script-batch gate. */
+export function isNoopFinalEntry(
+  existing: Pick<IExamMark, "status" | "rawMark"> | null | undefined,
+  e: Pick<MarkEntryInput, "component" | "status" | "rawMark" | "parts">,
+): boolean {
+  if (!existing || e.component !== "FINAL" || e.parts?.length) return false;
+  if (e.status !== existing.status) return false;
+  if (e.status === "ABSENT") return true;
+  return e.rawMark !== undefined && e.rawMark !== null && e.rawMark === existing.rawMark;
+}
+
 /** Enter/replace the CHECKER's marks for a paper. Upserts per (student × component). */
 export async function enterMarks(
   paperId: string,
@@ -98,12 +115,34 @@ export async function enterMarks(
     (await Student.find({ classId: paper.classId, active: true })).map((s) => s._id.toString()),
   );
 
+  // MK-1: the question list is loaded once, and only when a caller sends parts.
+  const wantsParts = entries.some((e) => e.parts?.length);
+  const questions = wantsParts ? (await questionsForPaper(paper)).questions : [];
+
   const written: IExamMark[] = [];
   for (const e of entries) {
     if (!rosterIds.has(e.studentId)) {
       throw new ExamError("শিক্ষার্থী এই শ্রেণির তালিকায় নেই");
     }
-    validateEntry(paper, e);
+    let parts: MarkPartInput[] = [];
+    let rawFromParts: number | undefined;
+    if (e.parts?.length) {
+      if (e.status === "ABSENT") throw new ExamError("অনুপস্থিত শিক্ষার্থীর নম্বর দেওয়া যাবে না");
+      if (e.component !== "FINAL") {
+        throw new ExamError("প্রশ্নভিত্তিক নম্বর শুধু চূড়ান্ত পরীক্ষার অংশে দেওয়া যায়");
+      }
+      try {
+        rawFromParts = validateParts(e.parts, questions);
+      } catch (err) {
+        throw new ExamError(err instanceof Error ? err.message : "নম্বর সঠিক নয়");
+      }
+      if (e.rawMark !== undefined && e.rawMark !== null && e.rawMark !== rawFromParts) {
+        throw new ExamError("প্রশ্নভিত্তিক নম্বরের যোগফল মোট নম্বরের সাথে মিলছে না");
+      }
+      parts = e.parts.map((p) => ({ key: p.key, mark: p.mark }));
+    }
+    // With parts, the derived sum IS the mark the rest of the entry rules judge.
+    validateEntry(paper, rawFromParts !== undefined ? { ...e, rawMark: rawFromParts } : e);
 
     const key = {
       paperId: paper._id,
@@ -111,10 +150,16 @@ export async function enterMarks(
       component: e.component,
     };
     const existing = await ExamMark.findOne(key);
+    if (existing && isNoopFinalEntry(existing, e)) {
+      written.push(existing);
+      continue;
+    }
     const patch = {
       examId: paper.examId,
       status: e.status,
-      rawMark: e.status === "ABSENT" ? undefined : e.rawMark ?? undefined,
+      rawMark: e.status === "ABSENT" ? undefined : rawFromParts ?? e.rawMark ?? undefined,
+      // ABSENT, or a plain total box, clears any earlier per-question marks.
+      parts,
       // A human typing over a pulled value makes it MANUAL again, with a reason.
       source: "MANUAL" as const,
       overrideReason: e.overrideReason ?? undefined,

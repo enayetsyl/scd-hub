@@ -533,6 +533,11 @@ export type ExamsStackParamList = {
   ExamSeatPlan: { examId?: string; title?: string } | undefined;
   ExamScriptScan: { examId: string; title?: string };
   ExamPaperDuties: { examId: string; academicYearId: string; title?: string };
+  /** MK-2: Office gives scripts out; the optional examId comes from the exam hub. */
+  ExamScriptBatches: { examId?: string; title?: string } | undefined;
+  MyExamScriptBatches: undefined;
+  /** MK-3: per-question marking of one accepted batch. */
+  ExamScriptMarking: { batchId: string };
 };
 
 export type ClassTestStackParamList = {

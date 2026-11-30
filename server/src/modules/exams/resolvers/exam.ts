@@ -17,6 +17,8 @@ import {
   upsertExamPaper,
   setExamStatus,
   setupExamPapersFromRoutine,
+  refreshPaperScalesFromQuestionPapers,
+  type RefreshScaleResult,
   setExamRecheckMode,
   type SetupPapersResult,
   examById,
@@ -82,6 +84,19 @@ ExamPaperRef.implement({
     examDateKey: t.string({ nullable: true, resolve: (p) => p.examDateKey ?? null }),
     ctAggregationMode: t.string({ nullable: true, resolve: (p) => p.ctAggregationOverride?.mode ?? null }),
     tabulatedAt: t.string({ nullable: true, resolve: (p) => p.tabulatedAt?.toISOString() ?? null }),
+  }),
+});
+
+const RefreshScaleRef = builder.objectRef<RefreshScaleResult>("ExamPaperScaleRefreshResult");
+RefreshScaleRef.implement({
+  description:
+    "What `refreshExamPaperScales` did: papers re-scaled, already right, left alone because they hold marks, " +
+    "and papers with no question paper to read.",
+  fields: (t) => ({
+    updated: t.exposeInt("updated"),
+    unchanged: t.exposeInt("unchanged"),
+    withMarks: t.exposeInt("withMarks"),
+    noQuestionPaper: t.exposeInt("noQuestionPaper"),
   }),
 });
 
@@ -214,6 +229,23 @@ builder.mutationField("setupExamPapersFromRoutine", (t) =>
       assertExamManager(ctx);
       try {
         return await setupExamPapersFromRoutine(args.examId, ctx.auth!.userId);
+      } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+builder.mutationField("refreshExamPaperScales", (t) =>
+  t.field({
+    type: RefreshScaleRef,
+    description:
+      "MK-2: re-read each paper's script scale (paperFullMarks) from its question paper, for papers made before it existed. " +
+      "Papers that already hold marks are left alone. Office/Principal (exam_results:settings). Audited.",
+    authScopes: { hasPermission: "exam_results:settings" },
+    args: { examId: t.arg.string({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      assertExamManager(ctx);
+      try {
+        return await refreshPaperScalesFromQuestionPapers(args.examId, ctx.auth!.userId);
       } catch (err) { rethrow(err); }
     },
   }),

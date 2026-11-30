@@ -69,6 +69,13 @@ jest.mock("../modules/platform/services/AuditService", () => ({
   writeAudit: (p: Record<string, unknown>) => { mockAudits.push(p); return Promise.resolve(); },
 }));
 
+// MK-2: setup reads the script scale from the question paper; the lookup itself is covered in examScriptBatch.test.
+let mockScale: number | null = null;
+jest.mock("../modules/exams/services/ExamPaperQuestionService", () => ({
+  questionsForPaper: () => Promise.resolve({ questions: [], reason: "NO_DRAFT", draftId: null }),
+  scaleFromQuestionPaper: () => Promise.resolve(mockScale),
+}));
+
 import * as ES from "../modules/exams/services/ExamService";
 import * as RS from "../modules/exams/services/ExamRecheckService";
 import { assertAssignedTo } from "../modules/exams/services/ExamAssignmentService";
@@ -90,6 +97,7 @@ beforeEach(() => {
   [mockPapers, mockMarks, mockExams, mockRoutines, mockClasses, mockUsers, mockAssignments, mockCustody, mockStudents]
     .forEach((s) => (s.length = 0));
   mockAudits.length = 0;
+  mockScale = null;
   mockSeq = 0;
   mockExams.push({ _id: { toString: () => EXAM }, status: "PLANNED", save() { return Promise.resolve(this); } });
   mockClasses.push(
@@ -132,6 +140,16 @@ describe("setupExamPapersFromRoutine", () => {
     expect(c1.examDateKey).toBe("2026-12-01"); // earliest sitting wins
     expect((c1.components as unknown[]).length).toBe(3);
     expect(mockAudits.some((a) => a.eventKind === "EXAM_PAPERS_SETUP")).toBe(true);
+  });
+
+  test("MK-2: a paper made from the routine takes its scale from the question paper", async () => {
+    seedRoutine();
+    mockScale = 100;
+    await ES.setupExamPapersFromRoutine(EXAM, ACTOR);
+    expect(mockPapers.every((p) => p.paperFullMarks === 100)).toBe(true);
+    // components are untouched — only the scale of the script moves
+    const c1 = mockPapers.find((p) => p.subject === "ENG")!;
+    expect((c1.components as Array<{ component: string; maxMarks: number }>).find((c) => c.component === "FINAL")!.maxMarks).toBe(80);
   });
 
   test("is idempotent and never reshapes a paper that exists", async () => {
