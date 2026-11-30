@@ -998,3 +998,15 @@ export async function emitExamSeatDayNotices(now: Date): Promise<number> {
   }
   return count;
 }
+
+/** The per-room envelope contents of a plan (what to put in each room envelope) with each room invigilator — the handover service reads it live. */
+export async function envelopesOfPlan(plan: IExamSeatPlan): Promise<{ rooms: (EnvelopeRoomShape & { invigilatorUserId: string; invigilatorName: string })[] }> {
+  const shaped = await shapePlan(plan);
+  const env = computeEnvelopes(shaped.rooms);
+  return {
+    rooms: env.rooms.map((e) => {
+      const r = shaped.rooms.find((x) => x.no === e.roomNo);
+      return { ...e, invigilatorUserId: r?.invigilatorUserId ?? "", invigilatorName: r?.invigilatorName ?? "" };
+    }),
+  };
+}
