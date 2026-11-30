@@ -16,7 +16,7 @@ import { ExamScriptBatch, SCRIPT_BATCH_OPEN, type IExamScriptBatch } from "../mo
 import { Student } from "../../foundation/models/Student";
 import { writeAudit } from "../../platform/services/AuditService";
 import { ExamError } from "./ExamService";
-import { questionsForPaper } from "./ExamPaperQuestionService";
+import { questionListsFor, questionsForStudent } from "./ExamPaperQuestionService";
 import {
   ABSENT_KEY,
   TOTAL_KEY,
@@ -84,7 +84,8 @@ export async function saveScriptCheck(
 
   const row = await finalMark(paper._id, studentId);
   if (!row) throw new ExamError("প্রথম চেকে এই শিক্ষার্থীর নম্বরই নেই");
-  const targets = checkTargets((await questionsForPaper(paper)).questions, paper.paperFullMarks);
+  // MK-6: an ARABIC paper's questions are the student's own (their Arabic group's scheme).
+  const targets = checkTargets((await questionsForStudent(paper, studentId)).questions, paper.paperFullMarks);
   if (row.status === "PRESENT") {
     // A tick means "this figure is right" — it needs a figure for every question to tick.
     const have = currentFigures(row);
@@ -139,6 +140,13 @@ export interface CheckSheetStudent {
   figures: Array<{ key: string; mark: number }>;
   /** Earlier checks of lower rounds (a round-3 checker sees round 2's ticks and crosses). */
   earlier: Array<{ round: number; absentOk: boolean | null; items: Array<{ key: string; ok: boolean; mark: number | null }> }>;
+  /** MK-6: this student's own check targets (an ARABIC paper — their Arabic group's scheme); null = the sheet's. */
+  targets: Array<{ key: string; label: string; maxMarks: number }> | null;
+  /** MK-6: the Arabic book / level the student's list belongs to. */
+  bookLabel: string | null;
+  /** MK-6: why this student has one total box instead of questions (per-student lists only). */
+  listReason: string | null;
+  listTotal: number | null;
   /** The caller's own check, when saved. */
   mine: { round: number; absentOk: boolean | null; items: Array<{ key: string; ok: boolean; mark: number | null }> } | null;
 }
@@ -164,7 +172,8 @@ export async function checkSheet(batchId: string, actorId: string, isManager: bo
   if (own && batch.status === "ISSUED") throw new ExamError("আগে খাতা গ্রহণ (অ্যাকসেপ্ট) করুন");
   const paper = await ExamPaper.findById(batch.paperId);
   if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
-  const list = await questionsForPaper(paper);
+  const lists = await questionListsFor(paper, batch.studentIds.map(idStr));
+  const list = lists.paper;
   const targets = checkTargets(list.questions, paper.paperFullMarks);
   const rows = await ExamMark.find({ paperId: batch.paperId, studentId: { $in: batch.studentIds }, component: "FINAL" });
   const byStudent = new Map(rows.map((m) => [idStr(m.studentId), m]));
@@ -177,6 +186,7 @@ export async function checkSheet(batchId: string, actorId: string, isManager: bo
           ? [{ key: TOTAL_KEY, mark: m.rawMark }]
           : []
       : [];
+    const own = lists.perStudent ? lists.forStudent(idStr(sid)) : null;
     const checks = m?.checks ?? [];
     const mine = checks.find((c) => c.round === batch.round && idStr(c.byUserId) === idStr(batch.teacherUserId));
     return {
@@ -184,6 +194,10 @@ export async function checkSheet(batchId: string, actorId: string, isManager: bo
       status: m?.status ?? null,
       rawMark: m?.rawMark ?? null,
       figures,
+      targets: own ? checkTargets(own.questions, paper.paperFullMarks) : null,
+      bookLabel: own?.bookLabel ?? null,
+      listReason: own ? own.reason : null,
+      listTotal: own?.listTotal ?? null,
       earlier: checks
         .filter((c) => c.round < batch.round)
         .sort((a, b) => a.round - b.round)
@@ -191,7 +205,7 @@ export async function checkSheet(batchId: string, actorId: string, isManager: bo
       mine: mine ? { round: mine.round, absentOk: mine.absentOk ?? null, items: viewItems(mine.items) } : null,
     };
   });
-  return { batch, paper, targets, totalBox: !list.questions.length, reason: list.reason, students };
+  return { batch, paper, targets, totalBox: !list.questions.length && !lists.perStudent, reason: list.reason, students };
 }
 
 // ---------------------------------------------------------------------------
@@ -299,7 +313,7 @@ export async function decideDifference(input: DecideInput, actorId: string): Pro
     }
     const mark = input.mark;
     if (typeof mark !== "number" || !isHalfStep(mark) || mark < 0) throw new ExamError(HALF_RULE_BN);
-    const targets = checkTargets((await questionsForPaper(paper)).questions, paper.paperFullMarks);
+    const targets = checkTargets((await questionsForStudent(paper, input.studentId)).questions, paper.paperFullMarks);
     const t = targets.find((x) => x.key === input.key);
     if (!t) throw new ExamError("অজানা প্রশ্ন");
     if (mark > t.maxMarks) throw new ExamError(`নম্বর ${toBnDigits(t.maxMarks)}-এর বেশি হতে পারে না`);

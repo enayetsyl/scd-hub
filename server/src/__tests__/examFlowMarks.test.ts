@@ -73,6 +73,11 @@ jest.mock("../modules/platform/services/AuditService", () => ({
 let mockScale: number | null = null;
 jest.mock("../modules/exams/services/ExamPaperQuestionService", () => ({
   questionsForPaper: () => Promise.resolve({ questions: [], reason: "NO_DRAFT", draftId: null }),
+  questionListsFor: () => {
+    const list = { questions: [], reason: "NO_DRAFT", draftId: null };
+    return Promise.resolve({ perStudent: false, paper: list, forStudent: () => list, keys: () => list.questions.map((q: { key: string }) => q.key) });
+  },
+  questionsForStudent: () => Promise.resolve({ questions: [], reason: "NO_DRAFT", draftId: null }),
   scaleFromQuestionPaper: () => Promise.resolve(mockScale),
 }));
 

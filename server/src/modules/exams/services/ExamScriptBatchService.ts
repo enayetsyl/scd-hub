@@ -30,7 +30,7 @@ import { writeAudit } from "../../platform/services/AuditService";
 import { ExamError } from "./ExamService";
 import { assignExamDuty } from "./ExamAssignmentService";
 import { recordHandover, acknowledgeHandover, cancelHandover } from "./ExamCustodyService";
-import { questionsForPaper } from "./ExamPaperQuestionService";
+import { questionListsFor, type QuestionKeys } from "./ExamPaperQuestionService";
 import { checkSavedStudentIds, checksSavedFor } from "./ExamCheckService";
 import { emit } from "../../notifications/services/NotificationService";
 import { bnNum } from "../../../lib/bnNum";
@@ -344,10 +344,12 @@ type MarkLike = {
  * and — when the paper has a question list — every question saved (`questionKeys`).
  * Only a save made after the batch was issued counts (an older figure is not this teacher's).
  */
-export function markIsSaved(m: MarkLike, since: Date, questionKeys: readonly string[] | null): boolean {
+export function markIsSaved(m: MarkLike, since: Date, questionKeysIn: QuestionKeys): boolean {
   if (m.component !== "FINAL" || !m.enteredAt || m.enteredAt.getTime() < since.getTime()) return false;
   if (m.status === "ABSENT") return true;
   if (m.status !== "PRESENT" || m.rawMark === undefined || m.rawMark === null) return false;
+  // MK-6: an ARABIC paper has a list per student (their group's scheme).
+  const questionKeys = typeof questionKeysIn === "function" ? questionKeysIn(idStr(m.studentId)) : questionKeysIn;
   if (!questionKeys || !questionKeys.length) return true;
   // The paper has a question list: EVERY question exactly once.
   const got = (m.parts ?? []).map((p) => p.key);
@@ -355,7 +357,7 @@ export function markIsSaved(m: MarkLike, since: Date, questionKeys: readonly str
 }
 
 /** Student ids of the batch whose marks (round 1) or check (rounds 2/3) are saved. */
-export async function savedStudentIds(batch: IExamScriptBatch, questionKeys: readonly string[] | null): Promise<Set<string>> {
+export async function savedStudentIds(batch: IExamScriptBatch, questionKeys: QuestionKeys): Promise<Set<string>> {
   if (batch.round > 1) return checkSavedStudentIds(batch);
   const rows = (await ExamMark.find({ paperId: batch.paperId, studentId: { $in: batch.studentIds } })) as unknown as MarkLike[];
   const inBatch = new Set(batch.studentIds.map(idStr));
@@ -406,7 +408,8 @@ async function finishSubmit(
   const paper = await ExamPaper.findById(batch.paperId);
   if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
   if (paper.tabulatedAt) throw new ExamError("সংকলিত বিষয়পত্রের ব্যাচ জমা দেওয়া যাবে না");
-  const saved = await savedStudentIds(batch, (await questionsForPaper(paper)).questions.map((q) => q.key));
+  const lists = await questionListsFor(paper, batch.studentIds.map(idStr));
+  const saved = await savedStudentIds(batch, lists.keys());
   const unsaved = batch.studentIds.filter((s) => !saved.has(idStr(s)));
   if (unsaved.length > 0 && !(forced && forced.leaveUnsaved)) {
     throw new ExamError(
