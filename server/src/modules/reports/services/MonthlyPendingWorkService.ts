@@ -97,6 +97,7 @@ export interface ClassTestResultLike {
   status: string;
   marks?: number | null;
   submittedAt?: Date | null;
+  publishedAt?: Date | null;
 }
 
 /**
@@ -111,7 +112,9 @@ export interface ClassTestResultLike {
  * question this predicate exists for ("does the office still owe a look at this?").
  */
 export function classTestSettled(results: readonly ClassTestResultLike[]): boolean {
-  return results.length > 0 && results.every((r) => r.submittedAt != null);
+  // A PUBLISHED row is handed off too (30 Nov 2026): a row released on its own after a recheck
+  // hold / send-back went out without a fresh submit and must not keep the test "due".
+  return results.length > 0 && results.every((r) => r.submittedAt != null || r.publishedAt != null);
 }
 
 export interface MonthlyPendingWork {
@@ -311,7 +314,7 @@ export async function monthlyPendingWork(periodKey: string, now: Date = new Date
     // A cancelled test is not pending — nobody owes marks on an exam that did not run.
     if (t.status === "CANCELLED") continue;
     const results = (await ClassTestResult.find({ testId: t._id })
-      .select("status marks submittedAt")
+      .select("status marks submittedAt publishedAt")
       .lean()) as unknown as ClassTestResultLike[];
     const unmarked = results.filter((r) => r.status === "PRESENT" && (r.marks === null || r.marks === undefined)).length;
     // The old check here was `results.length > 0 && unmarked === 0` — settled the

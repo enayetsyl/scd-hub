@@ -79,6 +79,16 @@ describe("classTestSettled — a class test is done only once the teacher SUBMIT
     ];
     expect(classTestSettled(results)).toBe(false);
   });
+
+  test("a row released on its own after a send-back (published, no submit stamp) counts as handed off", () => {
+    // 30 Nov 2026: CT-C4-ISLAM-0005 — 4 rows submitted, Zara's re-entered and released alone; the board kept it "due".
+    const submittedAt = new Date("2026-11-12T04:35:46.502Z");
+    const results = [
+      ...Array.from({ length: 4 }, () => ({ status: "PRESENT", marks: 12, submittedAt })),
+      { status: "PRESENT", marks: 8, submittedAt: null, publishedAt: new Date("2026-11-12T06:45:05.045Z") },
+    ];
+    expect(classTestSettled(results)).toBe(true);
+  });
 });
 
 describe("pending work — three buckets, because they need three different people", () => {

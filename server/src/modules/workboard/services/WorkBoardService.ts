@@ -622,8 +622,8 @@ async function classTestCards(userIds: string[], todayKey: string, labels: { cls
     .lean()) as unknown as Array<{ _id: Types.ObjectId; ctId: string; subject: string; classId?: Types.ObjectId | null; sectionId?: Types.ObjectId | null; examDate: Date; deadlineDays: number; teacherId?: Types.ObjectId | null; requestedBy: Types.ObjectId }>;
   if (tests.length === 0) return [];
   const results = (await ClassTestResult.find({ testId: { $in: tests.map((t) => t._id) } })
-    .select("testId status marks submittedAt")
-    .lean()) as unknown as Array<{ testId: Types.ObjectId; status: string; marks?: number | null; submittedAt?: Date | null }>;
+    .select("testId status marks submittedAt publishedAt")
+    .lean()) as unknown as Array<{ testId: Types.ObjectId; status: string; marks?: number | null; submittedAt?: Date | null; publishedAt?: Date | null }>;
   const byTest = new Map<string, typeof results>();
   for (const r of results) {
     const k = r.testId.toString();
