@@ -169,16 +169,24 @@ describe("buildQuestionList", () => {
 });
 
 describe("validateParts", () => {
-  test("sums valid whole-number parts", () => {
+  test("sums valid parts", () => {
     expect(validateParts([{ key: "q1", mark: 5 }, { key: "q2", mark: 0 }, { key: "q3", mark: 0 }], mockQuestions.questions)).toBe(5);
   });
   test("refuses a list that leaves a question out", () => {
     expect(() => validateParts([{ key: "q1", mark: 1 }, { key: "q3", mark: 1 }], mockQuestions.questions)).toThrow(/সব প্রশ্নের/);
     expect(() => validateParts([], mockQuestions.questions)).toThrow(/সব প্রশ্নের/);
   });
-  test("refuses a half mark, over max, negative, unknown key, duplicate, no questions", () => {
+  test("half marks are allowed (multiples of 0.5, even when the max is whole); the sum may end in .5", () => {
     const qs = mockQuestions.questions;
-    expect(() => validateParts([{ key: "q1", mark: 2.5 }], qs)).toThrow(/পূর্ণ সংখ্যা/);
+    expect(validateParts([{ key: "q1", mark: 2.5 }, { key: "q2", mark: 0.5 }, { key: "q3", mark: 3 }], qs)).toBe(6);
+    expect(validateParts([{ key: "q1", mark: 2.5 }, { key: "q2", mark: 0 }, { key: "q3", mark: 0 }], qs)).toBe(2.5);
+    expect(validateParts([{ key: "q1", mark: 5 }, { key: "q2", mark: 0 }, { key: "q3", mark: 0.5 }], qs)).toBe(5.5);
+  });
+  test("refuses other decimals (2.3), over max, negative, unknown key, duplicate, no questions", () => {
+    const qs = mockQuestions.questions;
+    expect(() => validateParts([{ key: "q1", mark: 2.3 }], qs)).toThrow(/পূর্ণ বা আধা নম্বর/);
+    expect(() => validateParts([{ key: "q1", mark: 2.75 }], qs)).toThrow(/পূর্ণ বা আধা নম্বর/);
+    expect(() => validateParts([{ key: "q1", mark: 5.5 }], qs)).toThrow(/বেশি হতে পারে না/);
     expect(() => validateParts([{ key: "q1", mark: 6 }], qs)).toThrow(/বেশি হতে পারে না/);
     expect(() => validateParts([{ key: "q1", mark: -1 }], qs)).toThrow(/ঋণাত্মক/);
     expect(() => validateParts([{ key: "zz", mark: 1 }], qs)).toThrow(/অজানা প্রশ্ন/);
@@ -198,8 +206,17 @@ describe("enterMarks with parts", () => {
     expect(row.rawMark).toBe(18);
     expect(row.parts).toEqual([{ key: "q1", mark: 4 }, { key: "q2", mark: 5 }, { key: "q3", mark: 9 }]);
   });
-  test("refuses half mark / over max / unknown key / a stated total that disagrees", async () => {
-    await expect(enter({ parts: [{ key: "q1", mark: 1.5 }] })).rejects.toThrow(/পূর্ণ সংখ্যা/);
+  test("half marks add up: rawMark may end in .5", async () => {
+    const [row] = await enter({ parts: [{ key: "q1", mark: 3.5 }, { key: "q2", mark: 5 }, { key: "q3", mark: 9 }] });
+    expect(row.rawMark).toBe(17.5);
+  });
+  test("a plain total accepts .5 steps and refuses other decimals", async () => {
+    const [row] = await enter({ rawMark: 17.5 });
+    expect(row.rawMark).toBe(17.5);
+    await expect(enter({ rawMark: 17.3 })).rejects.toThrow(/পূর্ণ বা আধা নম্বর/);
+  });
+  test("refuses 2.3 / over max / unknown key / a stated total that disagrees", async () => {
+    await expect(enter({ parts: [{ key: "q1", mark: 2.3 }] })).rejects.toThrow(/পূর্ণ বা আধা নম্বর/);
     await expect(enter({ parts: [{ key: "q3", mark: 11 }] })).rejects.toThrow(/বেশি হতে পারে না/);
     await expect(enter({ parts: [{ key: "nope", mark: 1 }] })).rejects.toThrow(/অজানা প্রশ্ন/);
     await expect(enter({ rawMark: 7, parts: ALL })).rejects.toThrow(/মিলছে না/);

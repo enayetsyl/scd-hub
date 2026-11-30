@@ -28,6 +28,7 @@ import {
 import { Screen, Card, Body, Muted, Button, Badge, Chip, Loader, Notice, Field, Divider } from "../../components/ui";
 import { STR, bnNum, examComponentLabel, routineSubjectLabel } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
+import { cleanMarkText, isHalfMark, markNum } from "../../lib/markInput";
 import { space } from "../../theme/tokens";
 import type { ExamsStackParamList } from "../../navigation/types";
 
@@ -103,7 +104,7 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
    *  three can never disagree about what will print. */
   function previewFor(component: string, raw: string): string | null {
     if (component !== "FINAL" || !paper) return null;
-    const n = Number(raw);
+    const n = markNum(raw);
     if (!raw.trim() || Number.isNaN(n)) return null;
     const max = paper.components.find((c) => c.component === "FINAL")?.maxMarks ?? 0;
     if (!max || paper.paperFullMarks <= 0) return null;
@@ -118,8 +119,9 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
     if (absent[component]) return null;
     const t = (raw ?? "").trim();
     if (!t) return null;
-    const n = Number(t);
+    const n = markNum(t);
     if (Number.isNaN(n)) return STR.errGeneric;
+    if (!isHalfMark(n)) return STR.mkWhole;
     const scale = scaleFor(component);
     if (n < 0) return `${STR.exRawOutOf} ${bnNum(scale)})`;
     if (n > scale) return `${STR.exOutOfRange} ${bnNum(scale)}`;
@@ -151,8 +153,9 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
       // A component left untouched stays UNENTERED, which is meaningfully different from
       // a 0 (D-#378) — so skip it rather than writing a zero.
       if (!raw) continue;
-      const n = Number(raw);
+      const n = markNum(raw);
       if (Number.isNaN(n)) return setError(STR.errGeneric);
+      if (!isHalfMark(n)) return setError(STR.mkWhole);
       // Only what CHANGED is sent: re-sending an untouched FINAL would wipe its per-question marks
       // (MK-1) and an untouched CT/ADAB would trip the script-batch gate (MK-3).
       const stored = markByKey.get(markKey(openId, c.component));
@@ -330,8 +333,8 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
                           <Field
                             label={`${STR.exRawOutOf} ${bnNum(scale)})`}
                             value={draft[c.component] ?? ""}
-                            onChangeText={(v) => setDraft((p) => ({ ...p, [c.component]: v }))}
-                            keyboardType="numeric"
+                            onChangeText={(v) => setDraft((p) => ({ ...p, [c.component]: cleanMarkText(v) }))}
+                            keyboardType="decimal-pad"
                           />
                           {rangeErrorFor(c.component, draft[c.component] ?? "") ? (
                             <Notice

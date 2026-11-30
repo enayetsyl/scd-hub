@@ -109,6 +109,15 @@ export const SUBMIT_EXAM_SCRIPT_BATCH = gql<{ submitExamScriptBatch: ScriptBatch
   }
 `;
 
+export const FORCE_SUBMIT_EXAM_SCRIPT_BATCH = gql<
+  { forceSubmitExamScriptBatch: ScriptBatchT },
+  { batchId: string; reason: string; leaveUnsaved?: boolean | null }
+>`
+  mutation ForceSubmitExamScriptBatch($batchId: String!, $reason: String!, $leaveUnsaved: Boolean) {
+    forceSubmitExamScriptBatch(batchId: $batchId, reason: $reason, leaveUnsaved: $leaveUnsaved) { ${BATCH_FIELDS} }
+  }
+`;
+
 export const RETURN_EXAM_SCRIPT_BATCH = gql<{ returnExamScriptBatch: ScriptBatchT }, { batchId: string; count: number }>`
   mutation ReturnExamScriptBatch($batchId: String!, $count: Int!) {
     returnExamScriptBatch(batchId: $batchId, count: $count) { ${BATCH_FIELDS} }
@@ -162,5 +171,112 @@ export const ENTER_BATCH_MARK = gql<
 >`
   mutation EnterBatchMark($paperId: String!, $studentIds: [String!]!, $statuses: [String!]!, $rawMarks: [Float!], $partsJson: [String!]) {
     enterExamMarks(paperId: $paperId, studentIds: $studentIds, components: ["FINAL"], statuses: $statuses, rawMarks: $rawMarks, partsJson: $partsJson) { id }
+  }
+`;
+
+// --- the 2nd / 3rd check (MK-4) ---------------------------------------------
+
+export interface CheckItemT {
+  key: string;
+  ok: boolean;
+  /** The checker's number for a ✗ (whole or half). */
+  mark: number | null;
+}
+export interface CheckT {
+  round: number;
+  absentOk: boolean | null;
+  items: CheckItemT[];
+}
+export interface CheckTargetT {
+  key: string;
+  label: string;
+  maxMarks: number;
+}
+export interface CheckStudentT {
+  studentId: string;
+  schoolId: string;
+  name: string;
+  /** The first check's status; null when it has no mark. */
+  status: string | null;
+  rawMark: number | null;
+  figures: Array<{ key: string; mark: number }>;
+  earlier: CheckT[];
+  mine: CheckT | null;
+}
+export interface CheckSheetT {
+  batchId: string;
+  round: number;
+  paperId: string;
+  totalBox: boolean;
+  reason: string | null;
+  fullMarks: number;
+  targets: CheckTargetT[];
+  students: CheckStudentT[];
+}
+
+const CHECK_FIELDS = `round absentOk items { key ok mark }`;
+
+export const EXAM_SCRIPT_CHECK_SHEET_QUERY = gql<{ examScriptCheckSheet: CheckSheetT }, { batchId: string }>`
+  query ExamScriptCheckSheet($batchId: String!) {
+    examScriptCheckSheet(batchId: $batchId) {
+      batchId round paperId totalBox reason fullMarks
+      targets { key label maxMarks }
+      students {
+        studentId schoolId name status rawMark
+        figures { key mark }
+        earlier { ${CHECK_FIELDS} }
+        mine { ${CHECK_FIELDS} }
+      }
+    }
+  }
+`;
+
+export const SAVE_EXAM_SCRIPT_CHECK = gql<
+  { saveExamScriptCheck: boolean },
+  { batchId: string; studentId: string; absentOk?: boolean | null; itemsJson: string }
+>`
+  mutation SaveExamScriptCheck($batchId: String!, $studentId: String!, $absentOk: Boolean, $itemsJson: String!) {
+    saveExamScriptCheck(batchId: $batchId, studentId: $studentId, absentOk: $absentOk, itemsJson: $itemsJson)
+  }
+`;
+
+export interface CheckDifferenceT {
+  studentId: string;
+  schoolId: string;
+  name: string;
+  /** A question key, `__total`, or `__absent`. */
+  key: string;
+  label: string;
+  maxMarks: number | null;
+  firstMark: number | null;
+  /** The figure that stands now (latest decision, else the first check). */
+  standingMark: number | null;
+  /** Rounds whose check agreed (a tick) on this question. */
+  agreeRounds: number[];
+  /** Closed without a mark. */
+  dismissed: boolean;
+  checks: Array<{ round: number; mark: number | null }>;
+  decidedMark: number | null;
+  decidedAt: string | null;
+  keptAbsent: boolean;
+  open: boolean;
+}
+
+export const EXAM_CHECK_DIFFERENCES_QUERY = gql<{ examCheckDifferences: CheckDifferenceT[] }, { paperId: string }>`
+  query ExamCheckDifferences($paperId: String!) {
+    examCheckDifferences(paperId: $paperId) {
+      studentId schoolId name key label maxMarks firstMark standingMark agreeRounds dismissed
+      checks { round mark }
+      decidedMark decidedAt keptAbsent open
+    }
+  }
+`;
+
+export const DECIDE_EXAM_CHECK_DIFFERENCE = gql<
+  { decideExamCheckDifference: boolean },
+  { paperId: string; studentId: string; key: string; mark?: number | null; present?: boolean | null; note?: string | null; dismiss?: boolean | null }
+>`
+  mutation DecideExamCheckDifference($paperId: String!, $studentId: String!, $key: String!, $mark: Float, $present: Boolean, $note: String, $dismiss: Boolean) {
+    decideExamCheckDifference(paperId: $paperId, studentId: $studentId, key: $key, mark: $mark, present: $present, note: $note, dismiss: $dismiss)
   }
 `;

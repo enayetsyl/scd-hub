@@ -10503,6 +10503,9 @@ export interface ExamTabulationReadinessT {
   unresolvedDivergences: number;
   notRechecked: number;
   custodyBlockers: string[];
+  /** MK-4: what the script-check flow still needs; empty for a paper without script batches. */
+  scriptCheckBlockers: string[];
+  batched: boolean;
 }
 
 export const EXAM_TABULATION_READINESS_QUERY = gql<
@@ -10511,7 +10514,7 @@ export const EXAM_TABULATION_READINESS_QUERY = gql<
 >`
   query ExamTabulationReadiness($paperId: String!) {
     examTabulationReadiness(paperId: $paperId) {
-      ready missingMarks unresolvedDivergences notRechecked custodyBlockers
+      ready missingMarks unresolvedDivergences notRechecked custodyBlockers scriptCheckBlockers batched
     }
   }
 `;
