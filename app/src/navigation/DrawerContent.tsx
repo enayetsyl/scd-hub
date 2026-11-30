@@ -163,6 +163,7 @@ const STAFF_NAV: NavSection[] = [
       { route: "ExamsTab", labelKey: "espEntry", icon: "🪑", screen: "ExamSeatPlan", perms: ["exam_routine:manage"] },
       // MK-2: Office gives a paper's scripts to checkers; each teacher sees and accepts their own.
       { route: "ExamsTab", labelKey: "sbtNav", icon: "📦", screen: "ExamScriptBatches", perms: ["exam_results:assign"] },
+      { route: "ExamsTab", labelKey: "sbdNav", icon: "📊", screen: "ExamScriptBoard", perms: ["exam_results:assign"] },
       { route: "ExamsTab", labelKey: "sbtMyNav", icon: "📥", screen: "MyExamScriptBatches", perms: ["exam_custody:acknowledge"] },
       { route: "SyllabusTab", labelKey: "edMyNav", icon: "📌", screen: "MyExamDuty", perms: ["exam_routine:view"] },
       { route: "SyllabusTab", labelKey: "syRead", icon: "📋", screen: "SyllabusHome" },

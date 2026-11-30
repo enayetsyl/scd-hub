@@ -1967,3 +1967,4 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 - 2026-11-30 feat(exams): script checking MK-1..MK-3 — per-question marks from the final question paper, paper scale from the question paper, script batches (খাতা বণ্টন / আমার খাতা) with accept, marking screen per student, submit → Office notice, script return/receive (D-#1697–#1699) — commit TBD
 - 2026-11-30 feat(exams): marking screen opens a not-yet-marked student with every question at full marks; the teacher lowers only the questions where marks were lost (owner) + help guide — commit TBD
 - 2026-11-30 feat(exams): script checking MK-4 — 2nd/3rd check (✓/✗ per question), Office differences + decisions, tabulation gate, force submit; half marks everywhere (D-#1700, D-#1701) — commit TBD
+- 2026-11-30 feat(exams): Office board “খাতা দেখার অবস্থা” for script checking (MK-5, D-#1702) — commit TBD
