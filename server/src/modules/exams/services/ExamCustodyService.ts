@@ -16,7 +16,7 @@
 import { Types } from "mongoose";
 import { CUSTODY_STAGES } from "@scd/shared";
 import type { CustodyStage, CustodyItemKind } from "@scd/shared";
-import { ExamCustodyEvent, type IExamCustodyEvent } from "../models/ExamCustodyEvent";
+import { ExamCustodyEvent, type IExamCustodyEnvelope, type IExamCustodyEvent } from "../models/ExamCustodyEvent";
 import { ExamPaper } from "../models/ExamPaper";
 import { Exam } from "../models/Exam";
 import { ExamMark } from "../models/ExamMark";
@@ -47,6 +47,8 @@ export interface RecordHandoverInput {
   fromUserId?: string | null;
   declaredCount: number;
   attachmentFileIds?: string[] | null;
+  /** A room envelope handover: stored on the event so the chain can be read per room. */
+  envelope?: IExamCustodyEnvelope | null;
 }
 
 /** The giver records the handover. Status starts PENDING_ACK — nothing is "handed over"
@@ -92,6 +94,7 @@ export async function recordHandover(
     handedOverAt: new Date(),
     handedOverBy: new Types.ObjectId(actorId),
     attachmentFileIds: (input.attachmentFileIds ?? []).map((f) => new Types.ObjectId(f)),
+    ...(input.envelope ? { envelope: input.envelope } : {}),
   });
 
   await writeAudit({

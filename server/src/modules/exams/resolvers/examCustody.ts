@@ -30,6 +30,7 @@ import type { IExamCustodyEvent } from "../models/ExamCustodyEvent";
 import { User } from "../../foundation/models/User";
 import { holdersOf } from "../../access-control/services/holders";
 import { pageRef } from "../../../pageRef";
+import { envelopeLineOf } from "../services/ExamEnvelopeService";
 
 function assertCustody(ctx: AppContext, action: "exam_custody:hand_over" | "exam_custody:acknowledge"): void {
   if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
@@ -81,6 +82,11 @@ CustodyEventRef.implement({
     discrepancyNote: t.string({ nullable: true, resolve: (v) => v.doc.discrepancyNote ?? null }),
     handedOverAt: t.string({ resolve: (v) => v.doc.handedOverAt.toISOString() }),
     acknowledgedAt: t.string({ nullable: true, resolve: (v) => v.doc.acknowledgedAt?.toISOString() ?? null }),
+    envelopeLine: t.string({
+      nullable: true,
+      description: "Room envelope handovers only, e.g. Room 3 with the papers and counts.",
+      resolve: (v) => envelopeLineOf(v.doc.envelope),
+    }),
   }),
 });
 
