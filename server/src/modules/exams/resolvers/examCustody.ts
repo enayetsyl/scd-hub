@@ -25,6 +25,7 @@ import {
   type StageTally,
 } from "../services/ExamCustodyService";
 import { ExamError } from "../services/ExamService";
+import { syncBatchAfterAcknowledge, syncBatchAfterCancel } from "../services/ExamScriptBatchService";
 import type { IExamCustodyEvent } from "../models/ExamCustodyEvent";
 import { User } from "../../foundation/models/User";
 import { holdersOf } from "../../access-control/services/holders";
@@ -299,6 +300,8 @@ builder.mutationField("acknowledgeExamCustodyHandover", (t) =>
         const row = await acknowledgeHandover(
           args.eventId, args.countedCount, args.discrepancyNote ?? null, ctx.auth!.userId,
         );
+        // MK-3: a script batch's return handover signed here also closes the batch.
+        await syncBatchAfterAcknowledge(args.eventId, ctx.auth!.userId);
         return (await decorate([row]))[0];
       } catch (err) { rethrow(err); }
     },
@@ -317,6 +320,8 @@ builder.mutationField("cancelExamCustodyHandover", (t) =>
       assertCustody(ctx, "exam_custody:hand_over");
       try {
         const row = await cancelHandover(args.eventId, ctx.auth!.userId);
+        // MK-3: a script batch's handover withdrawn here takes the batch with it.
+        await syncBatchAfterCancel(args.eventId, ctx.auth!.userId);
         return (await decorate([row]))[0];
       } catch (err) { rethrow(err); }
     },

@@ -32,6 +32,8 @@ import { defaultGradeScale, examCtAggregation, examStatus, defaultPaperShape } f
 import { ExamRoutine } from "../models/ExamRoutine";
 import { ExamPaper, type IExamPaper, type IPaperComponent } from "../models/ExamPaper";
 import { Class } from "../../foundation/models/Class";
+import { ExamMark } from "../models/ExamMark";
+import { scaleFromQuestionPaper } from "./ExamPaperQuestionService";
 
 /** A deliberate EX-1..EX-9 refusal with a Bangla reason (registered as expected, so the
  *  message reaches the screen and never pages — observability/sentry.ts). */
@@ -399,13 +401,19 @@ export async function setupExamPapersFromRoutine(examId: string, actorId: string
     const level = levels.get(w.classId);
     if (level === null || level === undefined) { skipped++; continue; }
     const shape = defaultPaperShape(level, w.subject);
+    // MK-2: the scripts are marked out of the question paper's written total, when there is one.
+    const scale = await scaleFromQuestionPaper({
+      examId: exam._id,
+      classId: new Types.ObjectId(w.classId),
+      subject: w.subject as RoutineSubject,
+    });
     await upsertExamPaper(
       {
         examId,
         classId: w.classId,
         subject: w.subject as RoutineSubject,
         components: shape.components,
-        paperFullMarks: shape.paperFullMarks,
+        paperFullMarks: scale ?? shape.paperFullMarks,
         examDateKey: w.dateKey,
       },
       actorId,
@@ -421,6 +429,44 @@ export async function setupExamPapersFromRoutine(examId: string, actorId: string
     meta: { created, kept, skipped },
   });
   return { created, kept, skipped };
+}
+
+export interface RefreshScaleResult {
+  updated: number;
+  unchanged: number;
+  /** Papers that already carry marks — never re-scaled under them. */
+  withMarks: number;
+  /** Papers with no question paper (or no written total) to read a scale from. */
+  noQuestionPaper: number;
+}
+
+/**
+ * MK-2: re-read every paper's script scale (`paperFullMarks`) from its question paper — for papers
+ * created before the question paper existed. A paper that already has marks, or is tabulated, is
+ * left alone (its marks were entered against the old scale). Components are never touched.
+ */
+export async function refreshPaperScalesFromQuestionPapers(examId: string, actorId: string): Promise<RefreshScaleResult> {
+  const exam = await Exam.findById(examId);
+  if (!exam) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
+  const papers = await ExamPaper.find({ examId: exam._id });
+  const out: RefreshScaleResult = { updated: 0, unchanged: 0, withMarks: 0, noQuestionPaper: 0 };
+  for (const p of papers) {
+    const scale = await scaleFromQuestionPaper(p);
+    if (scale === null) { out.noQuestionPaper++; continue; }
+    if (scale === p.paperFullMarks) { out.unchanged++; continue; }
+    const hasMarks = (await ExamMark.find({ paperId: p._id })).length > 0;
+    if (hasMarks || p.tabulatedAt) { out.withMarks++; continue; }
+    await ExamPaper.findByIdAndUpdate(p._id, { $set: { paperFullMarks: scale } });
+    await writeAudit({
+      eventKind: "EXAM_PAPER_SCALE_REFRESHED",
+      actorId,
+      targetId: p._id,
+      targetKind: "ExamPaper",
+      meta: { examId, subject: p.subject, from: p.paperFullMarks, to: scale },
+    });
+    out.updated++;
+  }
+  return out;
 }
 
 /** EF-2: switch the recheck between VERIFY (checker's mark shown, rechecker confirms) and BLIND. */
