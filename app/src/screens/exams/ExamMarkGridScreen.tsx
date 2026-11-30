@@ -145,7 +145,7 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
       const isAbsent = absent[c.component] === true;
       const raw = (draft[c.component] ?? "").trim();
       if (isAbsent) {
-        absentComponents.push(c.component);
+        if (markByKey.get(markKey(openId, c.component))?.status !== "ABSENT") absentComponents.push(c.component);
         continue;
       }
       // A component left untouched stays UNENTERED, which is meaningfully different from
@@ -153,8 +153,13 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
       if (!raw) continue;
       const n = Number(raw);
       if (Number.isNaN(n)) return setError(STR.errGeneric);
+      // Only what CHANGED is sent: re-sending an untouched FINAL would wipe its per-question marks
+      // (MK-1) and an untouched CT/ADAB would trip the script-batch gate (MK-3).
+      const stored = markByKey.get(markKey(openId, c.component));
+      if (stored && stored.status === "PRESENT" && stored.rawMark === n) continue;
       present.push({ component: c.component, mark: n });
     }
+    // Nothing changed — close without a round-trip.
     if (!present.length && !absentComponents.length) return setOpenId(null);
 
     setBusy(true);
