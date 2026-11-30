@@ -24,7 +24,7 @@ import { ClassTest } from "../../trackers/models/ClassTest";
 import { ClassTestResult } from "../../trackers/models/ClassTestResult";
 import { writeAudit } from "../../platform/services/AuditService";
 import { ExamError } from "./ExamService";
-import { questionsForPaper } from "./ExamPaperQuestionService";
+import { questionListsFor } from "./ExamPaperQuestionService";
 import { validateParts, isHalfStep, HALF_RULE_BN, type MarkPartInput } from "../examPaperQuestions";
 import { effectiveCtAggregation } from "./ExamService";
 
@@ -118,7 +118,11 @@ export async function enterMarks(
 
   // MK-1: the question list is loaded once, and only when a caller sends parts.
   const wantsParts = entries.some((e) => e.parts?.length);
-  const questions = wantsParts ? (await questionsForPaper(paper)).questions : [];
+  // MK-6: an ARABIC paper's list is per student (their group's scheme), so it is looked up per entry.
+  if (wantsParts && entries.some((e) => !Types.ObjectId.isValid(e.studentId))) {
+    throw new ExamError("শিক্ষার্থীর পরিচয় সঠিক নয়");
+  }
+  const lists = wantsParts ? await questionListsFor(paper, entries.map((e) => e.studentId)) : null;
 
   const written: IExamMark[] = [];
   for (const e of entries) {
@@ -133,7 +137,7 @@ export async function enterMarks(
         throw new ExamError("প্রশ্নভিত্তিক নম্বর শুধু চূড়ান্ত পরীক্ষার অংশে দেওয়া যায়");
       }
       try {
-        rawFromParts = validateParts(e.parts, questions);
+        rawFromParts = validateParts(e.parts, lists ? lists.forStudent(e.studentId).questions : []);
       } catch (err) {
         throw new ExamError(err instanceof Error ? err.message : "নম্বর সঠিক নয়");
       }

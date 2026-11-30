@@ -16,7 +16,7 @@ import { ExamError } from "../services/ExamService";
 import { ExamPaper } from "../models/ExamPaper";
 import { Student } from "../../foundation/models/Student";
 import { personName } from "../../../lib/personName";
-import { questionsForPaper } from "../services/ExamPaperQuestionService";
+import { questionListsFor } from "../services/ExamPaperQuestionService";
 import {
   saveScriptCheck,
   checkSheet,
@@ -56,6 +56,10 @@ interface SheetStudentView {
   status: string | null;
   rawMark: number | null;
   figures: Array<{ key: string; mark: number }>;
+  targets: Array<{ key: string; label: string; maxMarks: number }> | null;
+  bookLabel: string | null;
+  listReason: string | null;
+  listTotal: number | null;
   earlier: CheckView[];
   mine: CheckView | null;
 }
@@ -101,7 +105,8 @@ TargetRef.implement({
   fields: (t) => ({
     key: t.exposeString("key"),
     label: t.exposeString("label"),
-    maxMarks: t.exposeInt("maxMarks"),
+    // Float: a KG Arabic question can be worth 0.5.
+    maxMarks: t.exposeFloat("maxMarks"),
   }),
 });
 
@@ -114,6 +119,15 @@ SheetStudentRef.implement({
     status: t.string({ nullable: true, resolve: (v) => v.status }),
     rawMark: t.float({ nullable: true, resolve: (v) => v.rawMark }),
     figures: t.field({ type: [FigureRef], resolve: (v) => v.figures }),
+    targets: t.field({
+      type: [TargetRef],
+      nullable: true,
+      description: "MK-6: this student's own questions (an ARABIC paper — their Arabic group's scheme). Null = use the sheet's targets.",
+      resolve: (v) => v.targets,
+    }),
+    bookLabel: t.string({ nullable: true, description: "MK-6: the Arabic book / level of this student's list.", resolve: (v) => v.bookLabel }),
+    listReason: t.string({ nullable: true, description: "MK-6: why this student has one total box (per-student lists only).", resolve: (v) => v.listReason }),
+    listTotal: t.float({ nullable: true, description: "MK-6: the scheme’s own total (to explain a SUM_MISMATCH).", resolve: (v) => v.listTotal }),
     earlier: t.field({ type: [CheckRef], resolve: (v) => v.earlier }),
     mine: t.field({ type: CheckRef, nullable: true, resolve: (v) => v.mine }),
   }),
@@ -254,7 +268,7 @@ DiffRef.implement({
     name: t.exposeString("name"),
     key: t.exposeString("key"),
     label: t.exposeString("label"),
-    maxMarks: t.int({ nullable: true, resolve: (v) => v.maxMarks }),
+    maxMarks: t.float({ nullable: true, resolve: (v) => v.maxMarks }),
     firstMark: t.float({ nullable: true, resolve: (v) => v.firstMark }),
     standingMark: t.float({ nullable: true, description: "The figure that stands now (latest decision, else the first check).", resolve: (v) => v.standingMark }),
     agreeRounds: t.field({ type: ["Int"], description: "Rounds whose check agreed (✓) on this question.", resolve: (v) => v.agreeRounds }),
@@ -280,13 +294,23 @@ builder.queryField("examCheckDifferences", (t) =>
         if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
         const diffs = await differencesForPaper(args.paperId);
         if (!diffs.length) return [];
-        const targets = checkTargets((await questionsForPaper(paper)).questions, paper.paperFullMarks);
-        const tBy = new Map(targets.map((x) => [x.key, x]));
-        const students = await Student.find({ _id: { $in: [...new Set(diffs.map((d) => d.studentId))] } });
+        // MK-6: an ARABIC paper's questions are per student, so labels/maxes are looked up per student.
+        const diffStudentIds = [...new Set(diffs.map((d) => d.studentId))];
+        const lists = await questionListsFor(paper, diffStudentIds);
+        const tByStudent = new Map<string, Map<string, { key: string; label: string; maxMarks: number }>>();
+        const tFor = (studentId: string) => {
+          let m = tByStudent.get(studentId);
+          if (!m) {
+            m = new Map(checkTargets(lists.forStudent(studentId).questions, paper.paperFullMarks).map((x) => [x.key, x]));
+            tByStudent.set(studentId, m);
+          }
+          return m;
+        };
+        const students = await Student.find({ _id: { $in: diffStudentIds } });
         const sBy = new Map(students.map((s) => [s._id.toString(), s]));
         const rows: DiffView[] = diffs.map((d) => {
           const st = sBy.get(d.studentId);
-          const tg = tBy.get(d.key);
+          const tg = tFor(d.studentId).get(d.key);
           return {
             studentId: d.studentId,
             schoolId: (st?.schoolId as string | undefined) ?? "",

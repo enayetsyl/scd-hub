@@ -74,6 +74,11 @@ const mockQuestions = {
 };
 jest.mock("../modules/exams/services/ExamPaperQuestionService", () => ({
   questionsForPaper: () => Promise.resolve(mockQuestions),
+  questionListsFor: () => {
+    const list = mockQuestions;
+    return Promise.resolve({ perStudent: false, paper: list, forStudent: () => list, keys: () => list.questions.map((q: { key: string }) => q.key) });
+  },
+  questionsForStudent: () => Promise.resolve(mockQuestions),
 }));
 
 import * as MS from "../modules/exams/services/ExamMarkService";

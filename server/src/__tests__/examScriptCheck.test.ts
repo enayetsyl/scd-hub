@@ -71,6 +71,11 @@ jest.mock("../modules/foundation/models/Class", () => ({ Class: makeModel(mockCl
 jest.mock("../modules/exam-papers/models/ExamPaperDraft", () => ({ ExamPaperDraft: makeModel(mockDrafts, "dr") }));
 jest.mock("../modules/exams/services/ExamPaperQuestionService", () => ({
   questionsForPaper: () => Promise.resolve(mockQuestionList),
+  questionListsFor: () => {
+    const list = mockQuestionList;
+    return Promise.resolve({ perStudent: false, paper: list, forStudent: () => list, keys: () => list.questions.map((q: { key: string }) => q.key) });
+  },
+  questionsForStudent: () => Promise.resolve(mockQuestionList),
   scaleFromQuestionPaper: () => Promise.resolve(null),
 }));
 jest.mock("../modules/foundation/models/Section", () => ({ Section: makeModel([], "sc") }));

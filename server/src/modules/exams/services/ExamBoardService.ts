@@ -25,6 +25,8 @@ import { reconcileCustody } from "./ExamCustodyService";
 import { readinessOf } from "./ExamRecheckService";
 import { differencesOf } from "../examChecks";
 import { matchDraft, buildQuestionList } from "../examPaperQuestions";
+import { arabicSchemeSetFor, arabicListFor } from "../arabicSchemes";
+import { arabicGroupLevels, type QuestionKeys } from "./ExamPaperQuestionService";
 
 const idStr = (v: unknown): string => String(v);
 const OPEN = [...SCRIPT_BATCH_OPEN];
@@ -76,7 +78,7 @@ export interface BoardRowInput {
   marks: readonly IExamMark[];
   custodyEvents: readonly IExamCustodyEvent[];
   /** Question keys of the paper's final question paper, or null when it has no per-question list. */
-  questionKeys: readonly string[] | null;
+  questionKeys: QuestionKeys;
   className: string | null;
   classLevel: number | null;
 }
@@ -206,10 +208,34 @@ export async function examScriptBoard(examId: string): Promise<BoardRow[]> {
   const eventsBy = group(events.filter((e) => e.paperId), (e) => idStr(e.paperId));
   const studentsBy = group(students, (s) => idStr(s.classId));
 
+  // MK-6: ARABIC papers have a list per student (their Arabic group's scheme) — one bulk read of the groups.
+  const arabicSet = y === null ? null : arabicSchemeSetFor(y, exam.term);
+  const arabicClassIds = new Set(
+    papers.filter((p) => p.subject === "ARABIC" && (classById.get(idStr(p.classId))?.level ?? 0) >= 1).map((p) => idStr(p.classId)),
+  );
+  // The ids: the active class roster PLUS every student of an ARABIC paper's live batches — a student who has
+  // since left is still in a batch, and submit / the batch list resolve their list, so the board must too.
+  const arabicPaperIds = new Set(papers.filter((p) => p.subject === "ARABIC").map((p) => idStr(p._id)));
+  const arabicIds = new Set<string>(
+    students.filter((s) => arabicClassIds.has(idStr(s.classId))).map((s) => idStr(s._id)),
+  );
+  for (const b of batches) if (arabicPaperIds.has(idStr(b.paperId))) for (const sid of b.studentIds) arabicIds.add(idStr(sid));
+  const groupLevels = arabicSet && arabicClassIds.size ? await arabicGroupLevels([...arabicIds]) : new Map<string, string>();
+
   const rows = papers.map((paper) => {
     const cls = classById.get(idStr(paper.classId));
-    let questionKeys: string[] | null = null;
-    if (y !== null && cls) {
+    let questionKeys: QuestionKeys = null;
+    if (arabicSet && cls && paper.subject === "ARABIC") {
+      const cache = new Map<string, string[]>();
+      questionKeys = (studentId: string) => {
+        let k = cache.get(studentId);
+        if (!k) {
+          k = arabicListFor(arabicSet, cls.level, groupLevels.get(studentId), paper.paperFullMarks).questions.map((q) => q.key);
+          cache.set(studentId, k);
+        }
+        return k;
+      };
+    } else if (y !== null && cls) {
       const { draft } = matchDraft(drafts, { year: y, term: exam.term, classLevel: cls.level, subject: paper.subject });
       if (draft) questionKeys = buildQuestionList(draft, paper.paperFullMarks).questions.map((q) => q.key);
     }

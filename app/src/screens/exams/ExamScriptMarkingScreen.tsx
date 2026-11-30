@@ -19,11 +19,13 @@ import {
   ENTER_BATCH_MARK,
   EXAM_FINAL_MARKS_QUERY,
   EXAM_PAPER_QUESTIONS_QUERY,
+  EXAM_QUESTIONS_BY_STUDENT_QUERY,
   MY_EXAM_SCRIPT_BATCHES_QUERY,
   RETURN_EXAM_SCRIPT_BATCH,
   SUBMIT_EXAM_SCRIPT_BATCH,
   type PaperQuestionT,
   type SavedMarkT,
+  type StudentQuestionListT,
 } from "../../graphql/examScriptBatches";
 import { Badge, Body, Button, Card, Chip, Divider, Field, Loader, Muted, Notice, Screen } from "../../components/ui";
 import { friendlyError } from "../../lib/errors";
@@ -60,10 +62,32 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
   const [, submitBatch] = useMutation(SUBMIT_EXAM_SCRIPT_BATCH);
   const [, returnBatch] = useMutation(RETURN_EXAM_SCRIPT_BATCH);
 
-  const questions: PaperQuestionT[] = questionsQ.data?.examPaperQuestions?.questions ?? [];
+  const [openId, setOpenId] = useState<string | null>(null);
+  // MK-6: an ARABIC paper has no paper-level list (reason PER_STUDENT) — each student has their Arabic group's own.
+  const perStudent = questionsQ.data?.examPaperQuestions?.reason === "PER_STUDENT";
+  const batchStudentIds = (batch?.students ?? []).map((s) => s.id);
+  const [byStudentQ] = useQuery({
+    query: EXAM_QUESTIONS_BY_STUDENT_QUERY,
+    variables: { paperId, studentIds: batchStudentIds },
+    pause: !paperId || !perStudent || batchStudentIds.length === 0,
+  });
+  const byStudentList = useMemo(() => {
+    const m = new Map<string, StudentQuestionListT>();
+    for (const l of byStudentQ.data?.examQuestionsByStudent ?? []) m.set(l.studentId, l);
+    return m;
+  }, [byStudentQ.data]);
+  const paperQuestions: PaperQuestionT[] = questionsQ.data?.examPaperQuestions?.questions ?? [];
+  /** The list a student is marked by: their own (Arabic) or the paper's. */
+  const listOf = (studentId: string | null): { questions: PaperQuestionT[]; reason: string | null; bookLabel: string | null; listTotal?: number | null } => {
+    if (!perStudent) return { questions: paperQuestions, reason: null, bookLabel: null };
+    const l = studentId ? byStudentList.get(studentId) : undefined;
+    return { questions: l?.questions ?? [], reason: l?.reason ?? null, bookLabel: l?.bookLabel ?? null, listTotal: l?.listTotal ?? null };
+  };
+  const current = listOf(openId);
+  const questions: PaperQuestionT[] = current.questions;
   const hasQuestions = questions.length > 0;
   // Do not let a card open (and fall back to the total box) before the question list is known.
-  const questionsReady = !!questionsQ.data && !questionsQ.error;
+  const questionsReady = !!questionsQ.data && !questionsQ.error && (!perStudent || (!!byStudentQ.data && !byStudentQ.error));
   const fullMarks = paperQ.data?.examPaper?.paperFullMarks ?? 0;
 
   const markByStudent = useMemo(() => {
@@ -72,7 +96,6 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
     return m;
   }, [marksQ.data]);
 
-  const [openId, setOpenId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [total, setTotal] = useState("");
   const [absent, setAbsent] = useState(false);
@@ -110,12 +133,13 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
     // mark are shown as they are.
     const fresh = !m || (m.status !== "ABSENT" && m.rawMark === null && m.parts.length === 0);
     const d: Record<string, string> = {};
-    for (const q of questions) {
+    const own = listOf(studentId).questions;
+    for (const q of own) {
       const p = m?.parts.find((x) => x.key === q.key);
       d[q.key] = p ? String(p.mark) : fresh ? String(q.maxMarks) : "";
     }
     setDraft(d);
-    setTotal(m && m.status !== "ABSENT" && m.rawMark !== null && !hasQuestions ? String(m.rawMark) : "");
+    setTotal(m && m.status !== "ABSENT" && m.rawMark !== null && own.length === 0 ? String(m.rawMark) : "");
     setAbsent(m?.status === "ABSENT");
     setOpenId(studentId);
   }
@@ -221,12 +245,12 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
         <Muted>
           {roundLabel(batch.round)} · {bnNum(batch.savedCount)}/{bnNum(batch.count)} {STR.mkSaved}
         </Muted>
-        {!hasQuestions && questionsReady ? <Muted>{STR.mkNoQuestions}</Muted> : null}
+        {!perStudent && !hasQuestions && questionsReady ? <Muted>{STR.mkNoQuestions}</Muted> : null}
         {!editable && batch.status !== "ACCEPTED" ? <Muted>{STR.mkLocked}</Muted> : null}
       </Card>
 
-      {questionsQ.error ? <Notice message={STR.mkQuestionsFailed} tone="danger" /> : null}
-      {!questionsQ.data && !questionsQ.error && editable ? <Muted>{STR.mkQuestionsLoading}</Muted> : null}
+      {questionsQ.error || byStudentQ.error ? <Notice message={STR.mkQuestionsFailed} tone="danger" /> : null}
+      {!questionsReady && !questionsQ.error && !byStudentQ.error && editable ? <Muted>{STR.mkQuestionsLoading}</Muted> : null}
       {ok ? <Notice message={ok} tone="ok" /> : null}
       {error ? <Notice message={error} tone="danger" /> : null}
 
@@ -240,7 +264,10 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space(2) }}>
               <View style={{ flexShrink: 1 }}>
                 <Body style={{ fontWeight: "700" }}>{s.name}</Body>
-                <Muted>{s.schoolId}</Muted>
+                <Muted>
+                  {s.schoolId}
+                  {perStudent && byStudentList.get(s.id)?.bookLabel ? " · " + byStudentList.get(s.id)?.bookLabel : ""}
+                </Muted>
               </View>
               <Badge
                 text={!saved ? STR.mkPending : m?.status === "ABSENT" ? STR.exAbsent : `${STR.mkTotal} ${bnNum(m?.rawMark ?? 0)}`}
@@ -262,6 +289,20 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
             {isOpen ? (
               <View style={{ marginTop: space(2) }}>
                 <Divider />
+                {perStudent && current.bookLabel ? (
+                  <Body style={{ fontWeight: "700", marginTop: space(2) }}>
+                    {STR.mkBook}: {current.bookLabel}
+                  </Body>
+                ) : null}
+                {perStudent && !hasQuestions && !absent ? (
+                  <Muted>
+                    {current.reason === "NO_ARABIC_GROUP"
+                      ? STR.mkNoArabicGroup
+                      : current.reason === "SUM_MISMATCH"
+                        ? STR.mkSumMismatch.replace("{list}", bnNum(current.listTotal ?? 0)).replace("{paper}", bnNum(fullMarks))
+                        : STR.mkNoQuestions}
+                  </Muted>
+                ) : null}
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
                   <Chip label={STR.exPresent} selected={!absent} onPress={() => setAbsent(false)} />
                   <Chip label={STR.exAbsent} selected={absent} onPress={() => setAbsent(true)} />
