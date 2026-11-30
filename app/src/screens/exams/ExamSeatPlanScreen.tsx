@@ -14,6 +14,7 @@ import {
   ADD_EXAM_SEAT_PLAN_COMMENT,
   RENAME_EXAM_ROOM,
   RESOLVE_EXAM_SEAT_PLAN_COMMENT,
+  EXAM_ENVELOPE_STATUS,
   EXAM_SEAT_PLAN,
   EXAM_SEAT_PLANS,
   EXAM_SEAT_STAFF,
@@ -36,6 +37,7 @@ import { friendlyError } from "../../lib/errors";
 import { STR, bnNum, fullDateLabel } from "../../lib/labels";
 import { space, typeScale, useColors } from "../../theme";
 import type { ExamsStackParamList } from "../../navigation/types";
+import { EnvelopeRoomOffice } from "./ExamEnvelopeParts";
 
 type Props = NativeStackScreenProps<ExamsStackParamList, "ExamSeatPlan">;
 
@@ -273,6 +275,15 @@ function CommentsCard({
 
 function EnvelopeTable({ plan }: { plan: SeatPlanT }): React.ReactElement {
   const colors = useColors();
+  // "খাম দিন": where each room envelope stands (given / accepted / scripts back / received).
+  // Other people change this (the invigilator accepts / hands scripts in from their phone): always revalidate,
+  // and re-read every 30 s while the screen is open so "খাতা গ্রহণ করলাম" appears without a restart.
+  const [envQ, reenv] = useQuery({ query: EXAM_ENVELOPE_STATUS, variables: { seatPlanId: plan.id }, requestPolicy: "cache-and-network" });
+  React.useEffect(() => {
+    const t = setInterval(() => reenv({ requestPolicy: "network-only" }), 30000);
+    return () => clearInterval(t);
+  }, [reenv]);
+  const statusOf = new Map((envQ.data?.examEnvelopeStatus ?? []).map((s) => [s.roomNo, s]));
   const labels = plan.envelopes.labels;
   const cell = { ...typeScale.caption, color: colors.textPrimary, padding: space(1) } as const;
   const rowStyle = { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: colors.border } as const;
@@ -284,7 +295,8 @@ function EnvelopeTable({ plan }: { plan: SeatPlanT }): React.ReactElement {
         {plan.envelopes.rooms
           .filter((r) => r.total > 0)
           .map((r) => (
-            <View key={r.roomNo} style={[rowStyle, { alignItems: "flex-start" }]}>
+            <View key={r.roomNo} style={{ borderBottomWidth: 1, borderBottomColor: colors.border, paddingBottom: space(2) }}>
+            <View style={[rowStyle, { alignItems: "flex-start", borderBottomWidth: 0 }]}>
               <Text style={[cell, { flex: 1, fontFamily: typeScale.bodyStrong.fontFamily }]}>{fill(STR.espRoom, { n: bnNum(r.roomNo) })}</Text>
               <View style={{ flex: 3 }}>
                 {r.counts.map((c) => (
@@ -296,6 +308,14 @@ function EnvelopeTable({ plan }: { plan: SeatPlanT }): React.ReactElement {
               <Text style={[cell, { flex: 1, textAlign: "right" }]}>
                 {STR.espEnvelopeTotal}: {bnNum(r.total)}
               </Text>
+            </View>
+            {statusOf.get(r.roomNo) ? (
+              <EnvelopeRoomOffice
+                room={statusOf.get(r.roomNo)!}
+                invigilatorName={plan.rooms.find((x) => x.no === r.roomNo)?.invigilatorName ?? ""}
+                onChanged={() => reenv({ requestPolicy: "network-only" })}
+              />
+            ) : null}
             </View>
           ))}
         <View style={{ marginTop: space(2) }}>

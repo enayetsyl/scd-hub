@@ -10812,11 +10812,13 @@ export interface ExamCustodyEventT {
   discrepancyNote: string | null;
   handedOverAt: string;
   acknowledgedAt: string | null;
+  /** Room envelope handovers only ("কক্ষ ৩ · বুক ২ ×২ …"). */
+  envelopeLine: string | null;
 }
 
 const CUSTODY_FIELDS = `
   id examId paperId stage itemKind fromUserId fromName toUserId toName
-  declaredCount countedCount status discrepancyNote handedOverAt acknowledgedAt
+  declaredCount countedCount status discrepancyNote handedOverAt acknowledgedAt envelopeLine
 `;
 
 export interface ExamCustodyRecipientT {

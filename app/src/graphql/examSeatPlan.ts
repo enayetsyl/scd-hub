@@ -235,3 +235,73 @@ export const IMPORT_EXAM_SEAT_PLANS = gql<
     }
   }
 `;
+
+// --- Room envelope handover ("খাম দিন", 30 Nov 2026) -----------------------------------------
+
+export interface EnvelopeEventT {
+  eventId: string;
+  declared: number;
+  counted: number | null;
+  /** PENDING_ACK | ACKNOWLEDGED | DISPUTED */
+  status: string;
+  fromName: string;
+  toName: string;
+  at: string;
+  note: string;
+}
+
+export interface EnvelopeRoomT {
+  planId: string;
+  examId: string;
+  dateKey: string;
+  roomNo: number;
+  roomTitle: string;
+  invigilatorUserId: string;
+  invigilatorName: string;
+  total: number;
+  counts: EnvelopeCountT[];
+  envelope: EnvelopeEventT | null;
+  scriptsBack: EnvelopeEventT | null;
+  unusedBack: EnvelopeEventT | null;
+}
+
+const EVENT_FIELDS = `eventId declared counted status fromName toName at note`;
+const ROOM_FIELDS = `
+  planId examId dateKey roomNo roomTitle invigilatorUserId invigilatorName total
+  counts { label count }
+  envelope { ${EVENT_FIELDS} }
+  scriptsBack { ${EVENT_FIELDS} }
+  unusedBack { ${EVENT_FIELDS} }
+`;
+
+export const EXAM_ENVELOPE_STATUS = gql<{ examEnvelopeStatus: EnvelopeRoomT[] }, { seatPlanId: string }>`
+  query ExamEnvelopeStatus($seatPlanId: String!) { examEnvelopeStatus(seatPlanId: $seatPlanId) { ${ROOM_FIELDS} } }
+`;
+
+export const MY_EXAM_ENVELOPE_STATUS = gql<{ myExamEnvelopeStatus: EnvelopeRoomT[] }>`
+  query MyExamEnvelopeStatus { myExamEnvelopeStatus { ${ROOM_FIELDS} } }
+`;
+
+export const GIVE_EXAM_ENVELOPE = gql<{ giveExamEnvelope: EnvelopeRoomT }, { seatPlanId: string; roomNo: number }>`
+  mutation GiveExamEnvelope($seatPlanId: String!, $roomNo: Int!) {
+    giveExamEnvelope(seatPlanId: $seatPlanId, roomNo: $roomNo) { ${ROOM_FIELDS} }
+  }
+`;
+
+export const RETURN_EXAM_ROOM_SCRIPTS = gql<
+  { returnExamRoomScripts: EnvelopeRoomT },
+  { seatPlanId: string; roomNo: number; scripts: number; unused: number }
+>`
+  mutation ReturnExamRoomScripts($seatPlanId: String!, $roomNo: Int!, $scripts: Int!, $unused: Int!) {
+    returnExamRoomScripts(seatPlanId: $seatPlanId, roomNo: $roomNo, scripts: $scripts, unused: $unused) { ${ROOM_FIELDS} }
+  }
+`;
+
+export const ACKNOWLEDGE_EXAM_ENVELOPE_RETURN = gql<
+  { acknowledgeExamEnvelopeReturn: EnvelopeRoomT },
+  { eventId: string; countedCount: number; note?: string | null }
+>`
+  mutation AcknowledgeExamEnvelopeReturn($eventId: String!, $countedCount: Int!, $note: String) {
+    acknowledgeExamEnvelopeReturn(eventId: $eventId, countedCount: $countedCount, note: $note) { ${ROOM_FIELDS} }
+  }
+`;
