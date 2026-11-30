@@ -21,6 +21,7 @@ import {
   SAVE_EXAM_SCRIPT_CHECK,
   SUBMIT_EXAM_SCRIPT_BATCH,
   type CheckStudentT,
+  type CheckTargetT,
   type CheckT,
 } from "../../graphql/examScriptBatches";
 import { Badge, Body, Button, Card, Chip, Divider, Field, Loader, Muted, Notice, Screen } from "../../components/ui";
@@ -60,7 +61,9 @@ export default function ExamScriptCheckScreen({ route, navigation }: Props): Rea
   const [, returnBatch] = useMutation(RETURN_EXAM_SCRIPT_BATCH);
 
   const sheet = sheetQ.data?.examScriptCheckSheet ?? null;
-  const targets = sheet?.targets ?? [];
+  const sheetTargets = sheet?.targets ?? [];
+  /** MK-6: an ARABIC student has their own questions (their Arabic group’s scheme); everyone else the sheet’s. */
+  const targetsOf = (s: CheckStudentT): CheckTargetT[] => s.targets ?? sheetTargets;
 
   const [openId, setOpenId] = useState<string | null>(null);
   const [rows, setRows] = useState<Record<string, Row>>({});
@@ -99,7 +102,7 @@ export default function ExamScriptCheckScreen({ route, navigation }: Props): Rea
     const d: Record<string, Row> = {};
     const mine = s.mine;
     const sat = s.status === "ABSENT" && mine?.absentOk === false;
-    for (const t of targets) {
+    for (const t of targetsOf(s)) {
       const it = mine?.items.find((i) => i.key === t.key);
       // A fresh PRESENT card opens with every question ticked — the checker only crosses what is wrong.
       d[t.key] = s.status === "ABSENT"
@@ -128,10 +131,10 @@ export default function ExamScriptCheckScreen({ route, navigation }: Props): Rea
     if (s.status === "ABSENT") {
       if (absentOk === null) return false;
       if (absentOk) return true;
-      return targets.every((t) => (rows[t.key]?.mark ?? "").trim() !== "" && !rowError(s, t.key, t.maxMarks));
+      return targetsOf(s).every((t) => (rows[t.key]?.mark ?? "").trim() !== "" && !rowError(s, t.key, t.maxMarks));
     }
     if (s.status !== "PRESENT") return false;
-    return targets.every((t) => {
+    return targetsOf(s).every((t) => {
       const r = rows[t.key];
       if (!r) return false;
       return r.ok || (r.mark.trim() !== "" && !rowError(s, t.key, t.maxMarks));
@@ -145,8 +148,8 @@ export default function ExamScriptCheckScreen({ route, navigation }: Props): Rea
       s.status === "ABSENT"
         ? absentOk
           ? []
-          : targets.map((t) => ({ key: t.key, ok: false, mark: markNum(rows[t.key].mark) }))
-        : targets.map((t) => (rows[t.key].ok ? { key: t.key, ok: true } : { key: t.key, ok: false, mark: markNum(rows[t.key].mark) }));
+          : targetsOf(s).map((t) => ({ key: t.key, ok: false, mark: markNum(rows[t.key].mark) }))
+        : targetsOf(s).map((t) => (rows[t.key].ok ? { key: t.key, ok: true } : { key: t.key, ok: false, mark: markNum(rows[t.key].mark) }));
     const res = await saveCheck({
       batchId,
       studentId: s.studentId,
@@ -239,6 +242,20 @@ export default function ExamScriptCheckScreen({ route, navigation }: Props): Rea
             {isOpen && s ? (
               <View style={{ marginTop: space(2) }}>
                 <Divider />
+                {s.bookLabel ? (
+                  <Body style={{ fontWeight: "700", marginTop: space(2) }}>
+                    {STR.mkBook}: {s.bookLabel}
+                  </Body>
+                ) : null}
+                {s.listReason ? (
+                  <Muted>
+                    {s.listReason === "NO_ARABIC_GROUP"
+                      ? STR.mkNoArabicGroup
+                      : s.listReason === "SUM_MISMATCH"
+                        ? STR.mkSumMismatch.replace("{list}", bnNum(s.listTotal ?? 0)).replace("{paper}", bnNum(sheet?.fullMarks ?? 0))
+                        : STR.mkNoQuestions}
+                  </Muted>
+                ) : null}
                 {s.status === null ? (
                   <Muted>{STR.ckNoFirst}</Muted>
                 ) : s.status === "ABSENT" ? (
@@ -248,7 +265,7 @@ export default function ExamScriptCheckScreen({ route, navigation }: Props): Rea
                       <Muted key={c.round}>
                         {roundLabel(c.round)}: {c.absentOk === false ? STR.ckEarlierSat : STR.ckEarlierAbsentYes}
                         {c.absentOk === false
-                          ? " — " + c.items.map((i) => `${targets.find((t) => t.key === i.key)?.label ?? i.key} ${i.mark === null ? "—" : bnNum(i.mark)}`).join(", ")
+                          ? " — " + c.items.map((i) => `${targetsOf(s).find((t) => t.key === i.key)?.label ?? i.key} ${i.mark === null ? "—" : bnNum(i.mark)}`).join(", ")
                           : ""}
                       </Muted>
                     ))}
@@ -259,7 +276,7 @@ export default function ExamScriptCheckScreen({ route, navigation }: Props): Rea
                     {absentOk === false ? (
                       <View style={{ marginTop: space(2) }}>
                         <Muted>{STR.ckAbsentMarks}</Muted>
-                        {targets.map((t) => (
+                        {targetsOf(s).map((t) => (
                           <Field
                             key={t.key}
                             label={`${t.label} (${bnNum(t.maxMarks)})`}
@@ -274,7 +291,7 @@ export default function ExamScriptCheckScreen({ route, navigation }: Props): Rea
                   </View>
                 ) : (
                   <View style={{ marginTop: space(2) }}>
-                    {targets.map((t) => {
+                    {targetsOf(s).map((t) => {
                       const r = rows[t.key] ?? { ok: true, mark: "" };
                       const fig = figureOf(s, t.key);
                       return (

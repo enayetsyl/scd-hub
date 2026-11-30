@@ -28,7 +28,7 @@ import { ExamError } from "../services/ExamService";
 import type { IExamScriptBatch } from "../models/ExamScriptBatch";
 import { ExamPaper } from "../models/ExamPaper";
 import { ExamMark } from "../models/ExamMark";
-import { questionsForPaper } from "../services/ExamPaperQuestionService";
+import { questionListsFor, type QuestionKeys } from "../services/ExamPaperQuestionService";
 import { Student } from "../../foundation/models/Student";
 import { User } from "../../foundation/models/User";
 import { Class } from "../../foundation/models/Class";
@@ -145,9 +145,11 @@ async function decorate(rows: IExamScriptBatch[]): Promise<BatchView[]> {
   );
   const pById = new Map(papers.map((p) => [p._id.toString(), p]));
   // Each paper's question keys — the SAME "saved" rule the submit uses (every question exactly once).
-  const keysByPaper = new Map<string, string[] | null>();
+  // MK-6: an ARABIC paper has a list per student, so the lookup is built from the batches' students.
+  const keysByPaper = new Map<string, QuestionKeys>();
   for (const p of papers) {
-    keysByPaper.set(p._id.toString(), (await questionsForPaper(p)).questions.map((q) => q.key));
+    const ids = [...new Set(rows.filter((r) => r.paperId.toString() === p._id.toString()).flatMap((r) => r.studentIds.map((s) => s.toString())))];
+    keysByPaper.set(p._id.toString(), (await questionListsFor(p, ids)).keys());
   }
   // Rounds 2/3: who has a saved check (the same rule the submit uses).
   const checkSaved = new Map<string, string[]>();
