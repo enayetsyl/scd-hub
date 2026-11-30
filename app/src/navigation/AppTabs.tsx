@@ -285,6 +285,9 @@ import ExamCustodyScreen from "../screens/exams/ExamCustodyScreen";
 import ExamReportCardScreen from "../screens/exams/ExamReportCardScreen";
 import ExamSeatPlanScreen from "../screens/exams/ExamSeatPlanScreen";
 import ExamPaperDutiesScreen from "../screens/exams/ExamPaperDutiesScreen";
+import ExamScriptBatchesScreen from "../screens/exams/ExamScriptBatchesScreen";
+import MyExamScriptBatchesScreen from "../screens/exams/MyExamScriptBatchesScreen";
+import ExamScriptMarkingScreen from "../screens/exams/ExamScriptMarkingScreen";
 import ExamScriptScanScreen from "../screens/exams/ExamScriptScanScreen";
 import ClassTestResultsScreen from "../screens/classtest/ClassTestResultsScreen";
 import ClassTestResultsViewScreen from "../screens/classtest/ClassTestResultsViewScreen";
@@ -1232,6 +1235,9 @@ function ExamsNavigator(): React.ReactElement {
       <ExamsStack.Screen name="ExamHome" component={ExamHomeScreen} options={{ title: STR.exHomeTitle }} />
       <ExamsStack.Screen name="ExamSeatPlan" component={ExamSeatPlanScreen} options={{ title: STR.espTitle }} />
       <ExamsStack.Screen name="ExamPaperDuties" component={ExamPaperDutiesScreen} options={{ title: STR.epdTitle }} />
+      <ExamsStack.Screen name="ExamScriptBatches" component={ExamScriptBatchesScreen} options={{ title: STR.sbtTitle }} />
+      <ExamsStack.Screen name="MyExamScriptBatches" component={MyExamScriptBatchesScreen} options={{ title: STR.sbtMyTitle }} />
+      <ExamsStack.Screen name="ExamScriptMarking" component={ExamScriptMarkingScreen} options={{ title: STR.mkTitle }} />
       <ExamsStack.Screen name="ExamScriptScan" component={ExamScriptScanScreen} options={{ title: STR.escTitle }} />
       <ExamsStack.Screen
         name="ExamMarkGrid"

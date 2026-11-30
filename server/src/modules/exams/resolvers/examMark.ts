@@ -19,10 +19,14 @@ import {
   componentValueOf,
   entryScaleFor,
   assertCanEnterComponent,
+  isNoopFinalEntry,
   type MarkEntryInput,
 } from "../services/ExamMarkService";
 import { ExamError } from "../services/ExamService";
 import { assertAssignedTo } from "../services/ExamAssignmentService";
+import { assertCheckerMayEnter } from "../services/ExamScriptBatchService";
+import { questionsForPaper } from "../services/ExamPaperQuestionService";
+import type { MarkPartInput } from "../examPaperQuestions";
 import { ExamPaper } from "../models/ExamPaper";
 import { Student } from "../../foundation/models/Student";
 import type { IExamMark } from "../models/ExamMark";
@@ -64,6 +68,41 @@ interface MarkView {
   entryScale: number | null;
 }
 
+const MarkPartRef = builder.objectRef<MarkPartInput>("ExamMarkPart");
+MarkPartRef.implement({
+  description: "One question's mark inside a FINAL mark (MK-1); `key` is the question paper's item key.",
+  fields: (t) => ({
+    key: t.exposeString("key"),
+    mark: t.exposeInt("mark"),
+  }),
+});
+
+const PaperQuestionRef = builder.objectRef<{ key: string; label: string; maxMarks: number }>("ExamPaperQuestion");
+PaperQuestionRef.implement({
+  description: "One question of a paper's FINAL question paper, with its maximum (MK-1).",
+  fields: (t) => ({
+    key: t.exposeString("key"),
+    label: t.exposeString("label"),
+    maxMarks: t.exposeInt("maxMarks"),
+  }),
+});
+
+const PaperQuestionListRef = builder.objectRef<{
+  questions: Array<{ key: string; label: string; maxMarks: number }>;
+  reason: string | null;
+  draftId: string | null;
+}>("ExamPaperQuestionList");
+PaperQuestionListRef.implement({
+  description:
+    "The questions a paper is marked by. EMPTY with a `reason` when there is no usable question " +
+    "paper (none, not final, or marks that do not add up) — the screen then shows one total box.",
+  fields: (t) => ({
+    questions: t.field({ type: [PaperQuestionRef], resolve: (v) => v.questions }),
+    reason: t.string({ nullable: true, resolve: (v) => v.reason }),
+    draftId: t.string({ nullable: true, resolve: (v) => v.draftId }),
+  }),
+});
+
 const ExamMarkRef = builder.objectRef<MarkView>("ExamMark");
 ExamMarkRef.implement({
   description:
@@ -77,6 +116,11 @@ ExamMarkRef.implement({
     component: t.string({ resolve: (v) => v.doc.component }),
     status: t.string({ resolve: (v) => v.doc.status }),
     rawMark: t.float({ nullable: true, resolve: (v) => v.doc.rawMark ?? null }),
+    parts: t.field({
+      type: [MarkPartRef],
+      description: "Per-question marks (MK-1); empty when the mark was typed as one total.",
+      resolve: (v) => (v.doc.parts ?? []).map((p) => ({ key: p.key, mark: p.mark })),
+    }),
     entryScale: t.float({ nullable: true, resolve: (v) => v.entryScale }),
     componentValue: t.float({ resolve: (v) => v.componentValue }),
     source: t.string({ resolve: (v) => v.doc.source }),
@@ -144,6 +188,23 @@ builder.queryField("examPaperRoster", (t) =>
   }),
 );
 
+builder.queryField("examPaperQuestions", (t) =>
+  t.field({
+    type: PaperQuestionListRef,
+    description:
+      "MK-1: the paper's questions (live written items of its FINAL question paper) with their " +
+      "maximum marks. Empty + reason when none — fall back to one total box.",
+    authScopes: { hasPermission: "exam_results:view" },
+    args: { paperId: t.arg.string({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      assertExamReader(ctx);
+      const paper = await ExamPaper.findById(args.paperId);
+      if (!paper) throw new ForbiddenError("বিষয়পত্র পাওয়া যায়নি");
+      return questionsForPaper(paper);
+    },
+  }),
+);
+
 builder.queryField("examMarks", (t) =>
   t.field({
     type: [ExamMarkRef],
@@ -195,6 +256,12 @@ builder.mutationField("enterExamMarks", (t) =>
       components: t.arg.stringList({ required: true }),
       statuses: t.arg.stringList({ required: true }),
       rawMarks: t.arg.floatList({ required: false }),
+      partsJson: t.arg.stringList({
+        required: false,
+        description:
+          "MK-1: one entry per student; a JSON array `[{\"key\":\"s5-r1\",\"mark\":3}]` or \"\" for a plain total. " +
+          "With parts the server sets rawMark to their sum.",
+      }),
       overrideReason: t.arg.string({ required: false }),
     },
     resolve: async (_root, args, ctx) => {
@@ -207,6 +274,23 @@ builder.mutationField("enterExamMarks", (t) =>
       if (args.rawMarks && args.rawMarks.length !== n) {
         throw new ForbiddenError("নম্বরের সংখ্যা মিলছে না");
       }
+      if (args.partsJson && args.partsJson.length !== n) {
+        throw new ForbiddenError("প্রশ্নভিত্তিক নম্বরের সংখ্যা মিলছে না");
+      }
+      const partsByEntry: Array<MarkPartInput[] | null> = (args.partsJson ?? []).map((raw) => {
+        if (!raw) return null;
+        try {
+          const arr = JSON.parse(raw) as unknown;
+          if (!Array.isArray(arr)) throw new Error("not array");
+          return arr.map((p) => {
+            const o = p as { key?: unknown; mark?: unknown };
+            if (typeof o.key !== "string" || typeof o.mark !== "number") throw new Error("bad part");
+            return { key: o.key, mark: o.mark };
+          });
+        } catch {
+          throw new ForbiddenError("প্রশ্নভিত্তিক নম্বরের ফরম্যাট সঠিক নয়");
+        }
+      });
       for (const c of args.components) {
         if (!EXAM_COMPONENTS.includes(c as never)) throw new ForbiddenError(`অজানা অংশ: ${c}`);
       }
@@ -217,20 +301,38 @@ builder.mutationField("enterExamMarks", (t) =>
       const paper = await ExamPaper.findById(args.paperId);
       if (!paper) throw new ForbiddenError("বিষয়পত্র পাওয়া যায়নি");
 
-      // The ADAB gate, once per distinct component in the batch.
-      for (const component of new Set(args.components)) {
-        try {
-          await assertCanEnterComponent(paper, component as never, ctx.auth!.userId, isManager(ctx));
-        } catch (err) { rethrow(err); }
-      }
 
       const entries: MarkEntryInput[] = args.studentIds.map((studentId, i) => ({
         studentId,
         component: args.components[i] as never,
         status: args.statuses[i] as never,
         rawMark: args.rawMarks?.[i] ?? null,
+        parts: partsByEntry[i] ?? null,
         overrideReason: args.overrideReason ?? null,
       }));
+
+      // MK-2: once a paper has script batches, a checker marks FINAL only for the students in their
+      // own accepted batch. Managers skip it; a paper with no batches keeps the old rule.
+      if (!isManager(ctx)) {
+        // MK-3: a total-only FINAL entry equal to what is stored is a no-op (the old grid re-sends every
+        // box) — it neither rewrites the row nor needs the batch gate.
+        const stored = new Map(
+          (await marksForPaper(args.paperId)).filter((m) => m.component === "FINAL").map((m) => [m.studentId.toString(), m]),
+        );
+        const finalIds = entries
+          .filter((e) => e.component === "FINAL" && !isNoopFinalEntry(stored.get(e.studentId), e))
+          .map((e) => e.studentId);
+        if (finalIds.length) {
+          try { await assertCheckerMayEnter(args.paperId, ctx.auth!.userId, finalIds); } catch (err) { rethrow(err); }
+        }
+      }
+
+      // The ADAB gate, once per distinct component in the batch.
+      for (const component of new Set(args.components)) {
+        try {
+          await assertCanEnterComponent(paper, component as never, ctx.auth!.userId, isManager(ctx));
+        } catch (err) { rethrow(err); }
+      }
 
       try {
         const rows = await enterMarks(args.paperId, entries, ctx.auth!.userId);

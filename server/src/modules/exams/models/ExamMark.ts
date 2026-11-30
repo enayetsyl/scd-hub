@@ -34,6 +34,9 @@ export interface IExamMark extends Document {
   /** Only when PRESENT. Undefined when ABSENT — an absent component contributes 0 and
    *  prints "Ab", but the student stays in the cohort denominators. */
   rawMark?: number;
+  /** MK-1: per-question marks of the FINAL component (keys = the question paper's item keys).
+   *  When present, `rawMark` is their SUM — everything downstream still reads rawMark. */
+  parts?: Array<{ key: string; mark: number }>;
   source: MarkSource;
   /** Set when a human overrides a pulled CT value (D-#378). */
   overrideReason?: string;
@@ -65,6 +68,10 @@ const ExamMarkSchema = new Schema<IExamMark>(
     component: { type: String, enum: EXAM_COMPONENTS, required: true },
     status: { type: String, enum: MARK_ENTRY_STATUSES, required: true },
     rawMark: { type: Number, min: 0 },
+    parts: {
+      type: [new Schema({ key: { type: String, required: true }, mark: { type: Number, required: true, min: 0 } }, { _id: false })],
+      default: undefined,
+    },
     source: { type: String, enum: MARK_SOURCES, required: true, default: "MANUAL" },
     overrideReason: { type: String, trim: true },
     enteredBy: { type: Schema.Types.ObjectId, required: true },
