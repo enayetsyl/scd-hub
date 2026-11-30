@@ -228,7 +228,12 @@ describe("publishResult", () => {
     // $set publishedAt + $inc publishedVersion
     expect(mockResFindOneUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ testId: expect.anything(), studentId: expect.anything() }),
-      expect.objectContaining({ $set: expect.objectContaining({ publishedAt: expect.any(Date) }), $inc: { publishedVersion: 1 } }),
+      expect.objectContaining({
+        // released alone = handed off: gains a submit stamp, any old send-back is cleared (30 Nov 2026)
+        $set: expect.objectContaining({ publishedAt: expect.any(Date), submittedAt: expect.any(Date) }),
+        $unset: { sendBackReason: "", sendBackAt: "", sendBackBy: "" },
+        $inc: { publishedVersion: 1 },
+      }),
       expect.objectContaining({ new: true }),
     );
     expect(out.recipients).toHaveLength(1);

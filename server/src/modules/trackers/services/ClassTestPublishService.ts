@@ -224,16 +224,23 @@ export async function publishResult(testId: string, studentId: string, actorId: 
 
   // D-#945: what guardians were last shown, before this publish replaces it.
   const prior = (await ClassTestResult.findOne({ testId: new Types.ObjectId(testId), studentId: new Types.ObjectId(studentId) })
-    .select("marks status enteredBy publishedSnapshot")
-    .lean()) as unknown as (Parameters<typeof marksSnapshotDiff>[0] & { _id: Types.ObjectId }) | null;
+    .select("marks status enteredBy publishedSnapshot submittedAt")
+    .lean()) as unknown as (Parameters<typeof marksSnapshotDiff>[0] & { _id: Types.ObjectId; submittedAt?: Date | null }) | null;
   if (!prior) throw new ClassTestResultError("No result entered for this student — nothing to publish");
   const changed = marksSnapshotDiff(prior);
 
   // Stamp + bump atomically; a non-existent result can't be published. CT-RC: this is
-  // also how a HELD row is released, so the hold goes with it.
+  // also how a HELD row is released, so the hold goes with it. A row released on its own
+  // (after a hold / send-back) is handed off: it keeps or gains a submit stamp and loses any
+  // old send-back, so the teacher's board stops showing the test as due (30 Nov 2026).
+  const now = new Date();
   const doc = (await ClassTestResult.findOneAndUpdate(
     { testId: new Types.ObjectId(testId), studentId: new Types.ObjectId(studentId) },
-    { $set: { publishedAt: new Date(), publishedSnapshot: snapshotOf(prior), recheckHold: null }, $inc: { publishedVersion: 1 } },
+    {
+      $set: { publishedAt: now, publishedSnapshot: snapshotOf(prior), recheckHold: null, submittedAt: prior.submittedAt ?? now },
+      $unset: { sendBackReason: "", sendBackAt: "", sendBackBy: "" },
+      $inc: { publishedVersion: 1 },
+    },
     { new: true },
   )) as IClassTestResult | null;
   if (!doc) throw new ClassTestResultError("No result entered for this student — nothing to publish");
