@@ -69,9 +69,11 @@ jest.mock("../modules/trackers/models/ClassTestResult", () => ({
     findByIdAndUpdate: (...a: unknown[]) => mockResFindByIdUpdate(...a),
     find: (q: unknown) => mockResFind(q),
     updateMany: (...a: unknown[]) => mockResUpdateMany(...a),
+    updateOne: (...a: unknown[]) => mockResUpdateOne(...a),
     countDocuments: (q: unknown) => mockResCount(q),
   },
 }));
+const mockResUpdateOne = jest.fn();
 
 const mockStudentFind = jest.fn();
 jest.mock("../modules/foundation/models/Student", () => ({
@@ -299,6 +301,71 @@ describe("publishExam (bulk)", () => {
     const audits = mockWriteAudit.mock.calls.filter((c) => (c[0] as { eventKind: string }).eventKind === "CLASS_TEST_RESULT_PUBLISHED");
     expect(audits).toHaveLength(1);
     expect((audits[0][0] as { meta: { mode: string } }).meta.mode).toBe("exam");
+  });
+
+  test("republish with nothing new: no stamp, no guardian notice, no teacher notice", async () => {
+    const snap = { marks: 15, status: "PRESENT", enteredBy: ACTOR };
+    mockResFind.mockReturnValue(leanChain([
+      { _id: oid(), studentId: STUDENT_OID, marks: 15, status: "PRESENT", enteredBy: ACTOR, publishedAt: new Date(), publishedSnapshot: snap },
+    ]));
+    const out = await publishExam(TEST_OID.toString(), ACTOR);
+    expect(out.recipients).toHaveLength(0);
+    expect(out.unreachableCount).toBe(0);
+    expect(mockResFindByIdUpdate).not.toHaveBeenCalled();
+    expect(mockEmit).not.toHaveBeenCalled();
+    const audit = mockWriteAudit.mock.calls.find((c) => (c[0] as { eventKind: string }).eventKind === "CLASS_TEST_RESULT_PUBLISHED");
+    expect((audit![0] as { meta: { skippedAlreadyPublished: number } }).meta.skippedAlreadyPublished).toBe(1);
+  });
+
+  test("republish after one NEW result: only that student's guardian is notified", async () => {
+    const s2 = oid();
+    const snap = { marks: 15, status: "PRESENT", enteredBy: ACTOR };
+    mockResFind.mockReturnValue(leanChain([
+      { _id: oid(), studentId: STUDENT_OID, marks: 15, status: "PRESENT", enteredBy: ACTOR, publishedAt: new Date(), publishedSnapshot: snap },
+      { _id: oid(), studentId: s2, marks: 12, status: "PRESENT", enteredBy: ACTOR, publishedAt: null },
+    ]));
+    mockStudentFind.mockReturnValue(leanChain([{ _id: s2, nameBn: "রহিম", phone: "01711000000" }]));
+    mockResFindByIdUpdate.mockResolvedValueOnce(resultDoc({ studentId: s2, marks: 12, publishedVersion: 1 }));
+    const out = await publishExam(TEST_OID.toString(), ACTOR);
+    expect(out.recipients.map((r) => r.studentId)).toEqual([s2.toString()]);
+    expect(mockResFindByIdUpdate).toHaveBeenCalledTimes(1);
+    const guardianEmits = mockEmit.mock.calls.filter((c) => (c[0] as { recipientGuardianId?: string }).recipientGuardianId);
+    expect(guardianEmits).toHaveLength(1);
+  });
+
+  test("one row failing does not stop the batch: the rest go out, the audit runs, then it throws", async () => {
+    const s2 = oid();
+    mockResFind.mockReturnValue(leanChain([
+      { _id: oid(), studentId: STUDENT_OID },
+      { _id: oid(), studentId: s2 },
+    ]));
+    mockStudentFind.mockReturnValue(leanChain([
+      { _id: STUDENT_OID, nameBn: "করিম", phone: "01711000000" },
+      { _id: s2, nameBn: "রহিম", phone: "01711000001" },
+    ]));
+    mockResFindByIdUpdate
+      .mockRejectedValueOnce(new Error("transient"))
+      .mockResolvedValueOnce(resultDoc({ studentId: s2, publishedVersion: 1 }));
+    const err = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(publishExam(TEST_OID.toString(), ACTOR)).rejects.toThrow(/1 result\(s\) could not be published/);
+    err.mockRestore();
+    const guardianEmits = mockEmit.mock.calls.filter((c) => (c[0] as { recipientGuardianId?: string }).recipientGuardianId);
+    expect(guardianEmits).toHaveLength(1);
+    const audit = mockWriteAudit.mock.calls.find((c) => (c[0] as { eventKind: string }).eventKind === "CLASS_TEST_RESULT_PUBLISHED");
+    expect((audit![0] as { meta: { recipientCount: number; failedCount: number } }).meta).toMatchObject({ recipientCount: 1, failedCount: 1 });
+  });
+
+  test("republish after a mark changed on a published row: that guardian is notified (version bumped)", async () => {
+    const snap = { marks: 10, status: "PRESENT", enteredBy: ACTOR };
+    mockResFind.mockReturnValue(leanChain([
+      { _id: oid(), studentId: STUDENT_OID, marks: 15, status: "PRESENT", enteredBy: ACTOR, publishedAt: new Date(), publishedSnapshot: snap },
+    ]));
+    mockResFindByIdUpdate.mockResolvedValueOnce(resultDoc({ studentId: STUDENT_OID, marks: 15, publishedVersion: 2 }));
+    const out = await publishExam(TEST_OID.toString(), ACTOR);
+    expect(out.recipients).toHaveLength(1);
+    expect(out.recipients[0].publishedVersion).toBe(2);
+    const guardianEmits = mockEmit.mock.calls.filter((c) => (c[0] as { recipientGuardianId?: string }).recipientGuardianId);
+    expect(guardianEmits).toHaveLength(1);
   });
 
   test("throws when no results are entered for the exam", async () => {
