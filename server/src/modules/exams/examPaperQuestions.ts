@@ -106,6 +106,11 @@ export function buildQuestionList(draft: DraftForQuestions, paperFullMarks: numb
   return { questions, reason: null, draftId };
 }
 
+/** Owner ruling 30 Nov 2026: a mark may be a whole or a HALF mark (teachers deduct ½ for handwriting
+ *  etc.) — any multiple of 0.5, even when the question's maximum is a whole number. */
+export const isHalfStep = (n: number): boolean => Number.isFinite(n) && Number.isInteger(n * 2);
+export const HALF_RULE_BN = "শুধু পূর্ণ বা আধা নম্বর (০.৫) দেওয়া যাবে";
+
 export interface MarkPartInput {
   key: string;
   mark: number;
@@ -113,7 +118,7 @@ export interface MarkPartInput {
 
 /** Validate typed per-question marks against the question list; returns their sum. EVERY question
  *  must be present exactly once (a partial list would silently under-count the script).
- *  Whole numbers only (the syllabus has no half marks), 0 ≤ mark ≤ the question's max, keys
+ *  Whole or half marks (multiples of 0.5), 0 ≤ mark ≤ the question's max, keys
  *  must be the paper's, no key twice. Throws `Error(messageBn)` — the caller wraps it. */
 export function validateParts(parts: readonly MarkPartInput[], questions: readonly PaperQuestion[]): number {
   if (!questions.length) throw new Error("এই বিষয়পত্রের প্রশ্নভিত্তিক নম্বর নেই — মোট নম্বর দিন");
@@ -125,7 +130,7 @@ export function validateParts(parts: readonly MarkPartInput[], questions: readon
     if (!q) throw new Error(`অজানা প্রশ্ন: ${p.key}`);
     if (seen.has(p.key)) throw new Error(`প্রশ্ন ${q.label} দুইবার দেওয়া হয়েছে`);
     seen.add(p.key);
-    if (!Number.isInteger(p.mark)) throw new Error(`প্রশ্ন ${q.label}: পূর্ণ সংখ্যা দিন (আধা নম্বর নেই)`);
+    if (!isHalfStep(p.mark)) throw new Error(`প্রশ্ন ${q.label}: ${HALF_RULE_BN}`);
     if (p.mark < 0) throw new Error(`প্রশ্ন ${q.label}: নম্বর ঋণাত্মক হতে পারে না`);
     if (p.mark > q.maxMarks) {
       throw new Error(`প্রশ্ন ${q.label}: নম্বর ${toBnDigits(q.maxMarks)}-এর বেশি হতে পারে না`);

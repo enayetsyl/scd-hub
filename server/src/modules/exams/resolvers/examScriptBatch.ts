@@ -18,10 +18,12 @@ import {
   myScriptBatches,
   issueCustodyOf,
   submitScriptBatch,
+  forceSubmitScriptBatch,
   returnScriptBatch,
   receiveScriptBatch,
   markIsSaved,
 } from "../services/ExamScriptBatchService";
+import { checkSavedStudentIds } from "../services/ExamCheckService";
 import { ExamError } from "../services/ExamService";
 import type { IExamScriptBatch } from "../models/ExamScriptBatch";
 import { ExamPaper } from "../models/ExamPaper";
@@ -63,7 +65,7 @@ interface BatchView {
   custodyStatus: string | null;
   custodyCounted: number | null;
   custodyNote: string | null;
-  /** MK-3: first-check students whose marks are saved (entered after the batch was issued). */
+  /** First-check students whose marks are saved (MK-3), or round-2/3 students whose check is saved (MK-4). */
   savedCount: number;
   returnCustodyStatus: string | null;
   scriptsBackDeclared: number | null;
@@ -77,7 +79,7 @@ BatchStudentRef.implement({
     schoolId: t.exposeString("schoolId"),
     name: t.exposeString("name"),
     saved: t.exposeBoolean("saved", {
-      description: "MK-3: this student's first-check mark is saved for the batch (absent, or every question entered).",
+      description: "MK-3/MK-4: this student's first-check mark (round 1) or check (round 2/3) is saved for the batch.",
     }),
   }),
 });
@@ -112,7 +114,7 @@ BatchRef.implement({
     custodyCounted: t.int({ nullable: true, resolve: (v) => v.custodyCounted }),
     custodyNote: t.string({ nullable: true, resolve: (v) => v.custodyNote }),
     savedCount: t.int({
-      description: "MK-3: how many of the batch's students have a saved first-check mark (or are marked absent).",
+      description: "MK-3: how many of the batch's students have a saved first-check mark (or are marked absent), or — in round 2/3 — a saved check.",
       resolve: (v) => v.savedCount,
     }),
     returnCustodyStatus: t.string({ nullable: true, resolve: (v) => v.returnCustodyStatus }),
@@ -147,6 +149,11 @@ async function decorate(rows: IExamScriptBatch[]): Promise<BatchView[]> {
   for (const p of papers) {
     keysByPaper.set(p._id.toString(), (await questionsForPaper(p)).questions.map((q) => q.key));
   }
+  // Rounds 2/3: who has a saved check (the same rule the submit uses).
+  const checkSaved = new Map<string, string[]>();
+  for (const r of rows) {
+    if (r.round > 1 && r.status !== "ISSUED") checkSaved.set(r._id.toString(), [...(await checkSavedStudentIds(r))]);
+  }
   const classes = await Class.find({ _id: { $in: [...new Set(papers.map((p) => p.classId.toString()))] } });
   const cById = new Map(classes.map((c) => [c._id.toString(), c]));
   return rows.map((doc) => {
@@ -156,16 +163,18 @@ async function decorate(rows: IExamScriptBatch[]): Promise<BatchView[]> {
     const inBatch = new Set(doc.studentIds.map((s) => s.toString()));
     const keys = keysByPaper.get(doc.paperId.toString()) ?? null;
     const savedIds = new Set(
-      doc.round === 1 && doc.status !== "ISSUED"
-        ? marks
+      doc.status === "ISSUED"
+        ? []
+        : doc.round > 1
+          ? checkSaved.get(doc._id.toString()) ?? []
+          : marks
             .filter(
               (m) =>
                 m.paperId.toString() === doc.paperId.toString() &&
                 inBatch.has(m.studentId.toString()) &&
                 markIsSaved(m, doc.issuedAt, keys),
             )
-            .map((m) => m.studentId.toString())
-        : [],
+            .map((m) => m.studentId.toString()),
     );
     const savedCount = savedIds.size;
     return {
@@ -289,7 +298,7 @@ builder.mutationField("submitExamScriptBatch", (t) =>
   t.field({
     type: BatchRef,
     description:
-      "MK-3: the batch's own teacher submits their first-check marks once every student is saved (or absent). " +
+      "MK-3/MK-4: the batch's own teacher submits their marks (round 1) or checks (round 2/3) once every student is saved. " +
       "Locks the marks and tells whoever issued the batch. Audited.",
     authScopes: { hasPermission: "exam_custody:acknowledge" },
     args: { batchId: t.arg.string({ required: true }) },
@@ -297,6 +306,29 @@ builder.mutationField("submitExamScriptBatch", (t) =>
       assertTeacher(ctx);
       try {
         const batch = await submitScriptBatch(args.batchId, ctx.auth!.userId);
+        return (await decorate([batch]))[0];
+      } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+builder.mutationField("forceSubmitExamScriptBatch", (t) =>
+  t.field({
+    type: BatchRef,
+    description:
+      "MK-4: Office/Principal hand in an ACCEPTED batch (any round) for a teacher who cannot — a reason is required. " +
+      "A student with no saved mark/check blocks it unless `leaveUnsaved`: they are then taken out of the batch " +
+      "(free to be given to someone else) and named in the audit row. Audited.",
+    authScopes: { hasPermission: "exam_results:assign" },
+    args: {
+      batchId: t.arg.string({ required: true }),
+      reason: t.arg.string({ required: true }),
+      leaveUnsaved: t.arg.boolean({ required: false }),
+    },
+    resolve: async (_root, args, ctx) => {
+      assertManager(ctx);
+      try {
+        const batch = await forceSubmitScriptBatch(args.batchId, args.reason, args.leaveUnsaved ?? false, ctx.auth!.userId);
         return (await decorate([batch]))[0];
       } catch (err) { rethrow(err); }
     },

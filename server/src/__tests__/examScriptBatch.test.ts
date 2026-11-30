@@ -126,9 +126,9 @@ const mk = async (round: number, teacher: string, students: number[]): Promise<R
 const submit = (b: Row) => { b.status = "SUBMITTED"; };
 
 describe("create", () => {
-  test("rounds 2 and 3 are refused until MK-4 (they keep their rules below, skipped)", async () => {
-    await expect(mk(2, T2, [1])).rejects.toThrow(/পরে আসছে/);
-    await expect(mk(3, T3, [1])).rejects.toThrow(/পরে আসছে/);
+  test("rounds 2 and 3 are open (MK-4): round 2 / 3 with no earlier batch is refused by the round rules, not by a 'coming later' message", async () => {
+    await expect(mk(2, T2, [1])).rejects.toThrow(/প্রথম চেকের নম্বর/);
+    await expect(mk(3, T3, [1])).rejects.toThrow(/দ্বিতীয় চেক জমা/);
     expect(mockBatches).toHaveLength(0);
   });
 
@@ -168,7 +168,7 @@ describe("create", () => {
     await expect(mk(1, T1, [])).rejects.toThrow(ExamError);
   });
 
-  test.skip("round 2 needs the student's round-1 batch SUBMITTED", async () => {
+  test("round 2 needs the student's round-1 batch SUBMITTED", async () => {
     const r1 = await mk(1, T1, [1, 2]);
     await expect(mk(2, T2, [1, 2])).rejects.toThrow(ExamError); // still ISSUED
     r1.status = "ACCEPTED";
@@ -179,20 +179,20 @@ describe("create", () => {
     expect(mockDuties[mockDuties.length - 1]).toMatchObject({ userId: T2, role: "RECHECKER" });
   });
 
-  test.skip("a student with no round-1 batch cannot go to round 2", async () => {
+  test("a student with no round-1 batch cannot go to round 2", async () => {
     const r1 = await mk(1, T1, [1]);
     submit(r1);
     await expect(mk(2, T2, [1, 5])).rejects.toThrow(ExamError);
   });
 
-  test.skip("the round-2 teacher must not be the student's round-1 teacher", async () => {
+  test("the round-2 teacher must not be the student's round-1 teacher", async () => {
     const r1 = await mk(1, T1, [1, 2]);
     submit(r1);
     await expect(mk(2, T1, [1, 2])).rejects.toThrow(ExamError);
     await expect(mk(2, T2, [1, 2])).resolves.toBeTruthy();
   });
 
-  test.skip("round 3 needs round 2 SUBMITTED and a teacher from neither earlier round", async () => {
+  test("round 3 needs round 2 SUBMITTED and a teacher from neither earlier round", async () => {
     const r1 = await mk(1, T1, [1]);
     submit(r1);
     const r2 = await mk(2, T2, [1]);
@@ -201,6 +201,22 @@ describe("create", () => {
     await expect(mk(3, T1, [1])).rejects.toThrow(ExamError);
     await expect(mk(3, T2, [1])).rejects.toThrow(ExamError);
     await expect(mk(3, T3, [1])).resolves.toBeTruthy();
+  });
+
+  test("two teachers swap scripts on one paper: each checks the other's students (per-student rule)", async () => {
+    submit(await mk(1, T1, [1, 2]));
+    submit(await mk(1, T2, [3, 4]));
+    // never one's own: T1 may not recheck student 1 (nothing is created)
+    await expect(mk(2, T1, [1])).rejects.toThrow(/তিনিই আবার/);
+    await expect(mk(2, T2, [1, 2])).resolves.toBeTruthy();
+    await expect(mk(2, T1, [3, 4])).resolves.toBeTruthy();
+  });
+
+  test("round 2 for a mixed list is refused as a whole when one student fails the rule", async () => {
+    submit(await mk(1, T1, [1, 2]));
+    submit(await mk(1, T2, [3]));
+    await expect(mk(2, T2, [1, 3])).rejects.toThrow(ExamError); // 3 is T2's own
+    expect(mockBatches.filter((b) => b.round === 2)).toHaveLength(0);
   });
 
   test("a duty clash (checker vs rechecker on one paper) is surfaced and creates no batch or handover", async () => {
@@ -292,7 +308,7 @@ describe("cancel", () => {
     await expect(BS.cancelScriptBatch(b._id.toString(), "ok", OFFICE)).resolves.toBeTruthy();
   });
 
-  test.skip("round-2 recheck marks block the round-2 batch's cancel; a submitted batch cannot be cancelled", async () => {
+  test("a saved round-2 check blocks the round-2 batch's cancel; a submitted batch cannot be cancelled", async () => {
     const r1 = await mk(1, T1, [1]);
     submit(r1);
     const r2 = await mk(2, T2, [1]);
@@ -301,8 +317,9 @@ describe("cancel", () => {
       paperId: { toString: () => PAPER },
       studentId: { toString: () => S(1) },
       component: "FINAL",
-      recheckStatus: "PRESENT",
-      recheckAt: new Date(Date.now() + 1000),
+      status: "PRESENT",
+      rawMark: 40,
+      checks: [{ round: 2, byUserId: { toString: () => T2 }, at: new Date(Date.now() + 1000), items: [{ key: "__total", ok: true }] }],
     });
     await expect(BS.cancelScriptBatch(r2._id.toString(), "x", OFFICE)).rejects.toThrow(ExamError);
     await expect(BS.cancelScriptBatch(r1._id.toString(), "x", OFFICE)).rejects.toThrow(ExamError);

@@ -29,6 +29,7 @@ import { EXAM_RECHECK_MODE_FOR_PAPER, CONFIRM_EXAM_RECHECK_MATCHES } from "../..
 import { Screen, Card, Body, Muted, Button, Badge, Chip, Loader, Notice, Field, Divider } from "../../components/ui";
 import { STR, bnNum, examComponentLabel } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
+import { cleanMarkText, isHalfMark, markNum } from "../../lib/markInput";
 import { space } from "../../theme/tokens";
 import type { ExamsStackParamList } from "../../navigation/types";
 
@@ -78,14 +79,14 @@ export default function ExamRecheckScreen({ route }: Props): React.ReactElement 
 
   async function onSubmitRecheck(studentId: string, component: string): Promise<void> {
     setError(null); setOk(null);
-    if (!isAbsent && !value.trim()) return setError(STR.errGeneric);
+    if (!isAbsent && (!value.trim() || !isHalfMark(markNum(value)))) return setError(STR.mkWhole);
     setBusy(true);
     const res = await enterRecheck({
       paperId,
       studentIds: [studentId],
       components: [component],
       statuses: [isAbsent ? "ABSENT" : "PRESENT"],
-      rawMarks: isAbsent ? null : [Number(value)],
+      rawMarks: isAbsent ? null : [markNum(value)],
     });
     setBusy(false);
     if (res.error) return setError(friendlyError(res.error));
@@ -112,14 +113,14 @@ export default function ExamRecheckScreen({ route }: Props): React.ReactElement 
 
   async function onResolve(studentId: string, component: string, agreed: string, absentAgreed: boolean): Promise<void> {
     setError(null); setOk(null);
-    if (!absentAgreed && !agreed.trim()) return setError(STR.errGeneric);
+    if (!absentAgreed && (!agreed.trim() || !isHalfMark(markNum(agreed)))) return setError(STR.mkWhole);
     setBusy(true);
     const res = await resolveDiv({
       paperId,
       studentId,
       component,
       status: absentAgreed ? "ABSENT" : "PRESENT",
-      rawMark: absentAgreed ? null : Number(agreed),
+      rawMark: absentAgreed ? null : markNum(agreed),
     });
     setBusy(false);
     if (res.error) return setError(friendlyError(res.error));
@@ -171,11 +172,14 @@ export default function ExamRecheckScreen({ route }: Props): React.ReactElement 
               {readiness.unresolvedDivergences > 0 ? (
                 <Muted>• {bnNum(readiness.unresolvedDivergences)} {STR.exUnresolved}</Muted>
               ) : null}
-              {readiness.notRechecked > 0 ? (
+              {readiness.notRechecked > 0 && !readiness.batched ? (
                 <Muted>• {bnNum(readiness.notRechecked)} {STR.exNotRechecked}</Muted>
               ) : null}
               {readiness.custodyBlockers.map((b, i) => (
                 <Muted key={i}>• {b}</Muted>
+              ))}
+              {readiness.scriptCheckBlockers.map((b, i) => (
+                <Muted key={`sc${i}`}>• {b}</Muted>
               ))}
             </View>
           ) : null}
@@ -224,7 +228,7 @@ export default function ExamRecheckScreen({ route }: Props): React.ReactElement 
                       <Chip label={STR.exAbsent} selected={isAbsent} onPress={() => setIsAbsent(true)} />
                     </View>
                     {!isAbsent ? (
-                      <Field label={STR.exAgreedMark} value={value} onChangeText={setValue} keyboardType="numeric" />
+                      <Field label={STR.exAgreedMark} value={value} onChangeText={(v) => setValue(cleanMarkText(v))} keyboardType="decimal-pad" />
                     ) : null}
                     <View style={{ flexDirection: "row", gap: space(2), marginTop: space(2) }}>
                       <Button
@@ -329,8 +333,8 @@ export default function ExamRecheckScreen({ route }: Props): React.ReactElement 
                   <Field
                     label={verifyMode ? STR.rcvScriptMark : STR.exRecheckMark}
                     value={value}
-                    onChangeText={setValue}
-                    keyboardType="numeric"
+                    onChangeText={(v) => setValue(cleanMarkText(v))}
+                    keyboardType="decimal-pad"
                   />
                 ) : null}
                 <View style={{ flexDirection: "row", gap: space(2), marginTop: space(2) }}>

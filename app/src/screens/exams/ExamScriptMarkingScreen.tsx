@@ -8,7 +8,7 @@
  *
  * A paper with no question list (Arabic, Quran, no usable question paper) keeps the one total box,
  * with a one-line reason. The server is the gate for every rule; this screen only avoids sending
- * what it will refuse (over the maximum, empty boxes, decimals per question).
+ * what it will refuse (over the maximum, empty boxes, a mark that is not a whole or half number).
  */
 import React, { useMemo, useState } from "react";
 import { View } from "react-native";
@@ -27,6 +27,7 @@ import {
 } from "../../graphql/examScriptBatches";
 import { Badge, Body, Button, Card, Chip, Divider, Field, Loader, Muted, Notice, Screen } from "../../components/ui";
 import { friendlyError } from "../../lib/errors";
+import { cleanMarkText, isHalfMark, markNum } from "../../lib/markInput";
 import { STR, bnNum, routineSubjectLabel } from "../../lib/labels";
 import { space } from "../../theme/tokens";
 import type { ExamsStackParamList } from "../../navigation/types";
@@ -123,8 +124,8 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
   function questionError(q: PaperQuestionT): string | undefined {
     const t = (draft[q.key] ?? "").trim();
     if (!t) return undefined;
-    const n = Number(t);
-    if (!Number.isInteger(n) || n < 0) return STR.mkWhole;
+    const n = markNum(t);
+    if (!isHalfMark(n) || n < 0) return STR.mkWhole;
     if (n > q.maxMarks) return `${STR.mkOverMax} (${bnNum(q.maxMarks)})`;
     return undefined;
   }
@@ -136,19 +137,21 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
       let row = out.find((r) => r.section === sec);
       if (!row) { row = { section: sec, sum: 0, max: 0 }; out.push(row); }
       row.max += q.maxMarks;
-      const n = Number((draft[q.key] ?? "").trim());
-      if ((draft[q.key] ?? "").trim() && Number.isFinite(n)) row.sum += n;
+      const n = markNum(draft[q.key] ?? "");
+      if (Number.isFinite(n)) row.sum += n;
     }
     return out;
   })();
   const grand = sectionTotals.reduce((s, r) => s + r.sum, 0);
   const grandMax = questions.reduce((s, q) => s + q.maxMarks, 0);
 
-  const totalNum = Number(total.trim());
+  const totalNum = markNum(total);
   const totalError =
     !hasQuestions && total.trim()
       ? Number.isNaN(totalNum) || totalNum < 0
         ? STR.errGeneric
+        : !isHalfMark(totalNum)
+          ? STR.mkWhole
         : fullMarks > 0 && totalNum > fullMarks
           ? `${STR.exOutOfRange} ${bnNum(fullMarks)}`
           : undefined
@@ -167,7 +170,7 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
     if (absent) {
       res = await enterMark({ paperId, studentIds: [openId], statuses: ["ABSENT"] });
     } else if (hasQuestions) {
-      const parts = questions.map((q) => ({ key: q.key, mark: Number(draft[q.key]) }));
+      const parts = questions.map((q) => ({ key: q.key, mark: markNum(draft[q.key] ?? "") }));
       res = await enterMark({ paperId, studentIds: [openId], statuses: ["PRESENT"], partsJson: [JSON.stringify(parts)] });
     } else {
       res = await enterMark({ paperId, studentIds: [openId], statuses: ["PRESENT"], rawMarks: [totalNum] });
@@ -283,8 +286,8 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
                               key={q.key}
                               label={`${q.label} (${bnNum(q.maxMarks)})`}
                               value={draft[q.key] ?? ""}
-                              onChangeText={(v) => setDraft((p) => ({ ...p, [q.key]: v.replace(/[^0-9]/g, "") }))}
-                              keyboardType="numeric"
+                              onChangeText={(v) => setDraft((p) => ({ ...p, [q.key]: cleanMarkText(v) }))}
+                              keyboardType="decimal-pad"
                               error={questionError(q)}
                             />
                           ))}
@@ -302,8 +305,8 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
                     <Field
                       label={`${STR.mkTotalOutOf} ${bnNum(fullMarks)})`}
                       value={total}
-                      onChangeText={(v) => setTotal(v.replace(/[^0-9.]/g, ""))}
-                      keyboardType="numeric"
+                      onChangeText={(v) => setTotal(cleanMarkText(v))}
+                      keyboardType="decimal-pad"
                       error={totalError}
                     />
                   </View>

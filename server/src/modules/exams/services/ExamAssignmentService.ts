@@ -8,6 +8,7 @@ import { Types } from "mongoose";
 import type { ExamDutyRole } from "@scd/shared";
 import { ExamAssignment, type IExamAssignment } from "../models/ExamAssignment";
 import { ExamPaper } from "../models/ExamPaper";
+import { ExamScriptBatch, SCRIPT_BATCH_OPEN } from "../models/ExamScriptBatch";
 import { Exam } from "../models/Exam";
 import { User } from "../../foundation/models/User";
 import { writeAudit } from "../../platform/services/AuditService";
@@ -59,10 +60,16 @@ export async function assignExamDuty(input: AssignInput, actorId: string): Promi
     const same = await ExamAssignment.findOne({ paperId, userId: user._id, role: input.role });
     if (same) return same;
 
+    // MK-4: once a paper has script batches, two teachers sharing a class-subject check each other's
+    // scripts, so one person may hold CHECKER on some students and RECHECKER on others. The
+    // checker ≠ rechecker rule is then kept PER STUDENT by the batch rules, not per paper here.
+    const batched =
+      (await ExamScriptBatch.find({ paperId, status: { $in: [...SCRIPT_BATCH_OPEN] } })).length > 0;
     // THE guard (§6 EX-2): checker ≠ rechecker, tabulator ≠ mark-rechecker, on one paper.
     for (const [a, b] of CONFLICTING) {
       const other = input.role === a ? b : input.role === b ? a : null;
       if (!other) continue;
+      if (batched && (input.role === "CHECKER" || input.role === "RECHECKER")) continue;
       const clash = await ExamAssignment.findOne({ paperId, userId: user._id, role: other });
       if (clash) {
         throw new ExamError(

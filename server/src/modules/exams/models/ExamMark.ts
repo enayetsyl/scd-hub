@@ -37,6 +37,24 @@ export interface IExamMark extends Document {
   /** MK-1: per-question marks of the FINAL component (keys = the question paper's item keys).
    *  When present, `rawMark` is their SUM — everything downstream still reads rawMark. */
   parts?: Array<{ key: string; mark: number }>;
+  /** MK-4: the 2nd / 3rd check (FINAL only) — per question a tick, or a cross with the checker's number.
+   *  Never changes `parts` / `rawMark` by itself: a cross is a DIFFERENCE Office decides. One entry per round. */
+  checks?: Array<{
+    round: number;
+    byUserId: Types.ObjectId;
+    at: Date;
+    absentOk?: boolean;
+    items: Array<{ key: string; ok: boolean; mark?: number }>;
+  }>;
+  /** MK-4: Office / Principal's pick for one difference; the decided figure already replaced that part. */
+  decisions?: Array<{
+    key: string;
+    mark?: number;
+    prevMark?: number;
+    byUserId: Types.ObjectId;
+    at: Date;
+    note?: string;
+  }>;
   source: MarkSource;
   /** Set when a human overrides a pulled CT value (D-#378). */
   overrideReason?: string;
@@ -70,6 +88,45 @@ const ExamMarkSchema = new Schema<IExamMark>(
     rawMark: { type: Number, min: 0 },
     parts: {
       type: [new Schema({ key: { type: String, required: true }, mark: { type: Number, required: true, min: 0 } }, { _id: false })],
+      default: undefined,
+    },
+    checks: {
+      type: [
+        new Schema(
+          {
+            round: { type: Number, enum: [2, 3], required: true },
+            byUserId: { type: Schema.Types.ObjectId, required: true },
+            at: { type: Date, required: true },
+            absentOk: { type: Boolean },
+            items: {
+              type: [
+                new Schema(
+                  { key: { type: String, required: true }, ok: { type: Boolean, required: true }, mark: { type: Number, min: 0 } },
+                  { _id: false },
+                ),
+              ],
+              default: [],
+            },
+          },
+          { _id: false },
+        ),
+      ],
+      default: undefined,
+    },
+    decisions: {
+      type: [
+        new Schema(
+          {
+            key: { type: String, required: true },
+            mark: { type: Number, min: 0 },
+            prevMark: { type: Number, min: 0 },
+            byUserId: { type: Schema.Types.ObjectId, required: true },
+            at: { type: Date, required: true },
+            note: { type: String, trim: true },
+          },
+          { _id: false },
+        ),
+      ],
       default: undefined,
     },
     source: { type: String, enum: MARK_SOURCES, required: true, default: "MANUAL" },
