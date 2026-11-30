@@ -24,7 +24,11 @@ export type QuestionListReason =
   | "NOT_FINAL"
   | "NO_WRITTEN_ITEMS"
   | "MARKS_UNKNOWN"
-  | "SUM_MISMATCH";
+  | "SUM_MISMATCH"
+  /** MK-6: an ARABIC paper — the list depends on the student (ask per student). */
+  | "PER_STUDENT"
+  /** MK-6: the student has no Arabic group (or an unknown one) — one total box. */
+  | "NO_ARABIC_GROUP";
 
 export interface QuestionList {
   questions: PaperQuestion[];
@@ -32,6 +36,10 @@ export interface QuestionList {
   reason: QuestionListReason | null;
   /** The linked draft id (for the UI to open the paper), when one matched. */
   draftId: string | null;
+  /** MK-6: the Arabic book / level a per-student list belongs to (absent for every other paper). */
+  bookLabel?: string | null;
+  /** MK-6: the scheme's own total, so a SUM_MISMATCH can say "list /40 vs paper /100". */
+  listTotal?: number | null;
 }
 
 const BN_DIGITS = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"];

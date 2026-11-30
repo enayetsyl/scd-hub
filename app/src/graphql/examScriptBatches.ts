@@ -150,6 +150,24 @@ export const EXAM_PAPER_QUESTIONS_QUERY = gql<
   }
 `;
 
+/** MK-6: one student's own list (an ARABIC paper — their Arabic group's scheme; `reason` PER_STUDENT on the paper-level query). */
+export interface StudentQuestionListT {
+  studentId: string;
+  questions: PaperQuestionT[];
+  reason: string | null;
+  bookLabel: string | null;
+  listTotal: number | null;
+}
+
+export const EXAM_QUESTIONS_BY_STUDENT_QUERY = gql<
+  { examQuestionsByStudent: StudentQuestionListT[] },
+  { paperId: string; studentIds: string[] }
+>`
+  query ExamQuestionsByStudent($paperId: String!, $studentIds: [String!]!) {
+    examQuestionsByStudent(paperId: $paperId, studentIds: $studentIds) { studentId questions { key label maxMarks } reason bookLabel listTotal }
+  }
+`;
+
 export interface SavedMarkT {
   studentId: string;
   component: string;
@@ -200,6 +218,11 @@ export interface CheckStudentT {
   status: string | null;
   rawMark: number | null;
   figures: Array<{ key: string; mark: number }>;
+  /** MK-6: this student's own questions (Arabic group scheme); null = the sheet's targets. */
+  targets: CheckTargetT[] | null;
+  bookLabel: string | null;
+  listReason: string | null;
+  listTotal: number | null;
   earlier: CheckT[];
   mine: CheckT | null;
 }
@@ -224,6 +247,8 @@ export const EXAM_SCRIPT_CHECK_SHEET_QUERY = gql<{ examScriptCheckSheet: CheckSh
       students {
         studentId schoolId name status rawMark
         figures { key mark }
+        targets { key label maxMarks }
+        bookLabel listReason listTotal
         earlier { ${CHECK_FIELDS} }
         mine { ${CHECK_FIELDS} }
       }

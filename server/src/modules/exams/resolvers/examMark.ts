@@ -8,6 +8,7 @@
  * Holders of `exam_results:edit_all` (Office/Principal by default) bypass both; someone has to be able to fix a record.
  */
 import { builder } from "../../../schema";
+import { Types } from "mongoose";
 import { ForbiddenError } from "../../../middleware/authz";
 import { callerHasPermission, EXAM_COMPONENTS, MARK_ENTRY_STATUSES } from "@scd/shared";
 import type { AppContext } from "../../../context";
@@ -25,7 +26,7 @@ import {
 import { ExamError } from "../services/ExamService";
 import { assertAssignedTo } from "../services/ExamAssignmentService";
 import { assertCheckerMayEnter } from "../services/ExamScriptBatchService";
-import { questionsForPaper } from "../services/ExamPaperQuestionService";
+import { questionListsFor } from "../services/ExamPaperQuestionService";
 import type { MarkPartInput } from "../examPaperQuestions";
 import { ExamPaper } from "../models/ExamPaper";
 import { Student } from "../../foundation/models/Student";
@@ -83,15 +84,19 @@ PaperQuestionRef.implement({
   fields: (t) => ({
     key: t.exposeString("key"),
     label: t.exposeString("label"),
-    maxMarks: t.exposeInt("maxMarks"),
+    // Float: a KG Arabic question can be worth 0.5.
+    maxMarks: t.exposeFloat("maxMarks"),
   }),
 });
 
-const PaperQuestionListRef = builder.objectRef<{
+type PaperQuestionListView = {
   questions: Array<{ key: string; label: string; maxMarks: number }>;
   reason: string | null;
   draftId: string | null;
-}>("ExamPaperQuestionList");
+  bookLabel?: string | null;
+  listTotal?: number | null;
+};
+const PaperQuestionListRef = builder.objectRef<PaperQuestionListView>("ExamPaperQuestionList");
 PaperQuestionListRef.implement({
   description:
     "The questions a paper is marked by. EMPTY with a `reason` when there is no usable question " +
@@ -100,6 +105,19 @@ PaperQuestionListRef.implement({
     questions: t.field({ type: [PaperQuestionRef], resolve: (v) => v.questions }),
     reason: t.string({ nullable: true, resolve: (v) => v.reason }),
     draftId: t.string({ nullable: true, resolve: (v) => v.draftId }),
+    bookLabel: t.string({ nullable: true, description: "MK-6: the Arabic book / level of a per-student list.", resolve: (v) => v.bookLabel ?? null }),
+  }),
+});
+
+const StudentQuestionListRef = builder.objectRef<{ studentId: string; list: PaperQuestionListView }>("ExamStudentQuestionList");
+StudentQuestionListRef.implement({
+  description: "MK-6: one student's question list (an ARABIC paper's list depends on the student's Arabic group).",
+  fields: (t) => ({
+    studentId: t.exposeString("studentId"),
+    questions: t.field({ type: [PaperQuestionRef], resolve: (v) => v.list.questions }),
+    reason: t.string({ nullable: true, resolve: (v) => v.list.reason }),
+    bookLabel: t.string({ nullable: true, resolve: (v) => v.list.bookLabel ?? null }),
+    listTotal: t.float({ nullable: true, description: "MK-6: the scheme’s own total (to explain a SUM_MISMATCH).", resolve: (v) => v.list.listTotal ?? null }),
   }),
 });
 
@@ -200,7 +218,29 @@ builder.queryField("examPaperQuestions", (t) =>
       assertExamReader(ctx);
       const paper = await ExamPaper.findById(args.paperId);
       if (!paper) throw new ForbiddenError("বিষয়পত্র পাওয়া যায়নি");
-      return questionsForPaper(paper);
+      // MK-6: an ARABIC paper has no paper-level list (reason PER_STUDENT) — ask examQuestionsByStudent.
+      return (await questionListsFor(paper)).paper;
+    },
+  }),
+);
+
+builder.queryField("examQuestionsByStudent", (t) =>
+  t.field({
+    type: [StudentQuestionListRef],
+    description:
+      "MK-6: the question list of each given student. An ARABIC paper's list is the scheme of the student's Arabic " +
+      "group (Nursery/KG: of their class); any other paper gives every student the paper-level list. Empty list + " +
+      "reason = one total box.",
+    authScopes: { hasPermission: "exam_results:view" },
+    args: { paperId: t.arg.string({ required: true }), studentIds: t.arg.stringList({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      assertExamReader(ctx);
+      const paper = await ExamPaper.findById(args.paperId);
+      if (!paper) throw new ForbiddenError("বিষয়পত্র পাওয়া যায়নি");
+      const ids = [...new Set(args.studentIds)];
+      if (ids.some((id) => !Types.ObjectId.isValid(id))) throw new ForbiddenError("শিক্ষার্থীর পরিচয় সঠিক নয়");
+      const lists = await questionListsFor(paper, ids);
+      return ids.map((studentId) => ({ studentId, list: lists.forStudent(studentId) }));
     },
   }),
 );
