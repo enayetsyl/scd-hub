@@ -59,6 +59,7 @@ import { eventsRouter } from "./routes/events";
 import { bookBuildStreamRouter } from "./routes/bookBuildStream";
 import { registerExpoPushChannel } from "./modules/notifications/services/pushChannel";
 import { registerWebPushChannel } from "./modules/notifications/services/webPushChannel";
+import { setBackgroundDelivery, drainPendingDeliveries } from "./modules/notifications/services/NotificationService";
 import { startNotificationTicker, getTickerHealth } from "./modules/notifications/services/SchedulerService";
 
 const app = express();
@@ -280,15 +281,24 @@ async function start() {
   registerExpoPushChannel();
   // D-#296: the BROWSER half of push — no-op unless VAPID keys are set.
   registerWebPushChannel();
+  // Channel delivery (push) runs after emit() returns so a mutation never waits on Expo/web-push.
+  setBackgroundDelivery(true);
   // N-2 (D-#73): the 60s in-process trigger ticker (single-instance).
   startNotificationTicker();
   // AI Workspace W-2/W-3: answer off-peak chat turns and draft revisions once DeepSeek is off-peak (60s).
   startWorkspaceQueue();
   // Data chat answers left "running" by a restart become failed (DA-2).
   void failOrphanedDataAnswers().catch(() => undefined);
-  app.listen(PORT, () => {
+  const httpServer = app.listen(PORT, () => {
     console.log(`SCD Hub server listening on http://localhost:${PORT}/graphql`);
   });
+  for (const sig of ["SIGTERM", "SIGINT"] as const) {
+    process.once(sig, () => {
+      // Stop taking requests, let in-flight pushes finish (≤10 s), then exit.
+      httpServer.close();
+      void drainPendingDeliveries(10000).finally(() => process.exit(0));
+    });
+  }
 }
 
 // Only start when run directly (not imported by tests)

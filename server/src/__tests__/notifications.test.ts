@@ -77,6 +77,8 @@ jest.mock("../modules/routine/models/SubjectGroupMembership", () => ({
 import {
   emit,
   registerChannel,
+  setBackgroundDelivery,
+  drainPendingDeliveries,
   myNotifications,
   myUnreadCount,
   markRead,
@@ -494,5 +496,55 @@ describe("channel fan-out behind emit()", () => {
     deliver.mockRejectedValue(new Error("push service down"));
     const res = await emit(baseEmit({ dedupeKey: "CH:2" }));
     expect(res.created).toBe(true);
+  });
+});
+
+describe("Background channel delivery", () => {
+  afterEach(() => setBackgroundDelivery(false));
+
+  // registerChannel is idempotent by name (and the registry is module-global), so register
+  // ONE channel and re-arm its gate per test.
+  let release: () => void = () => undefined;
+  let finished = false;
+  let registered = false;
+  function slowChannel() {
+    finished = false;
+    const gate = new Promise<void>((r) => (release = r));
+    if (!registered) {
+      registered = true;
+      registerChannel({
+        name: "slow-channel",
+        deliver: async () => {
+          await currentGate;
+          finished = true;
+        },
+      });
+    }
+    currentGate = gate;
+    return { release: () => release(), isFinished: () => finished };
+  }
+  let currentGate: Promise<void> = Promise.resolve();
+
+  test("ON: emit resolves before a slow channel finishes; drain waits for it", async () => {
+    const ch = slowChannel();
+    mockNotifFindOne.mockResolvedValue({ _id: oid(), dedupeKey: "BG:1" });
+    setBackgroundDelivery(true);
+    const res = await emit(baseEmit({ dedupeKey: "BG:1" }));
+    expect(res.created).toBe(true);
+    expect(mockNotifUpdateOne).toHaveBeenCalled(); // inbox row written
+    expect(ch.isFinished()).toBe(false);
+    const drained = drainPendingDeliveries(5000);
+    ch.release();
+    await drained;
+    expect(ch.isFinished()).toBe(true);
+  });
+
+  test("OFF (default): emit awaits the channel", async () => {
+    const ch = slowChannel();
+    mockNotifFindOne.mockResolvedValue({ _id: oid(), dedupeKey: "BG:2" });
+    const p = emit(baseEmit({ dedupeKey: "BG:2" }));
+    ch.release();
+    await p;
+    expect(ch.isFinished()).toBe(true);
   });
 });

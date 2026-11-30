@@ -72,7 +72,7 @@ export const webPushChannel: NotificationChannel = {
           await webpush.sendNotification(
             { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
             payload,
-            { TTL: 60 * 60 * 12 },
+            { TTL: 60 * 60 * 12, timeout: 8000 },
           );
         } catch (err) {
           const status = (err as { statusCode?: number }).statusCode;

@@ -65,6 +65,45 @@ export interface EmitResult {
   dedupeKey: string;
 }
 
+/** Channels are independent of each other — deliver in parallel. Never throws. */
+function deliverToChannels(row: INotification): Promise<void> {
+  return Promise.all(
+    channels.map(async (channel) => {
+      try {
+        await channel.deliver(row);
+      } catch (err) {
+        // Best-effort: the inbox row stands regardless (D-#75 / N4.3 posture).
+        console.error(`notification channel "${channel.name}" failed (never blocks the row):`, err);
+      }
+    }),
+  ).then(() => undefined);
+}
+
+/**
+ * Background delivery (server process only). OFF by default: emit() awaits channel delivery
+ * (test runs, scripts that register channels then disconnect). ON: emit() returns once the
+ * inbox row is written and delivery runs in the background, tracked for `drainPendingDeliveries`.
+ */
+let backgroundDelivery = false;
+const pendingDeliveries = new Set<Promise<void>>();
+export function setBackgroundDelivery(on: boolean): void {
+  backgroundDelivery = on;
+}
+
+/** Wait for in-flight background deliveries, capped at `timeoutMs`. Never throws. */
+export async function drainPendingDeliveries(timeoutMs = 10000): Promise<void> {
+  if (pendingDeliveries.size === 0) return;
+  let timer: NodeJS.Timeout | undefined;
+  const cap = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs);
+  });
+  try {
+    await Promise.race([Promise.all([...pendingDeliveries]).then(() => undefined), cap]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function emit(input: EmitInput): Promise<EmitResult> {
   assertExactlyOneRecipient("emit()", input.recipientUserId, input.recipientGuardianId);
   if (!(NOTIFICATION_KINDS as readonly string[]).includes(input.kind)) {
@@ -101,17 +140,13 @@ export async function emit(input: EmitInput): Promise<EmitResult> {
   if (created && channels.length > 0) {
     const row = (await Notification.findOne({ dedupeKey: input.dedupeKey }).lean()) as unknown as INotification | null;
     if (row) {
-      // Channels are independent of each other — deliver in parallel.
-      await Promise.all(
-        channels.map(async (channel) => {
-          try {
-            await channel.deliver(row);
-          } catch (err) {
-            // Best-effort: the inbox row stands regardless (D-#75 / N4.3 posture).
-            console.error(`notification channel "${channel.name}" failed (never blocks the row):`, err);
-          }
-        }),
-      );
+      const delivery = deliverToChannels(row);
+      if (backgroundDelivery) {
+        pendingDeliveries.add(delivery);
+        void delivery.finally(() => pendingDeliveries.delete(delivery));
+      } else {
+        await delivery;
+      }
     }
   }
 

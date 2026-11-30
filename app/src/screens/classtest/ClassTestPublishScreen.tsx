@@ -5,7 +5,8 @@
  *     Submitting does NOT reach guardians.
  *   • Office/Principal (roster:manage): APPROVE & release (→ guardian delivery: wa.me +
  *     in-app), SEND BACK with a reason (→ draft), or UNPUBLISH. Only the admin sends the
- *     wa.me messages (ADR-003 manual send). A re-publish RE-notifies (publishedVersion++).
+ *     wa.me messages (ADR-003 manual send). A re-publish notifies only guardians whose result was not yet published
+ *     or whose marks changed (owner 2026-11-30).
  * Per-row status: Draft → Pending approval → Published.
  */
 import React, { useMemo, useState } from "react";
@@ -243,6 +244,7 @@ export default function ClassTestPublishScreen({ route }: Props): React.ReactEle
             <Body style={{ fontWeight: "700" }}>
               {STR.ctPublishedSummary}: {bnNum(outcome.recipients.length)} · {STR.ctUnreachable}: {bnNum(outcome.unreachableCount)}
             </Body>
+            {outcome.recipients.length === 0 ? <Notice message={STR.ctNothingNew} tone="info" /> : null}
             {!isAdmin ? <Notice message={STR.ctWaAdminOnly} tone="info" /> : null}
             {outcome.recipients.map((r) => (
               <View key={r.studentId} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: space(2) }}>
