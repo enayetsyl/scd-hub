@@ -73,7 +73,7 @@ MarkPartRef.implement({
   description: "One question's mark inside a FINAL mark (MK-1); `key` is the question paper's item key.",
   fields: (t) => ({
     key: t.exposeString("key"),
-    mark: t.exposeInt("mark"),
+    mark: t.exposeFloat("mark"),
   }),
 });
 

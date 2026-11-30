@@ -547,6 +547,10 @@ export type ExamsStackParamList = {
   MyExamScriptBatches: undefined;
   /** MK-3: per-question marking of one accepted batch. */
   ExamScriptMarking: { batchId: string };
+  /** MK-4: tick / cross check of one accepted round-2/3 batch. */
+  ExamScriptCheck: { batchId: string };
+  /** MK-4: Office decides the ✗ differences of one paper. */
+  ExamCheckDifferences: { paperId: string; title?: string };
 };
 
 export type ClassTestStackParamList = {

@@ -600,6 +600,8 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   EXAM_SCRIPT_BATCH_SUBMITTED: { bn: "খাতার ব্যাচের নম্বর জমা দিয়েছেন", en: "Submitted a batch of scripts", group: "EXAM" },
   EXAM_SCRIPT_BATCH_RETURNED: { bn: "খাতা অফিসে ফেরত দিয়েছেন", en: "Handed a batch of scripts back", group: "EXAM" },
   EXAM_SCRIPT_BATCH_RECEIVED: { bn: "খাতা ফেরত গ্রহণ করেছেন", en: "Received a batch of scripts back", group: "EXAM" },
+  EXAM_SCRIPT_CHECK_SAVED: { bn: "খাতার পরের চেক সংরক্ষণ করেছেন", en: "Saved a later check of a script", group: "EXAM" },
+  EXAM_DIFFERENCE_DECIDED: { bn: "চেকের পার্থক্য মীমাংসা করেছেন", en: "Decided a check difference", group: "EXAM" },
   EXAM_PAPER_SCALE_REFRESHED: { bn: "খাতার পূর্ণমান প্রশ্নপত্র থেকে ঠিক করেছেন", en: "Refreshed a paper scale from its question paper", group: "EXAM" },
   EXAM_RESULTS_SUBMITTED: { bn: "ফলাফল অনুমোদনে পাঠিয়েছেন", en: "Sent exam results for approval", group: "EXAM" },
   EXAM_RESULTS_PUBLISHED: { bn: "ফলাফল অনুমোদন ও প্রকাশ করেছেন", en: "Approved and published exam results", group: "EXAM" },

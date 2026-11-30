@@ -2,8 +2,8 @@
  * MyExamScriptBatchesScreen (MK-2) — "আমার খাতা": the teacher's own bundles of scripts. A bundle that
  * was just given shows how many were handed over and asks the teacher to COUNT and accept (the second
  * signature of the custody chain; a different count is kept beside the issued one and Office is told).
- * An accepted first-check bundle opens the per-question marking screen (MK-3); a submitted one
- * shows where the scripts return stands.
+ * An accepted first-check bundle opens the per-question marking screen (MK-3), a 2nd/3rd-check
+ * bundle the tick/cross screen (MK-4); a submitted one shows where the scripts return stands.
  *
  * Needs `exam_custody:acknowledge`; the list is the caller's own — the server forces the user id.
  */
@@ -143,7 +143,18 @@ export default function MyExamScriptBatchesScreen({ navigation }: Props): React.
                     </View>
                   </>
                 ) : (
-                  <Muted>{STR.sbtSecondRoundNote}</Muted>
+                  <>
+                    <Muted>
+                      {bnNum(b.savedCount)}/{bnNum(b.count)} {STR.ckSaved}
+                    </Muted>
+                    <View style={{ marginTop: space(2) }}>
+                      <Button
+                        title={STR.ckOpenCheck}
+                        variant="secondary"
+                        onPress={() => navigation.navigate("ExamScriptCheck", { batchId: b.id })}
+                      />
+                    </View>
+                  </>
                 )}
               </View>
             ) : null}
@@ -162,7 +173,7 @@ export default function MyExamScriptBatchesScreen({ navigation }: Props): React.
                     <Button
                       title={STR.mkReturnTitle}
                       variant="secondary"
-                      onPress={() => navigation.navigate("ExamScriptMarking", { batchId: b.id })}
+                      onPress={() => navigation.navigate(b.round === 1 ? "ExamScriptMarking" : "ExamScriptCheck", { batchId: b.id })}
                     />
                   </View>
                 )}

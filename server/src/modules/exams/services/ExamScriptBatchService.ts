@@ -13,8 +13,10 @@
  * back (CHECK_RETURN / RECHECK_RETURN to the issuer) → Office receives (acknowledge) → RETURNED.
  *
  * Rules (owner rulings 30 Nov 2026): one open batch per student × paper × round; a round-2/3
- * teacher is never an earlier-round teacher of the same student; round 2 needs the student's
- * round-1 batch SUBMITTED (round 3: round 2 SUBMITTED).
+ * teacher is never an earlier-round teacher of the same student (a PER-STUDENT rule — two teachers
+ * may swap scripts on one paper); round 2 needs the student's round-1 batch SUBMITTED/RETURNED
+ * (round 3, only when Office picks the students: round 2 SUBMITTED/RETURNED). MK-4: rounds 2/3 are
+ * ticked / crossed in ExamCheckService instead of typed.
  */
 import { Types } from "mongoose";
 import { ExamScriptBatch, SCRIPT_BATCH_OPEN, type IExamScriptBatch } from "../models/ExamScriptBatch";
@@ -29,6 +31,7 @@ import { ExamError } from "./ExamService";
 import { assignExamDuty } from "./ExamAssignmentService";
 import { recordHandover, acknowledgeHandover, cancelHandover } from "./ExamCustodyService";
 import { questionsForPaper } from "./ExamPaperQuestionService";
+import { checkSavedStudentIds, checksSavedFor } from "./ExamCheckService";
 import { emit } from "../../notifications/services/NotificationService";
 import { bnNum } from "../../../lib/bnNum";
 
@@ -54,8 +57,6 @@ export async function createScriptBatch(input: CreateBatchInput, actorId: string
   if (paper.tabulatedAt) throw new ExamError("সংকলিত বিষয়পত্রে নতুন খাতার ব্যাচ দেওয়া যাবে না");
   if (![1, 2, 3].includes(input.round)) throw new ExamError("রাউন্ড ১, ২ বা ৩ হতে হবে");
   const round = input.round as 1 | 2 | 3;
-  // MK-4 opens rounds 2/3 together with a per-student checker ≠ rechecker check.
-  if ((round as number) !== 1) throw new ExamError("দ্বিতীয় ও তৃতীয় চেক পরে আসছে");
   if (input.teacherUserId === actorId) throw new ExamError("নিজেকে খাতা দেওয়া যাবে না — অন্য শিক্ষক বাছুন");
 
   const studentIds = [...new Set(input.studentIds)];
@@ -82,6 +83,16 @@ export async function createScriptBatch(input: CreateBatchInput, actorId: string
     for (const sid of studentIds) {
       const mine = earlier.filter((b) => b.studentIds.map(idStr).includes(sid));
       const prev = mine.find((b) => b.round === round - 1);
+      if (round === 2 && !mine.length) {
+        // No first-check batch: an Office-entered FINAL mark IS the first check (the old whole-paper
+        // entry). It must exist, and the person who typed it may not also be the second checker.
+        const entered = await ExamMark.findOne({ paperId: paper._id, studentId: new Types.ObjectId(sid), component: "FINAL" });
+        if (!entered) throw new ExamError("দ্বিতীয় চেকের জন্য আগে প্রথম চেকের নম্বর থাকতে হবে");
+        if (entered.enteredBy && idStr(entered.enteredBy) === input.teacherUserId) {
+          throw new ExamError("আগের রাউন্ডে যিনি চেক করেছেন, তিনিই আবার চেক করতে পারবেন না");
+        }
+        continue;
+      }
       if (!prev || !DONE_STATES.includes(prev.status)) {
         throw new ExamError(
           round === 2
@@ -96,7 +107,8 @@ export async function createScriptBatch(input: CreateBatchInput, actorId: string
   }
 
   // Duty row first (idempotent): CHECKER for the first check, RECHECKER for the later ones. The
-  // existing checker ≠ rechecker guard may refuse — that is a real clash, surfaced as is.
+  // paper-wide checker ≠ rechecker clash does not apply once a paper has batches (two teachers
+  // sharing a class-subject check each other's scripts) — the per-student rule above covers it.
   await assignExamDuty(
     { examId: idStr(paper.examId), paperId: idStr(paper._id), userId: input.teacherUserId, role: round === 1 ? "CHECKER" : "RECHECKER" },
     actorId,
@@ -195,12 +207,10 @@ export async function acceptScriptBatch(
 
 /** Have any marks been saved against this batch's scripts since it was issued? */
 async function marksSavedFor(batch: IExamScriptBatch): Promise<boolean> {
+  if (batch.round > 1) return checksSavedFor(batch);
   const since = batch.issuedAt.getTime();
   const rows = await ExamMark.find({ paperId: batch.paperId, studentId: { $in: batch.studentIds } });
-  if (batch.round === 1) {
-    return rows.some((m) => m.component === "FINAL" && m.enteredAt && m.enteredAt.getTime() >= since);
-  }
-  return rows.some((m) => m.recheckStatus && m.recheckAt && m.recheckAt.getTime() >= since);
+  return rows.some((m) => m.component === "FINAL" && m.enteredAt && m.enteredAt.getTime() >= since);
 }
 
 /** Office / Principal take a batch back — only while no marks have been saved for it. */
@@ -344,8 +354,9 @@ export function markIsSaved(m: MarkLike, since: Date, questionKeys: readonly str
   return got.length === questionKeys.length && new Set(got).size === got.length && questionKeys.every((k) => got.includes(k));
 }
 
-/** Student ids of the batch whose first-check marks are saved. Round 1 only (MK-4 owns rounds 2/3). */
+/** Student ids of the batch whose marks (round 1) or check (rounds 2/3) are saved. */
 export async function savedStudentIds(batch: IExamScriptBatch, questionKeys: readonly string[] | null): Promise<Set<string>> {
+  if (batch.round > 1) return checkSavedStudentIds(batch);
   const rows = (await ExamMark.find({ paperId: batch.paperId, studentId: { $in: batch.studentIds } })) as unknown as MarkLike[];
   const inBatch = new Set(batch.studentIds.map(idStr));
   return new Set(
@@ -359,18 +370,56 @@ export async function submitScriptBatch(batchId: string, actorId: string): Promi
   const batch = await ExamScriptBatch.findById(batchId);
   if (!batch) throw new ExamError("খাতার ব্যাচ পাওয়া যায়নি");
   if (idStr(batch.teacherUserId) !== actorId) throw new ExamError("এই ব্যাচ আপনাকে দেওয়া হয়নি");
+  return finishSubmit(batch, actorId, null);
+}
+
+/**
+ * Office / the Principal hand a stuck batch in for the teacher (the teacher is away, a script is
+ * missing…). Any round, ACCEPTED only, a reason is required, audited. A student with no saved
+ * mark/check blocks it unless the manager says `leaveUnsaved`: those students are then TAKEN OUT of
+ * the batch (so Office can give them to someone else) and named in the audit row. At least one
+ * student must be saved — otherwise take the batch back instead.
+ */
+export async function forceSubmitScriptBatch(
+  batchId: string,
+  reason: string,
+  leaveUnsaved: boolean,
+  actorId: string,
+): Promise<IExamScriptBatch> {
+  const batch = await ExamScriptBatch.findById(batchId);
+  if (!batch) throw new ExamError("খাতার ব্যাচ পাওয়া যায়নি");
+  const why = (reason ?? "").trim();
+  if (!why) throw new ExamError("শিক্ষকের হয়ে জমা দেওয়ার কারণ লিখুন");
+  if (batch.status !== "ACCEPTED") throw new ExamError("শুধু গ্রহণ করা ব্যাচ জমা দেওয়া যায়");
+  return finishSubmit(batch, actorId, { reason: why, leaveUnsaved });
+}
+
+async function finishSubmit(
+  batch: IExamScriptBatch,
+  actorId: string,
+  forced: { reason: string; leaveUnsaved: boolean } | null,
+): Promise<IExamScriptBatch> {
   if (batch.status !== "ACCEPTED") {
     throw new ExamError(batch.status === "ISSUED" ? "আগে খাতা গ্রহণ (অ্যাকসেপ্ট) করুন" : "এই ব্যাচ আগেই জমা হয়েছে বা বাতিল হয়েছে");
   }
-  if (batch.round !== 1) throw new ExamError("দ্বিতীয় ও তৃতীয় চেকের জমা পরে আসছে");
 
   const paper = await ExamPaper.findById(batch.paperId);
   if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
   if (paper.tabulatedAt) throw new ExamError("সংকলিত বিষয়পত্রের ব্যাচ জমা দেওয়া যাবে না");
   const saved = await savedStudentIds(batch, (await questionsForPaper(paper)).questions.map((q) => q.key));
-  const missing = batch.studentIds.filter((s) => !saved.has(idStr(s))).length;
-  if (missing > 0) {
-    throw new ExamError(`${bnNum(missing)} জন শিক্ষার্থীর নম্বর এখনো সংরক্ষণ হয়নি — সবার নম্বর সংরক্ষণ করে জমা দিন`);
+  const unsaved = batch.studentIds.filter((s) => !saved.has(idStr(s)));
+  if (unsaved.length > 0 && !(forced && forced.leaveUnsaved)) {
+    throw new ExamError(
+      forced
+        ? `${bnNum(unsaved.length)} জন শিক্ষার্থীর নম্বর সংরক্ষিত নেই — তাদের বাদ দিয়ে জমা দিতে "অসংরক্ষিতদের বাদ দিন" বাছুন`
+        : `${bnNum(unsaved.length)} জন শিক্ষার্থীর নম্বর এখনো সংরক্ষণ হয়নি — সবার নম্বর সংরক্ষণ করে জমা দিন`,
+    );
+  }
+  if (forced && unsaved.length === batch.studentIds.length) {
+    throw new ExamError("কোনো শিক্ষার্থীর নম্বর সংরক্ষিত নেই — ব্যাচ ফিরিয়ে নিন");
+  }
+  if (forced && unsaved.length > 0) {
+    batch.studentIds = batch.studentIds.filter((s) => saved.has(idStr(s)));
   }
 
   batch.status = "SUBMITTED";
@@ -382,18 +431,30 @@ export async function submitScriptBatch(batchId: string, actorId: string): Promi
     actorId,
     targetId: batch._id,
     targetKind: "ExamScriptBatch",
-    meta: { examId: idStr(batch.examId), paperId: idStr(batch.paperId), round: batch.round, count: batch.studentIds.length },
+    meta: {
+      examId: idStr(batch.examId),
+      paperId: idStr(batch.paperId),
+      round: batch.round,
+      count: batch.studentIds.length,
+      ...(forced ? { forced: true, reason: forced.reason, leftOut: unsaved.map(idStr) } : {}),
+    },
   });
 
   // Best effort: a notification failure must never undo a submit.
   try {
-    const teacher = (await User.findById(actorId)) as { nameBn?: string; name?: string } | null;
+    const crosses = batch.round > 1 ? await crossCount(batch) : 0;
+    const teacher = (await User.findById(forced ? idStr(batch.teacherUserId) : actorId)) as { nameBn?: string; name?: string } | null;
     const who = teacher?.nameBn ?? teacher?.name ?? "শিক্ষক";
     await emit({
       recipientUserId: idStr(batch.issuedBy),
       kind: "SCHOOL_NOTICE",
-      titleBn: "খাতার নম্বর জমা হয়েছে",
-      bodyBn: `${who} ${batch.studentIds.length}টি খাতার নম্বর জমা দিয়েছেন। খাতা ফেরত নিতে খাতা বণ্টন পর্দা দেখুন।`,
+      titleBn: batch.round === 1 ? "খাতার নম্বর জমা হয়েছে" : "খাতার চেক জমা হয়েছে",
+      bodyBn:
+        batch.round === 1
+          ? `${who} ${batch.studentIds.length}টি খাতার নম্বর জমা দিয়েছেন। খাতা ফেরত নিতে খাতা বণ্টন পর্দা দেখুন।`
+          : `${who} ${batch.studentIds.length}টি খাতার ${batch.round === 2 ? "দ্বিতীয়" : "তৃতীয়"} চেক জমা দিয়েছেন${
+              crosses > 0 ? ` — ${crosses}টি পার্থক্য আপনার সিদ্ধান্তের অপেক্ষায়` : ""
+            }। খাতা ফেরত নিতে ও পার্থক্য দেখতে খাতা বণ্টন পর্দা দেখুন।`,
       refs: { screenTarget: SCRIPT_BATCH_SCREEN_TARGET },
       dedupeKey: `exam-script-batch-submitted:${idStr(batch._id)}`,
     });
@@ -401,6 +462,17 @@ export async function submitScriptBatch(batchId: string, actorId: string): Promi
     console.error("[ExamScriptBatch] submit notification failed (ignored):", err);
   }
   return batch;
+}
+
+/** How many ✗ (incl. a wrong "absent") a round-2/3 batch holds — for the Office notice. */
+async function crossCount(batch: IExamScriptBatch): Promise<number> {
+  const rows = await ExamMark.find({ paperId: batch.paperId, studentId: { $in: batch.studentIds }, component: "FINAL" });
+  let n = 0;
+  for (const m of rows) {
+    const c = (m.checks ?? []).find((x) => x.round === batch.round);
+    if (c) n += c.items.filter((i) => !i.ok).length + (c.absentOk === false ? 1 : 0);
+  }
+  return n;
 }
 
 /** After submitting, the teacher records the scripts going back to the issuer (CHECK_RETURN /
