@@ -301,6 +301,36 @@ export interface TabulationReadiness {
   batched: boolean;
 }
 
+/** The readiness rules over already-fetched rows — pure, so the MK-5 board can run them for every paper from one read.
+ *  `rosterSize` = active students of the paper's class; `marks` = every component mark of the paper. */
+export function readinessOf(input: {
+  componentCount: number;
+  rosterSize: number;
+  marks: readonly IExamMark[];
+  custodyBlockers: readonly string[];
+  scriptCheckBlockers: readonly string[];
+  batched: boolean;
+}): TabulationReadiness {
+  const { marks } = input;
+  const expected = input.rosterSize * input.componentCount;
+  const missingMarks = Math.max(0, expected - marks.length);
+  const unresolvedDivergences = marks.filter((m) => isDivergent(m) && !isSettled(m)).length;
+  const notRechecked = marks.filter((m) => m.recheckStatus === undefined || m.recheckStatus === null).length;
+  return {
+    ready:
+      missingMarks === 0 &&
+      unresolvedDivergences === 0 &&
+      input.custodyBlockers.length === 0 &&
+      input.scriptCheckBlockers.length === 0,
+    missingMarks,
+    unresolvedDivergences,
+    notRechecked,
+    custodyBlockers: [...input.custodyBlockers],
+    scriptCheckBlockers: [...input.scriptCheckBlockers],
+    batched: input.batched,
+  };
+}
+
 export async function tabulationReadiness(paperId: string): Promise<TabulationReadiness> {
   const paper = await ExamPaper.findById(paperId);
   if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
@@ -308,27 +338,18 @@ export async function tabulationReadiness(paperId: string): Promise<TabulationRe
   const roster = await Student.find({ classId: paper.classId, active: true });
   const marks = await ExamMark.find({ paperId: paper._id });
 
-  const expected = roster.length * paper.components.length;
-  const missingMarks = Math.max(0, expected - marks.length);
-  const unresolvedDivergences = marks.filter((m) => isDivergent(m) && !isSettled(m)).length;
-  const notRechecked = marks.filter((m) => m.recheckStatus === undefined || m.recheckStatus === null).length;
-
   // EX-7: the custody chain is a GATE, not a logbook. A paper cannot be locked while the
   // physical counts disagree or a handover is still disputed (D-#382).
   const { blockers: custodyBlockers } = await custodyBalance(paperId);
 
-  const checkBlockers = await scriptCheckBlockers(paperId);
-
-  return {
-    ready:
-      missingMarks === 0 && unresolvedDivergences === 0 && custodyBlockers.length === 0 && checkBlockers.length === 0,
-    missingMarks,
-    unresolvedDivergences,
-    notRechecked,
+  return readinessOf({
+    componentCount: paper.components.length,
+    rosterSize: roster.length,
+    marks,
     custodyBlockers,
-    scriptCheckBlockers: checkBlockers,
+    scriptCheckBlockers: await scriptCheckBlockers(paperId),
     batched: await paperHasBatches(paperId),
-  };
+  });
 }
 
 /** Lock the paper. Refuses while any divergence is unresolved or a mark is missing. */

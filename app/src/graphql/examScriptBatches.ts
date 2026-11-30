@@ -280,3 +280,44 @@ export const DECIDE_EXAM_CHECK_DIFFERENCE = gql<
     decideExamCheckDifference(paperId: $paperId, studentId: $studentId, key: $key, mark: $mark, present: $present, note: $note, dismiss: $dismiss)
   }
 `;
+
+// ---------------------------------------------------------------------------
+// MK-5: the Office board "খাতা দেখার অবস্থা" — one query for the whole exam.
+// ---------------------------------------------------------------------------
+
+export interface ScriptBoardRoundT {
+  round: number;
+  assigned: number;
+  accepted: number;
+  saved: number;
+  handedIn: number;
+  scriptsBack: number;
+  notGivenOut: number;
+}
+
+export interface ScriptBoardRowT {
+  paperId: string;
+  classId: string;
+  className: string | null;
+  classLevel: number | null;
+  subject: string;
+  students: number;
+  rounds: ScriptBoardRoundT[];
+  openDifferences: number;
+  custodyOk: boolean;
+  custodyIssues: number;
+  tabulated: boolean;
+  readyToTabulate: boolean;
+  workLeft: boolean;
+  nextRound: number | null;
+}
+
+export const EXAM_SCRIPT_BOARD_QUERY = gql<{ examScriptBoard: ScriptBoardRowT[] }, { examId: string }>`
+  query ExamScriptBoard($examId: String!) {
+    examScriptBoard(examId: $examId) {
+      paperId classId className classLevel subject students
+      rounds { round assigned accepted saved handedIn scriptsBack notGivenOut }
+      openDifferences custodyOk custodyIssues tabulated readyToTabulate workLeft nextRound
+    }
+  }
+`;
