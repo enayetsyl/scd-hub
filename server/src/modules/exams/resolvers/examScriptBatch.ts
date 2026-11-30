@@ -66,8 +66,8 @@ interface BatchView {
   /** MK-3: first-check students whose marks are saved (entered after the batch was issued). */
   savedCount: number;
   returnCustodyStatus: string | null;
-  returnDeclared: number | null;
-  returnCounted: number | null;
+  scriptsBackDeclared: number | null;
+  scriptsBackCounted: number | null;
 }
 
 const BatchStudentRef = builder.objectRef<BatchStudent>("ExamScriptBatchStudent");
@@ -116,8 +116,8 @@ BatchRef.implement({
       resolve: (v) => v.savedCount,
     }),
     returnCustodyStatus: t.string({ nullable: true, resolve: (v) => v.returnCustodyStatus }),
-    returnDeclared: t.int({ nullable: true, resolve: (v) => v.returnDeclared }),
-    returnCounted: t.int({ nullable: true, resolve: (v) => v.returnCounted }),
+    scriptsBackDeclared: t.int({ nullable: true, resolve: (v) => v.scriptsBackDeclared }),
+    scriptsBackCounted: t.int({ nullable: true, resolve: (v) => v.scriptsBackCounted }),
   }),
 });
 
@@ -185,8 +185,8 @@ async function decorate(rows: IExamScriptBatch[]): Promise<BatchView[]> {
       custodyNote: ev?.discrepancyNote ?? null,
       savedCount,
       returnCustodyStatus: ret?.status ?? null,
-      returnDeclared: ret?.declaredCount ?? null,
-      returnCounted: ret?.countedCount ?? null,
+      scriptsBackDeclared: ret?.declaredCount ?? null,
+      scriptsBackCounted: ret?.countedCount ?? null,
     };
   });
 }

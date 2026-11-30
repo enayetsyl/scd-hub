@@ -59,7 +59,7 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
   const [, submitBatch] = useMutation(SUBMIT_EXAM_SCRIPT_BATCH);
   const [, returnBatch] = useMutation(RETURN_EXAM_SCRIPT_BATCH);
 
-  const questions: PaperQuestionT[] = questionsQ.data?.examPaperQuestions.questions ?? [];
+  const questions: PaperQuestionT[] = questionsQ.data?.examPaperQuestions?.questions ?? [];
   const hasQuestions = questions.length > 0;
   // Do not let a card open (and fall back to the total box) before the question list is known.
   const questionsReady = !!questionsQ.data && !questionsQ.error;
@@ -345,7 +345,7 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
           <Body style={{ fontWeight: "700" }}>{STR.mkReturnTitle}</Body>
           {batch.returnCustodyStatus ? (
             <Muted>
-              {STR.mkReturnWait} · {bnNum(batch.returnDeclared ?? 0)}
+              {STR.mkReturnWait} · {bnNum(batch.scriptsBackDeclared ?? 0)}
             </Muted>
           ) : (
             <View>
