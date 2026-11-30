@@ -7,7 +7,7 @@
  * rules will refuse (a student already given out this round, a round-2 student whose first check
  * is not submitted yet, a student the chosen teacher already checked in an earlier round).
  */
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useMutation, useQuery } from "urql";
@@ -77,7 +77,8 @@ export default function ExamScriptBatchesScreen({ route, navigation }: Props): R
     return m;
   }, [classesQ.data]);
 
-  const [paperId, setPaperId] = useState<string | null>(null);
+  // MK-5: the Office board opens a paper straight on (and on the round that still has students to give out).
+  const [paperId, setPaperId] = useState<string | null>(route.params?.paperId ?? null);
   const paper = papers.find((p) => p.id === paperId) ?? null;
 
   const [batchesQ, refetchBatches] = useQuery({
@@ -100,9 +101,18 @@ export default function ExamScriptBatchesScreen({ route, navigation }: Props): R
   const [forceId, setForceId] = useState<string | null>(null);
   const [forceReason, setForceReason] = useState("");
 
-  const [round, setRound] = useState(1);
+  const [round, setRound] = useState(route.params?.round ?? 1);
   const [teacherId, setTeacherId] = useState<string | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
+  // The board navigates here with params; when this screen is already in the stack React Navigation reuses it
+  // and only merges params — follow them so a board row never leaves the previously picked paper on screen.
+  const paramPaperId = route.params?.paperId ?? null;
+  const paramRound = route.params?.round ?? null;
+  useEffect(() => {
+    if (paramPaperId) setPaperId(paramPaperId);
+    if (paramRound) setRound(paramRound);
+    if (paramPaperId || paramRound) setTicked(new Set());
+  }, [paramPaperId, paramRound]);
   const [cancelId, setCancelId] = useState<string | null>(null);
   const [receiveId, setReceiveId] = useState<string | null>(null);
   const [recvCount, setRecvCount] = useState("");
