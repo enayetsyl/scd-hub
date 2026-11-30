@@ -84,6 +84,7 @@ export async function sendExpoPush(messages: ExpoPushMessage[]): Promise<ExpoPus
           Accept: "application/json",
         },
         body: JSON.stringify(batch),
+        signal: AbortSignal.timeout(8000),
       });
       const json = (await res.json()) as { data?: ExpoTicket[] };
       const tickets = json.data ?? [];

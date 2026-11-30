@@ -240,7 +240,7 @@ export async function reportsStatus(
   // stamps are unchanged from the two filtered aggregates this replaces; the
   // counts have to see every row, which is why the $match no longer filters.
   // A row is "handed off" if submittedAt is set OR it is already published —
-  // `publishExam` stamps every row, so a published row need not carry a submit.
+  // `publishExam` stamps every new/changed row, so a published row need not carry a submit.
   //
   // `$ifNull` is LOAD-BEARING (D-#614). In the QUERY language `{publishedAt:
   // {$ne: null}}` also matches a MISSING field, which is why the two `$match`-
