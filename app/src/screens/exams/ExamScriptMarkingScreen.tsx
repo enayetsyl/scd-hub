@@ -104,10 +104,14 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
     if (!questionsReady) return;
     setError(null); setOk(null); setConfirmSubmit(false);
     const m = markByStudent.get(studentId);
+    // Owner 30 Nov 2026: a student not yet marked opens with every question at its FULL marks — the teacher only
+    // lowers the questions where marks were lost (fewer entries). Saved parts, an absent student or an old total-only
+    // mark are shown as they are.
+    const fresh = !m || (m.status !== "ABSENT" && m.rawMark === null && m.parts.length === 0);
     const d: Record<string, string> = {};
     for (const q of questions) {
       const p = m?.parts.find((x) => x.key === q.key);
-      d[q.key] = p ? String(p.mark) : "";
+      d[q.key] = p ? String(p.mark) : fresh ? String(q.maxMarks) : "";
     }
     setDraft(d);
     setTotal(m && m.status !== "ABSENT" && m.rawMark !== null && !hasQuestions ? String(m.rawMark) : "");
@@ -266,6 +270,7 @@ export default function ExamScriptMarkingScreen({ route, navigation }: Props): R
                   </View>
                 ) : hasQuestions ? (
                   <View style={{ marginTop: space(2) }}>
+                    <Muted>{STR.mkPrefillHint}</Muted>
                     {sectionTotals.map((sec) => (
                       <View key={sec.section} style={{ marginTop: space(2) }}>
                         <Body style={{ fontWeight: "700" }}>
