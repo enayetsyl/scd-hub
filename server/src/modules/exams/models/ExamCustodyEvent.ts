@@ -21,6 +21,14 @@ import { Schema, model, Document, Types } from "mongoose";
 import { CUSTODY_STAGES, CUSTODY_ITEM_KINDS, CUSTODY_EVENT_STATUSES } from "@scd/shared";
 import type { CustodyStage, CustodyItemKind, CustodyEventStatus } from "@scd/shared";
 
+export interface IExamCustodyEnvelope {
+  seatPlanId: Types.ObjectId;
+  dateKey: string;
+  roomNo: number;
+  roomTitle: string;
+  counts: { label: string; count: number }[];
+}
+
 export interface IExamCustodyEvent extends Document {
   _id: Types.ObjectId;
   examId: Types.ObjectId;
@@ -47,9 +55,23 @@ export interface IExamCustodyEvent extends Document {
   attachmentFileIds?: Types.ObjectId[];
   cancelledAt?: Date;
   cancelledBy?: Types.ObjectId;
+  /** A room envelope handover (owner 30 Nov 2026): set on the events of one exam room envelope. The event
+   *  itself stays exam-wide (paperId null), so no per-paper balance moves. */
+  envelope?: IExamCustodyEnvelope;
   createdAt: Date;
   updatedAt: Date;
 }
+
+const EnvelopeSchema = new Schema<IExamCustodyEnvelope>(
+  {
+    seatPlanId: { type: Schema.Types.ObjectId, ref: "ExamSeatPlan", required: true },
+    dateKey: { type: String, required: true },
+    roomNo: { type: Number, required: true },
+    roomTitle: { type: String, default: "" },
+    counts: { type: [new Schema({ label: String, count: Number }, { _id: false })], default: [] },
+  },
+  { _id: false },
+);
 
 const ExamCustodyEventSchema = new Schema<IExamCustodyEvent>(
   {
@@ -70,6 +92,7 @@ const ExamCustodyEventSchema = new Schema<IExamCustodyEvent>(
     attachmentFileIds: [{ type: Schema.Types.ObjectId, ref: "StoredFile" }],
     cancelledAt: { type: Date },
     cancelledBy: { type: Schema.Types.ObjectId },
+    envelope: { type: EnvelopeSchema },
   },
   { timestamps: true },
 );
@@ -78,5 +101,7 @@ ExamCustodyEventSchema.index({ examId: 1, stage: 1 });
 ExamCustodyEventSchema.index({ paperId: 1, stage: 1 });
 // "What am I waiting to acknowledge?" — the teacher's inbox (EX-8).
 ExamCustodyEventSchema.index({ toUserId: 1, status: 1 });
+// One room's envelope chain (give / scripts back / unused back).
+ExamCustodyEventSchema.index({ "envelope.seatPlanId": 1, "envelope.roomNo": 1 });
 
 export const ExamCustodyEvent = model<IExamCustodyEvent>("ExamCustodyEvent", ExamCustodyEventSchema);
