@@ -288,6 +288,8 @@ import ExamPaperDutiesScreen from "../screens/exams/ExamPaperDutiesScreen";
 import ExamScriptBatchesScreen from "../screens/exams/ExamScriptBatchesScreen";
 import MyExamScriptBatchesScreen from "../screens/exams/MyExamScriptBatchesScreen";
 import ExamScriptMarkingScreen from "../screens/exams/ExamScriptMarkingScreen";
+import ExamScriptCheckScreen from "../screens/exams/ExamScriptCheckScreen";
+import ExamCheckDifferencesScreen from "../screens/exams/ExamCheckDifferencesScreen";
 import ExamScriptScanScreen from "../screens/exams/ExamScriptScanScreen";
 import ClassTestResultsScreen from "../screens/classtest/ClassTestResultsScreen";
 import ClassTestResultsViewScreen from "../screens/classtest/ClassTestResultsViewScreen";
@@ -1238,6 +1240,8 @@ function ExamsNavigator(): React.ReactElement {
       <ExamsStack.Screen name="ExamScriptBatches" component={ExamScriptBatchesScreen} options={{ title: STR.sbtTitle }} />
       <ExamsStack.Screen name="MyExamScriptBatches" component={MyExamScriptBatchesScreen} options={{ title: STR.sbtMyTitle }} />
       <ExamsStack.Screen name="ExamScriptMarking" component={ExamScriptMarkingScreen} options={{ title: STR.mkTitle }} />
+      <ExamsStack.Screen name="ExamScriptCheck" component={ExamScriptCheckScreen} options={{ title: STR.ckTitle }} />
+      <ExamsStack.Screen name="ExamCheckDifferences" component={ExamCheckDifferencesScreen} options={{ title: STR.dfTitle }} />
       <ExamsStack.Screen name="ExamScriptScan" component={ExamScriptScanScreen} options={{ title: STR.escTitle }} />
       <ExamsStack.Screen
         name="ExamMarkGrid"

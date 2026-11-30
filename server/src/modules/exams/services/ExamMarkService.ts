@@ -25,7 +25,7 @@ import { ClassTestResult } from "../../trackers/models/ClassTestResult";
 import { writeAudit } from "../../platform/services/AuditService";
 import { ExamError } from "./ExamService";
 import { questionsForPaper } from "./ExamPaperQuestionService";
-import { validateParts, type MarkPartInput } from "../examPaperQuestions";
+import { validateParts, isHalfStep, HALF_RULE_BN, type MarkPartInput } from "../examPaperQuestions";
 import { effectiveCtAggregation } from "./ExamService";
 
 /** The scale a component's `rawMark` is ENTERED on.
@@ -81,6 +81,7 @@ function validateEntry(paper: IExamPaper, e: MarkEntryInput): void {
     throw new ExamError("উপস্থিত শিক্ষার্থীর নম্বর দিতে হবে");
   }
   if (e.rawMark < 0) throw new ExamError("নম্বর ঋণাত্মক হতে পারে না");
+  if (!isHalfStep(e.rawMark)) throw new ExamError(HALF_RULE_BN);
   if (e.rawMark > scale) {
     throw new ExamError(`নম্বর ${scale}-এর বেশি হতে পারে না (দেওয়া হয়েছে ${e.rawMark})`);
   }

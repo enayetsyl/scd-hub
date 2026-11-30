@@ -28,9 +28,19 @@ import {
 import { ExamError } from "../services/ExamService";
 import { assertAssignedTo, isAssignedTo } from "../services/ExamAssignmentService";
 import type { IExamPaper } from "../models/ExamPaper";
+import { paperHasBatches } from "../services/ExamCheckService";
 
 const isManager = (ctx: AppContext): boolean =>
   ctx.auth !== null && callerHasPermission(ctx.auth, "exam_results:edit_all");
+
+/** MK-4: once a paper has script batches, a later check is a ✓/✗ inside its own batch — the old
+ *  whole-paper recheck / resolve would bypass the batches (and its resolved figure would override a
+ *  decision on the report card), so NOBODY may use it on a batched paper — managers included. */
+async function assertNoBatches(_ctx: AppContext, paperId: string): Promise<void> {
+  if (await paperHasBatches(paperId)) {
+    throw new ForbiddenError("এই বিষয়পত্রে খাতার ব্যাচ আছে — দ্বিতীয় চেক \"আমার খাতা\" থেকে এবং পার্থক্যের সিদ্ধান্ত \"চেকের পার্থক্য\" পর্দা থেকে করুন");
+  }
+}
 
 function rethrow(err: unknown): never {
   if (err instanceof ExamError) throw new ForbiddenError(err.message);
@@ -92,6 +102,10 @@ ReadinessRef.implement({
     unresolvedDivergences: t.exposeInt("unresolvedDivergences"),
     notRechecked: t.exposeInt("notRechecked"),
     custodyBlockers: t.exposeStringList("custodyBlockers"),
+    batched: t.exposeBoolean("batched"),
+    scriptCheckBlockers: t.exposeStringList("scriptCheckBlockers", {
+      description: "MK-4: what the script-check flow still needs (2nd/3rd check, undecided differences); empty without batches.",
+    }),
   }),
 });
 
@@ -182,6 +196,7 @@ builder.mutationField("enterExamRecheckMarks", (t) =>
     },
     resolve: async (_root, args, ctx) => {
       await assertDuty(ctx, args.paperId, ["RECHECKER"]);
+      await assertNoBatches(ctx, args.paperId);
       const n = args.studentIds.length;
       if (args.components.length !== n || args.statuses.length !== n) {
         throw new ForbiddenError("শিক্ষার্থী, অংশ ও উপস্থিতির সংখ্যা মিলছে না");
@@ -221,6 +236,7 @@ builder.mutationField("confirmExamRecheckMatches", (t) =>
     },
     resolve: async (_root, args, ctx) => {
       await assertDuty(ctx, args.paperId, ["RECHECKER"]);
+      await assertNoBatches(ctx, args.paperId);
       if (args.components.length !== args.studentIds.length) {
         throw new ForbiddenError("শিক্ষার্থী ও অংশের সংখ্যা মিলছে না");
       }
@@ -254,6 +270,7 @@ builder.mutationField("resolveExamDivergence", (t) =>
     },
     resolve: async (_root, args, ctx) => {
       await assertDuty(ctx, args.paperId, ["TABULATOR", "MARK_RECHECKER"]);
+      await assertNoBatches(ctx, args.paperId);
       if (!EXAM_COMPONENTS.includes(args.component as never)) throw new ForbiddenError("অজানা অংশ");
       if (!MARK_ENTRY_STATUSES.includes(args.status as never)) throw new ForbiddenError("অজানা উপস্থিতি");
       try {

@@ -26,6 +26,8 @@ import { writeAudit } from "../../platform/services/AuditService";
 import { ExamError } from "./ExamService";
 import { entryScaleFor } from "./ExamMarkService";
 import { custodyBalance } from "./ExamCustodyService";
+import { isHalfStep, HALF_RULE_BN } from "../examPaperQuestions";
+import { scriptCheckBlockers, paperHasBatches } from "./ExamCheckService";
 
 export interface RecheckEntryInput {
   studentId: string;
@@ -111,6 +113,7 @@ export async function enterRecheckMarks(
       if (e.rawMark < 0 || e.rawMark > scale) {
         throw new ExamError(`নম্বর ০ থেকে ${scale}-এর মধ্যে হতে হবে`);
       }
+      if (!isHalfStep(e.rawMark)) throw new ExamError(HALF_RULE_BN);
     } else if (e.rawMark !== undefined && e.rawMark !== null) {
       throw new ExamError("অনুপস্থিত শিক্ষার্থীর নম্বর দেওয়া যাবে না");
     }
@@ -243,6 +246,7 @@ export async function resolveDivergence(
   if (status === "PRESENT") {
     if (rawMark === null || rawMark === undefined) throw new ExamError("মীমাংসিত নম্বর দিতে হবে");
     if (rawMark < 0 || rawMark > scale) throw new ExamError(`নম্বর ০ থেকে ${scale}-এর মধ্যে হতে হবে`);
+    if (!isHalfStep(rawMark)) throw new ExamError(HALF_RULE_BN);
   }
 
   const row = await ExamMark.findOne({
@@ -290,6 +294,11 @@ export interface TabulationReadiness {
   unresolvedDivergences: number;
   notRechecked: number;
   custodyBlockers: string[];
+  /** MK-4: what the script-check flow still needs (2nd check, 3rd check, undecided differences).
+   *  Empty for a paper without script batches — the old recheck rules apply there. */
+  scriptCheckBlockers: string[];
+  /** MK-4: the paper has script batches — the old recheck counts (`notRechecked`) do not apply to it. */
+  batched: boolean;
 }
 
 export async function tabulationReadiness(paperId: string): Promise<TabulationReadiness> {
@@ -308,12 +317,17 @@ export async function tabulationReadiness(paperId: string): Promise<TabulationRe
   // physical counts disagree or a handover is still disputed (D-#382).
   const { blockers: custodyBlockers } = await custodyBalance(paperId);
 
+  const checkBlockers = await scriptCheckBlockers(paperId);
+
   return {
-    ready: missingMarks === 0 && unresolvedDivergences === 0 && custodyBlockers.length === 0,
+    ready:
+      missingMarks === 0 && unresolvedDivergences === 0 && custodyBlockers.length === 0 && checkBlockers.length === 0,
     missingMarks,
     unresolvedDivergences,
     notRechecked,
     custodyBlockers,
+    scriptCheckBlockers: checkBlockers,
+    batched: await paperHasBatches(paperId),
   };
 }
 
@@ -334,6 +348,9 @@ export async function tabulatePaper(paperId: string, actorId: string): Promise<I
   }
   if (readiness.custodyBlockers.length > 0) {
     throw new ExamError(readiness.custodyBlockers.join("; "));
+  }
+  if (readiness.scriptCheckBlockers.length > 0) {
+    throw new ExamError(readiness.scriptCheckBlockers.join("; "));
   }
 
   paper.tabulatedAt = new Date();

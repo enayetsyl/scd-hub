@@ -22,6 +22,7 @@ import { EXAM_DUTY_STAFF_CANDIDATES } from "../../graphql/examDutiesSetup";
 import {
   CANCEL_EXAM_SCRIPT_BATCH,
   CREATE_EXAM_SCRIPT_BATCH,
+  FORCE_SUBMIT_EXAM_SCRIPT_BATCH,
   EXAM_SCRIPT_BATCHES_QUERY,
   RECEIVE_EXAM_SCRIPT_BATCH,
   REFRESH_EXAM_PAPER_SCALES,
@@ -51,7 +52,7 @@ export function scriptBatchStatusLabel(status: string): string {
   }
 }
 
-export default function ExamScriptBatchesScreen({ route }: Props): React.ReactElement {
+export default function ExamScriptBatchesScreen({ route, navigation }: Props): React.ReactElement {
   const { can } = useAuth();
   const canAssign = can("exam_results:assign");
   const canSettings = can("exam_results:settings");
@@ -95,6 +96,9 @@ export default function ExamScriptBatchesScreen({ route }: Props): React.ReactEl
   const [, cancelBatch] = useMutation(CANCEL_EXAM_SCRIPT_BATCH);
   const [, refreshScales] = useMutation(REFRESH_EXAM_PAPER_SCALES);
   const [, receiveBatch] = useMutation(RECEIVE_EXAM_SCRIPT_BATCH);
+  const [, forceBatch] = useMutation(FORCE_SUBMIT_EXAM_SCRIPT_BATCH);
+  const [forceId, setForceId] = useState<string | null>(null);
+  const [forceReason, setForceReason] = useState("");
 
   const [round, setRound] = useState(1);
   const [teacherId, setTeacherId] = useState<string | null>(null);
@@ -190,6 +194,16 @@ export default function ExamScriptBatchesScreen({ route }: Props): React.ReactEl
     refetchBatches({ requestPolicy: "network-only" });
   }
 
+  async function onForce(b: ScriptBatchT): Promise<void> {
+    setError(null); setOk(null); setBusy(true);
+    const res = await forceBatch({ batchId: b.id, reason: forceReason, leaveUnsaved: b.savedCount < b.count });
+    setBusy(false);
+    if (res.error) return setError(friendlyError(res.error));
+    setForceId(null); setForceReason("");
+    setOk(STR.mkSubmitted);
+    refetchBatches({ requestPolicy: "network-only" });
+  }
+
   async function onRefreshScales(): Promise<void> {
     if (!examId) return;
     setError(null); setOk(null); setBusy(true);
@@ -260,11 +274,12 @@ export default function ExamScriptBatchesScreen({ route }: Props): React.ReactEl
         <Card>
           <Body style={{ fontWeight: "700" }}>{STR.sbtRound}</Body>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
-            {/* Rounds 2 and 3 open with MK-4 (the server refuses them until then). */}
-            {[1].map((r) => (
+            {[1, 2, 3].map((r) => (
               <Chip key={r} label={roundLabel(r)} selected={round === r} onPress={() => { setRound(r); setTicked(new Set()); }} />
             ))}
           </View>
+
+          {round === 3 ? <Muted style={{ marginTop: space(2) }}>{STR.sbtRound3Note}</Muted> : null}
 
           <View style={{ marginTop: space(3) }}>
             <Select
@@ -320,6 +335,13 @@ export default function ExamScriptBatchesScreen({ route }: Props): React.ReactEl
       {paper ? (
         <Card>
           <Body style={{ fontWeight: "700" }}>{STR.sbtList}</Body>
+          <View style={{ marginTop: space(2), alignSelf: "flex-start" }}>
+            <Button
+              title={STR.sbtDiffs}
+              variant="secondary"
+              onPress={() => navigation.navigate("ExamCheckDifferences", { paperId: paper.id })}
+            />
+          </View>
           {batchesQ.fetching && !batchesQ.data ? (
             <Loader label={STR.loading} />
           ) : batches.length === 0 ? (
@@ -352,6 +374,28 @@ export default function ExamScriptBatchesScreen({ route }: Props): React.ReactEl
                     <Muted>
                       {bnNum(b.savedCount)}/{bnNum(b.count)} {STR.mkSaved}
                     </Muted>
+                  ) : null}
+                  {b.status === "ACCEPTED" ? (
+                    forceId === b.id ? (
+                      <View style={{ marginTop: space(2) }}>
+                        <Field label={STR.sbtForceReason} value={forceReason} onChangeText={setForceReason} />
+                        {b.savedCount < b.count ? <Muted>{STR.sbtForceLeave}</Muted> : null}
+                        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
+                          <Button
+                            title={STR.sbtForceNow}
+                            variant="secondary"
+                            onPress={() => onForce(b)}
+                            loading={busy}
+                            disabled={busy || !forceReason.trim() || b.savedCount === 0}
+                          />
+                          <Button title={STR.cancel} variant="ghost" onPress={() => { setForceId(null); setForceReason(""); }} />
+                        </View>
+                      </View>
+                    ) : (
+                      <View style={{ marginTop: space(2) }}>
+                        <Button title={STR.sbtForce} variant="ghost" onPress={() => { setForceId(b.id); setForceReason(""); setError(null); }} />
+                      </View>
+                    )
                   ) : null}
                   {b.status === "SUBMITTED" ? (
                     !b.returnCustodyStatus ? (

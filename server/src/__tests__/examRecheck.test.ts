@@ -47,6 +47,10 @@ function makeModel(store: Row[], prefix: string) {
   };
 }
 
+jest.mock("../modules/exams/models/ExamScriptBatch", () => ({
+  ExamScriptBatch: makeModel([], "sb"), // MK-4: no script batches here — the old recheck rules apply
+  SCRIPT_BATCH_OPEN: ["ISSUED", "ACCEPTED", "SUBMITTED", "RETURNED"],
+}));
 jest.mock("../modules/exams/models/ExamPaper", () => ({ ExamPaper: makeModel(mockPapers, "pp") }));
 // EX-7 wired the custody chain into tabulationReadiness, so these three are now on the
 // path even though this file tests the recheck. Empty stores ⇒ a trivially balanced chain,

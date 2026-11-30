@@ -9,6 +9,7 @@ interface Row { _id: { toString(): string }; [k: string]: unknown }
 const mockExams: Row[] = [];
 const mockPapers: Row[] = [];
 const mockAssignments: Row[] = [];
+const mockBatches: Row[] = [];
 const mockUsers: Row[] = [];
 let mockSeq = 0;
 const mockAudits: Array<Record<string, unknown>> = [];
@@ -60,6 +61,10 @@ function makeModel(store: Row[], prefix: string) {
 
 jest.mock("../modules/exams/models/Exam", () => ({ Exam: makeModel(mockExams, "ex") }));
 jest.mock("../modules/exams/models/ExamPaper", () => ({ ExamPaper: makeModel(mockPapers, "pp") }));
+jest.mock("../modules/exams/models/ExamScriptBatch", () => ({
+  ExamScriptBatch: makeModel(mockBatches, "sb"),
+  SCRIPT_BATCH_OPEN: ["ISSUED", "ACCEPTED", "SUBMITTED", "RETURNED"],
+}));
 jest.mock("../modules/exams/models/ExamAssignment", () => ({ ExamAssignment: makeModel(mockAssignments, "as") }));
 jest.mock("../modules/foundation/models/User", () => ({ User: makeModel(mockUsers, "us") }));
 jest.mock("../modules/platform/services/AuditService", () => ({
@@ -77,7 +82,7 @@ const PAPER_2 = "0000000000000000000000c2";
 const EXAM = "0000000000000000000000d1";
 
 beforeEach(() => {
-  [mockExams, mockPapers, mockAssignments, mockUsers].forEach((s) => (s.length = 0));
+  [mockExams, mockPapers, mockAssignments, mockUsers, mockBatches].forEach((s) => (s.length = 0));
   mockAudits.length = 0;
   mockSeq = 0;
   mockExams.push({ _id: { toString: () => EXAM } });
@@ -115,6 +120,20 @@ describe("assignExamDuty", () => {
     await AS.assignExamDuty({ examId: EXAM, paperId: PAPER, userId: TEACHER_A, role: "TABULATOR" }, ACTOR);
     await expect(
       AS.assignExamDuty({ examId: EXAM, paperId: PAPER, userId: TEACHER_A, role: "MARK_RECHECKER" }, ACTOR),
+    ).rejects.toThrow(ExamError);
+  });
+
+  test("MK-4: once the paper has script batches one teacher may be CHECKER and RECHECKER (the per-student rule lives in the batches)", async () => {
+    await AS.assignExamDuty({ examId: EXAM, paperId: PAPER, userId: TEACHER_A, role: "CHECKER" }, ACTOR);
+    mockBatches.push({ _id: { toString: () => "sb-x" }, paperId: { toString: () => PAPER }, status: "ACCEPTED" });
+    const r = await AS.assignExamDuty({ examId: EXAM, paperId: PAPER, userId: TEACHER_A, role: "RECHECKER" }, ACTOR);
+    expect(r.role).toBe("RECHECKER");
+    // a cancelled batch does not lift the rule
+    mockBatches.length = 0;
+    mockBatches.push({ _id: { toString: () => "sb-y" }, paperId: { toString: () => PAPER }, status: "CANCELLED" });
+    await AS.assignExamDuty({ examId: EXAM, paperId: PAPER, userId: TEACHER_B, role: "RECHECKER" }, ACTOR);
+    await expect(
+      AS.assignExamDuty({ examId: EXAM, paperId: PAPER, userId: TEACHER_B, role: "CHECKER" }, ACTOR),
     ).rejects.toThrow(ExamError);
   });
 
