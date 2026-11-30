@@ -264,13 +264,12 @@ async function studentsPresentFor(paperId: string): Promise<number> {
   return marks.filter((m) => (m.resolvedStatus ?? m.status) === "PRESENT").length;
 }
 
-export async function custodyBalance(paperId: string): Promise<CustodyBalance> {
-  const paper = await ExamPaper.findById(paperId);
-  if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
-
-  const events = await ExamCustodyEvent.find({ paperId: paper._id });
-  const studentsPresent = await studentsPresentFor(paperId);
-
+/** The reconciliation itself, over already-fetched events — pure, so the MK-5 board can run it for every paper
+ *  of an exam from one read. `custodyBalance` below is its one-paper wrapper. */
+export function reconcileCustody(
+  events: readonly IExamCustodyEvent[],
+  studentsPresent: number,
+): { tallies: StageTally[]; blockers: string[]; balanced: boolean } {
   const tallies: StageTally[] = CUSTODY_STAGES.map((stage) => {
     const rows = events.filter((e) => e.stage === stage && e.status !== "CANCELLED");
     return {
@@ -312,14 +311,17 @@ export async function custodyBalance(paperId: string): Promise<CustodyBalance> {
   if (issued > 0 && studentsPresent > 0 && issued !== studentsPresent + unused) {
     blockers.push(`প্রশ্ন: সরবরাহ ${issued}, ব্যবহৃত ${studentsPresent} + অব্যবহৃত ফেরত ${unused}`);
   }
+  return { tallies, blockers, balanced: blockers.length === 0 };
+}
 
-  return {
-    paperId: paper._id.toString(),
-    studentsPresent,
-    tallies,
-    blockers,
-    balanced: blockers.length === 0,
-  };
+export async function custodyBalance(paperId: string): Promise<CustodyBalance> {
+  const paper = await ExamPaper.findById(paperId);
+  if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
+
+  const events = await ExamCustodyEvent.find({ paperId: paper._id });
+  const studentsPresent = await studentsPresentFor(paperId);
+  const { tallies, blockers, balanced } = reconcileCustody(events, studentsPresent);
+  return { paperId: paper._id.toString(), studentsPresent, tallies, blockers, balanced };
 }
 
 // ---------------------------------------------------------------------------

@@ -45,7 +45,7 @@ async function finalMark(paperId: Types.ObjectId, studentId: string): Promise<IE
 }
 
 /** The check teacher's own saved check for a student of the batch (this round, since the batch was issued). */
-function savedCheck(m: IExamMark, batch: IExamScriptBatch) {
+export function savedCheck(m: IExamMark, batch: IExamScriptBatch) {
   return (m.checks ?? []).find(
     (c) => c.round === batch.round && idStr(c.byUserId) === idStr(batch.teacherUserId) && c.at.getTime() >= batch.issuedAt.getTime(),
   );
@@ -199,9 +199,16 @@ export async function checkSheet(batchId: string, actorId: string, isManager: bo
 // ---------------------------------------------------------------------------
 
 /** Which (round, student) checks count: their batch has been handed in. */
+export function countableFrom(batches: readonly IExamScriptBatch[]): Map<string, Date> {
+  return new Map(
+    batches
+      .filter((b) => (b.round === 2 || b.round === 3) && DONE.includes(b.status))
+      .flatMap((b) => b.studentIds.map((s): [string, Date] => [`${b.round}:${idStr(s)}`, b.submittedAt ?? new Date(0)])),
+  );
+}
+
 async function countableOf(paperId: Types.ObjectId): Promise<Map<string, Date>> {
-  const batches = await ExamScriptBatch.find({ paperId, round: { $in: [2, 3] }, status: { $in: DONE } });
-  return new Map(batches.flatMap((b) => b.studentIds.map((s): [string, Date] => [`${b.round}:${idStr(s)}`, b.submittedAt ?? new Date(0)])));
+  return countableFrom(await ExamScriptBatch.find({ paperId, round: { $in: [2, 3] }, status: { $in: DONE } }));
 }
 
 export async function differencesForPaper(paperId: string): Promise<Difference[]> {
@@ -348,13 +355,24 @@ export async function scriptCheckBlockers(paperId: string): Promise<string[]> {
   if (!batches.length) return [];
   const paper = await ExamPaper.findById(paperId);
   if (!paper) return [];
-  const blockers: string[] = [];
-
   // Only the paper's active roster counts (same filter as createScriptBatch) — a left student must not block forever.
   const rosterFilter: Record<string, unknown> = { classId: paper.classId, active: true };
   if (paper.sectionId) rosterFilter.sectionId = paper.sectionId;
   const roster = new Set((await Student.find(rosterFilter)).map((st) => idStr(st._id)));
-  const marks = (await ExamMark.find({ paperId: pid, component: "FINAL" })).filter((m) => roster.has(idStr(m.studentId)));
+  const marks = await ExamMark.find({ paperId: pid, component: "FINAL" });
+  return scriptCheckBlockersOf(batches, marks, roster);
+}
+
+/** The rules themselves over already-fetched rows — pure, so the MK-5 board runs them for every paper from one read.
+ *  `batches` = the paper's open (non-cancelled) batches; `marks` = its FINAL marks. */
+export function scriptCheckBlockersOf(
+  batches: readonly IExamScriptBatch[],
+  allMarks: readonly IExamMark[],
+  roster: ReadonlySet<string>,
+): string[] {
+  if (!batches.length) return [];
+  const blockers: string[] = [];
+  const marks = allMarks.filter((m) => roster.has(idStr(m.studentId)));
   const r2Done = new Set(batches.filter((b) => b.round === 2 && DONE.includes(b.status)).flatMap((b) => b.studentIds.map(idStr)));
   const noSecond = marks.filter((m) => !(r2Done.has(idStr(m.studentId)) && (m.checks ?? []).some((c) => c.round === 2))).length;
   if (noSecond > 0) blockers.push(`${toBnDigits(noSecond)}টি খাতার দ্বিতীয় চেক সম্পূর্ণ হয়নি`);
@@ -362,7 +380,7 @@ export async function scriptCheckBlockers(paperId: string): Promise<string[]> {
   const openR3 = batches.filter((b) => b.round === 3 && !DONE.includes(b.status)).length;
   if (openR3 > 0) blockers.push(`${toBnDigits(openR3)}টি তৃতীয় চেকের ব্যাচ এখনো জমা হয়নি`);
 
-  const countable = await countableOf(pid);
+  const countable = countableFrom(batches);
   const open = marks.flatMap((m) => differencesOf(idStr(m.studentId), m, countable)).filter((d) => d.open).length;
   if (open > 0) blockers.push(`${toBnDigits(open)}টি চেকের পার্থক্যে অফিসের সিদ্ধান্ত বাকি`);
   return blockers;
