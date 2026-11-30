@@ -259,6 +259,20 @@ export async function publishResult(testId: string, studentId: string, actorId: 
   return { testId, recipients: [recipient], unreachableCount: recipient.unreachableByWa ? 1 : 0 };
 }
 
+/** Run `fn` over `items` with at most `limit` in flight; results keep the input order. */
+async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Publish — whole exam, bulk (J4). Title rendered ONCE; body ONCE per student.
 // ---------------------------------------------------------------------------
@@ -267,35 +281,68 @@ export async function publishExam(testId: string, actorId: string): Promise<Publ
   const test = await loadPrintedTest(testId);
 
   const all = (await ClassTestResult.find({ testId: new Types.ObjectId(testId) })
-    .select("_id studentId marks status enteredBy publishedSnapshot recheckHold")
-    .lean()) as unknown as Array<{ _id: Types.ObjectId; studentId: Types.ObjectId; recheckHold?: unknown } & Parameters<typeof marksSnapshotDiff>[0]>;
+    .select("_id studentId marks status enteredBy publishedSnapshot publishedAt recheckHold")
+    .lean()) as unknown as Array<{ _id: Types.ObjectId; studentId: Types.ObjectId; publishedAt?: Date | null; recheckHold?: unknown } & Parameters<typeof marksSnapshotDiff>[0]>;
   if (all.length === 0) {
     throw new ClassTestResultError("No results entered for this exam — nothing to publish");
   }
   // CT-RC Option B: a row the approver HELD to see the paper waits; it is released on
   // its own (publishResult) once the Principal has looked at the script.
-  const existing = all.filter((r) => !r.recheckHold);
+  const notHeld = all.filter((r) => !r.recheckHold);
+  // Owner 2026-11-30: a re-publish reaches only the guardians who have not yet seen this
+  // result — a row never published, or one whose marks changed since guardians last saw it.
+  // Already-published, unchanged rows are skipped entirely (no stamp, no version bump, no notice).
+  const existing = notHeld.filter((r) => !r.publishedAt || marksSnapshotDiff(r) !== null);
+  const skippedAlreadyPublished = notHeld.length - existing.length;
 
-  const titleBn = await renderTemplate("class_test.result.title"); // N+1 guard: once per batch
+  const titleBn = existing.length > 0 ? await renderTemplate("class_test.result.title") : ""; // N+1 guard: once per batch
   const studentById = await loadStudents(existing.map((r) => r.studentId));
 
-  const recipients: ClassTestMessageRecipient[] = [];
-  let unreachableCount = 0;
   const corrections: { studentId: Types.ObjectId; diff: NonNullable<ReturnType<typeof marksSnapshotDiff>> }[] = [];
   for (const row of existing) {
     const changed = marksSnapshotDiff(row);
     if (changed) corrections.push({ studentId: row.studentId, diff: changed });
-    // Stamp + bump each row, then deliver (body rendered once per student inside deliverResult).
-    const doc = (await ClassTestResult.findByIdAndUpdate(
-      row._id,
-      { $set: { publishedAt: appNow(), publishedSnapshot: snapshotOf(row) }, $inc: { publishedVersion: 1 } },
-      { new: true },
-    )) as IClassTestResult | null;
-    if (!doc) continue;
-    const recipient = await deliverResult(test, doc, studentById.get(doc.studentId.toString()), titleBn);
-    if (recipient.unreachableByWa) unreachableCount++;
-    recipients.push(recipient);
   }
+  // Stamp + bump each row, then deliver (body rendered once per student inside deliverResult).
+  // Delivery runs 5 at a time; results keep the original row order.
+  // A row that fails is put back exactly as it was (so the skip rule above never hides a
+  // guardian who was not told) and the batch still finishes; the caller hears about it at the end.
+  let failed = 0;
+  const settled = await mapWithConcurrency(existing, 5, async (row) => {
+    let stamped = false;
+    try {
+      const doc = (await ClassTestResult.findByIdAndUpdate(
+        row._id,
+        { $set: { publishedAt: appNow(), publishedSnapshot: snapshotOf(row) }, $inc: { publishedVersion: 1 } },
+        { new: true },
+      )) as IClassTestResult | null;
+      if (!doc) return null;
+      stamped = true;
+      return await deliverResult(test, doc, studentById.get(doc.studentId.toString()), titleBn);
+    } catch (err) {
+      failed++;
+      console.error(`class-test publish: row ${row._id.toString()} failed (rolled back, retry publishes it):`, err);
+      if (stamped) {
+        const prev = row as { publishedAt?: Date | null; publishedSnapshot?: unknown };
+        await ClassTestResult.updateOne(
+          { _id: row._id },
+          { $set: { publishedAt: prev.publishedAt ?? null, publishedSnapshot: prev.publishedSnapshot ?? null }, $inc: { publishedVersion: -1 } },
+        ).catch((e) => console.error(`class-test publish: rollback of row ${row._id.toString()} failed:`, e));
+      }
+      return null;
+    }
+  });
+  const recipients = settled.filter((r): r is ClassTestMessageRecipient => r !== null);
+  const failedStudentIds = new Set(
+    existing.filter((_, i) => settled[i] === null).map((r) => r.studentId.toString()),
+  );
+  if (failed > 0) {
+    // Corrections only for rows that really went out.
+    for (let i = corrections.length - 1; i >= 0; i--) {
+      if (failedStudentIds.has(corrections[i].studentId.toString())) corrections.splice(i, 1);
+    }
+  }
+  const unreachableCount = recipients.filter((r) => r.unreachableByWa).length;
 
   await writeAudit({
     eventKind: "CLASS_TEST_RESULT_PUBLISHED",
@@ -308,6 +355,8 @@ export async function publishExam(testId: string, actorId: string): Promise<Publ
       recipientCount: recipients.length,
       notifiedCount: recipients.reduce((n, r) => n + r.notifiedGuardianIds.length, 0),
       unreachableCount,
+      skippedAlreadyPublished,
+      failedCount: failed,
     },
   });
   // D-#945: children whose shown marks changed are the entrant's correction to explain.
@@ -318,8 +367,9 @@ export async function publishExam(testId: string, actorId: string): Promise<Publ
 
   // CT-8 notify: the exam's ACCOUNTABLE subject teacher learns the release went out
   // (not the entrant — an admin registering on a teacher's behalf must not swallow
-  // the teacher's notification). Deduped on the max stamped version, so a republish
-  // (bumped version) re-notifies.
+  // the teacher's notification). Deduped on the max stamped version; a republish now stamps
+  // only never-published / changed rows, so releasing late rows (still v1) does not re-notify
+  // the teacher — the script clock is already running (owner 2026-11-30).
   const notifyTeacherId = test.teacherId ?? test.requestedBy;
   if (notifyTeacherId && recipients.length > 0) {
     const subjectBn = (HW_SUBJECT_LABELS_BN as Record<string, string>)[test.subject] ?? test.subject;
@@ -335,6 +385,11 @@ export async function publishExam(testId: string, actorId: string): Promise<Publ
     });
   }
 
+  if (failed > 0) {
+    throw new ClassTestResultError(
+      `${failed} result(s) could not be published (the rest went out) — approve again to publish them`,
+    );
+  }
   return { testId, recipients, unreachableCount };
 }
 
