@@ -644,6 +644,12 @@ export function pauseKindLabel(kind: string): string {
       return STR.apKindHomeworkRequired;
     case "CLASS_NOTE_CHASE":
       return STR.apKindClassNoteChase;
+    case "STUDENT_ATTENDANCE":
+      return STR.apKindStudentAttendance;
+    case "CLASS_TEST_CHASE":
+      return STR.apKindClassTestChase;
+    case "TEACHING_NUDGES":
+      return STR.apKindTeachingNudges;
     default:
       return kind;
   }
@@ -3718,6 +3724,9 @@ const STR_BN = {
   apKindAssignmentChase: "অ্যাসাইনমেন্টের তাগাদা",
   apKindHomeworkRequired: "বাড়ির কাজ (বাধ্যতামূলক নয়, তাগাদা বন্ধ)",
   apKindClassNoteChase: "ক্লাস নোট জমার তাগাদা",
+  apKindStudentAttendance: "স্টুডেন্ট উপস্থিতি নেওয়া",
+  apKindClassTestChase: "ক্লাস টেস্টের তাগাদা",
+  apKindTeachingNudges: "পর্যবেক্ষণ ও পাঠ-অগ্রগতির রিমাইন্ডার",
   apSave: "সংরক্ষণ করুন",
   apSaved: "বিরতি সংরক্ষণ হয়েছে।",
   apCancelEdit: "বাতিল",
@@ -13586,6 +13595,9 @@ const STR_EN: StrTable = {
   apKindAssignmentChase: "Assignment chasing",
   apKindHomeworkRequired: "Homework (optional, chasing off)",
   apKindClassNoteChase: "Class-note reminders",
+  apKindStudentAttendance: "Taking student attendance",
+  apKindClassTestChase: "Class-test chasing",
+  apKindTeachingNudges: "Observation and lesson-progress reminders",
   apSave: "Save",
   apSaved: "Pause saved.",
   apCancelEdit: "Cancel",

@@ -405,7 +405,7 @@ export async function pendingWorkFor(ctx: AppContext, today: Date): Promise<Pend
   let assignmentPrep: AssignmentPrep | null = null;
 
   if (callerHasPermission(auth, "attendance:mark")) {
-    const fullDays = keys.filter((k) => dayTypes.get(k) === "FULL");
+    const fullDays = keys.filter((k) => dayTypes.get(k) === "FULL" && !isPaused("STUDENT_ATTENDANCE", k)); // pause: attendance not expected
     const pending = await unmarkedMarkingDays(auth.userId, fullDays);
     if (pending.length > 0) out.push(alert("attendance", pending));
   }
