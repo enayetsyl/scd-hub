@@ -1972,3 +1972,4 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 - 2026-11-30 feat(exams): Office board “খাতা দেখার অবস্থা” for script checking (MK-5, D-#1702) — commit TBD
 - 2026-11-30 feat(exams): Arabic per-book question lists chosen by each student's Arabic group (MK-6, D-#1703) — commit TBD
 - 2026-11-30 feat(exams): exam-room envelope handover “খাম দিন” — Office gives, invigilator accepts and hands scripts back, Office receives (D-#1704) — commit TBD
+- 2026-12-01 feat(academic-pause): pause kinds STUDENT_ATTENDANCE, CLASS_TEST_CHASE, TEACHING_NUDGES + Office labels + help guide (D-#1705) — commit TBD
