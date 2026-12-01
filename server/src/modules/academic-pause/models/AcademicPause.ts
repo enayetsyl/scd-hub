@@ -10,12 +10,19 @@ import { Schema, model, Document, Types } from "mongoose";
  *   HOMEWORK_REQUIRED      homework is optional: nothing chases an undeclared /
  *                          unconfirmed / unsubmitted homework
  *   CLASS_NOTE_CHASE       no "submit your class note" prompt, escalation or overdue count
+ *   STUDENT_ATTENDANCE     student attendance is not expected: no "unmarked" list, reminder or
+ *                          alert (marking stays possible; staff attendance is untouched)
+ *   CLASS_TEST_CHASE       no class-test overdue digest, chase list or late-marks record
+ *   TEACHING_NUDGES       no observation cadence/escalation and no lesson-progress nudges
  */
 export const PAUSE_KINDS = [
   "ASSIGNMENT_GENERATION",
   "ASSIGNMENT_CHASE",
   "HOMEWORK_REQUIRED",
   "CLASS_NOTE_CHASE",
+  "STUDENT_ATTENDANCE",
+  "CLASS_TEST_CHASE",
+  "TEACHING_NUDGES",
 ] as const;
 export type PauseKind = (typeof PAUSE_KINDS)[number];
 

@@ -44,6 +44,7 @@ import { atMidnight, buildIsOpenDayForRange, deriveOverdue, type IsOpenDay } fro
 import { getEffectiveTemplate, interpolate, type EffectiveTemplate } from "../../templates/services/MessageTemplateService";
 import { personName } from "../../../lib/personName";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
+import { isPausedNow } from "../../academic-pause/services/AcademicPauseService";
 import { recordPlaceMistake } from "../../staff-mistakes/services/StaffMistakeNoteService";
 
 // ---------------------------------------------------------------------------
@@ -521,6 +522,8 @@ export interface OverdueCounts {
 
 export async function overdueCounts(filter: SummaryFilter): Promise<OverdueCounts> {
   const now = filter.asOf ?? new Date();
+  // Academic pause (CLASS_TEST_CHASE): nothing is chased, so nothing counts as overdue today.
+  if (await isPausedNow("CLASS_TEST_CHASE", now)) return { open: 0, overdue: 0, awaitingSubmit: 0, awaitingPublish: 0 };
   const rows = await reportsStatus(filter, { withTeacherNames: false });
   const today = atMidnight(now).getTime();
   let open = 0;
@@ -551,6 +554,7 @@ export async function recordLateClassTestMarks(
   now: Date = new Date(),
   given?: Array<Pick<ReportStatusRow, "testId" | "ctId" | "deadline" | "overdue" | "teacherOverdue" | "teacherId">>,
 ): Promise<number> {
+  if (await isPausedNow("CLASS_TEST_CHASE", now)) return 0; // academic pause: no late-marks record either
   const rows = given ?? (await reportsStatus({ asOf: now }, { withTeacherNames: false }));
   let n = 0;
   for (const r of rows) {
@@ -1030,6 +1034,7 @@ export interface OverdueChaseList {
  * would chase the wrong person for work they cannot do.
  */
 export async function overdueChaseList(filter: SummaryFilter): Promise<OverdueChaseList> {
+  if (await isPausedNow("CLASS_TEST_CHASE", filter.asOf ?? new Date())) return { entries: [], unreachableCount: 0 }; // academic pause
   const rows = await reportsStatus(filter);
   const overdueRows = rows.filter((r) => r.teacherOverdue);
 

@@ -21,6 +21,7 @@
  * own section, §8/§11). NO corpus path (ADR-005).
  */
 import { resolveDayType } from "../../routine/calendar";
+import { isPausedOn } from "../../academic-pause/services/AcademicPauseService";
 import { parseDateKey } from "../dates";
 import { StudentAttendanceDay, type IStudentAttendanceDay } from "../models/StudentAttendanceDay";
 import { StudentLeaveApplication, type IStudentLeaveApplication } from "../models/StudentLeaveApplication";
@@ -837,6 +838,7 @@ export async function unmarkedSections(
   const withMarkers = opts.withMarkers ?? true;
   const dayType = await resolveDayType(parseDateKey(dateKey));
   if (dayType !== "FULL") return [];
+  if (await isPausedOn("STUDENT_ATTENDANCE", dateKey)) return []; // academic pause: attendance not expected
 
   const [sections, marked, students] = await Promise.all([
     Section.find({ active: true, ...(await currentYearSectionFilter()) }).lean(),

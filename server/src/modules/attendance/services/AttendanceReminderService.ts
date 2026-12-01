@@ -22,6 +22,7 @@
  * (ATTENDANCE_REMINDER_SENT). Identity-plane only (ADR-005) — no corpus path.
  */
 import { resolveDayType } from "../../routine/calendar";
+import { isPausedOn } from "../../academic-pause/services/AcademicPauseService";
 import { parseDateKey, dateKeyOf } from "../dates";
 import { unmarkedSections } from "./AttendanceReportService";
 import { Section } from "../../foundation/models/Section";
@@ -126,6 +127,8 @@ export async function dispatchAttendanceReminders(
   base.dayType = dayType;
   if (dayType !== "FULL") return base;
   base.isFullDay = true;
+  // Academic pause (STUDENT_ATTENDANCE): attendance is not expected, so nobody is reminded.
+  if (await isPausedOn("STUDENT_ATTENDANCE", key)) return base;
 
   // AT4.2 — work-list (unmarkedSections is itself FULL-gated; returns marker).
   const unmarked = await unmarkedSections(key);
