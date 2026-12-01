@@ -605,7 +605,11 @@ export default function ExamPaperDraftScreen({ route, navigation }: Props): Reac
                   {paper.approvedCount < paper.itemCount ? <Muted>{STR.epFinalNeedsApproval}</Muted> : null}
                 </Card>
               ) : null}
-              {paper.viewerIsReviewer && paper.status !== "FINAL" ? (
+              {/* 1 Dec 2026: at the final step (BACK_TO_REVIEWER) the reviewer kept pressing "submit review" instead of the
+                  final approval, bouncing the paper back to the Principal. There, submit shows only when it is needed: an open
+                  suggestion, or a question the Principal has not approved yet (epFinalNeedsApproval). */}
+              {paper.viewerIsReviewer && paper.status !== "FINAL" &&
+              (paper.status !== "BACK_TO_REVIEWER" || paper.openSuggestions > 0 || paper.approvedCount < paper.itemCount) ? (
                 <Card style={{ marginBottom: space(3) }}>
                   <Field label={STR.epSubmitSummary} value={summary} onChangeText={setSummary} multiline autoCapitalize="sentences" />
                   <Button
@@ -634,7 +638,14 @@ export default function ExamPaperDraftScreen({ route, navigation }: Props): Reac
                     <Button
                       title={STR.epApproveAll}
                       variant="secondary"
-                      onPress={() => void run(() => approveAll({ paperId: paper.id, itemKeys: null, approved: true }).then((r) => ({ data: r.data?.approveExamPaperItems, error: r.error })))}
+                      onPress={async () => {
+                        // 1 Dec 2026: no sign of success — with every question already approved nothing changed on screen.
+                        const already = paper.approvedCount >= paper.itemCount;
+                        const ok = await run(() =>
+                          approveAll({ paperId: paper.id, itemKeys: null, approved: true }).then((r) => ({ data: r.data?.approveExamPaperItems, error: r.error })),
+                        );
+                        if (ok) setNotice(already ? STR.epAllAlreadyApproved : STR.epApprovedAllDone);
+                      }}
                     />
                   ) : null}
                   {canApprove ? (
