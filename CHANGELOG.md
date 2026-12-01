@@ -1971,3 +1971,4 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 - 2026-11-30 feat(exams): Arabic per-book question lists chosen by each student's Arabic group (MK-6, D-#1703) — commit TBD
 - 2026-11-30 feat(exams): exam-room envelope handover “খাম দিন” — Office gives, invigilator accepts and hands scripts back, Office receives (D-#1704) — commit TBD
 - 2026-12-01 feat(academic-pause): pause kinds STUDENT_ATTENDANCE, CLASS_TEST_CHASE, TEACHING_NUDGES + Office labels + help guide (D-#1705) — commit TBD
+- 2026-12-01 fix(exam-papers): at the final step the reviewer sees only «চূড়ান্ত অনুমোদন» (no stray «রিভিউ শেষ — জমা দিন» unless a suggestion/unapproved question needs it); «সব অনুমোদন» now confirms on screen; guide updated — commit TBD
