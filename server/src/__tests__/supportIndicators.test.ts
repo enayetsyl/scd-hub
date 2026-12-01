@@ -23,7 +23,8 @@ afterAll(async () => {
 
 it("a child's measure is that child's own series; 'worked share' is null under 4 tries", async () => {
   const sid = new mongoose.Types.ObjectId();
-  for (let i = 0; i < 3; i++) await SupportReport.create({ studentId: fx.child, authorId: fx.classTeacher, authorVia: "CLASS_TEACHER", occurredOn: daysAgoKey(i), tone: "POSITIVE", status: "APPROVED", strategyLinks: [{ strategyId: sid, outcome: "WORKED" }] });
+  // All on today: "i days ago" crossed into the previous month on the 1st/2nd and the current month had only 2 tries.
+  for (let i = 0; i < 3; i++) await SupportReport.create({ studentId: fx.child, authorId: fx.classTeacher, authorVia: "CLASS_TEACHER", occurredOn: daysAgoKey(0), tone: "POSITIVE", status: "APPROVED", strategyLinks: [{ strategyId: sid, outcome: "WORKED" }] });
   const q = await run(`query($s: String!) { supportChildIndicatorsJson(studentId: $s) }`, authOf(fx.principal, "PRINCIPAL"), { s: String(fx.child) });
   const j = JSON.parse(q.data?.supportChildIndicatorsJson);
   const month = j.months.find((m: { tries: number }) => m.tries > 0);

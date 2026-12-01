@@ -31,6 +31,7 @@ import {
   type ObservationEscalationStage,
 } from "../models/ObservationEscalationDispatch";
 import { User } from "../../foundation/models/User";
+import { isPausedNow } from "../../academic-pause/services/AcademicPauseService";
 import { emit } from "../../notifications/services/NotificationService";
 import { writeAudit } from "../../platform/services/AuditService";
 import { ClassroomObservationError } from "./ClassroomObservationService";
@@ -177,6 +178,9 @@ export async function runObservationEscalation(now: Date = new Date()): Promise<
     principalFlag: 0,
     alreadyDispatched: 0,
   };
+
+  // Academic pause (TEACHING_NUDGES): the response ladder is silent; the clock keeps counting from PUBLISH.
+  if (await isPausedNow("TEACHING_NUDGES", now)) return summary;
 
   const cfg = await getEscalationConfig();
 

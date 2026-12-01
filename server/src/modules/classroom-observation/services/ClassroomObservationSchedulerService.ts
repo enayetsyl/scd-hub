@@ -30,6 +30,7 @@ import {
   type IObservationScheduleConfig,
 } from "../models/ObservationScheduleConfig";
 import { RoutineSlot } from "../../routine/models/RoutineSlot";
+import { isPausedNow } from "../../academic-pause/services/AcademicPauseService";
 import { writeAudit } from "../../platform/services/AuditService";
 import { ClassroomObservationError } from "./ClassroomObservationService";
 import { calendarDaysBetween } from "./ObservationEscalationService";
@@ -229,6 +230,8 @@ function reviewInstant(obs: IClassroomObservation): number {
  */
 export async function dueForReview(now: Date = new Date()): Promise<DueReviewList> {
   const cfg = await getScheduleConfig();
+  // Academic pause (TEACHING_NUDGES): no observation is "due" while it lasts.
+  if (await isPausedNow("TEACHING_NUDGES", now)) return { now: now.toISOString(), config: cfg, candidateCount: 0, items: [] };
   const teacherIds = await teachingTeacherIds();
 
   let candidates: DueReviewItem[] = [];

@@ -107,6 +107,21 @@ describe("boundaries (inclusive, Asia/Dhaka day keys)", () => {
   });
 });
 
+describe("the owner's 1 Dec 2026 window kinds", () => {
+  it("accepts the attendance / class-test / teaching-nudge kinds", async () => {
+    await createPause({
+      fromKey: "2026-12-01",
+      toKey: "2027-01-02",
+      label: "C",
+      pauses: ["STUDENT_ATTENDANCE", "CLASS_TEST_CHASE", "TEACHING_NUDGES"],
+    });
+    expect(await isPausedOn("STUDENT_ATTENDANCE", "2026-12-02")).toBe(true);
+    expect(await isPausedOn("CLASS_TEST_CHASE", "2027-01-02")).toBe(true);
+    expect(await isPausedOn("TEACHING_NUDGES", "2027-01-03")).toBe(false);
+    expect(await isPausedOn("CLASS_NOTE_CHASE", "2026-12-02")).toBe(false);
+  });
+});
+
 describe("the school's two windows", () => {
   it("26-30 Nov: assignments + homework; 1-10 Dec adds class-note chasers", async () => {
     await createPause({
