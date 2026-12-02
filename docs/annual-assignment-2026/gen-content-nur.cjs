@@ -40,16 +40,17 @@ const clean = (s) => strip(String(s).replace(/<span class="wr[^"]*">/g, " ").rep
   .replace(/(\s*·\s*)+/g, " · ").replace(/^\s*·\s*|\s*·\s*$/g, "").trim();
 const out = [];
 out.push(`# -*- coding: utf-8 -*-
-"""Nursery বার্ষিক বন্ধের এসাইনমেন্ট ২০২৬ — FINAL text (owner, 29 Nov 2026).
+"""নার্সারির বার্ষিক এসাইনমেন্ট — FINAL text (owner, 29 Nov 2026; title, cover heading and fonts 2 Dec 2026).
 GENERATED from docs/annual-assignment-2026/nursery-booklet.html (repo) by gen-content-nur.cjs — do not hand-edit;
 change the booklet HTML and regenerate. The 13 Nov v1 (শীতের ছুটির খাতা) is kept as content_nur_v1_2026-11-13.py.
 Pictures: the app text names each picture ([ছবি: …]); the print uses the book's own pictures."""
 from common import *  # noqa
 BASE, PAGES, SHEET = "NUR_Annual_Assignment_v2", "NUR_v2_pages", "NUR_v2_contact_sheet.png"
-TITLE = "বার্ষিক বন্ধের এসাইনমেন্ট ২০২৬"
+TITLE = "নার্সারির বার্ষিক এসাইনমেন্ট"
+APP_TITLE = TITLE
 SUBTITLE = "১২ ডিসেম্বর ২০২৬ – ২ জানুয়ারি ২০২৭ · প্রতিদিন একটি পাতা"
 CLASS_LINE = "শ্রেণি: নার্সারি"
-NOTE_TITLE = "খাতাটি কীভাবে চলবে"
+NOTE_TITLE = "এসাইনমেন্টটি যেভাবে করাবেন"
 NOTE_LINES = [
     "শিক্ষার্থীর নাম: ____________________   আইডি: __________",
     "এই খাতায় ছুটির ১৯ দিনের কাজ আছে — প্রতিদিন একটি পাতা, মোট প্রায় ৩০ মিনিট: ছবি দেখে বলি (৫ মিনিট), আজকের কাজ (১৫ মিনিট), ভাবনার কোণ (৭ মিনিট), আজকের ভালো কাজ (৩ মিনিট)।",

@@ -1,12 +1,12 @@
-<title>কেজি বার্ষিক খাতা</title>
+<title>কেজির বার্ষিক এসাইনমেন্ট</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Naskh+Arabic:wght@500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tiro+Bangla&family=Noto+Naskh+Arabic:wght@500;700&display=swap">
 <style>
 /* Layout: a stack of A4 sheets (the real print size) on a desk-grey ground; each sheet is one day of the booklet */
 :root{
   --desk:#e7eaee; --deskInk:#24303d; --deskMuted:#5c6977; --link:#1f5fa0;
   --paper:#ffffff; --ink:#151b22; --soft:#5d6873; --rule:#9aa4ae; --tint:#eef3f8; --accent:#1f5fa0;
-  --font:"Hind Siliguri","Noto Sans Bengali",system-ui,sans-serif;
+  --font:"TiroBn","Tiro Bangla","Noto Sans Bengali",system-ui,sans-serif;
   --ar:"Noto Naskh Arabic","Amiri",serif;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--desk:#161b21;--deskInk:#e3e9ef;--deskMuted:#9aa8b6;--link:#8cc0f0;color-scheme:dark}}
@@ -83,10 +83,26 @@ table.tt{width:100%;border-collapse:collapse;font-size:10pt}
 }
 .wl{display:inline-block;width:28mm;border-bottom:.35mm solid #555;height:6mm;margin:0 1.2mm;vertical-align:bottom}
 .kb{line-height:2.05;font-size:12.5pt}.kb .match{row-gap:.7mm;line-height:1.25;grid-template-columns:auto 22mm auto}.kb .match .r{font-size:12.5pt;padding:0 3mm}.kb .pic{padding:.8mm 1.5mm;min-width:17mm}.kb .pic .em{font-size:17pt}.kb .pics{gap:2mm;line-height:1.3}.kb .match{row-gap:.3mm}.kb .match .pic{padding:.2mm 1mm;min-width:12mm;gap:0}.kb .match .pic .em{font-size:13pt}.kb .match .r{line-height:1.15}.kb .sep{display:inline-block;width:5mm}.kb .c{vertical-align:middle;margin:0 .6mm}
+
+/* 2 Dec 2026: the books' own face. TiroBn (TiroBangla_cb.ttf) and TiroSign (the bare Bangla signs) are loaded by render-booklet.cjs; on screen the Google copy stands in. */
+.en{font-family:"Liberation Sans",Arial,"Helvetica Neue",sans-serif}
+.sgn{font-family:"TiroSign","TiroBn",sans-serif}
+body,.page{font-synthesis:none}
+.grp{white-space:nowrap}
+.en{font-size:.93em}
+.ins .en{font-weight:400}
+.mt{display:flex;gap:5mm;align-items:flex-start;margin-top:.5mm}
+.mc{display:grid;gap:0;width:46mm}
+.trow{display:flex;gap:7mm;align-items:flex-start;border-top:.2mm dashed var(--rule)}
+.trow .task{grid-template-columns:9mm auto;border-top:0}
+.trow .ins{max-width:96mm}
+.mh{font-weight:600;font-size:10pt;color:var(--soft);line-height:1.2;margin-bottom:.4mm}
+.mr{display:flex;align-items:flex-end;gap:1.5mm;height:6.3mm;font-size:11.5pt;line-height:1}
+.mr .ln{flex:1;border-bottom:.3mm solid var(--ink);height:4.6mm}
 </style>
 
 <div class="top">
-  <h1>কেজি · বার্ষিক বন্ধের এসাইনমেন্ট ২০২৬ (খসড়া)</h1>
+  <h1>কেজির বার্ষিক এসাইনমেন্ট</h1>
   <p>খসড়া খাতার ছাপার রূপ: প্রচ্ছদ, ১৯ দিনের পাতা আর শিক্ষকের যাচাই-তালিকা, A4 মাপে। ছবির কাজে এখানে নমুনা ছবি; ছাপার সময় বইয়ের পাতার ছবি বসবে।</p>
 </div>
 <div class="shell"><div class="book" id="book"></div></div>
@@ -110,6 +126,8 @@ const match = (L, R) => `<div class="match">${L.map((l, i) => `<span>${l}</span>
 const say = (items, rtl) => `<div class="big">${rtl ? A(items) : items}</div>`;
 const T = (no, ins, body = "", end = "") => ({ no, ins, body, end });
 
+// a multiplication table to write: ten rows "n × k = ____" (KG day 9, owner 2 Dec 2026)
+const NAMATA = (...ns) => `<div class="mt">${ns.map((n) => `<div class="mc"><div class="mh">${bn(n)} এর নামতা</div>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((k) => `<div class="mr"><span>${bn(n)} × ${bn(k)} =</span><span class="ln"></span></div>`).join("")}</div>`).join("")}</div>`;
 const DAYS = [
  {
   "n": 1,
@@ -241,6 +259,7 @@ const DAYS = [
  },
  {
   "n": 5,
+  "grp": [0],
   "date": "বুধবার, ১৬ ডিসেম্বর",
   "subj": "বাংলা · কারচিহ্ন আর এলোমেলো শব্দ",
   "s1": "বাংলা বই পৃষ্ঠা ১২: কারচিহ্নের শব্দগুলো পড়ে বলা।",
@@ -275,7 +294,7 @@ const DAYS = [
   "n": 6,
   "date": "বৃহস্পতিবার, ১৭ ডিসেম্বর",
   "subj": "গণিত · কথায় লিখি, জোড়-বিজোড়",
-  "s1": "২১ থেকে ৫০ কথায় গুনে বলা (একুশ, বাইশ …)।",
+  "s1": "২১ থেকে ৫০ গুনে বলা।",
   "tasks": [
    {
     "no": "২.১",
@@ -369,6 +388,8 @@ const DAYS = [
  },
  {
   "n": 9,
+  "grp": [0],
+  "side": [1, 2],
   "date": "সোমবার, ২১ ডিসেম্বর",
   "subj": "গণিত · সাজাই আর নামতা",
   "s1": "১ থেকে ৫ এর নামতা মুখে বলা।",
@@ -382,13 +403,13 @@ const DAYS = [
    {
     "no": "২.২",
     "ins": "২ আর ৩ এর নামতা লেখো (× ১ থেকে × ১০)।",
-    "body": "",
+    "body": NAMATA(2, 3),
     "end": ""
    },
    {
     "no": "২.৩",
     "ins": "৫ এর নামতা লেখো (× ১ থেকে × ১০)।",
-    "body": "",
+    "body": NAMATA(5),
     "end": ""
    }
   ],
@@ -465,6 +486,7 @@ const DAYS = [
  },
  {
   "n": 12,
+  "grp": [0, 1],
   "date": "বৃহস্পতিবার, ২৪ ডিসেম্বর",
   "subj": "বাংলা · শব্দ গঠন আর বাক্য",
   "s1": "বাংলা বই পৃষ্ঠা ৪৫: গরু আর গাছের ছবি দেখে একটি বাক্য বলা।",
@@ -727,18 +749,20 @@ const DAYS = [
  }
 ];
 const week = (n) => (n <= 6 ? "সপ্তাহ ১" : n <= 12 ? "সপ্তাহ ২" : n <= 18 ? "সপ্তাহ ৩" : "শেষ দিন") + " · রিভিশন";
-const HEAD = "বার্ষিক বন্ধের এসাইনমেন্ট ২০২৬ · শ্রেণি: কেজি";
+const HEAD = "কেজির বার্ষিক এসাইনমেন্ট";
 const foot = (p) => `<div class="foot"><span>অভিভাবকের সই: <span class="sig"></span></span><span>পাতা ${bn(p)}</span></div>`;
 
 function dayPage(d) {
-  const tasks = d.tasks.map((t) => `<div class="task"><span class="tn">${t.no}</span><div><div class="ins">${t.ins}</div>${t.body || t.end ? `<div class="tb">${t.body}${t.end ? `<div>${t.end}</div>` : ""}</div>` : ""}</div></div>`).join("");
+  const grp = (b, i) => (d.grp && d.grp.includes(i) ? b.replace(/^<div class="kb">([\s\S]*)<\/div>$/, (m, inner) => `<div class="kb">${inner.split('<span class="sep"></span>').map((g) => `<span class="grp">${g}</span>`).join('<span class="sep"></span>')}</div>`) : b);
+  const tl = d.tasks.map((t, ti) => `<div class="task"><span class="tn">${t.no}</span><div><div class="ins">${t.ins}</div>${t.body || t.end ? `<div class="tb">${grp(t.body, ti)}${t.end ? `<div>${t.end}</div>` : ""}</div>` : ""}</div></div>`);
+  const tasks = d.side ? tl.filter((_, i) => !d.side.includes(i)).join("") + `<div class="trow">${d.side.map((i) => tl[i]).join("")}</div>` : tl.join("");
   const s3 = d.s3.draw
     ? `<div class="part grow"><h3><span class="pn">৩</span> ভাবনার কোণ</h3><div>${d.s3.t}</div><div class="draw"><span>এখানে আঁকো</span></div></div>`
     : `<div class="part"><h3><span class="pn">৩</span> ভাবনার কোণ</h3><div>${d.s3.t}</div><div>${tick(d.s3.tick)}</div></div>`;
   return `<section class="page"><div class="pc">
     <div class="ph"><span>${HEAD}</span><span>${week(d.n)}</span></div>
     <div class="dayline"><span class="dn">দিন ${bn(d.n)}</span><span class="dd">${d.date}</span><span class="sub">${d.subj}</span></div>
-    <div class="quran"><span>কুরআন রিভিশন (৫ মিনিট): সূরা ফাতিহা, ইখলাস, ফালাক্ব, নাস</span>${tick("পড়েছি")}</div>
+    <div class="quran"><span>কুরআন রিভিশন (৫ মিনিট): সূরা ফাতিহা, ইখলাস, ফালাক্ব, নাস, মাউন, কুরাইশ, ফিল, হুমাজা মুখস্থ; দোয়া সীটের ১৫–২১ নম্বর দোয়া।</span>${tick("পড়েছি")}</div>
     <div class="part"><h3><span class="pn">১</span> ছবি দেখে বলি</h3><div style="display:flex;justify-content:space-between;gap:3mm;align-items:baseline"><span>${d.s1}</span>${tick("বলেছি")}</div></div>
     <div class="part"><h3><span class="pn">২</span> আজকের কাজ</h3>${tasks}</div>
     ${d.extra || ""}
@@ -751,12 +775,12 @@ function dayPage(d) {
 
 const cover = `<section class="page cover"><div class="pc" style="gap:4mm">
   <div class="ph"><span>স্কুল ফর কমিউনিটি ডেভেলপমেন্ট</span><span>১২ ডিসেম্বর ২০২৬ – ২ জানুয়ারি ২০২৭ · প্রতিদিন একটি পাতা</span></div>
-  <div style="display:grid;gap:2mm;margin-top:4mm"><h1>বার্ষিক বন্ধের এসাইনমেন্ট ২০২৬</h1><div style="font-size:16pt;font-weight:600">শ্রেণি: কেজি</div></div>
+  <div style="display:grid;gap:2mm;margin-top:4mm"><h1>কেজির বার্ষিক এসাইনমেন্ট</h1><div style="font-size:16pt;font-weight:600">শ্রেণি: কেজি</div></div>
   <div style="display:grid;gap:4mm">
     <div class="field">শিক্ষার্থীর নাম:<span class="ln"></span></div>
     <div class="field">আইডি:<span class="ln" style="flex:0 0 60mm"></span></div>
   </div>
-  <div class="part"><h3>খাতাটি কীভাবে চলবে</h3>
+  <div class="part"><h3>এসাইনমেন্টটি যেভাবে করাবেন</h3>
     <ol class="notes">
       <li>এই খাতায় ছুটির ১৯ দিনের কাজ আছে — প্রতিদিন একটি পাতা, মোট প্রায় ৩০ মিনিট: ছবি দেখে বলি (৫ মিনিট), আজকের কাজ (১৫ মিনিট), ভাবনার কোণ (৭ মিনিট), আজকের ভালো কাজ (৩ মিনিট)।</li>
       <li>শুক্রবার ছুটি — সেদিন কোনো পাতা নেই।</li>
@@ -769,7 +793,7 @@ const cover = `<section class="page cover"><div class="pc" style="gap:4mm">
   ${foot(1).replace(/<span>অভিভাবকের সই.*?<\/span><\/span>/, "<span></span>")}
 </div></section>`;
 
-const CHECK = [["বাংলা",["বর্ণ, কারচিহ্ন ও যুক্তবর্ণ দিয়ে শব্দ লেখা","বিপরীত শব্দ ও এলোমেলো শব্দ সাজানো","শূন্যস্থান ও বাক্য লেখা","ফুল, ফল, দিন ও মাসের নাম"]],["English",["Capital and small letters; missing letters","Words from the book; a / an","Days of the week; short sentences","Speaking from the oral list"]],["গণিত",["১–১০০ বাংলা ও ইংরেজিতে লেখা","আগের, পরের ও মাঝের সংখ্যা; ছোট-বড়","ছোট সংখ্যার যোগ-বিয়োগ","নামতা ১–৫"]],["আরবি",["হরফ তারতিবে ও আগে-পরে","হরফ দিয়ে শব্দ; ছবি দেখে প্রথম হরফ","বইয়ের শব্দ পড়া ও লেখা"]],["কুরআন",["সূরা ফাতিহা, ইখলাস, ফালাক্ব, নাস ঠিক আছে"]]];
+const CHECK = [["বাংলা",["বর্ণ, কারচিহ্ন ও যুক্তবর্ণ দিয়ে শব্দ লেখা","বিপরীত শব্দ ও এলোমেলো শব্দ সাজানো","শূন্যস্থান ও বাক্য লেখা","ফুল, ফল, দিন ও মাসের নাম"]],["English",["Capital and small letters; missing letters","Words from the book; a / an","Days of the week; short sentences","Speaking from the oral list"]],["গণিত",["১–১০০ বাংলা ও ইংরেজিতে লেখা","আগের, পরের ও মাঝের সংখ্যা; ছোট-বড়","ছোট সংখ্যার যোগ-বিয়োগ","নামতা ১–৫"]],["আরবি",["হরফ তারতিবে ও আগে-পরে","হরফ দিয়ে শব্দ; ছবি দেখে প্রথম হরফ","বইয়ের শব্দ পড়া ও লেখা"]],["কুরআন",["সূরা ফাতিহা, ইখলাস, ফালাক্ব, নাস, মাউন, কুরাইশ, ফিল, হুমাজা মুখস্থ; দোয়া ১৫–২১ ঠিক আছে"]]];
 const checkPage = `<section class="page"><div class="pc">
   <div class="ph"><span>${HEAD}</span><span>শিক্ষকের পাতা</span></div>
   <div class="dayline"><span class="dn" style="font-size:16pt">বছরের রিভিশন যাচাই · কেজি</span></div>
@@ -784,6 +808,68 @@ const checkPage = `<section class="page"><div class="pc">
 </div></section>`;
 
 document.getElementById("book").innerHTML = cover + DAYS.map(dayPage).join("") + checkPage;
+
+// Print fixes (owner, 2 Dec 2026). Latin text goes in a sans face (the books do the same). A Bangla sign that stands without a
+// base letter (R-10) would be drawn on a dotted circle; it is printed bare from TiroSign instead (same approach as the book engine's
+// fixSigns). The renderer sets window.SIGNFONT; on a plain screen the text is left as it is.
+const BN_MK = "\u0982\u0983\u0981\u09BE\u09BF\u09C0\u09C1\u09C2\u09C3\u09C7\u09C8\u09CB\u09CC\u09CD";
+const BN_PUA = { "\u0982": 0, "\u0983": 1, "\u0981": 2, "\u09BE": 3, "\u09BF": 4, "\u09C0": 5, "\u09C1": 6, "\u09C2": 7, "\u09C3": 8, "\u09C7": 9, "\u09C8": 10, "\u09CB": 11, "\u09CC": 12, "\u09CD": 13 };
+const BN_CONS = Array.from({ length: 0x9ba - 0x995 }, (_, k) => 0x995 + k).filter((c) => ![0x9a9, 0x9b0, 0x9af, 0x9b1, 0x9b3, 0x9b4, 0x9b5].includes(c)).map((c) => String.fromCharCode(c)).join("");
+const bnLetter = (c) => !!c && (/[\u0985-\u09B9\u09DC-\u09DF\u09CE\u09BC]/.test(c) || BN_MK.includes(c));
+const puaOf = (k) => String.fromCharCode(0xe000 + k);
+window.__lone = [];
+function fixText(root) {
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (w.nextNode()) nodes.push(w.currentNode);
+  const LATIN = /([A-Za-z0-9][A-Za-z0-9.,'\u2019\- ]*[A-Za-z0-9.]|[A-Za-z0-9])/g;
+  for (const t of nodes) {
+    if (!t.parentElement || t.parentElement.closest(".ar,.sgn,.en,script,style,title")) continue;
+    const s = t.nodeValue;
+    const frag = document.createDocumentFragment();
+    let buf = "", i = 0;
+    const flush = () => {
+      if (!buf) return;
+      let pos = 0;
+      for (const m of buf.matchAll(LATIN)) {
+        if (m.index > pos) frag.append(buf.slice(pos, m.index));
+        const sp = document.createElement("span"); sp.className = "en"; sp.textContent = m[0]; frag.append(sp);
+        pos = m.index + m[0].length;
+      }
+      if (pos < buf.length) frag.append(buf.slice(pos));
+      buf = "";
+    };
+    const ps = t.previousSibling;
+    const prev = ps && ps.nodeType === 1 && !ps.matches(".c,.cb,.wl,.sep,.ln,.mid,.d1,.d2,.draw") ? (ps.textContent || "").slice(-1) : "";
+    while (i < s.length) {
+      const c = s[i];
+      const last = i > 0 ? s[i - 1] : prev;
+      const reph = c === "\u09B0" && s[i + 1] === "\u09CD" && !bnLetter(last) && !bnLetter(s[i + 2]);
+      if ((BN_MK.includes(c) && !bnLetter(last)) || reph) {
+        let g = "", j = i;
+        if (reph) { g = puaOf(16); j = i + 2; }
+        while (j < s.length && BN_MK.includes(s[j])) {
+          if (s[j] === "\u09CD" && s[j + 1] === "\u09AF") { g += puaOf(14); j += 2; }
+          else if (s[j] === "\u09CD" && s[j + 1] === "\u09B0") { g += puaOf(15); j += 2; }
+          else if (s[j] === "\u09CD" && BN_CONS.indexOf(s[j + 1]) >= 0) { g += puaOf(17 + BN_CONS.indexOf(s[j + 1])); j += 2; }
+          else { g += puaOf(BN_PUA[s[j]]); j++; }
+        }
+        window.__lone.push(s.slice(Math.max(0, i - 12), i) + "[" + s.slice(i, j) + "]" + s.slice(j, j + 6));
+        if (window.SIGNFONT) {
+          flush();
+          const sp = document.createElement("span"); sp.className = "sgn"; sp.textContent = g; frag.append(sp);
+        } else buf += s.slice(i, j);
+        i = j;
+        continue;
+      }
+      buf += c; i++;
+    }
+    flush();
+    t.replaceWith(frag);
+  }
+}
+fixText(document.getElementById("book"));
+
 
 // fit the A4 sheets to narrow screens (print ignores this)
 function fit() {

@@ -1,12 +1,12 @@
-<title>নার্সারি বার্ষিক খাতা</title>
+<title>নার্সারির বার্ষিক এসাইনমেন্ট</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Naskh+Arabic:wght@500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tiro+Bangla&family=Noto+Naskh+Arabic:wght@500;700&display=swap">
 <style>
 /* Layout: a stack of A4 sheets (the real print size) on a desk-grey ground; each sheet is one day of the booklet */
 :root{
   --desk:#e7eaee; --deskInk:#24303d; --deskMuted:#5c6977; --link:#1f5fa0;
   --paper:#ffffff; --ink:#151b22; --soft:#5d6873; --rule:#9aa4ae; --tint:#eef3f8; --accent:#1f5fa0;
-  --font:"Hind Siliguri","Noto Sans Bengali",system-ui,sans-serif;
+  --font:"TiroBn","Tiro Bangla","Noto Sans Bengali",system-ui,sans-serif;
   --ar:"Noto Naskh Arabic","Amiri",serif;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--desk:#161b21;--deskInk:#e3e9ef;--deskMuted:#9aa8b6;--link:#8cc0f0;color-scheme:dark}}
@@ -81,10 +81,17 @@ table.tt{width:100%;border-collapse:collapse;font-size:10pt}
   .book{gap:0;zoom:1!important}
   .page{box-shadow:none;break-after:page}
 }
+
+/* 2 Dec 2026: the books' own face. TiroBn (TiroBangla_cb.ttf) and TiroSign (the bare Bangla signs) are loaded by render-booklet.cjs; on screen the Google copy stands in. */
+.en{font-family:"Liberation Sans",Arial,"Helvetica Neue",sans-serif}
+.sgn{font-family:"TiroSign","TiroBn",sans-serif}
+.en{font-size:.93em}
+.ins .en{font-weight:400}
+body,.page{font-synthesis:none}
 </style>
 
 <div class="top">
-  <h1>নার্সারি · বার্ষিক বন্ধের এসাইনমেন্ট ২০২৬</h1>
+  <h1>নার্সারির বার্ষিক এসাইনমেন্ট</h1>
   <p>চূড়ান্ত খাতার ছাপার রূপ: প্রচ্ছদ, ১৯ দিনের পাতা আর শিক্ষকের যাচাই-তালিকা, A4 মাপে। ছবির কাজে এখানে নমুনা ছবি; ছাপার সময় বইয়ের পাতার ছবি বসবে। <a href="nursery-booklet.pdf" target="_blank" rel="noopener">PDF খুলুন</a></p>
 </div>
 <div class="shell"><div class="book" id="book"></div></div>
@@ -282,7 +289,7 @@ const DAYS = [
     s4: "ঘুমানোর দুআ পড়ে সময়মতো ঘুমিয়েছি।" },
 ];
 const week = (n) => (n <= 6 ? "সপ্তাহ ১" : n <= 12 ? "সপ্তাহ ২" : n <= 18 ? "সপ্তাহ ৩" : "শেষ দিন") + " · রিভিশন";
-const HEAD = "বার্ষিক বন্ধের এসাইনমেন্ট ২০২৬ · শ্রেণি: নার্সারি";
+const HEAD = "নার্সারির বার্ষিক এসাইনমেন্ট";
 const foot = (p) => `<div class="foot"><span>অভিভাবকের সই: <span class="sig"></span></span><span>পাতা ${bn(p)}</span></div>`;
 
 function dayPage(d) {
@@ -306,12 +313,12 @@ function dayPage(d) {
 
 const cover = `<section class="page cover"><div class="pc" style="gap:4mm">
   <div class="ph"><span>স্কুল ফর কমিউনিটি ডেভেলপমেন্ট</span><span>১২ ডিসেম্বর ২০২৬ – ২ জানুয়ারি ২০২৭ · প্রতিদিন একটি পাতা</span></div>
-  <div style="display:grid;gap:2mm;margin-top:4mm"><h1>বার্ষিক বন্ধের এসাইনমেন্ট ২০২৬</h1><div style="font-size:16pt;font-weight:600">শ্রেণি: নার্সারি</div></div>
+  <div style="display:grid;gap:2mm;margin-top:4mm"><h1>নার্সারির বার্ষিক এসাইনমেন্ট</h1><div style="font-size:16pt;font-weight:600">শ্রেণি: নার্সারি</div></div>
   <div style="display:grid;gap:4mm">
     <div class="field">শিক্ষার্থীর নাম:<span class="ln"></span></div>
     <div class="field">আইডি:<span class="ln" style="flex:0 0 60mm"></span></div>
   </div>
-  <div class="part"><h3>খাতাটি কীভাবে চলবে</h3>
+  <div class="part"><h3>এসাইনমেন্টটি যেভাবে করাবেন</h3>
     <ol class="notes">
       <li>এই খাতায় ছুটির ১৯ দিনের কাজ আছে — প্রতিদিন একটি পাতা, মোট প্রায় ৩০ মিনিট: ছবি দেখে বলি (৫ মিনিট), আজকের কাজ (১৫ মিনিট), ভাবনার কোণ (৭ মিনিট), আজকের ভালো কাজ (৩ মিনিট)।</li>
       <li>শুক্রবার ছুটি — সেদিন কোনো পাতা নেই।</li>
@@ -345,6 +352,68 @@ const checkPage = `<section class="page"><div class="pc">
 </div></section>`;
 
 document.getElementById("book").innerHTML = cover + DAYS.map(dayPage).join("") + checkPage;
+
+// Print fixes (owner, 2 Dec 2026). Latin text goes in a sans face (the books do the same). A Bangla sign that stands without a
+// base letter (R-10) would be drawn on a dotted circle; it is printed bare from TiroSign instead (same approach as the book engine's
+// fixSigns). The renderer sets window.SIGNFONT; on a plain screen the text is left as it is.
+const BN_MK = "\u0982\u0983\u0981\u09BE\u09BF\u09C0\u09C1\u09C2\u09C3\u09C7\u09C8\u09CB\u09CC\u09CD";
+const BN_PUA = { "\u0982": 0, "\u0983": 1, "\u0981": 2, "\u09BE": 3, "\u09BF": 4, "\u09C0": 5, "\u09C1": 6, "\u09C2": 7, "\u09C3": 8, "\u09C7": 9, "\u09C8": 10, "\u09CB": 11, "\u09CC": 12, "\u09CD": 13 };
+const BN_CONS = Array.from({ length: 0x9ba - 0x995 }, (_, k) => 0x995 + k).filter((c) => ![0x9a9, 0x9b0, 0x9af, 0x9b1, 0x9b3, 0x9b4, 0x9b5].includes(c)).map((c) => String.fromCharCode(c)).join("");
+const bnLetter = (c) => !!c && (/[\u0985-\u09B9\u09DC-\u09DF\u09CE\u09BC]/.test(c) || BN_MK.includes(c));
+const puaOf = (k) => String.fromCharCode(0xe000 + k);
+window.__lone = [];
+function fixText(root) {
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (w.nextNode()) nodes.push(w.currentNode);
+  const LATIN = /([A-Za-z0-9][A-Za-z0-9.,'\u2019\- ]*[A-Za-z0-9.]|[A-Za-z0-9])/g;
+  for (const t of nodes) {
+    if (!t.parentElement || t.parentElement.closest(".ar,.sgn,.en,script,style,title")) continue;
+    const s = t.nodeValue;
+    const frag = document.createDocumentFragment();
+    let buf = "", i = 0;
+    const flush = () => {
+      if (!buf) return;
+      let pos = 0;
+      for (const m of buf.matchAll(LATIN)) {
+        if (m.index > pos) frag.append(buf.slice(pos, m.index));
+        const sp = document.createElement("span"); sp.className = "en"; sp.textContent = m[0]; frag.append(sp);
+        pos = m.index + m[0].length;
+      }
+      if (pos < buf.length) frag.append(buf.slice(pos));
+      buf = "";
+    };
+    const ps = t.previousSibling;
+    const prev = ps && ps.nodeType === 1 && !ps.matches(".c,.cb,.wl,.sep,.ln,.mid,.d1,.d2,.draw") ? (ps.textContent || "").slice(-1) : "";
+    while (i < s.length) {
+      const c = s[i];
+      const last = i > 0 ? s[i - 1] : prev;
+      const reph = c === "\u09B0" && s[i + 1] === "\u09CD" && !bnLetter(last) && !bnLetter(s[i + 2]);
+      if ((BN_MK.includes(c) && !bnLetter(last)) || reph) {
+        let g = "", j = i;
+        if (reph) { g = puaOf(16); j = i + 2; }
+        while (j < s.length && BN_MK.includes(s[j])) {
+          if (s[j] === "\u09CD" && s[j + 1] === "\u09AF") { g += puaOf(14); j += 2; }
+          else if (s[j] === "\u09CD" && s[j + 1] === "\u09B0") { g += puaOf(15); j += 2; }
+          else if (s[j] === "\u09CD" && BN_CONS.indexOf(s[j + 1]) >= 0) { g += puaOf(17 + BN_CONS.indexOf(s[j + 1])); j += 2; }
+          else { g += puaOf(BN_PUA[s[j]]); j++; }
+        }
+        window.__lone.push(s.slice(Math.max(0, i - 12), i) + "[" + s.slice(i, j) + "]" + s.slice(j, j + 6));
+        if (window.SIGNFONT) {
+          flush();
+          const sp = document.createElement("span"); sp.className = "sgn"; sp.textContent = g; frag.append(sp);
+        } else buf += s.slice(i, j);
+        i = j;
+        continue;
+      }
+      buf += c; i++;
+    }
+    flush();
+    t.replaceWith(frag);
+  }
+}
+fixText(document.getElementById("book"));
+
 
 // fit the A4 sheets to narrow screens (print ignores this)
 function fit() {
