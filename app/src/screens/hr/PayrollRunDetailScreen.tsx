@@ -303,8 +303,17 @@ export default function PayrollRunDetailScreen({ route, navigation }: Props): Re
         </Card>
       ) : null}
       {status === "approved_locked" && can("payroll:export") ? (
+        // A bare title read as an empty heading (owner, 2 Dec 2026): give it the same note +
+        // button shape as the cards below so the bank letter is one obvious tap away.
         <Card onPress={() => navigation.navigate("PaymentExport", { runId, monthKey })}>
           <Body style={{ fontWeight: "700" }}>{STR.hrPaymentExport}</Body>
+          <Muted>{STR.hrPaymentExportNote}</Muted>
+          <Button
+            title={STR.stfAdviceDownload}
+            variant="secondary"
+            style={{ marginTop: space(2) }}
+            onPress={() => navigation.navigate("PaymentExport", { runId, monthKey })}
+          />
         </Card>
       ) : null}
 
