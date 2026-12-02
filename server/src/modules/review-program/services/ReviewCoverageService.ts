@@ -43,6 +43,9 @@ export interface CoverageChapter {
   /** Rotation round (1-based), or null when rotation is off. */
   round: number | null;
   plans: CoverageCounts;
+  /** D-#1710: the two kinds of plan, split (plans = their sum). */
+  chapterPlans: CoverageCounts;
+  sessionPlans: CoverageCounts;
   questions: CoverageCounts;
   state: CoverageState;
   reviewerNames: string[];
@@ -62,6 +65,8 @@ export interface CoverageBook {
   anchorWord: string;
   labelBn: string;
   plans: CoverageCounts;
+  chapterPlans: CoverageCounts;
+  sessionPlans: CoverageCounts;
   questions: CoverageCounts;
   chapterStates: CoverageChapterStates;
   chapters: CoverageChapter[];
@@ -74,6 +79,8 @@ export interface ReviewCoverage {
   books: CoverageBook[];
   chapterStates: CoverageChapterStates;
   plans: CoverageCounts;
+  chapterPlans: CoverageCounts;
+  sessionPlans: CoverageCounts;
   questions: CoverageCounts;
 }
 
@@ -161,7 +168,7 @@ export async function reviewCoverage(): Promise<ReviewCoverage> {
     anchorsBySubjectClass.get(sc)!.add(anchorWord);
   }
 
-  type Acc = { plans: CoverageCounts; questions: CoverageCounts; reviewerIds: Set<string> };
+  type Acc = { plans: CoverageCounts; chapterPlans: CoverageCounts; sessionPlans: CoverageCounts; questions: CoverageCounts; reviewerIds: Set<string> };
   const bookAcc = new Map<string, { meta: { subject: string; classLevel: number; anchorWord: string }; chapters: Map<string, Acc> }>();
   const reviewerIds = new Set<string>();
 
@@ -199,10 +206,15 @@ export async function reviewCoverage(): Promise<ReviewCoverage> {
     let book = bookAcc.get(bk);
     if (!book) { book = { meta: { subject: a.subject, classLevel: a.classLevel, anchorWord }, chapters: new Map() }; bookAcc.set(bk, book); }
     let ch = book.chapters.get(num);
-    if (!ch) { ch = { plans: zero(), questions: zero(), reviewerIds: new Set() }; book.chapters.set(num, ch); }
+    if (!ch) { ch = { plans: zero(), chapterPlans: zero(), sessionPlans: zero(), questions: zero(), reviewerIds: new Set() }; book.chapters.set(num, ch); }
     const half = isQ ? ch.questions : ch.plans;
     half.total += 1;
     half[st] += 1;
+    if (!isQ) {
+      const kind = a.docType === "session_plan" ? ch.sessionPlans : ch.chapterPlans;
+      kind.total += 1;
+      kind[st] += 1;
+    }
     if (st === "inReview" && round) { const id = round.reviewerId.toString(); ch.reviewerIds.add(id); reviewerIds.add(id); }
   }
 
@@ -210,24 +222,26 @@ export async function reviewCoverage(): Promise<ReviewCoverage> {
   const numOf = (s: string): number => (Number.isFinite(Number(s)) ? Number(s) : Number.MAX_SAFE_INTEGER);
 
   const books: CoverageBook[] = [];
-  const total = { chapterStates: { done: 0, inReview: 0, partly: 0, notStarted: 0 } as CoverageChapterStates, plans: zero(), questions: zero() };
+  const total = { chapterStates: { done: 0, inReview: 0, partly: 0, notStarted: 0 } as CoverageChapterStates, plans: zero(), chapterPlans: zero(), sessionPlans: zero(), questions: zero() };
   let currentRound: number | null = null;
   for (const [bk, b] of bookAcc) {
     const order = [...b.chapters.keys()].sort((x, y) => numOf(x) - numOf(y) || x.localeCompare(y));
     const row: CoverageBook = {
       key: bk, subject: b.meta.subject, classLevel: b.meta.classLevel, anchorWord: b.meta.anchorWord,
       labelBn: `${subjectLabel(b.meta.subject, b.meta.classLevel)} · ${classLabelBn(b.meta.classLevel)}`,
-      plans: zero(), questions: zero(), chapterStates: { done: 0, inReview: 0, partly: 0, notStarted: 0 }, chapters: [],
+      plans: zero(), chapterPlans: zero(), sessionPlans: zero(), questions: zero(), chapterStates: { done: 0, inReview: 0, partly: 0, notStarted: 0 }, chapters: [],
     };
     order.forEach((number, position) => {
       const ch = b.chapters.get(number)!;
       const state = chapterStateOf(ch.plans, ch.questions);
       const round = rotationChapters > 0 ? Math.floor(position / rotationChapters) + 1 : null;
       row.chapters.push({
-        number, position, round, plans: ch.plans, questions: ch.questions, state,
+        number, position, round, plans: ch.plans, chapterPlans: ch.chapterPlans, sessionPlans: ch.sessionPlans, questions: ch.questions, state,
         reviewerNames: [...ch.reviewerIds].map((id) => names.get(id) ?? "").filter((n) => n !== "").sort(),
       });
       addInto(row.plans, ch.plans);
+      addInto(row.chapterPlans, ch.chapterPlans);
+      addInto(row.sessionPlans, ch.sessionPlans);
       addInto(row.questions, ch.questions);
       const field = state === "DONE" ? "done" : state === "IN_REVIEW" ? "inReview" : state === "PARTLY" ? "partly" : "notStarted";
       row.chapterStates[field] += 1;
@@ -237,10 +251,15 @@ export async function reviewCoverage(): Promise<ReviewCoverage> {
       if (round != null && free && (currentRound == null || round < currentRound)) currentRound = round;
     });
     addInto(total.plans, row.plans);
+    addInto(total.chapterPlans, row.chapterPlans);
+    addInto(total.sessionPlans, row.sessionPlans);
     addInto(total.questions, row.questions);
     books.push(row);
   }
   books.sort((a, b) => a.classLevel - b.classLevel || a.subject.localeCompare(b.subject) || a.anchorWord.localeCompare(b.anchorWord));
 
-  return { rotationChapters, currentRound, books, chapterStates: total.chapterStates, plans: total.plans, questions: total.questions };
+  return {
+    rotationChapters, currentRound, books, chapterStates: total.chapterStates,
+    plans: total.plans, chapterPlans: total.chapterPlans, sessionPlans: total.sessionPlans, questions: total.questions,
+  };
 }

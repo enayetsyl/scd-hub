@@ -108,6 +108,9 @@ function BookCard({ book, rotation }: { book: ReviewCoverageBookT; rotation: num
       <Muted style={{ marginTop: space(1) }}>
         {bnNum(t.reviewed)}/{bnNum(t.total)} {STR.rcvReviewedOf} ({bnNum(Math.round(share * 100))}%)
       </Muted>
+      <CountsLine label={STR.rcvChapterPlans} c={book.chapterPlans} />
+      <CountsLine label={STR.rcvSessionPlans} c={book.sessionPlans} />
+      <CountsLine label={STR.rcvQuestions} c={book.questions} />
       {rounds.map(([round, list]) => (
         <View key={round} style={{ marginTop: space(2) }}>
           {rotation > 0 ? <Muted>{STR.rcvRound} {bnNum(round)}</Muted> : null}
@@ -123,7 +126,8 @@ function BookCard({ book, rotation }: { book: ReviewCoverageBookT; rotation: num
           <Body style={[wrapRowText, { fontWeight: "700" }]}>
             {book.anchorWord} {bnNum(picked.number)} · {stateLabel(picked.state)}
           </Body>
-          <CountsLine label={STR.rcvPlans} c={picked.plans} />
+          <CountsLine label={STR.rcvChapterPlans} c={picked.chapterPlans} />
+          <CountsLine label={STR.rcvSessionPlans} c={picked.sessionPlans} />
           <CountsLine label={STR.rcvQuestions} c={picked.questions} />
           {picked.reviewerNames.length > 0 ? (
             <Muted style={wrapRowText}>{STR.rcvReviewers}: {picked.reviewerNames.join(", ")}</Muted>
@@ -162,8 +166,10 @@ export default function ReviewCoverageScreen(): React.ReactElement {
               <Muted style={{ marginTop: space(2) }}>
                 {bnNum(cov.chapterStates.done)} {STR.rcvChaptersDone} · {bnNum(cov.chapterStates.inReview)} {STR.rcvChaptersInReview} · {bnNum(cov.chapterStates.partly)} {STR.rcvStatePartly} · {bnNum(cov.chapterStates.notStarted)} {STR.rcvChaptersLeft}
               </Muted>
-              <CountsLine label={STR.rcvPlans} c={cov.plans} />
+              <CountsLine label={STR.rcvChapterPlans} c={cov.chapterPlans} />
+              <CountsLine label={STR.rcvSessionPlans} c={cov.sessionPlans} />
               <CountsLine label={STR.rcvQuestions} c={cov.questions} />
+              <Muted style={[wrapRowText, { marginTop: space(1) }]}>{STR.rcvPlanKindsNote}</Muted>
             </Card>
             <ChipRow>
               <Chip label={STR.rcvAllSubjects} selected={subject == null} onPress={() => setSubject(null)} />
