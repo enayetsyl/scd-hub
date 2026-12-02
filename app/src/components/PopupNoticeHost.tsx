@@ -18,7 +18,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, Platform } from "react-native";
 import { useMutation, useQuery } from "urql";
-import { MY_POPUP_QUEUE, RECORD_POPUP_EVENT, type PopupActionT, type PopupEventVars, type PopupShowT } from "../graphql/popupNotice";
+import { ANSWER_POPUP_CHILD, MY_POPUP_QUEUE, RECORD_POPUP_EVENT, type PopupActionT, type PopupEventVars, type PopupShowT } from "../graphql/popupNotice";
 import { PopupSheet } from "./PopupSheet";
 import { useAuth } from "../auth/AuthContext";
 import { openAppScreen } from "../navigation/navigationRef";
@@ -52,6 +52,7 @@ export function PopupNoticeHost(): React.ReactElement | null {
   const authed = status === "authed";
   const [q, refetch] = useQuery({ query: MY_POPUP_QUEUE, pause: !authed, requestPolicy: "network-only" });
   const [, record] = useMutation(RECORD_POPUP_EVENT);
+  const [, answerChild] = useMutation(ANSWER_POPUP_CHILD);
 
   const handled = useRef(new Set<string>());
   const shownInSession = useRef(0);
@@ -143,6 +144,14 @@ export function PopupNoticeHost(): React.ReactElement | null {
       onSnooze={(readMs) => {
         void send(show, { kind: "SNOOZED", readMs });
         done();
+      }}
+      onAnswerChild={async (studentId, action) => {
+        const res = await answerChild({ input: { noticeId: show.noticeId, studentId, choiceId: action.id, test: show.test, device: Platform.OS } });
+        if (res.error) return { error: friendlyError(res.error) };
+        const next = res.data?.answerPopupChild;
+        const complete = !!next && next.children.every((c) => !!c.choiceId);
+        if (complete) done();
+        return { error: null, children: next?.children, complete };
       }}
       onAct={async (action: PopupActionT, readMs) => {
         const res = await send(show, { kind: "ACTED", choiceId: action.id, readMs });

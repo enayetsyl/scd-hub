@@ -138,6 +138,11 @@ export interface IPopupNotice extends Document {
   repeat: PopupRepeat;
   /** Set = closing does not finish it; the task does (D-#913). */
   doneWhen?: PopupDoneWhen | null;
+  /**
+   * One answer PER CHILD (owner, 2026-12-02): the guardian answers each child with the notice's
+   * CHOICE buttons. Guardians-only, at least two CHOICE buttons. Absent = false (old notices).
+   */
+  perChild?: boolean;
   status: PopupStatus;
   /** Bumped on every content edit after publish. */
   version: number;
@@ -208,6 +213,7 @@ const PopupNoticeSchema = new Schema<IPopupNotice>(
     endsOn: { type: String, required: true },
     repeat: { type: String, enum: POPUP_REPEATS, default: "daily" },
     doneWhen: { type: String, enum: [...POPUP_DONE_WHENS, null], default: null },
+    perChild: { type: Boolean, default: false },
     status: { type: String, enum: POPUP_STATUSES, default: "DRAFT" },
     version: { type: Number, default: 1 },
     recipientCount: { type: Number, default: 0 },

@@ -11,6 +11,7 @@
  */
 import React, { useState } from "react";
 import { Linking, View } from "react-native";
+import * as Clipboard from "expo-clipboard";
 import { useMutation, useQuery } from "urql";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
@@ -92,9 +93,27 @@ export default function PopupReportScreen({ navigation, route }: Props): React.R
   }
 
   const live = n.status === "PUBLISHED";
+  const kidsByClass = new Map<string, typeof r.children>();
+  for (const c of r.children) kidsByClass.set(c.classLabel || "—", [...(kidsByClass.get(c.classLabel || "—") ?? []), c]);
+  async function copyList(choiceId: string, label: string): Promise<void> {
+    const lines: string[] = [];
+    for (const [cls, kids] of kidsByClass) {
+      const mine = kids.filter((c) => c.choiceId === choiceId);
+      if (mine.length === 0) continue;
+      lines.push(`${cls} (${mine.length})`, ...mine.map((c) => `- ${c.name}`), "");
+    }
+    const text = `${n!.titleBn} — ${label}\n\n${lines.join("\n")}`.trim();
+    try {
+      await Clipboard.setStringAsync(text);
+      setMsg({ tone: "ok", text: STR.ppRepCopied });
+    } catch {
+      setMsg({ tone: "danger", text });
+    }
+  }
   const b = statusBadge(n);
   const notDone = r.reachable - r.done;
-  const choiceTotal = r.reachable;
+  // A per-child notice counts CHILDREN in `choices`, so the total must be children too.
+  const choiceTotal = r.perChild ? r.childTotal : r.reachable;
   const answeredSum = r.choices.reduce((a, c) => a + c.count, 0);
   const segColors = [colors.primary, colors.gold, colors.info];
   const filters: Array<{ key: string; label: string }> = [
@@ -164,6 +183,33 @@ export default function PopupReportScreen({ navigation, route }: Props): React.R
             ))}
             <Legend color={colors.surfaceAlt} label={STR.ppNoAnswer} n={choiceTotal - answeredSum} />
           </View>
+        </Card>
+      ) : null}
+
+      {r.perChild ? (
+        <Card>
+          <Body style={{ fontWeight: "600" }}>{STR.ppRepChildren}</Body>
+          <Muted>{STR.ppRepChildSummary.replace("{n}", bnNum(r.childTotal)).replace("{a}", bnNum(r.childAnswered)).replace("{b}", bnNum(r.childUnanswered))}</Muted>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
+            {r.choices.map((c) => (
+              <Button key={c.id} title={STR.ppRepCopyList.replace("{a}", `${c.label} · ${bnNum(c.count)}`)} variant="ghost" onPress={() => void copyList(c.id, c.label)} />
+            ))}
+          </View>
+          {[...kidsByClass.entries()].map(([cls, kids]) => (
+            <View key={cls} style={{ marginTop: space(3) }}>
+              <Body style={{ fontWeight: "600" }}>{cls}</Body>
+              {kids.map((c) => (
+                <View key={c.studentId} style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), alignItems: "center", paddingVertical: space(1), borderBottomWidth: 1, borderBottomColor: colors.border }}>
+                  <Body style={{ flexGrow: 1, flexShrink: 1, flexBasis: 140 }}>{c.name}</Body>
+                  <Muted style={{ flexBasis: 120 }}>{c.guardianName ? `${STR.ppRepGuardianOf}: ${c.guardianName}` : ""}</Muted>
+                  <Badge
+                    text={!c.reachable ? STR.ppRepNoLogin : c.choiceLabel || STR.ppRepNoAnswerYet}
+                    tone={!c.reachable ? "muted" : c.choiceId ? "ok" : "warn"}
+                  />
+                </View>
+              ))}
+            </View>
+          ))}
         </Card>
       ) : null}
 
