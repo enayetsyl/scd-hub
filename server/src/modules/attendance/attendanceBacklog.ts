@@ -34,6 +34,7 @@ import {
   type UnitType,
 } from "./attendanceUnit";
 import { pickCoveringAssignment } from "./services/StudentAttendanceService";
+import { classIdsByUnit, examDayInfo, statusOfClasses } from "./examDayStatus";
 import { currentYearSectionFilter } from "../foundation/services/currentYear";
 
 interface SlotLite {
@@ -307,11 +308,23 @@ export async function unmarkedMarkingDays(userId: string, fullDayKeys: string[])
     return section.classTeacherId ? section.classTeacherId.toString() : null;
   };
 
+  // D-#1709: a unit on an exam-period day (EXAM or NO_EXAM) owes no teacher mark. The infos are
+  // cached per day; the unit -> classes map comes from the students already loaded above.
+  const examInfos = new Map(await Promise.all(keys.map(async (k) => [k, await examDayInfo(k)] as const)));
+  const classesByUnit = [...examInfos.values()].some((i) => i.inPeriod)
+    ? classIdsByUnit(
+        allStudents.map((s) => ({ id: s._id.toString(), sectionId: s.sectionId.toString(), classId: s.classId.toString() })),
+        unitByStudent,
+      )
+    : new Map<string, Set<string>>();
+
   const pendingDays: string[] = [];
   for (const dateKey of keys) {
     const date = dates.get(dateKey)!;
+    const info = examInfos.get(dateKey)!;
     const anyPending = [...candidates.values()].some(
       (unit) =>
+        statusOfClasses(info, classesByUnit.get(unitKey(unit)) ?? []) === "NONE" &&
         populatedOn(unit, dateKey) &&
         markerOf(unit, dateKey, date) === userId &&
         !marked.has(`${unitKey(unit)}|${dateKey}`),

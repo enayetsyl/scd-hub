@@ -16,6 +16,7 @@ import { useQuery, useMutation } from "urql";
 import {
   ATTENDANCE_UNIT_ROSTER,
   ATTENDANCE_UNIT_DAY,
+  ATTENDANCE_UNIT_EXAM_STATUS,
   MARK_ATTENDANCE_UNIT,
   AMEND_ATTENDANCE_UNIT,
 } from "../../graphql/operations";
@@ -64,6 +65,14 @@ export default function MarkAttendanceScreen({ route, navigation }: Props): Reac
     variables: { unitType, unitId, dateKey },
     requestPolicy: "network-only",
   });
+  // D-#1709: on an exam-period day the exam itself is the attendance, so the form gives way to a notice.
+  const [examQ] = useQuery({
+    query: ATTENDANCE_UNIT_EXAM_STATUS,
+    variables: { unitType, unitId, dateKey },
+    pause: !!amend,
+    requestPolicy: "network-only",
+  });
+  const examStatus = amend ? "NONE" : (examQ.data?.attendanceUnitExamStatus ?? "NONE");
   const [, mark] = useMutation(MARK_ATTENDANCE_UNIT);
   // D-#292: the Principal/Office path — any unit, today or a locked past day (audited).
   const [, amendMark] = useMutation(AMEND_ATTENDANCE_UNIT);
@@ -127,7 +136,9 @@ export default function MarkAttendanceScreen({ route, navigation }: Props): Reac
       <H2>{title}</H2>
       <Muted>{dateKey} · {STR.attTapAbsent}</Muted>
 
-      {rosterQ.error ? (
+      {examStatus !== "NONE" ? (
+        <Notice message={examStatus === "EXAM" ? STR.attExamDayNotice : STR.attNoExamNotice} tone="info" />
+      ) : rosterQ.error ? (
         <ErrorBanner
           message={friendlyError(rosterQ.error)}
           onRetry={() => refetchRoster({ requestPolicy: "network-only" })}

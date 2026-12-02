@@ -37,6 +37,7 @@ import {
   markerForUnit,
 } from "../services/StudentAttendanceService";
 import { rosterForUnit, type AttendanceUnit } from "../attendanceUnit";
+import { unitExamStatus } from "../examDayStatus";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
 import {
   submitLeaveApplication,
@@ -800,6 +801,24 @@ builder.queryField("attendanceUnitDay", (t) =>
       const unit = parseUnit(args.unitType, args.unitId);
       await assertUnitMarkerOrManage(ctx, unit, args.dateKey);
       return attendanceDayForUnit(unit, args.dateKey) as unknown as Promise<DayShape | null>;
+    },
+  }),
+);
+
+builder.queryField("attendanceUnitExamStatus", (t) =>
+  t.string({
+    description:
+      "D-#1709: EXAM (attendance comes from the exam), NO_EXAM (none taken, the class has no exam that day) or NONE (an ordinary day) - the marking screen shows a notice instead of the form unless NONE.",
+    authScopes: { hasAnyPermission: ["attendance:mark", "attendance:edit"] },
+    args: {
+      unitType: t.arg.string({ required: true }),
+      unitId: t.arg.string({ required: true }),
+      dateKey: t.arg.string({ required: true }),
+    },
+    resolve: async (_root, args, ctx) => {
+      const unit = parseUnit(args.unitType, args.unitId);
+      await assertUnitMarkerOrManage(ctx, unit, args.dateKey);
+      return unitExamStatus(unit, args.dateKey);
     },
   }),
 );

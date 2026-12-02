@@ -20,7 +20,8 @@ import { ExamCustodyEvent, type IExamCustodyEnvelope, type IExamCustodyEvent } f
 import { ExamSeatPlan } from "../models/ExamSeatPlan";
 import { acknowledgeHandover, recordHandover } from "./ExamCustodyService";
 import { ExamError } from "./ExamService";
-import { envelopesOfPlan } from "./ExamSeatPlanService";
+import { envelopesOfPlan, type EnvelopeStudentShape } from "./ExamSeatPlanService";
+import { syncExamAttendance } from "./ExamAttendanceService";
 
 const OFFICE_PERMS = ["exam_routine:manage", "exam_results:assign"] as const;
 const hasOffice = (ctx: AppContext): boolean => !!ctx.auth && OFFICE_PERMS.some((p) => callerHasPermission(ctx.auth!, p));
@@ -50,6 +51,10 @@ export interface EnvelopeRoomStatusShape {
   envelope: EnvelopeEventShape | null;
   scriptsBack: EnvelopeEventShape | null;
   unusedBack: EnvelopeEventShape | null;
+  /** Everyone seated in the room (D-#1709) - the invigilator names the absentees from this list. */
+  students: EnvelopeStudentShape[];
+  /** The absentees named when the scripts were handed back. */
+  absentStudentIds: string[];
 }
 
 const LIVE = { $ne: "CANCELLED" } as const;
@@ -114,6 +119,8 @@ async function statusOfPlans(planIds: Types.ObjectId[], onlyInvigilator?: string
         envelope: eventShape(pick(events, pid, r.roomNo, "QUESTION_ISSUE"), names),
         scriptsBack: eventShape(pick(events, pid, r.roomNo, "SCRIPT_RETURN"), names),
         unusedBack: eventShape(pick(events, pid, r.roomNo, "QUESTION_RETURN_UNUSED"), names),
+        students: r.students,
+        absentStudentIds: (pick(events, pid, r.roomNo, "SCRIPT_RETURN")?.envelope?.absentStudentIds ?? []).map(String),
       });
     }
   }
@@ -193,12 +200,17 @@ export async function returnRoomScripts(
   roomNo: number,
   scripts: number,
   unused: number,
+  absentStudentIds: string[] = [],
 ): Promise<EnvelopeRoomStatusShape> {
   if (!ctx.auth) throw new ExamError("লগইন করুন");
   const actorId = ctx.auth.userId;
   const { plan, room } = await roomOf(seatPlanId, roomNo);
   if (room.invigilatorUserId !== actorId) throw new ExamError("কেবল এই কক্ষের পরিদর্শক খাতা জমা দিতে পারবেন");
   if (!Number.isInteger(scripts) || scripts < 0 || !Number.isInteger(unused) || unused < 0) throw new ExamError("সংখ্যা সঠিক নয়");
+  // D-#1709: each absentee must sit in THIS room (the plan's own seats), named once.
+  const seated = new Set(room.students.map((x) => x.studentId));
+  const absent = [...new Set(absentStudentIds)];
+  if (absent.some((id) => !seated.has(id))) throw new ExamError("অনুপস্থিত শিক্ষার্থী এই কক্ষে বসেননি");
 
   const issue = await ExamCustodyEvent.findOne({
     "envelope.seatPlanId": plan._id,
@@ -218,10 +230,17 @@ export async function returnRoomScripts(
   if (already) throw new ExamError("এই কক্ষের খাতা আগেই জমা দেওয়া হয়েছে");
 
   const envelope: IExamCustodyEnvelope = { seatPlanId: plan._id, dateKey: plan.dateKey, roomNo, roomTitle: room.title, counts: room.counts };
+  const scriptEnvelope: IExamCustodyEnvelope = { ...envelope, absentStudentIds: absent.map((id) => new Types.ObjectId(id)) };
   const base = { examId: String(plan.examId), paperId: null, toUserId: String(issue.fromUserId), envelope } as const;
-  await recordHandover({ ...base, stage: "SCRIPT_RETURN", itemKind: "ANSWER_SCRIPT", declaredCount: scripts }, actorId);
+  await recordHandover({ ...base, envelope: scriptEnvelope, stage: "SCRIPT_RETURN", itemKind: "ANSWER_SCRIPT", declaredCount: scripts }, actorId);
   if (unused > 0) {
     await recordHandover({ ...base, stage: "QUESTION_RETURN_UNUSED", itemKind: "QUESTION_PAPER", declaredCount: unused }, actorId);
+  }
+  // D-#1709: the invigilator's list is the day's attendance - best effort, never fails the hand-back.
+  try {
+    await syncExamAttendance(plan.dateKey);
+  } catch (err) {
+    console.error("[exam-attendance] sync after script return failed (hand-back unaffected):", err);
   }
   return roomStatus(plan._id, roomNo);
 }
