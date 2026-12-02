@@ -53,6 +53,7 @@ import type { IRoutineSlot } from "../../routine/models/RoutineSlot";
 import { Section } from "../../foundation/models/Section";
 import { User } from "../../foundation/models/User";
 import { emitExamSeatDayNotices } from "../../exams/services/ExamSeatPlanService";
+import { syncExamAttendance } from "../../exams/services/ExamAttendanceService";
 import { dateKeyOf } from "../../attendance/dates";
 import { dispatchAttendanceReminders } from "../../attendance/services/AttendanceReminderService";
 import { dispatchLibraryReminders } from "../../library/services/LibraryReminderService";
@@ -306,6 +307,8 @@ export interface TickSummary {
   staffMistakeDailySent: number;
   /** Owner 29 Nov 2026: exam-day morning seat notices written this pass (from 06:30, once a day). */
   examSeatDayEmitted: number;
+  /** D-#1709: exam-day attendance rows written/updated by the evening sync (after 18:00, once a day). */
+  examAttendanceSynced: number;
   /** Support profile (D-#1564, D-#1558): hourly safeguarding re-notices + the daily sweeps. */
   supportProfileSweeps: number;
   /** 11:00 improvement sweep (SP-4, D-#738): Office/Principal digests + class-teacher guardian alerts. */
@@ -373,6 +376,7 @@ export async function runSchedulerTick(now = new Date()): Promise<TickSummary> {
     taskGivenSummaryEmitted: 0,
     staffMistakeDailySent: 0,
     examSeatDayEmitted: 0,
+    examAttendanceSynced: 0,
     supportProfileSweeps: 0,
     improvementPendingEmitted: 0,
     improvementMissedEmitted: 0,
@@ -433,6 +437,17 @@ export async function runSchedulerTick(now = new Date()): Promise<TickSummary> {
     if (minutesOfDay(now) < 6 * 60 + 30) return;
     await runOnce(dateKey, "EXSEATDAY", async () => {
       summary.examSeatDayEmitted = await emitExamSeatDayNotices(now);
+    });
+  });
+
+  // D-#1709: exam-day attendance comes from the exam (invigilator absentees + viva absent taps). The
+  // returns and taps sync it as they happen; this pass is the safety net, once a day after 18:00 Dhaka
+  // (a tick before 18:00 returns without marking). Calendar cadence: an exam day may be a non-school day.
+  await family("exam attendance sync", async () => {
+    if (minutesOfDay(now) < 18 * 60) return;
+    await runOnce(dateKey, "EXAMATT", async () => {
+      const r = await syncExamAttendance(dateKey);
+      summary.examAttendanceSynced = r.created + r.updated;
     });
   });
 

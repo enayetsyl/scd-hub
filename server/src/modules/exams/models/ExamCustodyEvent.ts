@@ -27,6 +27,8 @@ export interface IExamCustodyEnvelope {
   roomNo: number;
   roomTitle: string;
   counts: { label: string; count: number }[];
+  /** SCRIPT_RETURN only (D-#1709): the room's seated students named on the scripts who did not sit the exam. */
+  absentStudentIds?: Types.ObjectId[];
 }
 
 export interface IExamCustodyEvent extends Document {
@@ -69,6 +71,7 @@ const EnvelopeSchema = new Schema<IExamCustodyEnvelope>(
     roomNo: { type: Number, required: true },
     roomTitle: { type: String, default: "" },
     counts: { type: [new Schema({ label: String, count: Number }, { _id: false })], default: [] },
+    absentStudentIds: { type: [Schema.Types.ObjectId], default: undefined },
   },
   { _id: false },
 );

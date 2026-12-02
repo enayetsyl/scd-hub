@@ -263,6 +263,10 @@ export interface EnvelopeRoomT {
   envelope: EnvelopeEventT | null;
   scriptsBack: EnvelopeEventT | null;
   unusedBack: EnvelopeEventT | null;
+  /** Everyone seated in the room (D-#1709). */
+  students: { studentId: string; name: string; schoolId: string; classLabelBn: string }[];
+  /** The absentees named when the scripts were handed back. */
+  absentStudentIds: string[];
 }
 
 const EVENT_FIELDS = `eventId declared counted status fromName toName at note`;
@@ -272,6 +276,8 @@ const ROOM_FIELDS = `
   envelope { ${EVENT_FIELDS} }
   scriptsBack { ${EVENT_FIELDS} }
   unusedBack { ${EVENT_FIELDS} }
+  students { studentId name schoolId classLabelBn }
+  absentStudentIds
 `;
 
 export const EXAM_ENVELOPE_STATUS = gql<{ examEnvelopeStatus: EnvelopeRoomT[] }, { seatPlanId: string }>`
@@ -290,10 +296,10 @@ export const GIVE_EXAM_ENVELOPE = gql<{ giveExamEnvelope: EnvelopeRoomT }, { sea
 
 export const RETURN_EXAM_ROOM_SCRIPTS = gql<
   { returnExamRoomScripts: EnvelopeRoomT },
-  { seatPlanId: string; roomNo: number; scripts: number; unused: number }
+  { seatPlanId: string; roomNo: number; scripts: number; unused: number; absentStudentIds?: string[] }
 >`
-  mutation ReturnExamRoomScripts($seatPlanId: String!, $roomNo: Int!, $scripts: Int!, $unused: Int!) {
-    returnExamRoomScripts(seatPlanId: $seatPlanId, roomNo: $roomNo, scripts: $scripts, unused: $unused) { ${ROOM_FIELDS} }
+  mutation ReturnExamRoomScripts($seatPlanId: String!, $roomNo: Int!, $scripts: Int!, $unused: Int!, $absentStudentIds: [String!]) {
+    returnExamRoomScripts(seatPlanId: $seatPlanId, roomNo: $roomNo, scripts: $scripts, unused: $unused, absentStudentIds: $absentStudentIds) { ${ROOM_FIELDS} }
   }
 `;
 
