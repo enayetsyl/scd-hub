@@ -248,6 +248,13 @@ export default function ExamScriptBatchesScreen({ route, navigation }: Props): R
       {ok ? <Notice message={ok} tone="ok" /> : null}
       {error ? <Notice message={error} tone="danger" /> : null}
       <Muted>{STR.sbtIntro}</Muted>
+      <View style={{ alignSelf: "flex-start" }}>
+        <Button
+          title={STR.sbgOpen}
+          variant="secondary"
+          onPress={() => navigation.navigate("ExamScriptGroupGive", { examId: examId ?? undefined })}
+        />
+      </View>
 
       {exams.length > 1 ? (
         <Card>

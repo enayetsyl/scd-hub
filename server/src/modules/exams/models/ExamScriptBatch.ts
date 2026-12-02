@@ -46,6 +46,9 @@ export interface IExamScriptBatch extends Document {
   cancelledAt?: Date;
   cancelledBy?: Types.ObjectId;
   cancelReason?: string;
+  /** One handover spanning several classes (e.g. every Book 1 Arabic script): the per-class batches
+   *  share this id, so the teacher accepts / submits / returns them once and Office receives once. */
+  groupId?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -70,6 +73,7 @@ const ExamScriptBatchSchema = new Schema<IExamScriptBatch>(
     cancelledAt: { type: Date },
     cancelledBy: { type: Schema.Types.ObjectId },
     cancelReason: { type: String, trim: true },
+    groupId: { type: Schema.Types.ObjectId },
   },
   { timestamps: true },
 );
@@ -78,5 +82,6 @@ ExamScriptBatchSchema.index({ paperId: 1, round: 1, status: 1 });
 // "My scripts" — the teacher's list.
 ExamScriptBatchSchema.index({ teacherUserId: 1, status: 1 });
 ExamScriptBatchSchema.index({ examId: 1 });
+ExamScriptBatchSchema.index({ groupId: 1 }, { sparse: true });
 
 export const ExamScriptBatch = model<IExamScriptBatch>("ExamScriptBatch", ExamScriptBatchSchema);
