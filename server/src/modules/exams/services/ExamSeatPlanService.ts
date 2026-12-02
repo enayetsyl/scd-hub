@@ -1000,13 +1000,21 @@ export async function emitExamSeatDayNotices(now: Date): Promise<number> {
 }
 
 /** The per-room envelope contents of a plan (what to put in each room envelope) with each room invigilator — the handover service reads it live. */
-export async function envelopesOfPlan(plan: IExamSeatPlan): Promise<{ rooms: (EnvelopeRoomShape & { invigilatorUserId: string; invigilatorName: string })[] }> {
+export interface EnvelopeStudentShape {
+  studentId: string;
+  name: string;
+  schoolId: string;
+  classLabelBn: string;
+}
+
+export async function envelopesOfPlan(plan: IExamSeatPlan): Promise<{ rooms: (EnvelopeRoomShape & { invigilatorUserId: string; invigilatorName: string; students: EnvelopeStudentShape[] })[] }> {
   const shaped = await shapePlan(plan);
   const env = computeEnvelopes(shaped.rooms);
   return {
     rooms: env.rooms.map((e) => {
       const r = shaped.rooms.find((x) => x.no === e.roomNo);
-      return { ...e, invigilatorUserId: r?.invigilatorUserId ?? "", invigilatorName: r?.invigilatorName ?? "" };
+      const students = (r?.tables ?? []).flatMap((t) => t.seats).filter((x) => x.studentId).map((x) => ({ studentId: x.studentId, name: x.name, schoolId: x.schoolId, classLabelBn: x.classLabelBn }));
+      return { ...e, invigilatorUserId: r?.invigilatorUserId ?? "", invigilatorName: r?.invigilatorName ?? "", students };
     }),
   };
 }

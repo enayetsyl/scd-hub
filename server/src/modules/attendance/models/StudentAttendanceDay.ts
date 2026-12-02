@@ -26,6 +26,8 @@ export interface IStudentAttendanceDay extends Document {
   /** Set when a past day is amended by Principal/Office (O2). */
   amendedBy?: Types.ObjectId;
   amendedAt?: Date;
+  /** "EXAM" = written by the exam-day sync (ExamAttendanceService), not a teacher (D-#1709). */
+  source?: "EXAM";
   createdAt: Date;
   updatedAt: Date;
 }
@@ -40,6 +42,7 @@ const StudentAttendanceDaySchema = new Schema<IStudentAttendanceDay>(
     markedAt: { type: Date, required: true },
     amendedBy: { type: Schema.Types.ObjectId, ref: "User" },
     amendedAt: { type: Date },
+    source: { type: String, enum: ["EXAM"] },
   },
   { timestamps: true },
 );

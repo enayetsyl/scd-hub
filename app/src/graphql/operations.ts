@@ -6000,6 +6000,16 @@ export const ATTENDANCE_UNIT_DAY = gql<
   }
 `;
 
+/** D-#1709: EXAM | NO_EXAM | NONE for a unit on a date (exam-day attendance). */
+export const ATTENDANCE_UNIT_EXAM_STATUS = gql<
+  { attendanceUnitExamStatus: string },
+  { unitType: string; unitId: string; dateKey: string }
+>`
+  query AttendanceUnitExamStatus($unitType: String!, $unitId: String!, $dateKey: String!) {
+    attendanceUnitExamStatus(unitType: $unitType, unitId: $unitId, dateKey: $dateKey)
+  }
+`;
+
 export const MARK_ATTENDANCE_UNIT = gql<
   { markAttendanceUnit: StudentAttendanceDayT },
   { unitType: string; unitId: string; dateKey: string; absentStudentIds: string[]; correctionReason?: CorrectionReasonVar | null }

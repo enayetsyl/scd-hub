@@ -21,6 +21,16 @@ const mockFirstPeriodTeacher = jest.fn();
 const mockFirstQuranSlotTeacher = jest.fn();
 const mockRosterForUnit = jest.fn();
 
+// D-#1709: exam-day status reads real Exam rows - these DB-free suites are always an ordinary day (own tests: examDayAttendance.test.ts).
+jest.mock("../modules/attendance/examDayStatus", () => ({
+  EXAM_DAY_REFUSAL: "exam day",
+  NO_EXAM_REFUSAL: "no exam",
+  examDayInfo: () => Promise.resolve({ inPeriod: false, examClassIds: new Set<string>() }),
+  statusOfClasses: () => "NONE",
+  classIdsByUnit: () => new Map(),
+  examUnitStatusFn: () => Promise.resolve(() => "NONE"),
+  unitExamStatus: () => Promise.resolve("NONE"),
+}));
 jest.mock("../modules/foundation/models/Section", () => ({
   Section: { findById: (id: unknown) => ({ lean: () => mockSectionFindById(id) }) },
 }));
