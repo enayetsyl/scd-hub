@@ -86,6 +86,13 @@ test("item states and chapter states, per book", async () => {
   expect(b.plans).toEqual({ total: 5, reviewed: 3, inReview: 1, notStarted: 1 });
   expect(cov.plans.total).toBe(5);
   expect(cov.questions).toEqual({ total: 5, reviewed: 2, inReview: 0, notStarted: 3 });
+  // D-#1710: chapter plans + session plans always add up to plans, at every level.
+  const add = (x: { total: number; reviewed: number; inReview: number; notStarted: number }, y: typeof x) =>
+    ({ total: x.total + y.total, reviewed: x.reviewed + y.reviewed, inReview: x.inReview + y.inReview, notStarted: x.notStarted + y.notStarted });
+  for (const c of b.chapters) expect(add(c.chapterPlans, c.sessionPlans)).toEqual(c.plans);
+  expect(add(b.chapterPlans, b.sessionPlans)).toEqual(b.plans);
+  expect(add(cov.chapterPlans, cov.sessionPlans)).toEqual(cov.plans);
+  expect(b.chapterPlans.total + b.sessionPlans.total).toBe(5);
 });
 
 test("rotation off: rounds are null; on: rounds follow position and currentRound is the lowest open one", async () => {
