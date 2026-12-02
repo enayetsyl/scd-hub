@@ -173,6 +173,7 @@ export default function ReviewHubScreen(): React.ReactElement {
   const { can } = useAuth();
   const toast = useToast();
   const canPath = can("plan_review:review") || can("question_review:review");
+  const canCoverage = canPath || can("review_program:supervise");
   const canStats = can("review_stats:view_own") || can("review_stats:view_all");
 
   const [q, refetch] = useQuery({ query: MY_REVIEW_HUB, requestPolicy: "cache-and-network" });
@@ -281,6 +282,16 @@ export default function ReviewHubScreen(): React.ReactElement {
             <Button title={STR.rpMore} onPress={() => void onMore()} loading={moreRes.fetching} disabled={!more.canRequest} variant="secondary" />
             <Muted style={{ marginTop: space(1) }}>{reason ?? STR.rpMoreHint}</Muted>
             {moreMsg ? <Notice message={moreMsg.text} tone={moreMsg.tone} /> : null}
+          </View>
+        ) : null}
+
+        {/* Coverage board (owner 2 Dec 2026): what is reviewed, in review and still needed, book by book. */}
+        {canCoverage ? (
+          <View style={{ marginBottom: space(3) }}>
+            <Card onPress={() => nav.dispatch(StackActions.push("ReviewCoverage"))}>
+              <Body style={{ fontWeight: "700" }}>{STR.rcvProgress} ›</Body>
+              <Muted style={{ marginTop: space(1) }}>{STR.rcvSubtitle}</Muted>
+            </Card>
           </View>
         ) : null}
 
