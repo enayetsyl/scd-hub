@@ -238,6 +238,8 @@ export interface ReviewCoverageChapterT {
   /** Rotation round (1-based), or null when rotation is off. */
   round: number | null;
   plans: ReviewCoverageCountsT;
+  chapterPlans: ReviewCoverageCountsT;
+  sessionPlans: ReviewCoverageCountsT;
   questions: ReviewCoverageCountsT;
   /** DONE | IN_REVIEW | PARTLY | NOT_STARTED */
   state: string;
@@ -258,6 +260,8 @@ export interface ReviewCoverageBookT {
   anchorWord: string;
   labelBn: string;
   plans: ReviewCoverageCountsT;
+  chapterPlans: ReviewCoverageCountsT;
+  sessionPlans: ReviewCoverageCountsT;
   questions: ReviewCoverageCountsT;
   chapterStates: ReviewCoverageStatesT;
   chapters: ReviewCoverageChapterT[];
@@ -269,6 +273,8 @@ export interface ReviewCoverageT {
   books: ReviewCoverageBookT[];
   chapterStates: ReviewCoverageStatesT;
   plans: ReviewCoverageCountsT;
+  chapterPlans: ReviewCoverageCountsT;
+  sessionPlans: ReviewCoverageCountsT;
   questions: ReviewCoverageCountsT;
 }
 
@@ -281,15 +287,21 @@ export const REVIEW_COVERAGE_QUERY = gql<{ reviewCoverage: ReviewCoverageT }, Re
       rotationChapters currentRound
       chapterStates { ${STATES} }
       plans { ${COUNTS} }
+      chapterPlans { ${COUNTS} }
+      sessionPlans { ${COUNTS} }
       questions { ${COUNTS} }
       books {
         key subject classLevel anchorWord labelBn
         plans { ${COUNTS} }
+        chapterPlans { ${COUNTS} }
+        sessionPlans { ${COUNTS} }
         questions { ${COUNTS} }
         chapterStates { ${STATES} }
         chapters {
           number position round state reviewerNames
           plans { ${COUNTS} }
+          chapterPlans { ${COUNTS} }
+          sessionPlans { ${COUNTS} }
           questions { ${COUNTS} }
         }
       }
