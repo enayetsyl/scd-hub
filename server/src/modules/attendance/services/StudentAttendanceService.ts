@@ -63,6 +63,7 @@ import {
   type UnitType,
 } from "../attendanceUnit";
 import { currentYearSectionFilter } from "../../foundation/services/currentYear";
+import { EXAM_DAY_REFUSAL, NO_EXAM_REFUSAL, examUnitStatusFn, unitExamStatus } from "../examDayStatus";
 
 export class AttendanceError extends Error {
   constructor(msg: string) {
@@ -311,8 +312,11 @@ async function upsertDay(
   // D-#944: what the list said before, and whose list it was — the correction note's owner.
   const before = existing ? existing.absentStudentIds.map((id) => id.toString()) : null;
   const owner = existing?.markedBy ?? null;
+  // D-#1709: an EXAM record belongs to the exam sync (marked as the Principal) - correcting it is no one's mistake.
+  const wasExam = existing?.source === "EXAM";
   if (existing) {
     existing.absentStudentIds = absentIds;
+    existing.source = undefined; // a person's save takes the record over from the exam sync (D-#1709)
     if (amend) {
       existing.amendedBy = new Types.ObjectId(actorId);
       existing.amendedAt = now;
@@ -347,7 +351,7 @@ async function upsertDay(
       replaced: !!existing,
     },
   });
-  if (before && owner) {
+  if (before && owner && !wasExam) {
     await recordAttendanceCorrection({
       unitType: unit.unitType === "section" ? "section" : "subjectGroup",
       unitId: unit.unitId,
@@ -419,6 +423,11 @@ export async function markAttendanceUnit(
 ): Promise<IStudentAttendanceDay> {
   parseDateKey(dateKey);
   await assertMayMarkUnit(ctx, unit, dateKey);
+  // D-#1709: on an exam day attendance comes from the exam (EXAM), and on a day with no exam for
+  // the class it is not taken at all (NO_EXAM) - a teacher marks neither.
+  const examStatus = await unitExamStatus(unit, dateKey);
+  if (examStatus === "NO_EXAM") throw new AttendanceError(NO_EXAM_REFUSAL);
+  if (examStatus === "EXAM") throw new AttendanceError(EXAM_DAY_REFUSAL);
   const todayKey = dateKeyOf(now);
   if (dateKey > todayKey) throw new AttendanceError("Cannot mark attendance for a future date");
   if (dateKey < todayKey) {
@@ -582,7 +591,10 @@ export async function myMarkingUnits(userId: string, dateKey: string): Promise<M
   }
 
   const out: MarkingUnit[] = [];
+  // D-#1709: exam-period days take no teacher attendance (EXAM = from the exam, NO_EXAM = none).
+  const examStatusOf = await examUnitStatusFn(dateKey);
   for (const unit of candidates.values()) {
+    if (examStatusOf(unit) !== "NONE") continue;
     const marker = await markerForUnit(unit, dateKey);
     if (marker.teacherId !== userId) continue; // not (or no longer) responsible
     const day = await StudentAttendanceDay.findOne({ ...unitFilter(unit), dateKey }).select("_id").lean();

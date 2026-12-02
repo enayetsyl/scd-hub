@@ -178,6 +178,10 @@ const mockMarkEscalation = jest.fn().mockResolvedValue(0);
 jest.mock("../modules/exams/services/ExamSeatPlanService", () => ({
   emitExamSeatDayNotices: () => Promise.resolve(0),
 }));
+// D-#1709: the evening exam-attendance sync reads real plans - stubbed (own tests: examDayAttendance.test.ts).
+jest.mock("../modules/exams/services/ExamAttendanceService", () => ({
+  syncExamAttendance: () => Promise.resolve({ created: 0, updated: 0 }),
+}));
 jest.mock("../modules/trackers/services/MarkReminderService", () => ({
   MARK_ESCALATION_MINUTES: 9 * 60 + 30,
   runMarkEscalation: (now: unknown) => mockMarkEscalation(now),
