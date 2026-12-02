@@ -33,6 +33,16 @@ import { Student } from "../../foundation/models/Student";
 import { User } from "../../foundation/models/User";
 import { Class } from "../../foundation/models/Class";
 import { personName } from "../../../lib/personName";
+import {
+  examSubjectRoster,
+  scriptBatchGroupsForExam,
+  createScriptBatchGroup,
+  acceptScriptBatchGroup,
+  submitScriptBatchGroup,
+  returnScriptBatchGroup,
+  receiveScriptBatchGroup,
+  type SubjectRosterRow,
+} from "../services/ExamScriptGroupService";
 
 function assertManager(ctx: AppContext): void {
   if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
@@ -120,6 +130,11 @@ BatchRef.implement({
     returnCustodyStatus: t.string({ nullable: true, resolve: (v) => v.returnCustodyStatus }),
     scriptsBackDeclared: t.int({ nullable: true, resolve: (v) => v.scriptsBackDeclared }),
     scriptsBackCounted: t.int({ nullable: true, resolve: (v) => v.scriptsBackCounted }),
+    groupId: t.string({
+      nullable: true,
+      description: "Set when this batch is one class of a multi-class handover (e.g. all Book 1 Arabic scripts).",
+      resolve: (v) => v.doc.groupId?.toString() ?? null,
+    }),
   }),
 });
 
@@ -373,6 +388,131 @@ builder.mutationField("receiveExamScriptBatch", (t) =>
         const batch = await receiveScriptBatch(args.batchId, args.countedCount, args.note ?? null, ctx.auth!.userId);
         return (await decorate([batch]))[0];
       } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Multi-class handover (owner 2 Dec 2026): e.g. all Book 1 Arabic scripts of Classes 1–3 to one
+// teacher in ONE handover. Stored as one batch per class sharing a groupId (ExamScriptGroupService).
+// ---------------------------------------------------------------------------
+
+const SubjectRosterRef = builder.objectRef<SubjectRosterRow>("ExamSubjectRosterStudent");
+SubjectRosterRef.implement({
+  fields: (t) => ({
+    id: t.exposeString("id"),
+    schoolId: t.exposeString("schoolId"),
+    name: t.exposeString("name"),
+    paperId: t.exposeString("paperId"),
+    classId: t.exposeString("classId"),
+    className: t.exposeString("className"),
+    classLevel: t.exposeInt("classLevel"),
+    bookCode: t.string({ nullable: true, resolve: (r) => r.bookCode }),
+    bookLabel: t.string({ nullable: true, resolve: (r) => r.bookLabel }),
+    takenRounds: t.intList({ resolve: (r) => r.takenRounds }),
+    doneRounds: t.intList({ resolve: (r) => r.doneRounds }),
+    checkerIds: t.stringList({ resolve: (r) => r.checkerIds }),
+  }),
+});
+
+builder.queryField("examSubjectRoster", (t) =>
+  t.field({
+    type: [SubjectRosterRef],
+    description: "Every student sitting one subject in this exam, across classes, with their Arabic book and batch rounds (Office / Principal).",
+    authScopes: { hasPermission: "exam_results:assign" },
+    args: { examId: t.arg.string({ required: true }), subject: t.arg.string({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      assertManager(ctx);
+      return examSubjectRoster(args.examId, args.subject);
+    },
+  }),
+);
+
+builder.queryField("examScriptBatchGroups", (t) =>
+  t.field({
+    type: [BatchRef],
+    description: "The class batches of every multi-class handover in this exam (Office / Principal); group them by groupId.",
+    authScopes: { hasPermission: "exam_results:assign" },
+    args: { examId: t.arg.string({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      assertManager(ctx);
+      return decorate(await scriptBatchGroupsForExam(args.examId));
+    },
+  }),
+);
+
+builder.mutationField("createExamScriptBatchGroup", (t) =>
+  t.field({
+    type: [BatchRef],
+    description: "Give a teacher ONE handover of scripts from several classes (one batch per class, shared groupId, one notice). All-or-nothing. Audited per class.",
+    authScopes: { hasPermission: "exam_results:assign" },
+    args: {
+      examId: t.arg.string({ required: true }),
+      subject: t.arg.string({ required: true }),
+      round: t.arg.int({ required: true }),
+      teacherUserId: t.arg.string({ required: true }),
+      studentIds: t.arg.stringList({ required: true }),
+    },
+    resolve: async (_root, args, ctx) => {
+      assertManager(ctx);
+      try {
+        return decorate(await createScriptBatchGroup(
+          { examId: args.examId, subject: args.subject, round: args.round, teacherUserId: args.teacherUserId, studentIds: args.studentIds },
+          ctx.auth!.userId,
+        ));
+      } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+builder.mutationField("acceptExamScriptBatchGroup", (t) =>
+  t.field({
+    type: [BatchRef],
+    description: "The teacher accepts a multi-class handover with ONE count (must equal the total; else accept class by class).",
+    authScopes: { hasPermission: "exam_custody:acknowledge" },
+    args: { groupId: t.arg.string({ required: true }), countedCount: t.arg.int({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      assertTeacher(ctx);
+      try { return decorate(await acceptScriptBatchGroup(args.groupId, args.countedCount, ctx.auth!.userId)); } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+builder.mutationField("submitExamScriptBatchGroup", (t) =>
+  t.field({
+    type: [BatchRef],
+    description: "The teacher submits every class of a multi-class handover at once (every student saved first).",
+    authScopes: { hasPermission: "exam_custody:acknowledge" },
+    args: { groupId: t.arg.string({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      assertTeacher(ctx);
+      try { return decorate(await submitScriptBatchGroup(args.groupId, ctx.auth!.userId)); } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+builder.mutationField("returnExamScriptBatchGroup", (t) =>
+  t.field({
+    type: [BatchRef],
+    description: "The teacher gives every class of a multi-class handover back with ONE count.",
+    authScopes: { hasPermission: "exam_custody:acknowledge" },
+    args: { groupId: t.arg.string({ required: true }), count: t.arg.int({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      assertTeacher(ctx);
+      try { return decorate(await returnScriptBatchGroup(args.groupId, args.count, ctx.auth!.userId)); } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+builder.mutationField("receiveExamScriptBatchGroup", (t) =>
+  t.field({
+    type: [BatchRef],
+    description: "Office counts a multi-class handover back in with ONE count (must equal what the teacher returned; else class by class).",
+    authScopes: { hasPermission: "exam_results:assign" },
+    args: { groupId: t.arg.string({ required: true }), countedCount: t.arg.int({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      assertManager(ctx);
+      try { return decorate(await receiveScriptBatchGroup(args.groupId, args.countedCount, ctx.auth!.userId)); } catch (err) { rethrow(err); }
     },
   }),
 );

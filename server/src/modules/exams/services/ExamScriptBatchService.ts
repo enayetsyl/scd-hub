@@ -20,7 +20,7 @@
  */
 import { Types } from "mongoose";
 import { ExamScriptBatch, SCRIPT_BATCH_OPEN, type IExamScriptBatch } from "../models/ExamScriptBatch";
-import { ExamPaper } from "../models/ExamPaper";
+import { ExamPaper, type IExamPaper } from "../models/ExamPaper";
 import { Exam } from "../models/Exam";
 import { ExamMark } from "../models/ExamMark";
 import { ExamCustodyEvent, type IExamCustodyEvent } from "../models/ExamCustodyEvent";
@@ -52,6 +52,14 @@ const DONE_STATES = ["SUBMITTED", "RETURNED"];
 const idStr = (v: unknown): string => String(v);
 
 export async function createScriptBatch(input: CreateBatchInput, actorId: string): Promise<IExamScriptBatch> {
+  const checked = await validateBatch(input, actorId);
+  return persistBatch(checked, input.teacherUserId, actorId, {});
+}
+
+type CheckedBatch = { paper: IExamPaper; round: 1 | 2 | 3; studentIds: string[] };
+
+/** Every rule of a new batch, without writing anything (so a multi-class handover is all-or-nothing). */
+async function validateBatch(input: CreateBatchInput, actorId: string): Promise<CheckedBatch> {
   const paper = await ExamPaper.findById(input.paperId);
   if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
   if (paper.tabulatedAt) throw new ExamError("সংকলিত বিষয়পত্রে নতুন খাতার ব্যাচ দেওয়া যাবে না");
@@ -105,7 +113,16 @@ export async function createScriptBatch(input: CreateBatchInput, actorId: string
       }
     }
   }
+  return { paper, round, studentIds };
+}
 
+async function persistBatch(
+  { paper, round, studentIds }: CheckedBatch,
+  teacherUserId: string,
+  actorId: string,
+  opts: { quiet?: boolean; groupId?: Types.ObjectId },
+): Promise<IExamScriptBatch> {
+  const input = { teacherUserId };
   // Duty row first (idempotent): CHECKER for the first check, RECHECKER for the later ones. The
   // paper-wide checker ≠ rechecker clash does not apply once a paper has batches (two teachers
   // sharing a class-subject check each other's scripts) — the per-student rule above covers it.
@@ -122,11 +139,13 @@ export async function createScriptBatch(input: CreateBatchInput, actorId: string
       itemKind: "ANSWER_SCRIPT",
       toUserId: input.teacherUserId,
       declaredCount: studentIds.length,
+      quiet: opts.quiet,
     },
     actorId,
   );
 
   const batch = await ExamScriptBatch.create({
+    ...(opts.groupId ? { groupId: opts.groupId } : {}),
     examId: paper.examId,
     paperId: paper._id,
     round,
@@ -149,6 +168,7 @@ export async function createScriptBatch(input: CreateBatchInput, actorId: string
       round,
       teacherUserId: input.teacherUserId,
       count: studentIds.length,
+      ...(opts.groupId ? { groupId: idStr(opts.groupId) } : {}),
     },
   });
   return batch;
@@ -400,6 +420,7 @@ async function finishSubmit(
   batch: IExamScriptBatch,
   actorId: string,
   forced: { reason: string; leaveUnsaved: boolean } | null,
+  quiet = false,
 ): Promise<IExamScriptBatch> {
   if (batch.status !== "ACCEPTED") {
     throw new ExamError(batch.status === "ISSUED" ? "আগে খাতা গ্রহণ (অ্যাকসেপ্ট) করুন" : "এই ব্যাচ আগেই জমা হয়েছে বা বাতিল হয়েছে");
@@ -444,6 +465,7 @@ async function finishSubmit(
   });
 
   // Best effort: a notification failure must never undo a submit.
+  if (quiet) return batch;
   try {
     const crosses = batch.round > 1 ? await crossCount(batch) : 0;
     const teacher = (await User.findById(forced ? idStr(batch.teacherUserId) : actorId)) as { nameBn?: string; name?: string } | null;
@@ -480,7 +502,7 @@ async function crossCount(batch: IExamScriptBatch): Promise<number> {
 
 /** After submitting, the teacher records the scripts going back to the issuer (CHECK_RETURN /
  *  RECHECK_RETURN with their count). Office then acknowledges — the custody chain does the rest. */
-export async function returnScriptBatch(batchId: string, count: number, actorId: string): Promise<IExamScriptBatch> {
+export async function returnScriptBatch(batchId: string, count: number, actorId: string, quiet = false): Promise<IExamScriptBatch> {
   const batch = await ExamScriptBatch.findById(batchId);
   if (!batch) throw new ExamError("খাতার ব্যাচ পাওয়া যায়নি");
   if (idStr(batch.teacherUserId) !== actorId) throw new ExamError("এই ব্যাচ আপনাকে দেওয়া হয়নি");
@@ -496,6 +518,7 @@ export async function returnScriptBatch(batchId: string, count: number, actorId:
       itemKind: "ANSWER_SCRIPT",
       toUserId: idStr(batch.issuedBy),
       declaredCount: count,
+      quiet,
     },
     actorId,
   );
@@ -622,4 +645,33 @@ export async function syncBatchAfterCancel(eventId: string, actorId: string): Pr
     back.returnCustodyEventId = undefined;
     await back.save();
   }
+}
+
+// ---------------------------------------------------------------------------
+// Multi-class handover (ExamScriptGroupService) — the same rules, reused.
+// ---------------------------------------------------------------------------
+
+export type { CheckedBatch };
+export const validateNewBatch = validateBatch;
+export const persistCheckedBatch = persistBatch;
+
+/** Submit one class of a multi-class handover without its own notice. `dryRun` only checks that every
+ *  student is saved (so the group can refuse before submitting any class). */
+export async function submitBatchQuietly(
+  batch: IExamScriptBatch,
+  actorId: string,
+  opts: { dryRun: boolean },
+): Promise<IExamScriptBatch> {
+  if (!opts.dryRun) return finishSubmit(batch, actorId, null, true);
+  if (batch.status !== "ACCEPTED") throw new ExamError("আগে খাতা গ্রহণ (অ্যাকসেপ্ট) করুন");
+  const paper = await ExamPaper.findById(batch.paperId);
+  if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
+  if (paper.tabulatedAt) throw new ExamError("সংকলিত বিষয়পত্রের ব্যাচ জমা দেওয়া যাবে না");
+  const lists = await questionListsFor(paper, batch.studentIds.map(idStr));
+  const saved = await savedStudentIds(batch, lists.keys());
+  const unsaved = batch.studentIds.filter((s) => !saved.has(idStr(s))).length;
+  if (unsaved > 0) {
+    throw new ExamError(`${bnNum(unsaved)} জন শিক্ষার্থীর নম্বর এখনো সংরক্ষণ হয়নি — সবার নম্বর সংরক্ষণ করে জমা দিন`);
+  }
+  return batch;
 }
