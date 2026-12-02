@@ -33,7 +33,7 @@ import Markdown from "./Markdown";
 import { Button } from "./ui";
 import { STR, bnNum, getActiveLang } from "../lib/labels";
 import { autoCloseRunning, hasReadingRule, readingUnmet, unmetRules, type Unmet } from "../lib/popupRules";
-import type { PopupActionT, PopupShowT } from "../graphql/popupNotice";
+import type { PopupActionT, PopupShowChildT, PopupShowT } from "../graphql/popupNotice";
 import { makeStyles, radius, space, typeScale, useColors } from "../theme";
 
 const TICK_MS = 250;
@@ -49,6 +49,8 @@ export interface PopupSheetProps {
   /** Resolves to an error message to show, or null when the answer was recorded. */
   onAct?: (action: PopupActionT, readMs: number) => Promise<string | null>;
   onSnooze?: (readMs: number) => void;
+  /** Per-child notice: answer ONE child. The host closes the sheet itself once every child is answered. */
+  onAnswerChild?: (studentId: string, action: PopupActionT) => Promise<{ error: string | null; children?: PopupShowChildT[]; complete?: boolean }>;
 }
 
 export function hintText(u: Unmet): string {
@@ -57,7 +59,7 @@ export function hintText(u: Unmet): string {
   return STR.ppHintAct;
 }
 
-export function PopupSheet({ show, position, reread = false, onSeen, onRead, onClose, onAct, onSnooze }: PopupSheetProps): React.ReactElement {
+export function PopupSheet({ show, position, reread = false, onSeen, onRead, onClose, onAct, onSnooze, onAnswerChild }: PopupSheetProps): React.ReactElement {
   const styles = useStyles();
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -76,6 +78,9 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
   // before anyone could read it (D-#917).
   const [actError, setActError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Per-child notice: each child's answer so far, kept here so a tap shows at once.
+  const [kids, setKids] = useState<PopupShowChildT[]>(show.children ?? []);
+  const [kidBusy, setKidBusy] = useState<string | null>(null);
 
   const layoutH = useRef(0);
   const contentH = useRef(0);
@@ -190,6 +195,28 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
     [readUnmet, refuse, onAct, busy, readMs],
   );
 
+  const answerKid = useCallback(
+    async (kid: PopupShowChildT, a: PopupActionT) => {
+      if (readUnmet.length > 0) {
+        refuse(readUnmet);
+        return;
+      }
+      if (!onAnswerChild || kidBusy || kid.choiceId === a.id) return;
+      setKidBusy(kid.studentId);
+      setActError(null);
+      const res = await onAnswerChild(kid.studentId, a);
+      setKidBusy(null);
+      if (res.error) {
+        setHint(null);
+        setActError(res.error);
+        return;
+      }
+      if (res.complete) closed.current = true;
+      setKids(res.children ?? kids.map((k) => (k.studentId === kid.studentId ? { ...k, choiceId: a.id } : k)));
+    },
+    [readUnmet, refuse, onAnswerChild, kidBusy, kids],
+  );
+
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollY.current = e.nativeEvent.contentOffset.y;
     if (!atEnd && scrollY.current + layoutH.current >= contentH.current - 8) setAtEnd(true);
@@ -207,7 +234,15 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
   const progress = !overflow || atEnd ? 1 : Math.min(1, (scrollY.current + layoutH.current) / Math.max(1, contentH.current));
   const minPct = rules.minReadSec > 0 ? Math.min(1, readMs / (rules.minReadSec * 1000)) : 1;
   // Re-reading: only a still-changeable CHOICE answer is offered; the rest is history.
-  const actions = reread ? (show.canChangeAnswer ? show.actions.filter((a) => a.kind === "CHOICE") : []) : show.actions;
+  const perChild = !!show.perChild && kids.length > 0;
+  const kidsLeft = kids.filter((k) => !k.choiceId).length;
+  // A finished per-child notice can be re-opened for changes only when the sender allowed it.
+  const kidsEditable = !reread || show.canChangeAnswer || kidsLeft > 0;
+  const choices = show.actions.filter((a) => a.kind === "CHOICE");
+  // Per-child: the CHOICE buttons live on each child's row; only the others stay at the bottom.
+  const actions = perChild
+    ? reread ? [] : show.actions.filter((a) => a.kind !== "CHOICE")
+    : reread ? (show.canChangeAnswer ? show.actions.filter((a) => a.kind === "CHOICE") : []) : show.actions;
   const chosen = show.actions.find((a) => a.id === show.choiceId);
   const canSnooze = !reread && rules.allowSnooze && show.snoozeCount < rules.maxSnooze && !!onSnooze;
 
@@ -287,7 +322,33 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
             scrollEventThrottle={32}
           >
             <Markdown source={body} />
-            {reread && chosen ? <Text style={styles.chosen}>{STR.ppYourAnswer.replace("{a}", label(chosen))}</Text> : null}
+            {reread && chosen && !perChild ? <Text style={styles.chosen}>{STR.ppYourAnswer.replace("{a}", label(chosen))}</Text> : null}
+            {perChild ? (
+              <View style={styles.kids}>
+                <Text style={styles.kidsHint}>{kidsLeft > 0 ? STR.ppChildLeft.replace("{n}", bnNum(kidsLeft)) : STR.ppChildHint}</Text>
+                {kids.map((k) => (
+                  <View key={k.studentId} style={styles.kidRow}>
+                    <Text style={styles.kidName}>{k.classLabel ? `${k.name} (${k.classLabel})` : k.name}</Text>
+                    <View style={styles.actRow}>
+                      {choices.map((a) => {
+                        const on = k.choiceId === a.id;
+                        return (
+                          <Button
+                            key={a.id}
+                            title={`${on ? "✓ " : ""}${label(a)}`}
+                            variant={on ? "primary" : "secondary"}
+                            loading={kidBusy === k.studentId}
+                            disabled={!kidsEditable && !!k.choiceId}
+                            onPress={() => void answerKid(k, a)}
+                            style={[styles.actBtn, readUnmet.length > 0 && styles.locked]}
+                          />
+                        );
+                      })}
+                    </View>
+                  </View>
+                ))}
+              </View>
+            ) : null}
           </ScrollView>
 
           {overflow && !atEnd ? (
@@ -328,7 +389,7 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
                 ))}
               </View>
             ) : null}
-            {actions.length === 0 || reread ? (
+            {actions.length === 0 || reread || (perChild && !rules.mustAct && rules.closeButton) ? (
               <Button
                 title={scrollLeft ? STR.ppScrollDown : timeLeft ? STR.ppCloseIn.replace("{n}", bnNum(timeLeft)) : STR.close}
                 variant={actions.length > 0 ? "secondary" : "primary"}
@@ -398,6 +459,10 @@ const useStyles = makeStyles((colors) => ({
   body: { flexGrow: 0, flexShrink: 1, marginTop: space(2) },
   bodyInner: { paddingHorizontal: space(4), paddingBottom: space(2) },
   chosen: { ...typeScale.body, color: colors.primary, marginTop: space(2) },
+  kids: { gap: space(3), marginTop: space(3) },
+  kidsHint: { ...typeScale.caption, color: colors.textSecondary },
+  kidRow: { gap: space(2), borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: space(3) },
+  kidName: { ...typeScale.body, color: colors.textPrimary, fontWeight: "600" },
   more: {
     alignSelf: "center",
     backgroundColor: colors.goldContainer,

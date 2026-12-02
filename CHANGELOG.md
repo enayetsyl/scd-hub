@@ -1977,3 +1977,4 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 - 2026-12-02 feat(attendance): exam-day attendance from the exam — NO_EXAM days not asked/counted, EXAM days auto from seat plan + invigilator absentees + viva absent; absentee chips at খাতা জমা দিলাম; scheduler sync (D-#1709) — commit TBD
 - 2026-12-02 fix(payroll): the পেমেন্ট এক্সপোর্ট card on an approved run gets a note + a "ব্যাংকের চিঠি ও শিট (PDF)" button (it read as an empty heading) — commit TBD
 - 2026-12-02 feat(review): coverage board shows chapter plans and session plans separately, with a definition line (D-#1710) — commit TBD
+- 2026-12-02 feat(popup): one answer per child on guardian pop-ups (perChild) + per-child report (D-#1711) — commit TBD

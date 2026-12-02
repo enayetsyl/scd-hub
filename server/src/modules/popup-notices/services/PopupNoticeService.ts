@@ -146,6 +146,8 @@ export interface PopupNoticeInput {
   repeat?: string | null;
   /** D-#913: "MEETING_SUMMARIES" ends it per person when their work is done. Absent on a re-save keeps the stored value. */
   doneWhen?: string | null;
+  /** One answer per child (guardians only, 2+ CHOICE buttons). Absent on a re-save = keep. */
+  perChild?: boolean | null;
 }
 
 const isHttps = (u: string) => /^https:\/\/\S+$/i.test(u);
@@ -266,6 +268,15 @@ function normalizeDoneWhen(value: string | null | undefined, audience: PopupAudi
   return value as PopupDoneWhen;
 }
 
+/** Per-child answers (owner, 2026-12-02): guardians only, and at least two CHOICE buttons to pick from. */
+export function normalizePerChild(value: boolean | null | undefined, audience: PopupAudience, actions: PopupAction[]): boolean {
+  if (!value) return false;
+  const touches = audienceTouches(audience);
+  if (touches.staff || !touches.guardian) throw new PopupNoticeError("প্রতি সন্তানের আলাদা উত্তর শুধু অভিভাবকদের বার্তায় চলে");
+  if (actions.filter((a) => a.kind === "CHOICE").length < 2) throw new PopupNoticeError("প্রতি সন্তানের আলাদা উত্তরের জন্য অন্তত দুটি উত্তর বোতাম (বেছে নেওয়ার) দিন");
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // Personalisation (D-#854: a tailored message)
 // ---------------------------------------------------------------------------
@@ -319,6 +330,7 @@ export interface PopupNoticeDTO {
   endsOn: string;
   repeat: string;
   doneWhen: string | null;
+  perChild: boolean;
   status: string;
   displayStatus: PopupDisplayStatus;
   version: number;
@@ -414,6 +426,7 @@ function toDTO(
     endsOn: n.endsOn,
     repeat: n.repeat,
     doneWhen: n.doneWhen ?? null,
+    perChild: !!n.perChild,
     status: n.status,
     displayStatus: displayStatus(n, now),
     version: n.version ?? 1,
@@ -473,7 +486,13 @@ export async function savePopupDraft(ctx: AppContext, id: string | null | undefi
   const fields = { ...content, audience, audienceListId, audienceSummary, rules, actions, ...schedule, updatedBy: userId };
 
   if (!id) {
-    const created = await PopupNotice.create({ ...fields, doneWhen: normalizeDoneWhen(input.doneWhen, audience), status: "DRAFT", createdBy: userId });
+    const created = await PopupNotice.create({
+      ...fields,
+      doneWhen: normalizeDoneWhen(input.doneWhen, audience),
+      perChild: normalizePerChild(input.perChild, audience, actions),
+      status: "DRAFT",
+      createdBy: userId,
+    });
     return loadDTO(created);
   }
   const n = await mustFind(id);
@@ -481,7 +500,8 @@ export async function savePopupDraft(ctx: AppContext, id: string | null | undefi
   assertCanSendTo(ctx, n.audience);
   // The composer does not send doneWhen yet, so its re-save must not drop a stored one.
   const doneWhen = normalizeDoneWhen(input.doneWhen === undefined ? n.doneWhen : input.doneWhen, audience);
-  n.set({ ...fields, doneWhen });
+  const perChild = normalizePerChild(input.perChild === undefined ? n.perChild : input.perChild, audience, actions);
+  n.set({ ...fields, doneWhen, perChild });
   await n.save();
   return loadDTO(n);
 }
@@ -518,6 +538,7 @@ export async function publishPopupNotice(ctx: AppContext, id: string, now = new 
   if (n.status !== "DRAFT") throw new PopupNoticeError("বার্তাটি আগেই পাঠানো হয়েছে");
   assertCanSendTo(ctx, n.audience);
   if (audienceIsEmpty(n.audience)) throw new PopupNoticeError("কাকে পাঠাবেন তা বাছাই করুন");
+  normalizePerChild(n.perChild, n.audience, n.actions ?? []);
   if (n.endsOn < dhakaDayKey(now)) throw new PopupNoticeError("শেষের তারিখ পেরিয়ে গেছে — তারিখ বদলে আবার পাঠান");
 
   const resolved = await resolveAudience(n.audience, now);
@@ -599,7 +620,7 @@ export async function editLiveNotice(ctx: AppContext, id: string, input: EditLiv
     // button ("উত্তর আর বদলানো যাবে না") and the report kept counting the person as done.
     // The first answer stays in its POPUP_NOTICE_ANSWERED audit.
     const rows = { noticeId: n._id, test: false, reachable: true };
-    await PopupNoticeRecipient.updateMany(rows, { $set: { doneAt: null, pending: true, closeMethod: null, choiceId: null, actedAt: null } });
+    await PopupNoticeRecipient.updateMany(rows, { $set: { doneAt: null, pending: true, closeMethod: null, choiceId: null, childChoices: [], actedAt: null } });
     // An answer always set readAt, so an answered row falls back to READ.
     await PopupNoticeRecipient.updateMany({ ...rows, state: "ACTED" }, { $set: { state: "READ" } });
   }
@@ -678,6 +699,7 @@ export async function duplicatePopupNotice(ctx: AppContext, id: string, now = ne
     endsOn: addDays(today, 7),
     repeat: n.repeat,
     doneWhen: n.doneWhen ?? null,
+    perChild: !!n.perChild,
     status: "DRAFT",
     createdBy: userId,
     updatedBy: userId,
@@ -697,12 +719,15 @@ export async function sendPopupTestToMe(ctx: AppContext, id: string): Promise<bo
     // Sample values, so a sender sees how the merge fields will read for a guardian.
     childNames: ["(সন্তানের নাম)"],
     classLabels: ["(শ্রেণি)"],
+    // A per-child test needs one sample child to answer for.
+    childIds: n.perChild ? [new Types.ObjectId()] : [],
+    childClassLabels: ["(শ্রেণি)"],
     group: ROLE_FROM_BN[me.role] ?? me.role,
     phone: me.phone ?? "",
   };
   await PopupNoticeRecipient.findOneAndUpdate(
     { noticeId: n._id, recipientKind: "USER", recipientId: me._id, test: true },
-    { $set: { ...recipientDoc(n._id, { kind: "USER", id: me._id, reachable: true, vars }, true), doneAt: null, closeMethod: null, choiceId: null, actedAt: null, readAt: null, firstSeenAt: null, lastSeenAt: null } },
+    { $set: { ...recipientDoc(n._id, { kind: "USER", id: me._id, reachable: true, vars }, true), doneAt: null, closeMethod: null, choiceId: null, childChoices: [], actedAt: null, readAt: null, firstSeenAt: null, lastSeenAt: null } },
     { upsert: true },
   );
   return true;
@@ -753,6 +778,29 @@ export interface PopupShow {
   snoozeCount: number;
   canChangeAnswer: boolean;
   todayKey: string;
+  /** One answer per child: the app draws one row per entry of `children`. */
+  perChild: boolean;
+  children: PopupShowChild[];
+}
+
+export interface PopupShowChild {
+  studentId: string;
+  name: string;
+  classLabel: string;
+  choiceId: string | null;
+}
+
+/** The recipient's children with each one's answer so far (empty unless the notice is per-child). */
+export function childrenOf(n: Pick<IPopupNotice, "perChild">, r: Pick<IPopupNoticeRecipient, "vars" | "childChoices">): PopupShowChild[] {
+  if (!n.perChild) return [];
+  const ids = r.vars?.childIds ?? [];
+  const answers = new Map((r.childChoices ?? []).map((c) => [c.studentId.toString(), c.choiceId]));
+  return ids.map((id, i) => ({
+    studentId: id.toString(),
+    name: r.vars?.childNames?.[i] ?? "",
+    classLabel: r.vars?.childClassLabels?.[i] ?? r.vars?.classLabels?.[i] ?? "",
+    choiceId: answers.get(id.toString()) ?? null,
+  }));
 }
 
 function showOf(n: IPopupNotice, r: IPopupNoticeRecipient, fromLabel: string, todayKey: string, now: Date): PopupShow {
@@ -775,6 +823,8 @@ function showOf(n: IPopupNotice, r: IPopupNoticeRecipient, fromLabel: string, to
     snoozeCount: r.snoozeCount ?? 0,
     canChangeAnswer: (live || !!r.test) && !!n.rules.allowAnswerChange && (n.actions ?? []).some((a) => a.kind === "CHOICE"),
     todayKey,
+    perChild: !!n.perChild,
+    children: childrenOf(n, r),
   };
 }
 
@@ -922,12 +972,15 @@ export async function recordPopupEvent(ctx: AppContext, input: PopupEventInput, 
       state = maxState(state, method === "button" ? "READ" : "SEEN");
       if (method === "button" && !r.readAt) set.readAt = now;
       // A task-tied notice is done by the work, not the ✕ (D-#913) — it returns tomorrow.
-      if (!r.doneAt && (!n.doneWhen || r.test)) set.doneAt = now;
+      // A per-child notice with an unanswered child is not finished by ✕ — it returns on the next open.
+      const childLeft = !!n.perChild && !r.test && childrenOf(n, r).some((c) => !c.choiceId);
+      if (!r.doneAt && (!n.doneWhen || r.test) && !childLeft) set.doneAt = now;
       set.closeMethod = method as PopupCloseMethod;
       set.pending = false;
       break;
     }
     case "ACTED": {
+      if (n.perChild) throw new PopupNoticeError("প্রতিটি সন্তানের জন্য আলাদা করে উত্তর দিন");
       const action = (n.actions ?? []).find((a) => a.id === input.choiceId);
       if (!action) throw new PopupNoticeError("এই উত্তরটি বার্তায় নেই");
       if (r.choiceId && r.choiceId !== action.id) {
@@ -970,6 +1023,104 @@ export async function recordPopupEvent(ctx: AppContext, input: PopupEventInput, 
   return saved ? showOf(n, saved, sender ? ROLE_FROM_BN[sender.role] ?? sender.name : "", todayKey, now) : null;
 }
 
+export interface PopupChildAnswerInput {
+  noticeId: string;
+  studentId: string;
+  choiceId: string;
+  test?: boolean | null;
+  device?: string | null;
+}
+
+/**
+ * Per-child notice: the guardian answers ONE child (owner, 2026-12-02). It is the caller's own
+ * row, the child must be one of the row's frozen children, and the answer must be a CHOICE
+ * button. Each answer is its own atomic write, so two quick taps on two children cannot undo
+ * each other. When every child has an answer the row is ACTED and done. A changed answer needs
+ * `allowAnswerChange`, or the row not yet being complete.
+ */
+export async function answerPopupChild(ctx: AppContext, input: PopupChildAnswerInput, now = new Date()): Promise<PopupShow | null> {
+  const me = meOf(ctx);
+  if (!me) throw new ForbiddenError("Unauthenticated");
+  const noticeId = oid(input.noticeId);
+  const r = await PopupNoticeRecipient.findOne({ noticeId, recipientKind: me.kind, recipientId: me.id, test: !!input.test });
+  if (!r || !r.reachable) throw new PopupNoticeError("বার্তাটি আপনার জন্য নয়");
+  const n = await PopupNotice.findById(noticeId);
+  if (!n || n.status === "WITHDRAWN" || (n.status === "DRAFT" && !r.test)) throw new PopupNoticeError("বার্তাটি আর চলছে না");
+  if (!n.perChild) throw new PopupNoticeError("এই বার্তায় প্রতি সন্তানের আলাদা উত্তর নেই");
+  const live = n.status === "PUBLISHED" && displayStatus(n, now) === "LIVE";
+  if (!live && !r.test) throw new PopupNoticeError("বার্তাটি আর চলছে না");
+  if (!Types.ObjectId.isValid(input.studentId)) throw new PopupNoticeError("এই সন্তান বার্তাটির তালিকায় নেই");
+  const sid = new Types.ObjectId(input.studentId);
+  if (!(r.vars?.childIds ?? []).some((c) => c.equals(sid))) throw new PopupNoticeError("এই সন্তান বার্তাটির তালিকায় নেই");
+  const action = (n.actions ?? []).find((a) => a.id === input.choiceId && a.kind === "CHOICE");
+  if (!action) throw new PopupNoticeError("এই উত্তরটি বার্তায় নেই");
+
+  const before = childrenOf(n, r);
+  const existing = before.find((c) => c.studentId === sid.toString())?.choiceId ?? null;
+  const wasComplete = before.every((c) => !!c.choiceId);
+  if (existing && existing !== action.id) {
+    if (!((live || r.test) && (n.rules.allowAnswerChange || !wasComplete))) throw new PopupNoticeError("উত্তর আর বদলানো যাবে না");
+  }
+  if (existing !== action.id) {
+    if (existing) {
+      await PopupNoticeRecipient.updateOne(
+        { _id: r._id },
+        { $set: { "childChoices.$[c].choiceId": action.id, "childChoices.$[c].at": now } },
+        { arrayFilters: [{ "c.studentId": sid }] },
+      );
+    } else {
+      const res = await PopupNoticeRecipient.updateOne(
+        { _id: r._id, "childChoices.studentId": { $ne: sid } },
+        { $push: { childChoices: { studentId: sid, choiceId: action.id, at: now } } },
+      );
+      if (res.modifiedCount === 0) {
+        // A second device answered the same child a moment ago — the later tap wins.
+        await PopupNoticeRecipient.updateOne(
+          { _id: r._id },
+          { $set: { "childChoices.$[c].choiceId": action.id, "childChoices.$[c].at": now } },
+          { arrayFilters: [{ "c.studentId": sid }] },
+        );
+      }
+    }
+  }
+
+  const fresh = await PopupNoticeRecipient.findById(r._id);
+  if (!fresh) return null;
+  const complete = childrenOf(n, fresh).every((c) => !!c.choiceId);
+  const set: Record<string, unknown> = { pending: false };
+  if (!fresh.readAt) set.readAt = now;
+  if (complete) {
+    set.state = "ACTED";
+    set.actedAt = now;
+    if (!fresh.doneAt) set.doneAt = now;
+    set.closeMethod = "action";
+  } else {
+    set.state = maxState(fresh.state, "READ");
+  }
+  const update: Record<string, unknown> = { $set: set };
+  const device = (input.device ?? "").toLowerCase();
+  if (DEVICE_KINDS.has(device)) update.$addToSet = { deviceKinds: device };
+  // Not complete yet: the filter keeps a concurrent completing write (ACTED) from being knocked back to READ.
+  const saved = complete
+    ? await PopupNoticeRecipient.findOneAndUpdate({ _id: r._id }, update, { new: true })
+    : ((await PopupNoticeRecipient.findOneAndUpdate({ _id: r._id, state: { $ne: "ACTED" } }, update, { new: true })) ??
+      (await PopupNoticeRecipient.findById(r._id)));
+
+  if (!r.test && existing !== action.id) {
+    await writeAudit({
+      eventKind: "POPUP_NOTICE_ANSWERED",
+      actorId: me.id,
+      actorRole: ctx.auth!.role,
+      targetId: n._id,
+      targetKind: "PopupNotice",
+      meta: { choiceId: action.id, previous: existing, studentId: sid.toString() },
+    });
+  }
+  const todayKey = dhakaDayKey(now);
+  const sender = (await namesOf([n.publishedBy ?? n.createdBy])).get((n.publishedBy ?? n.createdBy).toString());
+  return saved ? showOf(n, saved, sender ? ROLE_FROM_BN[sender.role] ?? sender.name : "", todayKey, now) : null;
+}
+
 export interface PopupHistoryRow {
   show: PopupShow;
   publishedAt: string | null;
@@ -1004,7 +1155,12 @@ export async function myPopupHistoryPage(ctx: AppContext, args: PageArgs = {}, n
         return [{
           show,
           publishedAt: n.publishedAt ? n.publishedAt.toISOString() : null,
-          choiceLabel: (n.actions ?? []).find((a) => a.id === r.choiceId)?.labelBn ?? "",
+          choiceLabel: n.perChild
+            ? childrenOf(n, r)
+                .filter((c) => c.choiceId)
+                .map((c) => `${c.name}: ${(n.actions ?? []).find((a) => a.id === c.choiceId)?.labelBn ?? ""}`)
+                .join(", ")
+            : (n.actions ?? []).find((a) => a.id === r.choiceId)?.labelBn ?? "",
           live: displayStatus(n, now) === "LIVE",
         }];
       });
@@ -1025,6 +1181,18 @@ export interface PopupReportGroup {
   done: number;
 }
 
+/** One child on a per-child report (de-duplicated across the guardians linked to the same child). */
+export interface PopupReportChild {
+  studentId: string;
+  name: string;
+  classLabel: string;
+  choiceId: string | null;
+  choiceLabel: string;
+  guardianName: string;
+  /** False = the family has no app login, so no answer can come. */
+  reachable: boolean;
+}
+
 export interface PopupReport {
   noticeId: string;
   recipients: number;
@@ -1035,16 +1203,74 @@ export interface PopupReport {
   acted: number;
   done: number;
   notSeen: number;
+  /** Per-child notice: `choices` then count CHILDREN, and `children` lists every child. */
+  perChild: boolean;
+  childTotal: number;
+  childAnswered: number;
+  childUnanswered: number;
+  childUnreachable: number;
+  children: PopupReportChild[];
   choices: Array<{ id: string; label: string; count: number }>;
   groups: PopupReportGroup[];
 }
 
-type RecipientLean = Pick<IPopupNoticeRecipient, "state" | "doneAt" | "reachable" | "choiceId" | "vars">;
+type RecipientLean = Pick<IPopupNoticeRecipient, "state" | "doneAt" | "reachable" | "choiceId" | "vars" | "childChoices" | "recipientKind">;
+
+/** Per-child report body: each child once, with the latest answer from any linked guardian. */
+function childReport(
+  n: IPopupNotice,
+  rows: RecipientLean[],
+): Pick<PopupReport, "childTotal" | "childAnswered" | "childUnanswered" | "childUnreachable" | "children" | "choices"> {
+  const labelOf = new Map((n.actions ?? []).map((a) => [a.id, a.labelBn]));
+  const byChild = new Map<string, PopupReportChild & { at: number; guardians: Set<string> }>();
+  for (const r of rows) {
+    const ids = r.vars?.childIds ?? [];
+    const answers = new Map((r.childChoices ?? []).map((c) => [c.studentId.toString(), c]));
+    ids.forEach((id, i) => {
+      const key = id.toString();
+      const a = answers.get(key);
+      const cur = byChild.get(key) ?? {
+        studentId: key,
+        name: r.vars?.childNames?.[i] ?? "",
+        classLabel: r.vars?.childClassLabels?.[i] ?? r.vars?.classLabels?.[i] ?? "",
+        choiceId: null,
+        choiceLabel: "",
+        guardianName: "",
+        reachable: false,
+        at: 0,
+        guardians: new Set<string>(),
+      };
+      // A STUDENT row is a child with no guardian record: its `vars.name` is the child, not a guardian.
+      // Reachable guardians' names win over unreachable ones, whichever row comes first.
+      if (r.recipientKind === "GUARDIAN" && r.vars?.name) {
+        if (r.reachable && !cur.reachable) cur.guardians.clear();
+        if (r.reachable || !cur.reachable) cur.guardians.add(r.vars.name);
+      }
+      if (r.reachable) cur.reachable = true;
+      if (a && a.at.getTime() >= cur.at) {
+        cur.choiceId = a.choiceId;
+        cur.choiceLabel = labelOf.get(a.choiceId) ?? "";
+        cur.at = a.at.getTime();
+      }
+      byChild.set(key, cur);
+    });
+  }
+  const all = [...byChild.values()].sort((x, y) => x.classLabel.localeCompare(y.classLabel) || x.name.localeCompare(y.name));
+  const reach = all.filter((c) => c.reachable);
+  return {
+    childTotal: reach.length,
+    childAnswered: reach.filter((c) => c.choiceId).length,
+    childUnanswered: reach.filter((c) => !c.choiceId).length,
+    childUnreachable: all.length - reach.length,
+    children: all.map(({ at: _at, guardians, ...c }) => ({ ...c, guardianName: [...guardians].join(", ") })),
+    choices: (n.actions ?? []).filter((a) => a.kind === "CHOICE").map((a) => ({ id: a.id, label: a.labelBn, count: reach.filter((c) => c.choiceId === a.id).length })),
+  };
+}
 
 export async function popupNoticeReport(id: string): Promise<PopupReport> {
   const n = await mustFind(id);
   const rows = (await PopupNoticeRecipient.find({ noticeId: n._id, test: false })
-    .select("state doneAt reachable choiceId vars.group")
+    .select(n.perChild ? "state doneAt reachable choiceId childChoices vars recipientKind" : "state doneAt reachable choiceId vars.group")
     .lean()) as unknown as RecipientLean[];
   const reach = rows.filter((r) => r.reachable);
   const atLeast = (r: RecipientLean, s: PopupState) => POPUP_STATE_RANK[r.state] >= POPUP_STATE_RANK[s];
@@ -1059,7 +1285,14 @@ export async function popupNoticeReport(id: string): Promise<PopupReport> {
     if (r.doneAt) g.done += 1;
     groups.set(key, g);
   }
+  const kids = n.perChild ? childReport(n, rows) : null;
   return {
+    perChild: !!n.perChild,
+    childTotal: kids?.childTotal ?? 0,
+    childAnswered: kids?.childAnswered ?? 0,
+    childUnanswered: kids?.childUnanswered ?? 0,
+    childUnreachable: kids?.childUnreachable ?? 0,
+    children: kids?.children ?? [],
     noticeId: n._id.toString(),
     recipients: rows.length,
     reachable: reach.length,
@@ -1069,9 +1302,11 @@ export async function popupNoticeReport(id: string): Promise<PopupReport> {
     acted: reach.filter((r) => r.state === "ACTED").length,
     done: reach.filter((r) => !!r.doneAt).length,
     notSeen: reach.filter((r) => r.state === "NOT_SEEN").length,
-    choices: (n.actions ?? [])
-      .filter((a) => a.kind === "CHOICE" || a.kind === "ACK")
-      .map((a) => ({ id: a.id, label: a.labelBn, count: reach.filter((r) => r.choiceId === a.id).length })),
+    choices:
+      kids?.choices ??
+      (n.actions ?? [])
+        .filter((a) => a.kind === "CHOICE" || a.kind === "ACK")
+        .map((a) => ({ id: a.id, label: a.labelBn, count: reach.filter((r) => r.choiceId === a.id).length })),
     groups: [...groups.values()].sort((a, b) => a.group.localeCompare(b.group)),
   };
 }
@@ -1116,7 +1351,7 @@ export async function popupRecipientsPage(id: string, filter: string | null | un
   else if (f === "not_done") Object.assign(q, { reachable: true, doneAt: null });
   else if (f === "done") Object.assign(q, { reachable: true, doneAt: { $ne: null } });
   else if (f === "unreachable") Object.assign(q, { reachable: false });
-  else if (f.startsWith("choice:")) Object.assign(q, { reachable: true, choiceId: f.slice(7) });
+  else if (f.startsWith("choice:")) Object.assign(q, n.perChild ? { reachable: true, "childChoices.choiceId": f.slice(7) } : { reachable: true, choiceId: f.slice(7) });
   const labelOf = new Map((n.actions ?? []).map((a) => [a.id, a.labelBn]));
   return queryPage(PopupNoticeRecipient, q, { "vars.group": 1, "vars.name": 1, _id: 1 }, args, (docs) =>
     (docs as unknown as IPopupNoticeRecipient[]).map((r) => ({
@@ -1129,7 +1364,12 @@ export async function popupRecipientsPage(id: string, filter: string | null | un
       state: r.state,
       done: !!r.doneAt,
       closeMethod: r.closeMethod ?? "",
-      choiceLabel: r.choiceId ? labelOf.get(r.choiceId) ?? "" : "",
+      choiceLabel: n.perChild
+        ? childrenOf(n, r)
+            .filter((c) => c.choiceId)
+            .map((c) => `${c.name}: ${labelOf.get(c.choiceId!) ?? ""}`)
+            .join(", ")
+        : r.choiceId ? labelOf.get(r.choiceId) ?? "" : "",
       lastSeenAt: r.lastSeenAt ? r.lastSeenAt.toISOString() : null,
       showCount: r.showCount ?? 0,
       readMs: r.readMs ?? 0,

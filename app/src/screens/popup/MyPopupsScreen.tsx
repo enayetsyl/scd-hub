@@ -10,7 +10,7 @@
 import React, { useState } from "react";
 import { Platform, View } from "react-native";
 import { useMutation, useQuery } from "urql";
-import { MY_POPUP_HISTORY_PAGE, RECORD_POPUP_EVENT, type PopupHistoryRowT } from "../../graphql/popupNotice";
+import { ANSWER_POPUP_CHILD, MY_POPUP_HISTORY_PAGE, RECORD_POPUP_EVENT, type PopupHistoryRowT } from "../../graphql/popupNotice";
 import { Badge, Body, Card, EmptyState, ErrorBanner, Loader, Muted, Screen } from "../../components/ui";
 import { Pager } from "../../components/Pager";
 import { PopupSheet } from "../../components/PopupSheet";
@@ -31,6 +31,7 @@ export default function MyPopupsScreen(): React.ReactElement {
   const [page, setPage] = useState(1);
   const [q, refetch] = useQuery({ query: MY_POPUP_HISTORY_PAGE, variables: { page, pageSize: PAGE_SIZE }, requestPolicy: "cache-and-network" });
   const [, record] = useMutation(RECORD_POPUP_EVENT);
+  const [, answerChild] = useMutation(ANSWER_POPUP_CHILD);
   const [open, setOpen] = useState<PopupHistoryRowT | null>(null);
   const en = getActiveLang() === "en";
 
@@ -66,6 +67,17 @@ export default function MyPopupsScreen(): React.ReactElement {
           show={open.show}
           reread
           onClose={() => setOpen(null)}
+          onAnswerChild={async (studentId, action) => {
+            const res = await answerChild({ input: { noticeId: open.show.noticeId, studentId, choiceId: action.id, device: Platform.OS } });
+            if (res.error) return { error: friendlyError(res.error) };
+            const next = res.data?.answerPopupChild;
+            const complete = !!next && next.children.every((c) => !!c.choiceId);
+            if (complete) {
+              setOpen(null);
+              refetch({ requestPolicy: "network-only" });
+            }
+            return { error: null, children: next?.children, complete };
+          }}
           onAct={async (action, readMs) => {
             const res = await record({ input: { noticeId: open.show.noticeId, kind: "ACTED", choiceId: action.id, readMs, device: Platform.OS } });
             if (res.error) return friendlyError(res.error);
