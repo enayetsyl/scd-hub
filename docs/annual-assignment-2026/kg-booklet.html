@@ -89,6 +89,11 @@ table.tt{width:100%;border-collapse:collapse;font-size:10pt}
 .sgn{font-family:"TiroSign","TiroBn",sans-serif}
 body,.page{font-synthesis:none}
 .grp{white-space:nowrap}
+.wlines{display:grid;grid-template-columns:1fr;margin-top:.5mm}
+.wlines.c2{grid-template-columns:1fr 1fr;grid-template-rows:repeat(var(--rows),auto);grid-auto-flow:column;column-gap:10mm}
+.tight .wln{height:6.4mm}
+.tight .draw{min-height:20mm}
+.wln{display:block;height:7.4mm;border-bottom:.3mm solid var(--ink)}
 .en{font-size:.93em}
 .ins .en{font-weight:400}
 .mt{display:flex;gap:5mm;align-items:flex-start;margin-top:.5mm}
@@ -128,6 +133,9 @@ const T = (no, ins, body = "", end = "") => ({ no, ins, body, end });
 
 // a multiplication table to write: ten rows "n × k = ____" (KG day 9, owner 2 Dec 2026)
 const NAMATA = (...ns) => `<div class="mt">${ns.map((n) => `<div class="mc"><div class="mh">${bn(n)} এর নামতা</div>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((k) => `<div class="mr"><span>${bn(n)} × ${bn(k)} =</span><span class="ln"></span></div>`).join("")}</div>`).join("")}</div>`;
+// writing space (owner, 2 Dec 2026): n ruled lines (two columns when cols = 2) or n small cells
+const LINES = (n, cols = 1) => `<div class="wlines${cols > 1 ? " c2" : ""}" style="--rows:${Math.ceil(n / cols)}">${Array(n).fill('<span class="wln"></span>').join("")}</div>`;
+const CELLS = (n) => `<div class="wr">${boxes(n, "s")}</div>`;
 const DAYS = [
  {
   "n": 1,
@@ -170,13 +178,13 @@ const DAYS = [
    {
     "no": "২.১",
     "ins": "বাংলা অঙ্কে লেখো।",
-    "body": "<div class=\"kb\">৫১ থেকে ৮০ (৩০টি ঘর)।</div>",
+    "body": "<div class=\"kb\">৫১ থেকে ৮০ (৩০টি ঘর)।</div>" + CELLS(30),
     "end": ""
    },
    {
     "no": "২.২",
     "ins": "Write in numbers।",
-    "body": "<div class=\"kb\">81 to 100 (২০টি ঘর)।</div>",
+    "body": "<div class=\"kb\">81 to 100 (২০টি ঘর)।</div>" + CELLS(20),
     "end": ""
    },
    {
@@ -208,7 +216,7 @@ const DAYS = [
    {
     "no": "২.২",
     "ins": "Write the names of the days of the week (৭টি লাইন, Saturday থেকে)।",
-    "body": "",
+    "body": LINES(7),
     "end": ""
    },
    {
@@ -259,6 +267,7 @@ const DAYS = [
  },
  {
   "n": 5,
+  "tight": true,
   "grp": [0],
   "date": "বুধবার, ১৬ ডিসেম্বর",
   "subj": "বাংলা · কারচিহ্ন আর এলোমেলো শব্দ",
@@ -279,7 +288,7 @@ const DAYS = [
    {
     "no": "২.৩",
     "ins": "বাংলা ৭ দিনের নাম লেখো (শনিবার থেকে)।",
-    "body": "",
+    "body": LINES(7),
     "end": ""
    }
   ],
@@ -506,7 +515,7 @@ const DAYS = [
    {
     "no": "২.৩",
     "ins": "বাংলা ১২ মাসের নাম লেখো (বৈশাখ থেকে)।",
-    "body": "",
+    "body": LINES(12, 2),
     "end": ""
    }
   ],
@@ -698,7 +707,7 @@ const DAYS = [
    {
     "no": "২.৩",
     "ins": "Write the names of the twelve months (January থেকে)।",
-    "body": "",
+    "body": LINES(12, 2),
     "end": ""
    }
   ],
@@ -718,7 +727,7 @@ const DAYS = [
    {
     "no": "২.১",
     "ins": "সেরা পাতা বেছে তার একটি কাজ আবার সুন্দর করে করা; দিন নম্বর লেখা।",
-    "body": "",
+    "body": "<div class=\"kb\">দিন নম্বর: <span class=\"c\"></span><span class=\"c\"></span></div><div class=\"draw\" style=\"flex:none;height:32mm\"><span>এখানে লেখো / আঁকো</span></div>",
     "end": ""
    },
    {
@@ -735,7 +744,7 @@ const DAYS = [
    },
    {
     "no": "যাচাই",
-    "ins": "আমি প্রতিদিন সূরা ফাতিহা, ইখলাস, ফালাক্ব, নাস পড়েছি।",
+    "ins": "আমি প্রতিদিন সূরা ফাতিহা, ইখলাস, ফালাক্ব, নাস, মাউন, কুরাইশ, ফিল, হুমাজা আর দোয়া সীটের ১৫–২১ নম্বর দোয়া পড়েছি।",
     "body": "",
     "end": ""
    }
@@ -759,7 +768,7 @@ function dayPage(d) {
   const s3 = d.s3.draw
     ? `<div class="part grow"><h3><span class="pn">৩</span> ভাবনার কোণ</h3><div>${d.s3.t}</div><div class="draw"><span>এখানে আঁকো</span></div></div>`
     : `<div class="part"><h3><span class="pn">৩</span> ভাবনার কোণ</h3><div>${d.s3.t}</div><div>${tick(d.s3.tick)}</div></div>`;
-  return `<section class="page"><div class="pc">
+  return `<section class="page${d.tight ? " tight" : ""}"><div class="pc">
     <div class="ph"><span>${HEAD}</span><span>${week(d.n)}</span></div>
     <div class="dayline"><span class="dn">দিন ${bn(d.n)}</span><span class="dd">${d.date}</span><span class="sub">${d.subj}</span></div>
     <div class="quran"><span>কুরআন রিভিশন (৫ মিনিট): সূরা ফাতিহা, ইখলাস, ফালাক্ব, নাস, মাউন, কুরাইশ, ফিল, হুমাজা মুখস্থ; দোয়া সীটের ১৫–২১ নম্বর দোয়া।</span>${tick("পড়েছি")}</div>

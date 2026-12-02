@@ -9,7 +9,10 @@ const bn = (n) => String(n).replace(/\d/g, (x) => "০১২৩৪৫৬৭৮�
 
 // the multiplication tables of day 9, as text (the print draws ten ruled rows per table)
 const NAMATA = (...ns) => ns.map((n) => `${bn(n)} এর নামতা: ` + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((k) => `${bn(n)} × ${bn(k)} = {sblank}`).join(" · ")).join(" | ");
-const ctx = { bn, NAMATA, DAYS: null };
+// writing space (print: ruled lines / small cells)
+const LINES = (n, cols = 1) => `[লেখার লাইন × ${bn(n)}]`;
+const CELLS = (n) => " " + Array(n).fill("{box}").join(" ");
+const ctx = { bn, NAMATA, LINES, CELLS, DAYS: null };
 vm.createContext(ctx);
 vm.runInContext(html.slice(a, b).replace("const DAYS", "DAYS"), ctx);
 const days = ctx.DAYS;
