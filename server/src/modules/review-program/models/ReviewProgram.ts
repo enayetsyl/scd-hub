@@ -57,6 +57,11 @@ export interface IReviewSelfServe {
   releaseQuestionsLeft: number;
   /** Requests one person may make per Dhaka day. */
   maxRequestsPerDay: number;
+  /**
+   * Rotation (owner, 2 Dec 2026): 0 = off (walk one book to the end); N = a book gives N chapters per
+   * "round", and the next request goes to the book whose first free chapter is in the lowest round.
+   */
+  rotationChapters: number;
 }
 
 export const DEFAULT_REVIEW_SELF_SERVE: IReviewSelfServe = {
@@ -65,6 +70,7 @@ export const DEFAULT_REVIEW_SELF_SERVE: IReviewSelfServe = {
   releasePlansLeft: 0,
   releaseQuestionsLeft: 20,
   maxRequestsPerDay: 2,
+  rotationChapters: 0,
 };
 
 export interface IReviewProgram extends Document {
@@ -124,6 +130,7 @@ const SelfServeSchema = new Schema<IReviewSelfServe>(
     releasePlansLeft: { type: Number, required: true, default: DEFAULT_REVIEW_SELF_SERVE.releasePlansLeft },
     releaseQuestionsLeft: { type: Number, required: true, default: DEFAULT_REVIEW_SELF_SERVE.releaseQuestionsLeft },
     maxRequestsPerDay: { type: Number, required: true, default: DEFAULT_REVIEW_SELF_SERVE.maxRequestsPerDay },
+    rotationChapters: { type: Number, required: true, default: DEFAULT_REVIEW_SELF_SERVE.rotationChapters },
   },
   { _id: false },
 );
