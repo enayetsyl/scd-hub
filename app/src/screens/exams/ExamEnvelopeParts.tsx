@@ -15,7 +15,7 @@ import {
   type EnvelopeRoomT,
 } from "../../graphql/examSeatPlan";
 import { ACKNOWLEDGE_EXAM_CUSTODY } from "../../graphql/operations";
-import { Badge, Body, Button, Field, Muted, Notice } from "../../components/ui";
+import { Badge, Body, Button, Chip, ChipRow, Field, Muted, Notice } from "../../components/ui";
 import { friendlyError } from "../../lib/errors";
 import { STR, bnNum } from "../../lib/labels";
 import { space, typeScale } from "../../theme";
@@ -173,8 +173,23 @@ export function EnvelopeRoomTeacher({ room, onChanged }: { room: EnvelopeRoomT; 
   const [returning, giveBack] = useMutation(RETURN_EXAM_ROOM_SCRIPTS);
   const [scripts, setScripts] = useState("");
   const [unused, setUnused] = useState("");
+  // D-#1709: the children named on the scripts who did not sit - the rest are present for the day.
+  const [absent, setAbsent] = useState<Set<string>>(new Set());
+  const [typed, setTyped] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const env = room.envelope;
+  const seated = room.students.length;
+  // Papers per child can be two on one day, so scale the issued total instead of counting heads.
+  const expectedScripts = seated > 0 ? Math.round((room.total * (seated - absent.size)) / seated) : 0;
+  const toggleAbsent = (id: string) => {
+    setAbsent((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+    setTyped(false);
+  };
+  const scriptsValue = typed ? scripts : String(expectedScripts);
 
   const onAccept = async (count: number, note: string | null) => {
     if (!env) return;
@@ -184,14 +199,16 @@ export function EnvelopeRoomTeacher({ room, onChanged }: { room: EnvelopeRoomT; 
     onChanged();
   };
   const onReturn = async () => {
-    const s = toInt(scripts);
+    const s = toInt(scriptsValue);
     const u = unused.trim() ? toInt(unused) : 0;
     if (s === null || u === null) return;
     setError(null);
-    const r = await giveBack({ seatPlanId: room.planId, roomNo: room.roomNo, scripts: s, unused: u });
+    const r = await giveBack({ seatPlanId: room.planId, roomNo: room.roomNo, scripts: s, unused: u, absentStudentIds: [...absent] });
     if (r.error) { setError(friendlyError(r.error)); onChanged(); return; }
     setScripts("");
     setUnused("");
+    setAbsent(new Set());
+    setTyped(false);
     onChanged();
   };
 
@@ -215,15 +232,39 @@ export function EnvelopeRoomTeacher({ room, onChanged }: { room: EnvelopeRoomT; 
       {env && env.status !== "PENDING_ACK" && !room.scriptsBack ? (
         <View style={{ gap: space(2) }}>
           <Muted>{STR.evhReturnHint}</Muted>
-          <Field label={STR.evhScripts} value={scripts} onChangeText={setScripts} keyboardType="number-pad" />
+          {seated > 0 ? (
+            <View style={{ gap: space(1) }}>
+              <Muted>{STR.exAbsentPick}</Muted>
+              <ChipRow>
+                {room.students.map((s) => (
+                  <Chip
+                    key={s.studentId}
+                    label={`${s.name}${s.schoolId ? ` (${s.schoolId})` : ""}${absent.has(s.studentId) ? " ✗" : ""}`}
+                    selected={absent.has(s.studentId)}
+                    onPress={() => toggleAbsent(s.studentId)}
+                  />
+                ))}
+              </ChipRow>
+              {absent.size > 0 ? <Muted>{fill(STR.exAbsentCount, { n: bnNum(absent.size) })}</Muted> : null}
+            </View>
+          ) : null}
+          <Field label={STR.evhScripts} value={scriptsValue} onChangeText={(v) => { setScripts(v); setTyped(true); }} keyboardType="number-pad" />
+          {seated > 0 && toInt(scriptsValue) !== null && toInt(scriptsValue) !== expectedScripts ? (
+            <Notice tone="warn" message={fill(STR.exAbsentMismatch, { scripts: bnNum(toInt(scriptsValue) ?? 0), present: bnNum(expectedScripts) })} />
+          ) : null}
           <Field label={STR.evhUnused} value={unused} onChangeText={setUnused} keyboardType="number-pad" />
           <Button
             title={STR.evhReturn}
             onPress={onReturn}
             loading={returning.fetching}
-            disabled={toInt(scripts) === null || (unused.trim() !== "" && toInt(unused) === null)}
+            disabled={toInt(scriptsValue) === null || (unused.trim() !== "" && toInt(unused) === null)}
           />
         </View>
+      ) : null}
+      {room.scriptsBack && room.absentStudentIds.length > 0 ? (
+        <Muted>
+          {STR.exAbsentNamed}: {room.students.filter((s) => room.absentStudentIds.includes(s.studentId)).map((s) => s.name).join(", ")}
+        </Muted>
       ) : null}
       {room.scriptsBack && room.scriptsBack.status === "PENDING_ACK" ? <Muted>{STR.evhWaitOffice}</Muted> : null}
     </View>
