@@ -39,6 +39,17 @@ export interface PopupRecipientVars {
   group: string;
   /** For the wa.me list (guardians / families). */
   phone: string;
+  /** Guardians / families: the matched children's ids, parallel to `childNames` and `childClassLabels`. Absent on old rows. */
+  childIds?: Types.ObjectId[];
+  /** Each child's OWN class + section label, parallel to `childIds` (classLabels is de-duplicated, so it is not). */
+  childClassLabels?: string[];
+}
+
+/** One child's answer on a per-child notice. */
+export interface PopupChildChoice {
+  studentId: Types.ObjectId;
+  choiceId: string;
+  at: Date;
 }
 
 export interface IPopupNoticeRecipient extends Document {
@@ -62,6 +73,8 @@ export interface IPopupNoticeRecipient extends Document {
   /** Longest foreground time any one showing stayed open, in ms. */
   readMs: number;
   choiceId?: string | null;
+  /** Per-child notices only: one entry per answered child. Absent / empty otherwise. */
+  childChoices?: PopupChildChoice[];
   actedAt?: Date | null;
   snoozeCount: number;
   /** A snooze or a sender's "remind" brings it back on the next open, whatever the repeat rule. */
@@ -84,6 +97,8 @@ const PopupNoticeRecipientSchema = new Schema<IPopupNoticeRecipient>(
       classLabels: [{ type: String }],
       group: { type: String, default: "" },
       phone: { type: String, default: "" },
+      childIds: [{ type: Schema.Types.ObjectId }],
+      childClassLabels: [{ type: String }],
     },
     state: { type: String, enum: POPUP_STATES, default: "NOT_SEEN" },
     doneAt: { type: Date, default: null },
@@ -95,6 +110,19 @@ const PopupNoticeRecipientSchema = new Schema<IPopupNoticeRecipient>(
     readAt: { type: Date, default: null },
     readMs: { type: Number, default: 0 },
     choiceId: { type: String, default: null },
+    childChoices: {
+      type: [
+        new Schema(
+          {
+            studentId: { type: Schema.Types.ObjectId, required: true },
+            choiceId: { type: String, required: true },
+            at: { type: Date, required: true },
+          },
+          { _id: false },
+        ),
+      ],
+      default: [],
+    },
     actedAt: { type: Date, default: null },
     snoozeCount: { type: Number, default: 0 },
     pending: { type: Boolean, default: false },

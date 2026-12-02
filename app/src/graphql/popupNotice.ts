@@ -49,11 +49,21 @@ export interface PopupShowT {
   snoozeCount: number;
   canChangeAnswer: boolean;
   todayKey: string;
+  /** One answer per child: `children` is the caller's children with their answers so far. */
+  perChild: boolean;
+  children: PopupShowChildT[];
+}
+
+export interface PopupShowChildT {
+  studentId: string;
+  name: string;
+  classLabel: string;
+  choiceId: string | null;
 }
 
 const RULES = `rules { autoCloseSec closeButton mustScrollToEnd minReadSec mustAct allowSnooze maxSnooze allowAnswerChange }`;
 const ACTIONS = `actions { id kind labelBn labelEn target }`;
-const SHOW = `noticeId version test titleBn bodyBn titleEn bodyEn tone attachmentUrl fromLabel ${RULES} ${ACTIONS} state choiceId snoozeCount canChangeAnswer todayKey`;
+const SHOW = `noticeId version test titleBn bodyBn titleEn bodyEn tone attachmentUrl fromLabel ${RULES} ${ACTIONS} state choiceId snoozeCount canChangeAnswer todayKey perChild children { studentId name classLabel choiceId }`;
 
 export const MY_POPUP_QUEUE = gql<{ myPopupQueue: PopupShowT[] }, NoVars>`
   query MyPopupQueue {
@@ -76,6 +86,16 @@ export interface PopupEventVars {
 export const RECORD_POPUP_EVENT = gql<{ recordPopupEvent: PopupShowT | null }, PopupEventVars>`
   mutation RecordPopupEvent($input: PopupEventInput!) {
     recordPopupEvent(input: $input) { ${SHOW} }
+  }
+`;
+
+export interface AnswerPopupChildVars {
+  input: { noticeId: string; studentId: string; choiceId: string; test?: boolean; device?: string };
+}
+
+export const ANSWER_POPUP_CHILD = gql<{ answerPopupChild: PopupShowT | null }, AnswerPopupChildVars>`
+  mutation AnswerPopupChild($input: PopupChildAnswerInput!) {
+    answerPopupChild(input: $input) { ${SHOW} }
   }
 `;
 
@@ -141,6 +161,7 @@ export interface PopupNoticeT {
   startsAt: string | null;
   endsOn: string;
   repeat: string;
+  perChild: boolean;
   status: string;
   /** DRAFT | SCHEDULED | LIVE | ENDED | WITHDRAWN */
   displayStatus: string;
@@ -158,7 +179,7 @@ export interface PopupNoticeT {
 }
 
 const AUDIENCE = `audience { staff { roles employment genders classLevels subjects classTeachersOnly } guardian { classLevels sectionIds } userIds studentIds excludeUserIds excludeGuardianIds excludeStudentIds }`;
-const NOTICE = `id titleBn bodyBn titleEn bodyEn tone attachmentUrl ${AUDIENCE} audienceListId audienceSummary ${RULES} ${ACTIONS} startsAt endsOn repeat status displayStatus version recipientCount unreachableCount seenCount doneCount actedCount publishedAt createdByName publishedByName createdAt updatedAt`;
+const NOTICE = `id titleBn bodyBn titleEn bodyEn tone attachmentUrl ${AUDIENCE} audienceListId audienceSummary ${RULES} ${ACTIONS} startsAt endsOn repeat perChild status displayStatus version recipientCount unreachableCount seenCount doneCount actedCount publishedAt createdByName publishedByName createdAt updatedAt`;
 
 export const POPUP_NOTICES_PAGE = gql<{ popupNoticesPage: PageT<PopupNoticeT> }, { page?: number; pageSize?: number; status?: string | null }>`
   query PopupNoticesPage($page: Int, $pageSize: Int, $status: String) {
@@ -208,6 +229,7 @@ export interface PopupNoticeInputT {
   startsAt?: string | null;
   endsOn: string;
   repeat?: string;
+  perChild?: boolean;
 }
 
 export const SAVE_POPUP_DRAFT = gql<{ savePopupDraft: PopupNoticeT }, { id?: string | null; input: PopupNoticeInputT }>`
@@ -347,6 +369,16 @@ export const DELETE_POPUP_AUDIENCE_LIST = gql<{ deletePopupAudienceList: boolean
   mutation DeletePopupAudienceList($id: String!) { deletePopupAudienceList(id: $id) }
 `;
 
+export interface PopupReportChildT {
+  studentId: string;
+  name: string;
+  classLabel: string;
+  choiceId: string | null;
+  choiceLabel: string;
+  guardianName: string;
+  reachable: boolean;
+}
+
 export interface PopupReportT {
   noticeId: string;
   recipients: number;
@@ -357,6 +389,12 @@ export interface PopupReportT {
   acted: number;
   done: number;
   notSeen: number;
+  perChild: boolean;
+  childTotal: number;
+  childAnswered: number;
+  childUnanswered: number;
+  childUnreachable: number;
+  children: PopupReportChildT[];
   choices: Array<{ id: string; label: string; count: number }>;
   groups: Array<{ group: string; reachable: number; seen: number; read: number; acted: number; done: number }>;
 }
@@ -365,6 +403,8 @@ export const POPUP_NOTICE_REPORT = gql<{ popupNoticeReport: PopupReportT }, { id
   query PopupNoticeReport($id: String!) {
     popupNoticeReport(id: $id) {
       noticeId recipients reachable unreachable seen read acted done notSeen
+      perChild childTotal childAnswered childUnanswered childUnreachable
+      children { studentId name classLabel choiceId choiceLabel guardianName reachable }
       choices { id label count }
       groups { group reachable seen read acted done }
     }
