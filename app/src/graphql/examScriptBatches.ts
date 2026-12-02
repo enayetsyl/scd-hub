@@ -43,6 +43,8 @@ export interface ScriptBatchT {
   returnCustodyStatus: string | null;
   scriptsBackDeclared: number | null;
   scriptsBackCounted: number | null;
+  /** Set when this batch is one class of a multi-class handover. */
+  groupId: string | null;
 }
 
 const BATCH_FIELDS = `
@@ -50,7 +52,7 @@ const BATCH_FIELDS = `
   students { id schoolId name saved }
   issuedAt acceptedAt acceptedCount submittedAt returnedAt cancelReason
   custodyStatus custodyCounted custodyNote
-  savedCount returnCustodyStatus scriptsBackDeclared scriptsBackCounted
+  savedCount returnCustodyStatus scriptsBackDeclared scriptsBackCounted groupId
 `;
 
 export const EXAM_SCRIPT_BATCHES_QUERY = gql<{ examScriptBatches: ScriptBatchT[] }, { paperId: string }>`
@@ -130,6 +132,82 @@ export const RECEIVE_EXAM_SCRIPT_BATCH = gql<
 >`
   mutation ReceiveExamScriptBatch($batchId: String!, $countedCount: Int!, $note: String) {
     receiveExamScriptBatch(batchId: $batchId, countedCount: $countedCount, note: $note) { ${BATCH_FIELDS} }
+  }
+`;
+
+// --- multi-class handover (one handover across classes) ---------------------
+
+export interface SubjectRosterStudentT {
+  id: string;
+  schoolId: string;
+  name: string;
+  paperId: string;
+  classId: string;
+  className: string;
+  classLevel: number;
+  bookCode: string | null;
+  bookLabel: string | null;
+  takenRounds: number[];
+  doneRounds: number[];
+  checkerIds: string[];
+}
+
+export const EXAM_SUBJECT_ROSTER_QUERY = gql<
+  { examSubjectRoster: SubjectRosterStudentT[] },
+  { examId: string; subject: string }
+>`
+  query ExamSubjectRoster($examId: String!, $subject: String!) {
+    examSubjectRoster(examId: $examId, subject: $subject) {
+      id schoolId name paperId classId className classLevel bookCode bookLabel takenRounds doneRounds checkerIds
+    }
+  }
+`;
+
+export const EXAM_SCRIPT_BATCH_GROUPS_QUERY = gql<{ examScriptBatchGroups: ScriptBatchT[] }, { examId: string }>`
+  query ExamScriptBatchGroups($examId: String!) {
+    examScriptBatchGroups(examId: $examId) { ${BATCH_FIELDS} }
+  }
+`;
+
+export const CREATE_EXAM_SCRIPT_BATCH_GROUP = gql<
+  { createExamScriptBatchGroup: ScriptBatchT[] },
+  { examId: string; subject: string; round: number; teacherUserId: string; studentIds: string[] }
+>`
+  mutation CreateExamScriptBatchGroup($examId: String!, $subject: String!, $round: Int!, $teacherUserId: String!, $studentIds: [String!]!) {
+    createExamScriptBatchGroup(examId: $examId, subject: $subject, round: $round, teacherUserId: $teacherUserId, studentIds: $studentIds) { ${BATCH_FIELDS} }
+  }
+`;
+
+export const ACCEPT_EXAM_SCRIPT_BATCH_GROUP = gql<
+  { acceptExamScriptBatchGroup: ScriptBatchT[] },
+  { groupId: string; countedCount: number }
+>`
+  mutation AcceptExamScriptBatchGroup($groupId: String!, $countedCount: Int!) {
+    acceptExamScriptBatchGroup(groupId: $groupId, countedCount: $countedCount) { ${BATCH_FIELDS} }
+  }
+`;
+
+export const SUBMIT_EXAM_SCRIPT_BATCH_GROUP = gql<{ submitExamScriptBatchGroup: ScriptBatchT[] }, { groupId: string }>`
+  mutation SubmitExamScriptBatchGroup($groupId: String!) {
+    submitExamScriptBatchGroup(groupId: $groupId) { ${BATCH_FIELDS} }
+  }
+`;
+
+export const RETURN_EXAM_SCRIPT_BATCH_GROUP = gql<
+  { returnExamScriptBatchGroup: ScriptBatchT[] },
+  { groupId: string; count: number }
+>`
+  mutation ReturnExamScriptBatchGroup($groupId: String!, $count: Int!) {
+    returnExamScriptBatchGroup(groupId: $groupId, count: $count) { ${BATCH_FIELDS} }
+  }
+`;
+
+export const RECEIVE_EXAM_SCRIPT_BATCH_GROUP = gql<
+  { receiveExamScriptBatchGroup: ScriptBatchT[] },
+  { groupId: string; countedCount: number }
+>`
+  mutation ReceiveExamScriptBatchGroup($groupId: String!, $countedCount: Int!) {
+    receiveExamScriptBatchGroup(groupId: $groupId, countedCount: $countedCount) { ${BATCH_FIELDS} }
   }
 `;
 
