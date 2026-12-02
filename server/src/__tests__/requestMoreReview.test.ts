@@ -368,7 +368,7 @@ describe("the Principal's settings", () => {
 
   test("defaults, validation and an audit row per change", async () => {
     const first = await selfServeOverview(programId);
-    expect(first.settings).toEqual({ enabled: true, chunkChapters: 2, releasePlansLeft: 0, releaseQuestionsLeft: 20, maxRequestsPerDay: 2 });
+    expect(first.settings).toEqual({ enabled: true, chunkChapters: 2, releasePlansLeft: 0, releaseQuestionsLeft: 20, maxRequestsPerDay: 2, rotationChapters: 0 });
     await expect(updateSelfServeSettings({ programId, chunkChapters: 0, actor: principal() })).rejects.toThrow(/Chapters per request/);
     await expect(updateSelfServeSettings({ programId, releaseQuestionsLeft: 501, actor: principal() })).rejects.toThrow(/Questions left/);
     const next = await updateSelfServeSettings({ programId, chunkChapters: 4, releaseQuestionsLeft: 20, actor: principal() });

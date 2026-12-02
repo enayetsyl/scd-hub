@@ -69,6 +69,7 @@ export default function ReviewSelfServeScreen({ route }: Props): React.ReactElem
   const [plansLeft, setPlansLeft] = useState("");
   const [pct, setPct] = useState("");
   const [perDay, setPerDay] = useState("");
+  const [rotation, setRotation] = useState("");
   const [saving, setSaving] = useState(false);
   const s = data?.settings;
   useEffect(() => {
@@ -78,7 +79,8 @@ export default function ReviewSelfServeScreen({ route }: Props): React.ReactElem
     setPlansLeft(String(s.releasePlansLeft));
     setPct(String(s.releaseQuestionsLeft));
     setPerDay(String(s.maxRequestsPerDay));
-  }, [s?.enabled, s?.chunkChapters, s?.releasePlansLeft, s?.releaseQuestionsLeft, s?.maxRequestsPerDay]); // eslint-disable-line react-hooks/exhaustive-deps
+    setRotation(String(s.rotationChapters));
+  }, [s?.enabled, s?.chunkChapters, s?.releasePlansLeft, s?.releaseQuestionsLeft, s?.maxRequestsPerDay, s?.rotationChapters]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function saveSettings(): Promise<void> {
     if (saving) return;
@@ -90,6 +92,8 @@ export default function ReviewSelfServeScreen({ route }: Props): React.ReactElem
       releasePlansLeft: Number(plansLeft),
       releaseQuestionsLeft: Number(pct),
       maxRequestsPerDay: Number(perDay),
+      // An empty box keeps the current value (0 is a real setting here: rotation off).
+      rotationChapters: rotation.trim() === "" ? null : Number(rotation),
     });
     setSaving(false);
     if (res.error) {
@@ -140,6 +144,8 @@ export default function ReviewSelfServeScreen({ route }: Props): React.ReactElem
               <Field label={STR.rssPlansLeft} value={plansLeft} onChangeText={setPlansLeft} keyboardType="number-pad" editable={canManage} />
               <Field label={STR.rssQuestionsLeft} value={pct} onChangeText={setPct} keyboardType="number-pad" editable={canManage} />
               <Field label={STR.rssPerDay} value={perDay} onChangeText={setPerDay} keyboardType="number-pad" editable={canManage} />
+              <Field label={STR.rssRotation} value={rotation} onChangeText={setRotation} keyboardType="number-pad" editable={canManage} />
+              <Muted style={{ marginBottom: space(2) }}>{STR.rssRotationHint}</Muted>
               {canManage ? <Button title={STR.rssSave} onPress={() => void saveSettings()} loading={saving} /> : null}
             </Card>
 

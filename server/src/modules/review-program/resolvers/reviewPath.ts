@@ -148,6 +148,7 @@ MoreStatusRef.implement({
     requestsToday: t.exposeInt("requestsToday"),
     maxRequestsPerDay: t.exposeInt("maxRequestsPerDay"),
     chunkChapters: t.exposeInt("chunkChapters"),
+    rotationChapters: t.exposeInt("rotationChapters"),
   }),
 });
 
@@ -158,6 +159,7 @@ MoreResultRef.implement({
     bookTitleBn: t.string({ nullable: true, resolve: (r) => r.bookTitleBn }),
     anchorWord: t.string({ nullable: true, resolve: (r) => r.anchorWord }),
     chapters: t.field({ type: ["String"], resolve: (r) => r.chapters }),
+    round: t.int({ nullable: true, resolve: (r) => r.round, description: "Rotation round of the chapters given, or null." }),
     addedPlans: t.exposeInt("addedPlans"),
     addedQuestions: t.exposeInt("addedQuestions"),
     status: t.field({ type: MoreStatusRef, resolve: (r) => r.status }),
@@ -208,6 +210,7 @@ SettingsRef.implement({
     releasePlansLeft: t.exposeInt("releasePlansLeft"),
     releaseQuestionsLeft: t.exposeInt("releaseQuestionsLeft"),
     maxRequestsPerDay: t.exposeInt("maxRequestsPerDay"),
+    rotationChapters: t.exposeInt("rotationChapters"),
   }),
 });
 
@@ -277,6 +280,7 @@ builder.mutationField("updateReviewSelfServe", (t) =>
       releasePlansLeft: t.arg.int({ required: false }),
       releaseQuestionsLeft: t.arg.int({ required: false }),
       maxRequestsPerDay: t.arg.int({ required: false }),
+      rotationChapters: t.arg.int({ required: false }),
     },
     resolve: async (_r, a, ctx) => {
       try {

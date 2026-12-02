@@ -223,6 +223,7 @@ import "./modules/review-program/resolvers/reviewProgram";
 import "./modules/review-program/resolvers/reviewHub";
 // The reviewer's ordered path + "আরও কাজ দিন" (.claude/plans/review-next-chunk.md): myReviewPath, requestMoreReview.
 import "./modules/review-program/resolvers/reviewPath";
+import "./modules/review-program/resolvers/reviewCoverage";
 // Review daily statistics (.claude/plans/review-daily-stats.md): myReviewStats, reviewStats.
 import "./modules/review-program/resolvers/reviewStats";
 // Review speed / rubber-stamp flag (D-#1684, .claude/plans/review-speed-flag.md): reviewQuality.
