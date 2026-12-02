@@ -209,6 +209,7 @@ const NEW_STAFF_LEAVES = [
   "ExamsTab:ExamScriptBatches", // MK-2: Office gives scripts to checkers (exam_results:assign)
   "ExamsTab:ExamScriptBoard", // MK-5: Office board of every paper's script-check state (exam_results:assign / settings)
   "ExamsTab:MyExamScriptBatches", // MK-2: a teacher's own script batches (exam_custody:acknowledge)
+  "ReviewTab:ReviewCoverage", // owner 2 Dec 2026: the per-book review coverage board
 ];
 // "AdminTab:" (its gate is now split into the four section rows, whose union is the old gate plus routine:edit_calendar —
 // asserted below); "AdminTab:YearChange" lives in Admin ③ (the Admin hub card) now.
@@ -262,7 +263,7 @@ describe("sidebar groups (D-#1654): staff", () => {
       "SupportBookTab:BookEscalationInbox", "SupportBookTab:BookAssemble",
     ]);
     expect(keys("navGReview")).toEqual([
-      "QuestionsTab:", "SetsTab:", "ReviewTab:ReviewHub", "ReviewTab:", "ReviewTab:ReviewSupervision", "ReviewTab:ReviewStats", "MasteryTab:MasteryHome",
+      "QuestionsTab:", "SetsTab:", "ReviewTab:ReviewHub", "ReviewTab:", "ReviewTab:ReviewSupervision", "ReviewTab:ReviewCoverage", "ReviewTab:ReviewStats", "MasteryTab:MasteryHome",
       "MasteryTab:MasteryImport", "MasteryTab:MasteryReviews", "MasteryTab:MasteryTags", "MasteryTab:MasteryPolicy", "AdminTab:Import",
     ]);
     expect(keys("navGPeople")).toEqual(["ObservationTab:", "FreeMixingTab:", "HomeTab:SupportHome"]);

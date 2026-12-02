@@ -292,6 +292,8 @@ const STAFF_NAV: NavSection[] = [
       { route: "ReviewTab", labelKey: "tabReview", icon: "📝", perms: REVIEW_HOME_PERMS },
       // RS-4: the daily supervision view of the teacher review program (Principal; the deputy by grant).
       { route: "ReviewTab", labelKey: "rspNav", icon: "📈", screen: "ReviewSupervision", perms: ["review_program:supervise"] },
+      // Coverage board (owner 2 Dec 2026): per book and chapter, what is reviewed, in review or still needed.
+      { route: "ReviewTab", labelKey: "rcvNav", icon: "🧭", screen: "ReviewCoverage", perms: ["review_program:supervise", "plan_review:review", "question_review:review"] },
       // Daily review statistics (owner 22 Nov 2026): a reviewer's own numbers; Office/Principal see everyone's.
       { route: "ReviewTab", labelKey: "rvsNav", icon: "📊", screen: "ReviewStats", perms: ["review_stats:view_own", "review_stats:view_all"] },
       // Mastery tracker (M-0, docs/prd-mastery.md): catalogue, import, review, tags, policy & switch.
