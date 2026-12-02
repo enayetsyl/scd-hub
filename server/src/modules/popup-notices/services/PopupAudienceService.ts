@@ -393,6 +393,8 @@ async function resolveGuardians(a: PopupAudience): Promise<ResolvedRecipient[]> 
         name: personName(gd),
         childNames: kids.map((k) => personName(k)),
         classLabels: labels,
+        childIds: kids.map((k) => k._id),
+        childClassLabels: kids.map((k) => labelOf(k)),
         group: labels[0] ?? "",
         phone: gd.phone || kids.find((k) => k.phone)?.phone || "",
       },
@@ -406,7 +408,7 @@ async function resolveGuardians(a: PopupAudience): Promise<ResolvedRecipient[]> 
       kind: "STUDENT",
       id: s._id,
       reachable: false,
-      vars: { name: personName(s), childNames: [personName(s)], classLabels: label ? [label] : [], group: label, phone: s.phone ?? "" },
+      vars: { name: personName(s), childNames: [personName(s)], classLabels: label ? [label] : [], childIds: [s._id], childClassLabels: [label], group: label, phone: s.phone ?? "" },
     });
   }
   rows.sort((x, y) => x.vars.group.localeCompare(y.vars.group) || x.vars.name.localeCompare(y.vars.name));

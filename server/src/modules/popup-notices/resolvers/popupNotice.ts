@@ -10,7 +10,7 @@
  *       the service then checks each half of the audience against its own action (D-#857)
  *     remindPopupNotice · addPopupMatches                                  — popup_notice:follow_up
  *   Recipient (any login, guardians included — SELF, on the gate test's OPEN_FIELDS):
- *     myPopupQueue · recordPopupEvent · myPopupHistoryPage
+ *     myPopupQueue · recordPopupEvent · answerPopupChild · myPopupHistoryPage
  *
  * Identity plane; no corpus path (ADR-005).
  */
@@ -41,6 +41,7 @@ import {
   popupRecipientsPage,
   publishPopupNotice,
   recordPopupEvent,
+  answerPopupChild,
   remindPopupNotice,
   savePopupAudienceList,
   savePopupDraft,
@@ -52,7 +53,9 @@ import {
   type PopupNoticeDTO,
   type PopupRecipientRow,
   type PopupReport,
+  type PopupReportChild,
   type PopupShow,
+  type PopupShowChild,
 } from "../services/PopupNoticeService";
 import type { PopupAction, PopupRules, PopupStaffFilter } from "../models/PopupNotice";
 
@@ -138,6 +141,7 @@ const PopupNoticeRef = builder.objectRef<PopupNoticeDTO>("PopupNotice").implemen
     endsOn: t.exposeString("endsOn"),
     repeat: t.exposeString("repeat"),
     doneWhen: t.string({ nullable: true, description: "MEETING_SUMMARIES = ends per person when the task is done (D-#913).", resolve: (n) => n.doneWhen }),
+    perChild: t.exposeBoolean("perChild", { description: "One answer per child (guardians only, 2+ CHOICE buttons)." }),
     status: t.exposeString("status"),
     displayStatus: t.exposeString("displayStatus", { description: "DRAFT | SCHEDULED | LIVE | ENDED | WITHDRAWN — derived from the dates." }),
     version: t.exposeInt("version"),
@@ -154,6 +158,15 @@ const PopupNoticeRef = builder.objectRef<PopupNoticeDTO>("PopupNotice").implemen
   }),
 });
 const PopupNoticePageRef = pageRef("PopupNoticePage", PopupNoticeRef);
+
+const PopupShowChildRef = builder.objectRef<PopupShowChild>("PopupShowChild").implement({
+  fields: (t) => ({
+    studentId: t.exposeString("studentId"),
+    name: t.exposeString("name"),
+    classLabel: t.exposeString("classLabel"),
+    choiceId: t.string({ nullable: true, resolve: (c) => c.choiceId }),
+  }),
+});
 
 const PopupShowRef = builder.objectRef<PopupShow>("PopupShow").implement({
   description: "One pop-up due on this app open, already personalised for the caller.",
@@ -175,6 +188,8 @@ const PopupShowRef = builder.objectRef<PopupShow>("PopupShow").implement({
     snoozeCount: t.exposeInt("snoozeCount"),
     canChangeAnswer: t.exposeBoolean("canChangeAnswer"),
     todayKey: t.exposeString("todayKey"),
+    perChild: t.exposeBoolean("perChild"),
+    children: t.field({ type: [PopupShowChildRef], description: "Per-child notice: the caller's children with each answer so far.", resolve: (s) => s.children }),
   }),
 });
 
@@ -202,6 +217,17 @@ const PopupReportGroupRef = builder.objectRef<PopupReport["groups"][number]>("Po
     done: t.exposeInt("done"),
   }),
 });
+const PopupReportChildRef = builder.objectRef<PopupReportChild>("PopupReportChild").implement({
+  fields: (t) => ({
+    studentId: t.exposeString("studentId"),
+    name: t.exposeString("name"),
+    classLabel: t.exposeString("classLabel"),
+    choiceId: t.string({ nullable: true, resolve: (c) => c.choiceId }),
+    choiceLabel: t.exposeString("choiceLabel"),
+    guardianName: t.exposeString("guardianName"),
+    reachable: t.exposeBoolean("reachable"),
+  }),
+});
 const PopupReportRef = builder.objectRef<PopupReport>("PopupReport").implement({
   description: "Seen / read / answered for one notice, over the people who can receive pop-ups (test sends excluded).",
   fields: (t) => ({
@@ -214,6 +240,12 @@ const PopupReportRef = builder.objectRef<PopupReport>("PopupReport").implement({
     acted: t.exposeInt("acted"),
     done: t.exposeInt("done"),
     notSeen: t.exposeInt("notSeen"),
+    perChild: t.exposeBoolean("perChild"),
+    childTotal: t.exposeInt("childTotal"),
+    childAnswered: t.exposeInt("childAnswered"),
+    childUnanswered: t.exposeInt("childUnanswered"),
+    childUnreachable: t.exposeInt("childUnreachable"),
+    children: t.field({ type: [PopupReportChildRef], resolve: (r) => r.children }),
     choices: t.field({ type: [PopupChoiceCountRef], resolve: (r) => r.choices }),
     groups: t.field({ type: [PopupReportGroupRef], resolve: (r) => r.groups }),
   }),
@@ -361,6 +393,7 @@ const NoticeInput = builder.inputType("PopupNoticeInput", {
     startsAt: t.string({ required: false, description: "ISO instant; empty = when sent." }),
     endsOn: t.string({ required: true, description: "YYYY-MM-DD (Asia/Dhaka), inclusive." }),
     repeat: t.string({ required: false, description: "once | daily (default) | every_open | window" }),
+    perChild: t.boolean({ required: false, description: "One answer per child (guardians only, 2+ CHOICE buttons). Omitted on a re-save = keep." }),
     doneWhen: t.string({
       required: false,
       description: "MEETING_SUMMARIES = closing does not finish it; it ends per person when their class-teacher summaries are written (D-#913). Staff only. Omitted on a re-save = keep.",
@@ -390,6 +423,16 @@ const EventInput = builder.inputType("PopupEventInput", {
     method: t.string({ required: false, description: "CLOSED: auto | button" }),
     choiceId: t.string({ required: false }),
     readMs: t.int({ required: false }),
+    device: t.string({ required: false, description: "android | ios | web" }),
+  }),
+});
+
+const ChildAnswerInput = builder.inputType("PopupChildAnswerInput", {
+  fields: (t) => ({
+    noticeId: t.string({ required: true }),
+    studentId: t.string({ required: true }),
+    choiceId: t.string({ required: true }),
+    test: t.boolean({ required: false }),
     device: t.string({ required: false, description: "android | ios | web" }),
   }),
 });
@@ -644,6 +687,17 @@ builder.mutationField("recordPopupEvent", (t) =>
     authScopes: { authenticated: true },
     args: { input: t.arg({ type: EventInput, required: true }) },
     resolve: (_r, args, ctx) => recordPopupEvent(ctx, args.input),
+  }),
+);
+
+builder.mutationField("answerPopupChild", (t) =>
+  t.field({
+    type: PopupShowRef,
+    nullable: true,
+    description: "Per-child notice: answer for ONE of the caller's own children. All children answered = done.",
+    authScopes: { authenticated: true },
+    args: { input: t.arg({ type: ChildAnswerInput, required: true }) },
+    resolve: (_r, args, ctx) => answerPopupChild(ctx, args.input),
   }),
 );
 
