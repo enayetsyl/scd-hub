@@ -1975,3 +1975,4 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 - 2026-12-01 feat(academic-pause): pause kinds STUDENT_ATTENDANCE, CLASS_TEST_CHASE, TEACHING_NUDGES + Office labels + help guide (D-#1705) — commit TBD
 - 2026-12-01 fix(exam-papers): at the final step the reviewer sees only «চূড়ান্ত অনুমোদন» (no stray «রিভিউ শেষ — জমা দিন» unless a suggestion/unapproved question needs it); «সব অনুমোদন» now confirms on screen; guide updated — commit TBD
 - 2026-12-02 feat(exams): one script handover across classes (Arabic book-wise) — group create/accept/submit/return/receive, একসাথে খাতা বণ্টন screen, help guide (D-#1706) — commit TBD
+- 2026-12-02 feat(review): rotational self-serve review (rotationChapters, D-#1707) + coverage board বই অনুযায়ী পর্যালোচনা with entry points, settings field, help guides (D-#1708) — commit TBD
