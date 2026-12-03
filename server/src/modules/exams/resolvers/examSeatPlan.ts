@@ -1,7 +1,8 @@
 /**
  * Exam seat plan resolvers (EF-1, D-#1690).
  *
- *   examSeatPlans / examSeatPlan / seatStaffCandidates — exam_routine:manage.
+ *   examSeatPlans / examSeatPlan / examSeatSearch — exam_routine:view|manage (viewers: published days only, no comments).
+ *   seatStaffCandidates — exam_routine:manage.
  *   importExamSeatPlans / swapExamSeats / setExamRoomInvigilator / setExamSeatSupport /
  *   publishExamSeatPlan                                 — exam_routine:manage.
  *   myExamSeatDuties      — exam_routine:view: the caller's rooms + support days (published only).
@@ -15,6 +16,7 @@ import {
   type CommentShape,
   examSeatPlan,
   examSeatPlans,
+  examSeatSearch,
   guardianExamSeats,
   importExamSeatPlans,
   myExamSeatDuties,
@@ -35,6 +37,8 @@ import {
   type RoomShape,
   type SeatPlanShape,
   type SeatPlanSummaryShape,
+  type SeatSearchDayShape,
+  type SeatSearchHitShape,
   type SeatShape,
   type TableShape,
 } from "../services/ExamSeatPlanService";
@@ -188,6 +192,32 @@ GuardianSeatRef.implement({
   }),
 });
 
+const SearchDayRef = builder.objectRef<SeatSearchDayShape>("ExamSeatSearchDay");
+SearchDayRef.implement({
+  fields: (t) => ({
+    planId: t.exposeString("planId"),
+    dateKey: t.exposeString("dateKey"),
+    roomNo: t.exposeInt("roomNo"),
+    roomTitle: t.exposeString("roomTitle"),
+    tableNo: t.exposeInt("tableNo"),
+    tableSide: t.exposeString("tableSide"),
+    seatNo: t.exposeInt("seatNo"),
+    published: t.exposeBoolean("published"),
+  }),
+});
+
+const SearchHitRef = builder.objectRef<SeatSearchHitShape>("ExamSeatSearchHit");
+SearchHitRef.implement({
+  fields: (t) => ({
+    studentId: t.exposeString("studentId"),
+    name: t.exposeString("name"),
+    schoolId: t.exposeString("schoolId"),
+    classLabelBn: t.exposeString("classLabelBn"),
+    sectionLabelBn: t.exposeString("sectionLabelBn"),
+    days: t.field({ type: [SearchDayRef], resolve: (x) => x.days }),
+  }),
+});
+
 const UnmatchedSeatRef = builder.objectRef<ImportUnmatchedSeat>("ExamSeatImportUnmatched");
 UnmatchedSeatRef.implement({
   fields: (t) => ({
@@ -225,7 +255,7 @@ builder.queryField("examSeatPlans", (t) =>
   t.field({
     type: [SummaryRef],
     description: "The seat plan days of one exam (EF-1).",
-    authScopes: { hasPermission: "exam_routine:manage" },
+    authScopes: { hasAnyPermission: ["exam_routine:view", "exam_routine:manage"] },
     args: { examId: t.arg.string({ required: true }) },
     resolve: (_r, a, ctx) => examSeatPlans(ctx, a.examId),
   }),
@@ -235,9 +265,19 @@ builder.queryField("examSeatPlan", (t) =>
   t.field({
     type: PlanRef,
     description: "One day's seat plan with its envelope counts and same-paper neighbour flags (EF-1).",
-    authScopes: { hasPermission: "exam_routine:manage" },
+    authScopes: { hasAnyPermission: ["exam_routine:view", "exam_routine:manage"] },
     args: { id: t.arg.string({ required: true }) },
     resolve: (_r, a, ctx) => examSeatPlan(ctx, a.id),
+  }),
+);
+
+builder.queryField("examSeatSearch", (t) =>
+  t.field({
+    type: [SearchHitRef],
+    description: "Find a seated child by name part or ID: room, table and seat per exam day (published days only for teachers).",
+    authScopes: { hasAnyPermission: ["exam_routine:view", "exam_routine:manage"] },
+    args: { examId: t.arg.string({ required: true }), q: t.arg.string({ required: true }) },
+    resolve: (_r, a, ctx) => examSeatSearch(ctx, a.examId, a.q),
   }),
 );
 

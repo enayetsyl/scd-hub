@@ -111,6 +111,26 @@ export interface GuardianSeatT {
   seatNo: number;
 }
 
+export interface SeatSearchDayT {
+  planId: string;
+  dateKey: string;
+  roomNo: number;
+  roomTitle: string;
+  tableNo: number;
+  tableSide: string;
+  seatNo: number;
+  published: boolean;
+}
+
+export interface SeatSearchHitT {
+  studentId: string;
+  name: string;
+  schoolId: string;
+  classLabelBn: string;
+  sectionLabelBn: string;
+  days: SeatSearchDayT[];
+}
+
 const PLAN_FIELDS = `
   id examId dateKey published publishedAt
   supportBoysUserId supportBoysName supportGirlsUserId supportGirlsName
@@ -135,6 +155,15 @@ export const EXAM_SEAT_PLANS = gql<{ examSeatPlans: SeatPlanSummaryT[] }, { exam
 
 export const EXAM_SEAT_PLAN = gql<{ examSeatPlan: SeatPlanT }, { id: string }>`
   query ExamSeatPlan($id: String!) { examSeatPlan(id: $id) { ${PLAN_FIELDS} } }
+`;
+
+export const EXAM_SEAT_SEARCH = gql<{ examSeatSearch: SeatSearchHitT[] }, { examId: string; q: string }>`
+  query ExamSeatSearch($examId: String!, $q: String!) {
+    examSeatSearch(examId: $examId, q: $q) {
+      studentId name schoolId classLabelBn sectionLabelBn
+      days { planId dateKey roomNo roomTitle tableNo tableSide seatNo published }
+    }
+  }
 `;
 
 export const EXAM_SEAT_STAFF = gql<{ examSeatStaffCandidates: { userId: string; name: string }[] }>`
