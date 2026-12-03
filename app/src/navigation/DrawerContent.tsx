@@ -160,7 +160,7 @@ const STAFF_NAV: NavSection[] = [
       { route: "SyllabusTab", labelKey: "exrNav", icon: "🗓️", screen: "ExamRoutine", perms: ["exam_routine:view", "exam_routine:manage", "exam_routine:publish"] },
       // D-#1660: exam duty roster — Office assigns and changes; every teacher sees their own.
       { route: "SyllabusTab", labelKey: "edNav", icon: "🧑", screen: "ExamDutyRoster", perms: ["exam_routine:manage"] },
-      { route: "ExamsTab", labelKey: "espEntry", icon: "🪑", screen: "ExamSeatPlan", perms: ["exam_routine:manage"] },
+      { route: "ExamsTab", labelKey: "espEntry", icon: "🪑", screen: "ExamSeatPlan", perms: ["exam_routine:manage", "exam_routine:view"] },
       // MK-2: Office gives a paper's scripts to checkers; each teacher sees and accepts their own.
       { route: "ExamsTab", labelKey: "sbtNav", icon: "📦", screen: "ExamScriptBatches", perms: ["exam_results:assign"] },
       { route: "ExamsTab", labelKey: "sbdNav", icon: "📊", screen: "ExamScriptBoard", perms: ["exam_results:assign"] },
