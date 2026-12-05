@@ -1982,3 +1982,4 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 - 2026-12-02 feat(popup): one answer per child on guardian pop-ups (perChild) + per-child report (D-#1711) — commit TBD
 - 2026-12-03 feat(exams): every teacher can read the published exam seat plan + search a student's room/table by name or ID (D-#1712) — commit TBD
 - 2026-12-05 docs(mastery): Nursery BAN/ENG trees — 10 strand rows for the syllabus-only parts (oral lists, own name, drawing, spoken English) + reviewer-added ENG 02-01.3 kept in the file (D-#1714) — commit TBD
+- 2026-12-05 docs(mastery): Class 5 Maths objective tree re-synced to the final book v1.3 (7 rows reworded, no code change) and re-imported on prod (round 1 kept); C5-MATH v1.3 imported into the book library as final (D-#1713) — commit TBD
