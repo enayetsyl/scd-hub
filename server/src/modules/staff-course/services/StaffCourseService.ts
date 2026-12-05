@@ -62,6 +62,7 @@ export interface ChapterFull {
   watch: Array<{
     label: string;
     code: string;
+    youtubeUrl: string;
     driveUrl: string;
     from: string;
     to: string;
