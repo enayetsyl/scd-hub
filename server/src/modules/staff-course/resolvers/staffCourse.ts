@@ -29,6 +29,7 @@ const ChapterListItemRef = builder.objectRef<ChapterListItem>("StaffCourseChapte
 const WatchItemRef = builder.objectRef<{
   label: string;
   code: string;
+  youtubeUrl?: string;
   driveUrl: string;
   from: string;
   to: string;
@@ -37,6 +38,7 @@ const WatchItemRef = builder.objectRef<{
   fields: (t) => ({
     label: t.exposeString("label"),
     code: t.exposeString("code"),
+    youtubeUrl: t.string({ resolve: (w) => w.youtubeUrl ?? "" }),
     driveUrl: t.exposeString("driveUrl"),
     from: t.exposeString("from"),
     to: t.exposeString("to"),
