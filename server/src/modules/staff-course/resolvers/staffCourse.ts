@@ -20,7 +20,7 @@ const ChapterListItemRef = builder.objectRef<ChapterListItem>("StaffCourseChapte
     titleBn: t.exposeString("titleBn"),
     brief: t.exposeStringList("brief"),
     briefBn: t.exposeStringList("briefBn"),
-    readAt: t.expose("readAt", { type: "DateTime", nullable: true }),
+    readAt: t.string({ nullable: true, resolve: (r) => (r.readAt ? new Date(r.readAt).toISOString() : null) }),
     quizScore: t.exposeInt("quizScore", { nullable: true }),
     quizTotal: t.exposeInt("quizTotal", { nullable: true }),
   }),
@@ -44,6 +44,10 @@ const WatchItemRef = builder.objectRef<{
   }),
 });
 
+const TableRowRef = builder.objectRef<string[]>("StaffCourseTableRow").implement({
+  fields: (t) => ({ cells: t.stringList({ resolve: (r) => r }) }),
+});
+
 const BlockRef = builder.objectRef<{
   p?: string;
   list?: string[];
@@ -56,11 +60,7 @@ const BlockRef = builder.objectRef<{
     list: t.exposeStringList("list", { nullable: true }),
     check: t.exposeStringList("check", { nullable: true }),
     tableHead: t.exposeStringList("tableHead", { nullable: true }),
-    tableRows: t.field({
-      type: [["String"]],
-      nullable: true,
-      resolve: (b) => b.tableRows,
-    }),
+    tableRows: t.field({ type: [TableRowRef], nullable: true, resolve: (b) => b.tableRows }),
   }),
 });
 
@@ -102,7 +102,7 @@ const ChapterFullRef = builder.objectRef<ChapterFull>("StaffCourseChapter").impl
     watch: t.field({ type: [WatchItemRef], resolve: (c) => c.watch }),
     quiz: t.field({ type: [QuizQuestionRef], resolve: (c) => c.quiz }),
     openQuestions: t.exposeStringList("openQuestions"),
-    readAt: t.expose("readAt", { type: "DateTime", nullable: true }),
+    readAt: t.string({ nullable: true, resolve: (r) => (r.readAt ? new Date(r.readAt).toISOString() : null) }),
     quizScore: t.exposeInt("quizScore", { nullable: true }),
     quizTotal: t.exposeInt("quizTotal", { nullable: true }),
   }),
@@ -136,7 +136,7 @@ const OverviewChapterProgressRef = builder.objectRef<{
 }>("StaffCourseOverviewChapterProgress").implement({
   fields: (t) => ({
     chapterKey: t.exposeString("chapterKey"),
-    readAt: t.expose("readAt", { type: "DateTime", nullable: true }),
+    readAt: t.string({ nullable: true, resolve: (r) => (r.readAt ? new Date(r.readAt).toISOString() : null) }),
     quizScore: t.exposeInt("quizScore", { nullable: true }),
     quizTotal: t.exposeInt("quizTotal", { nullable: true }),
     note: t.exposeString("note", { nullable: true }),

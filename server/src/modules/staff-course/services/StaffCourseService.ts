@@ -1,5 +1,6 @@
 import { Types } from "mongoose";
-import { callerHasPermission, type AuthPayload, type Permission } from "@scd/shared";
+import { callerHasPermission, type Permission } from "@scd/shared";
+import type { AuthPayload } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
 import { StaffCourseChapter } from "../models/StaffCourseChapter";
 import { StaffCourseNote } from "../models/StaffCourseNote";
@@ -170,7 +171,7 @@ export async function saveNote(auth: AuthPayload, key: string, text: string): Pr
   );
 
   await writeAudit({
-    eventKind: "staff_course_note_saved",
+    eventKind: "STAFF_COURSE_NOTE",
     actorId: userId,
     actorRole: auth.role,
     targetId: key,
