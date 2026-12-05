@@ -21,6 +21,7 @@ export interface IStaffCourseChapter extends Document {
   watch: Array<{
     label: string;
     code: string;
+    youtubeUrl: string;
     driveUrl: string;
     from: string;
     to: string;
@@ -60,7 +61,8 @@ const WatchSchema = new Schema(
   {
     label: { type: String, required: true },
     code: { type: String, required: true },
-    driveUrl: { type: String, required: true },
+    youtubeUrl: { type: String, default: "" }, // owner 5 Dec 2026: YouTube first, Drive copy as the fallback
+    driveUrl: { type: String, default: "" },
     from: { type: String, required: true },
     to: { type: String, required: true },
     notice: { type: String },

@@ -1985,3 +1985,4 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 - 2026-12-05 docs(mastery): Class 5 Maths objective tree re-synced to the final book v1.3 (7 rows reworded, no code change) and re-imported on prod (round 1 kept); C5-MATH v1.3 imported into the book library as final (D-#1713) — commit TBD
 - 2026-12-05 docs(mastery): remove the C6 ICT objective tree + ICT domain file — ICT not taught in Classes 6–7; prod data deactivated (D-#1715) — commit TBD
 - 2026-12-05 feat(staff-course): private SCD Phonics study course — catalogue permission phonics_course:view, staff-course module, loader, drawer entry + list/chapter screens (D-#1716) — commit TBD
+- 2026-12-05 feat(staff-course): phonics course videos open on YouTube first, private Drive copy as the fallback (D-#1717) — commit TBD
