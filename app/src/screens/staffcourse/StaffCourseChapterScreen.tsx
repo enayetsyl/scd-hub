@@ -16,6 +16,7 @@ import {
   SUBMIT_STAFF_COURSE_QUIZ,
   type StaffCourseChapter,
   type StaffCourseQuizResult,
+  type StaffCourseChapterData,
 } from "../../graphql/staffCourse";
 import { Badge, Body, Button, Card, Chip, ChipRow, Divider, ErrorBanner, Field, H2, Loader, Muted, Notice, Screen } from "../../components/ui";
 import { HelpReadSections } from "../../components/HelpReadSections";
@@ -210,7 +211,7 @@ export default function StaffCourseChapterScreen(): React.ReactElement {
   const route = useRoute<RouteProp<StaffCourseStackParamList, "StaffCourseChapter">>();
   const key = route.params.key;
   const [tab, setTab] = useState<TabKey>("brief");
-  const [{ data, fetching, error }, refetch] = useQuery({ query: STAFF_COURSE_CHAPTER_QUERY, variables: { key } });
+  const [{ data, fetching, error }, refetch] = useQuery<StaffCourseChapterData>({ query: STAFF_COURSE_CHAPTER_QUERY, variables: { key } });
   const [, markRead] = useMutation(MARK_STAFF_COURSE_CHAPTER_READ);
   const marked = useRef(false);
   const chapter = data?.staffCourseChapter ?? null;

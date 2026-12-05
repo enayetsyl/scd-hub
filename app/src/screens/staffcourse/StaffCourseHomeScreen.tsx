@@ -8,7 +8,7 @@ import { View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useQuery } from "urql";
-import { STAFF_COURSE_CHAPTERS_QUERY } from "../../graphql/staffCourse";
+import { STAFF_COURSE_CHAPTERS_QUERY, type StaffCourseChaptersData } from "../../graphql/staffCourse";
 import {
   Screen,
   Card,
@@ -28,7 +28,7 @@ type Nav = NativeStackNavigationProp<StaffCourseStackParamList>;
 
 export default function StaffCourseHomeScreen(): React.ReactElement {
   const nav = useNavigation<Nav>();
-  const [{ data, fetching, error }] = useQuery({
+  const [{ data, fetching, error }] = useQuery<StaffCourseChaptersData>({
     query: STAFF_COURSE_CHAPTERS_QUERY,
   });
 
