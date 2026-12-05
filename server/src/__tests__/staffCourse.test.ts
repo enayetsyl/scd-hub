@@ -225,8 +225,8 @@ describe("submitQuiz", () => {
     expect(result.results[1].answer).toBe(1);
   });
 
-  it("throws for chapter with no quiz", async () => {
-    await expect(submitQuiz(userWithPerm, "ch02", [0])).rejects.toThrow(StaffCourseError);
+  it("throws for a chapter that does not exist", async () => {
+    await expect(submitQuiz(userWithPerm, "ch99", [0])).rejects.toThrow(StaffCourseError);
   });
 });
 
