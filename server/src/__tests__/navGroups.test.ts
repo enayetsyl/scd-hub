@@ -100,6 +100,7 @@ const FROZEN_STAFF: Record<string, { l: string; p?: string[]; a?: string[]; h?: 
   "MasteryTab:MasteryReviews": {"l":"msRvNav","p":["mastery:review","mastery:settings"]},
   "MasteryTab:MasteryTags": {"l":"msTags","p":["mastery:view"]},
   "MasteryTab:MasteryPolicy": {"l":"msPolicy","p":["mastery:view"]},
+  "StaffCourseTab:": {"l":"pcNavTitle","p":["phonics_course:view"]},
   "AttendanceTab:": {"l":"tabAttendance"},
   "PrintTab:": {"l":"tabPrint"},
   "WorkBoardTab:WorkBoard": {"l":"wbMyBoard"},
@@ -262,7 +263,7 @@ describe("sidebar groups (D-#1654): staff", () => {
     ]);
     expect(keys("navGReview")).toEqual([
       "QuestionsTab:", "SetsTab:", "ReviewTab:ReviewHub", "ReviewTab:", "ReviewTab:ReviewSupervision", "ReviewTab:ReviewCoverage", "ReviewTab:ReviewStats", "MasteryTab:MasteryHome",
-      "MasteryTab:MasteryImport", "MasteryTab:MasteryReviews", "MasteryTab:MasteryTags", "MasteryTab:MasteryPolicy", "AdminTab:Import",
+      "MasteryTab:MasteryImport", "MasteryTab:MasteryReviews", "MasteryTab:MasteryTags", "MasteryTab:MasteryPolicy", "StaffCourseTab:", "AdminTab:Import",
     ]);
     expect(keys("navGPeople")).toEqual(["ObservationTab:", "FreeMixingTab:", "HomeTab:SupportHome"]);
     expect(keys("navGComms")).toEqual(["ChatTab:", "CommentsTab:", "PopupNoticesTab:", "HomeTab:MyPopups", "AdminTab:MessageTemplates"]);

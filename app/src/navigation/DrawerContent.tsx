@@ -303,6 +303,8 @@ const STAFF_NAV: NavSection[] = [
       { route: "MasteryTab", labelKey: "msRvNav", icon: "📝", screen: "MasteryReviews", perms: ["mastery:review", "mastery:settings"] },
       { route: "MasteryTab", labelKey: "msTags", icon: "🏷️", screen: "MasteryTags", perms: ["mastery:view"] },
       { route: "MasteryTab", labelKey: "msPolicy", icon: "⚙️", screen: "MasteryPolicy", perms: ["mastery:view"] },
+      // Phonics Course (step 2 APP only) — visible with phonics_course:view.
+      { route: "StaffCourseTab", labelKey: "pcNavTitle", icon: "📖", perms: ["phonics_course:view"] },
       // Moved from the Admin hub card (D-#1654); the AdminTab is mounted only for those who open it today.
       { route: "AdminTab", labelKey: "importContent", icon: "📥", screen: "Import", perms: ["lesson_plans:import", "question_bank:import"] },
     ],

@@ -40,6 +40,7 @@ import type {
   TeachingNotesStackParamList,
   SyllabusStackParamList,
   ScholarshipStackParamList,
+  StaffCourseStackParamList,
   MasteryStackParamList,
   HelpStackParamList,
   GuardianSyllabusStackParamList,
@@ -350,6 +351,8 @@ import ScholarshipStudentScreen from "../screens/scholarship/ScholarshipStudentS
 import ScholarshipClassScreen from "../screens/scholarship/ScholarshipClassScreen";
 import ScholarshipTopicsScreen from "../screens/scholarship/ScholarshipTopicsScreen";
 import ScholarshipCandidatesScreen from "../screens/scholarship/ScholarshipCandidatesScreen";
+import StaffCourseHomeScreen from "../screens/staffcourse/StaffCourseHomeScreen";
+import StaffCourseChapterScreen from "../screens/staffcourse/StaffCourseChapterScreen";
 import MasteryHomeScreen from "../screens/mastery/MasteryHomeScreen";
 import MasteryCatalogueScreen from "../screens/mastery/MasteryCatalogueScreen";
 import MasteryMarksScreen from "../screens/mastery/MasteryMarksScreen";
@@ -1549,6 +1552,22 @@ function ScholarshipNavigator(): React.ReactElement {
   );
 }
 
+const StaffCourseStack = createNativeStackNavigator<StaffCourseStackParamList>();
+function StaffCourseNavigator(): React.ReactElement {
+  const stackOptions = useStackOptions();
+  return (
+    // StaffCourseHome stays FIRST — the only param-free screen (the RN initial-route trap).
+    <StaffCourseStack.Navigator screenOptions={stackOptions}>
+      <StaffCourseStack.Screen name="StaffCourseHome" component={StaffCourseHomeScreen} options={{ title: STR.pcNavTitle }} />
+      <StaffCourseStack.Screen
+        name="StaffCourseChapter"
+        component={StaffCourseChapterScreen}
+        options={{ title: STR.pcChapter }}
+      />
+    </StaffCourseStack.Navigator>
+  );
+}
+
 const MasteryStack = createNativeStackNavigator<MasteryStackParamList>();
 function MasteryNavigator(): React.ReactElement {
   const stackOptions = useStackOptions();
@@ -2400,6 +2419,8 @@ export function AppTabs(): React.ReactElement {
   // drawer request, which is the shape that white-screened the app in 791e5fe.
   const canSyllabus = any("exam_syllabus:view", "exam_syllabus:edit");
   const canScholarship = any("scholarship_practice:view", "scholarship_practice:create", "scholarship_practice:enter_results");
+  // Phonics Course (staff) — step 2 APP only.
+  const canStaffCourse = can("phonics_course:view");
   // F-30: the Reports hub opens on any report leaf's action (DrawerContent gates each leaf).
   const canReports = any(...REPORT_ACTIONS);
   // Mastery tracker (M-0): the catalogue/policy admin. Every staff role holds mastery:read;
@@ -2441,7 +2462,7 @@ export function AppTabs(): React.ReactElement {
     canAssignment || canReview || canRoutine || canClassNotes || canAttendance || canPrint || canLibrary ||
     canChat || canPopup || canVocab || canClassTest || canComments || canObservation || canFreeMixing ||
     canEnglishDrive || canTeachingNotes || canRevision || canFinance || canHr || canReports ||
-    canSupportBook || canBookLc || canBookLcTeacher || canAdmin || canGuardian || canSyllabus || canScholarship || canMastery || canClassBooks || canWinterTask || canQuranExam || canViva || canAiAssist || canAiWorkspace || canDataAssistant || canExamPapers;
+    canSupportBook || canBookLc || canBookLcTeacher || canAdmin || canGuardian || canSyllabus || canScholarship || canMastery || canClassBooks || canWinterTask || canQuranExam || canViva || canAiAssist || canAiWorkspace || canDataAssistant || canExamPapers || canStaffCourse;
   if (!hasAnyTab) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: space(6), backgroundColor: colors.bg }}>
@@ -2534,6 +2555,7 @@ export function AppTabs(): React.ReactElement {
         {canTeachingNotes ? <Drawer.Screen name="TeachingNotesTab" component={TeachingNotesNavigator} /> : null}
         {canSyllabus ? <Drawer.Screen name="SyllabusTab" component={SyllabusNavigator} /> : null}
         {canScholarship ? <Drawer.Screen name="ScholarshipTab" component={ScholarshipNavigator} /> : null}
+        {canStaffCourse ? <Drawer.Screen name="StaffCourseTab" component={StaffCourseNavigator} /> : null}
         {canMastery ? <Drawer.Screen name="MasteryTab" component={MasteryNavigator} /> : null}
         {canRevision ? <Drawer.Screen name="RevisionTab" component={RevisionNavigator} /> : null}
         {canFinance ? <Drawer.Screen name="FinanceTab" component={FinanceNavigator} /> : null}

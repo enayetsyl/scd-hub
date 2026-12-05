@@ -705,6 +705,12 @@ export type ScholarshipStackParamList = {
   ScholarshipTopics: { classLevel?: number } | undefined;
   ScholarshipCandidates: { sectionId: string };
 };
+/** Phonics Course (staff) — step 2 APP only. StaffCourseHome is FIRST and param-free. */
+export type StaffCourseStackParamList = {
+  StaffCourseHome: undefined;
+  /** `key` is the chapter key (e.g. "ch1"). Never first — param-requiring screen. */
+  StaffCourseChapter: { key: string };
+};
 /** Mastery tracker (M-0, docs/prd-mastery.md). MasteryHome is FIRST and param-free. */
 export type MasteryStackParamList = {
   MasteryHome: undefined;
@@ -997,6 +1003,8 @@ export type TabParamList = {
   TeachingNotesTab: NavigatorScreenParams<TeachingNotesStackParamList>;
   SyllabusTab: NavigatorScreenParams<SyllabusStackParamList>;
   ScholarshipTab: NavigatorScreenParams<ScholarshipStackParamList>;
+  /** Phonics Course (staff) — step 2 APP only. */
+  StaffCourseTab: NavigatorScreenParams<StaffCourseStackParamList>;
   MasteryTab: NavigatorScreenParams<MasteryStackParamList>;
   GuardianSyllabusTab: NavigatorScreenParams<GuardianSyllabusStackParamList>;
   RevisionTab: NavigatorScreenParams<RevisionStackParamList>;
