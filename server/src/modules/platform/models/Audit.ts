@@ -2,6 +2,7 @@ import { Schema, model, Document, Types } from "mongoose";
 
 /** Audit event kinds tracked in the access/security log (ADR-008, R-AC7). */
 export type AuditEventKind =
+  | "STAFF_COURSE_NOTE" // SCD Phonics study course: a note/question saved (owner 5 Dec 2026)
   | "LOGIN_SUCCESS"
   | "LOGIN_FAIL"
   | "CONTENT_READ"

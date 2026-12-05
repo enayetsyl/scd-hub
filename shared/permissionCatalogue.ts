@@ -703,6 +703,16 @@ export const FEATURE_CATALOGUE = {
       set_quota: { en: "Observer daily target", bn: "পর্যবেক্ষকের দৈনিক লক্ষ্য ঠিক করা", desc: "Set/change/switch off a review quota", teacher: false, office: false, flags: ["PRINCIPAL_DEFAULT"] },
     },
   },
+  // SCD Phonics staff study course (owner 5 Dec 2026): the private course built from a purchased
+  // training course — only the curriculum team (Mahzabin, Tazkir) gets it, by per-person grant.
+  phonics_course: {
+    group: "staff_and_hr",
+    en: "Phonics study course",
+    bn: "ফোনিক্স কোর্স",
+    actions: {
+      view: { en: "Study the phonics course", bn: "ফোনিক্স কোর্স পড়া", desc: "Read the chapters, watch the linked videos, take the self-checks, write questions and ideas", teacher: false, office: false, flags: [] },
+    },
+  },
   free_mixing_review: {
     group: "staff_and_hr",
     en: "Free-mixing video review",

@@ -87,6 +87,7 @@ export interface AuditKindLabel {
  */
 export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   // --- Access & permissions -------------------------------------------------
+  STAFF_COURSE_NOTE: { bn: "ফোনিক্স কোর্সে প্রশ্ন বা ভাবনা লিখেছেন", en: "Wrote a phonics course note", group: "NOTES" },
   LOGIN_SUCCESS: { bn: "লগইন করেছেন", en: "Signed in", group: "ACCESS" },
   LOGIN_FAIL: { bn: "লগইন ব্যর্থ হয়েছে", en: "Sign-in failed", group: "ACCESS" },
   PERMISSION_DENIED: { bn: "অনুমতি না থাকায় বাধা পেয়েছেন", en: "Permission denied", group: "ACCESS" },
