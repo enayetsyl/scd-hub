@@ -314,20 +314,14 @@ describe("overview (Principal only)", () => {
 
     const result = await overview(principal);
     expect(Array.isArray(result)).toBe(true);
-    expect(result.length).toBeGreaterThanOrEqual(2);
+    // Only people with progress or notes are listed; the Principal has none here.
+    expect(result.find((r) => r.userId === principal.userId)).toBeUndefined();
 
-    // Find the principal's entry
-    const principalEntry = result.find((r) => r.userId === principal.userId);
-    expect(principalEntry).toBeDefined();
-    expect(principalEntry!.name).toBe("Test Principal");
-    expect(principalEntry!.chapters).toHaveLength(2);
-    expect(principalEntry!.chapters[0].chapterKey).toBe("ch01");
-    expect(principalEntry!.chapters[1].chapterKey).toBe("ch02");
-
-    // Find the other teacher's entry
+    // The other teacher's entry: every chapter in order, with progress and note
     const otherEntry = result.find((r) => r.userId === otherUserId);
     expect(otherEntry).toBeDefined();
     expect(otherEntry!.name).toBe("Other Teacher");
+    expect(otherEntry!.chapters.map((c) => c.chapterKey)).toEqual(["ch01", "ch02"]);
     expect(otherEntry!.chapters[0].readAt).toBeInstanceOf(Date);
     expect(otherEntry!.chapters[0].quizScore).toBe(1);
     expect(otherEntry!.chapters[0].quizTotal).toBe(2);
