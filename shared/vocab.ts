@@ -4445,9 +4445,6 @@ export const LEGACY_PERMISSIONS = [
   "book:review_senior",    // answer escalations, content sign-off, anchor HUMAN_VERIFIED
   "book:assemble",         // queue a build, release an edition
   "book:manage",           // create books, upload policy versions, assign people, read everything
-  // SCD Phonics staff study course (owner 5 Dec 2026): readable only by people who hold
-  // this permission. Principal template only; others by per-user grant (AC-1).
-  "phonics_course:view",   // read the phonics course chapters, watch videos, write questions
   // exams — syllabus first (SY-1, D-#530/#530); prd-exams EX-1.. reuses BOTH
   "exam:manage",           // create an exam, write + submit a syllabus, send one back (Principal/Office). PUBLISH rides
                            // the ROLE inside the resolver (PRINCIPAL only, D-#397's posture), not a second permission —
@@ -4563,7 +4560,6 @@ const LEGACY_PERMISSION_BUILD_STATUS: Record<LegacyPermission, "build" | "pipeli
   "book:review_senior": "build",  // SB-3
   "book:assemble": "build",       // SB-4
   "book:manage": "build",         // SB-1
-  "phonics_course:view": "build", // SCD Phonics staff study course (owner 5 Dec 2026)
   "exam:manage": "build",         // SY-1 (exam row + syllabus authoring/publish)
   "exam:read": "build",           // SY-1 (row-scoped syllabus read)
   "scholarship:manage": "build",  // SC-0/SC-1/SC-2 (topic catalogue, paper declaration, mark entry)
@@ -4622,8 +4618,6 @@ export const ROLE_PERMISSIONS: Record<Role, readonly LegacyPermission[]> = {
     // `selfVerified` STAMP rather than a refusal — recorded, never silently allowed.
     "book:read", "book:author", "book:illustrate", "book:review",
     "book:review_senior", "book:assemble", "book:manage",
-    // SCD Phonics staff study course (owner 5 Dec 2026): Principal template only.
-    "phonics_course:view",
     "exam:manage", "exam:read", // exam syllabus (SY-1, D-#533) — the Principal is the publish gate
     "scholarship:manage", "scholarship:read", // scholarship practice papers (SC-1, D-#656); RELEASE to a guardian rides this role
     "mastery:read", "mastery:enter", "mastery:manage", "mastery:approve", // mastery tracker (D-#775/#786): the Principal runs it end to end
@@ -5033,7 +5027,6 @@ const LEGACY_PERMISSION_LABELS_BN: Record<LegacyPermission, PermissionLabel> = {
   "finance:manage": { name: "অর্থ ব্যবস্থাপনা", desc: "লেজার, ব্যালেন্স, পোস্টিং ও হিসাব" },
   "report:release": { name: "মাসিক রিপোর্ট প্রকাশ", desc: "মাসিক অগ্রগতি রিপোর্ট প্রকাশ ও পুনঃপ্রকাশ" },
   "book:read": { name: "বই দেখা", desc: "বই, অধ্যায়, প্রম্পট ও ছবি পড়া" },
-  "phonics_course:view": { name: "ফোনিক্স কোর্স", desc: "ফোনিক্স কোর্সের অধ্যায় পড়া, ভিডিও দেখা, প্রশ্ন লেখা" },
   "book:author": { name: "বই লেখা", desc: "প্যাচ আপলোড ও অধ্যায় মার্জ করা" },
   "book:illustrate": { name: "বইয়ের ছবি", desc: "প্রম্পট দেখা ও ছবি আপলোড করা" },
   "book:review": { name: "বই রিভিউ", desc: "অধ্যায় যাচাই ও এসকালেশন তোলা" },
@@ -5106,7 +5099,6 @@ const LEGACY_PERMISSION_LABELS_EN: Record<LegacyPermission, PermissionLabel> = {
   "finance:manage": { name: "Manage finance", desc: "Ledgers, balances, postings, accounts" },
   "report:release": { name: "Release monthly reports", desc: "Release and re-release monthly progress reports" },
   "book:read": { name: "Read books", desc: "Books, lessons, prompts, images, threads" },
-  "phonics_course:view": { name: "Phonics course", desc: "Read the phonics course, watch videos, write questions" },
   "book:author": { name: "Author books", desc: "Upload a patch and merge a lesson" },
   "book:illustrate": { name: "Illustrate books", desc: "Read prompts, upload images" },
   "book:review": { name: "Review books", desc: "Reviewer verdicts and escalations" },
