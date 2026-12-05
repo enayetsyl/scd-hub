@@ -44,6 +44,7 @@ export const STAFF_COURSE_CHAPTER_QUERY = gql`
       watch {
         label
         code
+        youtubeUrl
         driveUrl
         from
         to
@@ -102,6 +103,7 @@ export type StaffCourseChapterListItem = {
 export type StaffCourseWatchItem = {
   label: string;
   code: string;
+  youtubeUrl: string;
   driveUrl: string;
   from: string;
   to: string;

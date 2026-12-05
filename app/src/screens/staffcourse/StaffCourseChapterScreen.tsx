@@ -89,13 +89,16 @@ function VideoPart({ chapter }: { chapter: StaffCourseChapter }): React.ReactEle
             {w.from || w.to ? ` · ${w.from}–${w.to}` : ""}
           </Muted>
           {w.notice ? <Body style={{ marginTop: space(2) }}>{w.notice}</Body> : null}
-          {w.driveUrl ? (
-            <View style={{ marginTop: space(3), alignSelf: "flex-start" }}>
-              <Button title={STR.pcWatchOpen} variant="secondary" onPress={() => void Linking.openURL(w.driveUrl)} />
+          {/* Owner 5 Dec 2026: YouTube first; the private Drive copy is the fallback. */}
+          {w.youtubeUrl || w.driveUrl ? (
+            <View style={{ marginTop: space(3), flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
+              {w.youtubeUrl ? <Button title={STR.pcWatchYoutube} onPress={() => void Linking.openURL(w.youtubeUrl)} /> : null}
+              {w.driveUrl ? <Button title={STR.pcWatchDrive} variant="secondary" onPress={() => void Linking.openURL(w.driveUrl)} /> : null}
             </View>
           ) : (
             <Muted style={{ marginTop: space(2) }}>{STR.pcWatchNoUrl}</Muted>
           )}
+          {w.youtubeUrl && w.driveUrl ? <Muted style={{ marginTop: space(1) }}>{STR.pcWatchFallback}</Muted> : null}
         </Card>
       ))}
     </>
