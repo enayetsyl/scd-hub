@@ -174,7 +174,11 @@ describe("scheme data and mapping (pure)", () => {
     const kg = arabicListFor(SET, 0, undefined, 100);
     expect(kg.reason).toBeNull();
     expect(kg.bookLabel).toBe("রাওদাতুল আতফাল ২");
-    expect(kg.questions.some((q) => q.maxMarks === 0.5)).toBe(true); // half-mark questions
+    // revised KG paper (6 Dec 2026): 10 questions x 10 items, 1 mark each
+    expect(kg.questions).toHaveLength(100);
+    expect(kg.questions.every((q) => q.maxMarks === 1)).toBe(true);
+    expect(kg.questions[10]).toMatchObject({ key: "q2-1", label: "২(ক)" });
+    expect(kg.questions[99]).toMatchObject({ key: "q10-10", label: "১০(ঞ)" });
     const nur = arabicListFor(SET, -1, undefined, 100);
     expect(nur).toMatchObject({ questions: [], reason: "SUM_MISMATCH" });
     expect(arabicListFor(SET, -1, undefined, 40).reason).toBeNull(); // data-driven: right when the paper is /40
@@ -253,17 +257,17 @@ describe("enterMarks validates parts against the student's own list", () => {
     );
     expect(rows.map((r) => r.rawMark)).toEqual([100, 100]);
   });
-  test("KG: half-mark questions take half marks", async () => {
+  test("KG: a 1-mark item takes a half mark, not a quarter or more than 1", async () => {
     const parts = fullParts("KG");
-    const half = parts.findIndex((p) => p.mark === 0.5);
-    parts[half] = { ...parts[half], mark: 0 };
+    const half = 0;
+    parts[half] = { ...parts[half], mark: 0.5 };
     const [row] = await MS.enterMarks(PAPER_KG, [{ studentId: S(7), component: "FINAL", status: "PRESENT", parts } as never], ACTOR);
     expect(row.rawMark).toBe(99.5);
     parts[half] = { ...parts[half], mark: 0.75 };
     await expect(
       MS.enterMarks(PAPER_KG, [{ studentId: S(7), component: "FINAL", status: "PRESENT", parts } as never], ACTOR),
     ).rejects.toThrow(/পূর্ণ বা আধা নম্বর/);
-    parts[half] = { ...parts[half], mark: 1 };
+    parts[half] = { ...parts[half], mark: 1.5 };
     await expect(
       MS.enterMarks(PAPER_KG, [{ studentId: S(7), component: "FINAL", status: "PRESENT", parts } as never], ACTOR),
     ).rejects.toThrow(/বেশি হতে পারে না/);
