@@ -47,6 +47,17 @@ EventRef.implement({
   }),
 });
 
+const StudentRef = builder.objectRef<EnvelopeRoomStatusShape["students"][number]>("ExamEnvelopeSeatedStudent");
+StudentRef.implement({
+  description: "One child seated in an exam room (the invigilator names the absentees from these).",
+  fields: (t) => ({
+    studentId: t.exposeString("studentId"),
+    name: t.exposeString("name"),
+    schoolId: t.exposeString("schoolId"),
+    classLabelBn: t.exposeString("classLabelBn"),
+  }),
+});
+
 const RoomRef = builder.objectRef<EnvelopeRoomStatusShape>("ExamEnvelopeHandoverRoom");
 RoomRef.implement({
   description: "One exam room's envelope chain: given -> accepted -> scripts back -> accepted.",
@@ -63,6 +74,8 @@ RoomRef.implement({
     envelope: t.field({ type: EventRef, nullable: true, resolve: (r) => r.envelope }),
     scriptsBack: t.field({ type: EventRef, nullable: true, resolve: (r) => r.scriptsBack }),
     unusedBack: t.field({ type: EventRef, nullable: true, resolve: (r) => r.unusedBack }),
+    students: t.field({ type: [StudentRef], resolve: (r) => r.students }),
+    absentStudentIds: t.stringList({ resolve: (r) => r.absentStudentIds }),
   }),
 });
 
@@ -117,10 +130,11 @@ builder.mutationField("returnExamRoomScripts", (t) =>
       roomNo: t.arg.int({ required: true }),
       scripts: t.arg.int({ required: true }),
       unused: t.arg.int({ required: true }),
+      absentStudentIds: t.arg.stringList({ required: false }),
     },
     resolve: async (_r, a, ctx) => {
       try {
-        return await returnRoomScripts(ctx, a.seatPlanId, a.roomNo, a.scripts, a.unused);
+        return await returnRoomScripts(ctx, a.seatPlanId, a.roomNo, a.scripts, a.unused, a.absentStudentIds ?? []);
       } catch (err) { rethrow(err); }
     },
   }),

@@ -457,7 +457,7 @@ Listed elsewhere: `server/src/modules/hr/resolvers/staffHub.ts:348` staffAttenda
 | server/src/modules/popup-notices/resolvers/popupNotice.ts | popupNoticesPage · popupNotice · popupNoticeReport · popupRecipientsPage · popupAudiencePreview · searchPopupPeople · popupPickedPeople · popupAudienceListsPage | `popup_notice:view` |
 | server/src/modules/popup-notices/resolvers/popupNotice.ts | savePopupDraft · deletePopupDraft · publishPopupNotice · editLivePopupNotice · withdrawPopupNotice · duplicatePopupNotice · sendPopupTestToMe · savePopupAudienceList · deletePopupAudienceList | hasAnyPermission(`popup_notice:send_staff`, `popup_notice:send_guardian`) + the service checks each half of the audience against its own action (`assertCanSendTo`) |
 | server/src/modules/popup-notices/resolvers/popupNotice.ts | remindPopupNotice · addPopupMatches | `popup_notice:follow_up` (addPopupMatches also re-checks the send actions) |
-| server/src/modules/popup-notices/resolvers/popupNotice.ts | myPopupQueue · recordPopupEvent · myPopupHistoryPage | authenticated only — the caller's OWN pop-ups (staff and guardians); on the gate test's OPEN_FIELDS |
+| server/src/modules/popup-notices/resolvers/popupNotice.ts | myPopupQueue · recordPopupEvent · answerPopupChild · myPopupHistoryPage | authenticated only — the caller's OWN pop-ups (staff and guardians); on the gate test's OPEN_FIELDS |
 | app AppTabs / DrawerContent | পপ-আপ বার্তা tab | any of `popup_notice:view` / `send_staff` / `send_guardian` |
 | app DrawerContent | আমার বার্তা (HomeTab / GuardianHomeTab → MyPopups) | none — every login |
 | app PopupNoticeListScreen / PopupReportScreen | New, edit, withdraw, copy · remind, add matches | send actions · `popup_notice:follow_up` |

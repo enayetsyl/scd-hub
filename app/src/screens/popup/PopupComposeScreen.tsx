@@ -179,6 +179,7 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
   const [endsOn, setEndsOn] = useState(addDays(today, 7));
   const [repeat, setRepeat] = useState("daily");
   const [reshow, setReshow] = useState(false);
+  const [perChild, setPerChild] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -219,6 +220,7 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
     }
     setEndsOn(loaded.endsOn);
     setRepeat(loaded.repeat);
+    setPerChild(!!loaded.perChild);
     if (loaded.status !== "DRAFT") setStep(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded?.id]);
@@ -272,6 +274,10 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
     [staffOn, staff, guardOn, guardLevels, sectionIds, picked, excluded],
   );
   const audienceEmpty = !staffOn && !guardOn && picked.length === 0;
+  // Per-child answers only make sense for a guardians-only notice with two or more CHOICE buttons.
+  const guardiansOnly = (guardOn || picked.some((p) => p.kind === "STUDENT")) && !staffOn && !picked.some((p) => p.kind === "USER");
+  const perChildAllowed = guardiansOnly && actions.filter((a) => a.kind === "CHOICE").length >= 2;
+  const perChildOn = perChild && perChildAllowed;
   /** D-#887: people picked by name while a whole group is also on — almost always a slip. */
   const mixedPickWarn =
     picked.length > 0 && (staffOn || guardOn)
@@ -340,6 +346,7 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
     startsAt: startLater ? new Date(`${startDate}T${startTime}:00+06:00`).toISOString() : null,
     endsOn,
     repeat,
+    perChild: perChildOn,
   });
 
   async function save(): Promise<string | null> {
@@ -468,6 +475,13 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
     snoozeCount: 0,
     canChangeAnswer: false,
     todayKey: today,
+    perChild: perChildOn,
+    children: perChildOn
+      ? [
+          { studentId: "sample1", name: STR.ppSampleChild, classLabel: STR.ppSampleClass, choiceId: null },
+          { studentId: "sample2", name: STR.ppSampleChild, classLabel: STR.ppSampleClass, choiceId: null },
+        ]
+      : [],
   };
 
   if (route.params?.id && noticeQ.fetching && !loaded) return <Loader label={STR.loading} />;
@@ -824,6 +838,7 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
             {actions.some((a) => a.kind === "CHOICE") ? (
               <SwitchRow label={STR.ppRuleChange} help={STR.ppRuleChangeHelp} value={rules.allowAnswerChange} onChange={(v) => setRule("allowAnswerChange", v)} />
             ) : null}
+            {perChildAllowed ? <SwitchRow label={STR.ppPerChild} help={STR.ppPerChildHelp} value={perChildOn} onChange={setPerChild} /> : null}
           </Card>
 
           {problems.length > 0 ? problems.map((p) => <Notice key={p} tone="danger" message={p} />) : <Notice tone="ok" message={STR.ppRulesOk} />}

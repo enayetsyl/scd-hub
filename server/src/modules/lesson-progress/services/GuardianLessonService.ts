@@ -31,6 +31,7 @@ import { pageOf, type Page, type PageArgs } from "../../../lib/paging";
 import { LessonDelivery, type ILessonDelivery } from "../models/LessonDelivery";
 import { absencesByNote } from "../presence";
 import { guidesForSessions, type SessionHomeGuideView } from "./HomeGuideService";
+import { isPausedNow } from "../../academic-pause/services/AcademicPauseService";
 
 const bn = (n: number | string) => String(n).replace(/[0-9]/g, (d) => "০১২৩৪৫৬৭৮৯"[Number(d)]);
 const subjectBn = (s: string) => (ROUTINE_SUBJECT_LABELS_BN as Record<string, string>)[s] ?? s;
@@ -142,6 +143,7 @@ const addDays = (key: string, days: number): string => dateKeyOf(new Date(parseD
  * school day.
  */
 export async function dispatchLessonMissed(now: Date): Promise<number> {
+  if (await isPausedNow("TEACHING_NUDGES", now)) return 0; // academic pause
   const today = dateKeyOf(now);
   const deliveries = (await LessonDelivery.find({
     dateKey: { $gte: addDays(today, -LESSON_MISSED_LOOKBACK_DAYS), $lte: today },

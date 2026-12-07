@@ -22,7 +22,7 @@ import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-const KINDS = ["ASSIGNMENT_GENERATION", "ASSIGNMENT_CHASE", "HOMEWORK_REQUIRED", "CLASS_NOTE_CHASE"] as const;
+const KINDS = ["ASSIGNMENT_GENERATION", "ASSIGNMENT_CHASE", "HOMEWORK_REQUIRED", "CLASS_NOTE_CHASE", "STUDENT_ATTENDANCE", "CLASS_TEST_CHASE", "TEACHING_NUDGES"] as const;
 
 export default function AcademicPausesScreen(): React.ReactElement {
   const { confirmAction } = useConfirm();

@@ -24,7 +24,7 @@ import { Exam } from "../../exams/models/Exam";
 import { ExamRoutine } from "../../exams/models/ExamRoutine";
 import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { buildDayTypeResolver } from "../../routine/calendar";
-import { loadPausePredicate } from "../../academic-pause/services/AcademicPauseService";
+import { isPausedNow, loadPausePredicate } from "../../academic-pause/services/AcademicPauseService";
 import { dateKeyOf, isValidDateKey, parseDateKey } from "../../attendance/dates";
 import { weekStartSunday } from "../../trackers/assignmentCalendar";
 import { getPolicy } from "../../mastery/services/MasteryCatalogueService";
@@ -524,6 +524,7 @@ export interface LessonBehindRun {
  */
 export async function runLessonBehind(now: Date = new Date()): Promise<LessonBehindRun> {
   const res: LessonBehindRun = { behind: 0, notified: 0 };
+  if (await isPausedNow("TEACHING_NUDGES", now)) return res; // academic pause
   const threshold = Number((await getPolicy(null, null)).resolved.termBehindAlertWeeks ?? 2);
   const rows = (await progressOverview({}, now)).filter((r) => r.targetState === "BEHIND" && r.weeksBehind !== null && r.weeksBehind >= threshold);
   res.behind = rows.length;

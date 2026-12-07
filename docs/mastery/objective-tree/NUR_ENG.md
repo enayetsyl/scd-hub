@@ -43,6 +43,7 @@ Exercise refs read `section/page heading/page number` — section = a group of p
 | `02-01` | **Write the alphabet in order, capital and small** | — (adds up its sub-objectives) | | | | 01-01 | Capital and small are separate rows: many children write A–Z from memory but stop or reverse letters (b, d, p, q) in a–z. The exam question is capital only; the syllabus asks for both. |
 | `02-01.1` | Write the capital letters A to Z in order | ✓ | 1/Write letters from A - E/6; 1/Write letters from F - J/13; 1/Write letters from K - O/20; 1/Write letters from P - T/27; 1/Write letters from U - Z/35; 2/Write from A to Z/39 | প্রশ্ন | QT-WRITESEQ | SK-HW-01 | worksheet kind WRITE_SEQUENCE (capital). Annual Q1, 15 marks. |
 | `02-01.2` | Write the small letters a to z in order | ✓ | 1/Write letters from a - e/7; 1/Write letters from f - j/14; 1/Write letters from k - o/21; 1/Write letters from p - t/28; 1/Write letters from u - z/36; 2/Write from a to z/40 | প্রশ্ন | QT-WRITESEQ | 02-01.1 | worksheet kind WRITE_SEQUENCE (small). Not a separate exam question in 2026 (Q1 is capital only); the syllabus line is "Writing both upper and lower case letters". |
+| `02-01.3` | Complete the paired capital and small letter sequence (Aa–Zz) | ✓ | 2/Aa Bb … Zz (no heading)/41 | প্রশ্ন | QT-WRITESEQ | — | Added by the reviewer in the app (26 Nov 2026), locked 5 Dec 2026. |
 
 ### `02-02` Alphabet order: the missing letter, the letter after and the letter before
 
@@ -95,6 +96,60 @@ Exercise refs read `section/page heading/page number` — section = a group of p
 | Code | Label | Tagged | Book ref (pages) | Assess | QT | Prereq | Claude note |
 |---|---|---|---|---|---|---|---|
 | `SK-HW-01` | Trace and form the capital and small letters on the four lines | ✓ | 1/A (ant, apple) … Z (zebra, zoo)/1–5, 8–12, 15–19, 22–26, 29–34 (26 blocks) | রুব্রিক | QT-RUBRIC | — | Handwriting is a class rubric, not an exam question. All 26 letter pages are one strand; naming the letter (01-01) and saying its two words (01-02) are the other two jobs of the same page. |
+
+### `SK-TALK-01` Greet and answer in English: Assalamu alaikum, How are you?, What is your name? — My name is …
+
+- ক্ষেত্র: শোনা ও বলা · উৎস: No book page — syllabus oral part and the English talk lines (plans: part 1 period 1; part 8 period 1). Annual exam Q9 Oral (15 marks). (যোগ: মালিকের নির্দেশে ৫ ডিসেম্বর ২০২৬)
+- অভিভাবকের জন্য বাড়ির টিপস: বাড়িতে ঢুকে ইংরেজিতে সালাম দিন, 'How are you?' জিজ্ঞেস করুন — শিশু 'I am fine' ও 'My name is …' বলুক।
+
+| Code | Label | Tagged | Book ref (pages) | Assess | QT | Prereq | Claude note |
+|---|---|---|---|---|---|---|---|
+| `SK-TALK-01` | Greet and answer in English: Assalamu alaikum, How are you?, What is your name? — My name is … | ✓ | Syllabus/Oral: greeting and my name/— | রুব্রিক | QT-ORAL | — | Speaking rows are class rubrics (oral). One row for greeting + own name because the plans teach them as one exchange. |
+
+### `SK-TALK-02` Follow and say classroom commands: Stand up, Sit down, Come, Stop, Go, Touch your nose
+
+- ক্ষেত্র: শোনা ও বলা · উৎস: No book page — bridge-week games and English talk (plans: part 1 periods 1, 2, 4, 5; part 8 periods 2, 8). (যোগ: মালিকের নির্দেশে ৫ ডিসেম্বর ২০২৬)
+- অভিভাবকের জন্য বাড়ির টিপস: খেলার ছলে ইংরেজিতে নির্দেশ দিন (Stand up, Sit down, Touch your nose) — শিশু করে দেখাক, পরে নিজে নির্দেশ দিক।
+
+| Code | Label | Tagged | Book ref (pages) | Assess | QT | Prereq | Claude note |
+|---|---|---|---|---|---|---|---|
+| `SK-TALK-02` | Follow and say classroom commands: Stand up, Sit down, Come, Stop, Go, Touch your nose | ✓ | Syllabus/Oral: classroom commands/— | রুব্রিক | QT-ORAL | — | Separate from TALK-01: here the child shows understanding with the body first, then says the command. |
+
+### `SK-TALK-03` Ask and answer simple questions: What is this? How many? What colour? May I …? Give me the …
+
+- ক্ষেত্র: শোনা ও বলা · উৎস: No book page — English talk, the year's lines as games (plans: part 1 period 3; part 8 periods 3–7, 9). (যোগ: মালিকের নির্দেশে ৫ ডিসেম্বর ২০২৬)
+- অভিভাবকের জন্য বাড়ির টিপস: ঘরের জিনিস দেখিয়ে 'What is this?' জিজ্ঞেস করুন; পানি চাইতে 'May I drink water?' বলতে উৎসাহ দিন।
+
+| Code | Label | Tagged | Book ref (pages) | Assess | QT | Prereq | Claude note |
+|---|---|---|---|---|---|---|---|
+| `SK-TALK-03` | Ask and answer simple questions: What is this? How many? What colour? May I …? Give me the … | ✓ | Syllabus/Oral: What is this? How many? What colour? May I …?/— | রুব্রিক | QT-ORAL | SK-TALK-01 | Question-and-answer lines; the words inside them come from SK-WORD-01. |
+
+### `SK-NUM-01` Say the seven days of the week and the twelve months in order
+
+- ক্ষেত্র: সংখ্যা, বার, মাস ও সময় · উৎস: No book page — syllabus oral list (plans: part 6 periods 1–3 and 13). (যোগ: মালিকের নির্দেশে ৫ ডিসেম্বর ২০২৬)
+- অভিভাবকের জন্য বাড়ির টিপস: প্রতিদিন সকালে 'What day is today?' জিজ্ঞেস করুন; ক্যালেন্ডার দেখে মাসের নাম ক্রমে বলুন — শিশু সাথে বলুক।
+
+| Code | Label | Tagged | Book ref (pages) | Assess | QT | Prereq | Claude note |
+|---|---|---|---|---|---|---|---|
+| `SK-NUM-01` | Say the seven days of the week and the twelve months in order | ✓ | Syllabus/Oral: days of the week/—; Syllabus/Oral: months of the year/— | রুব্রিক | QT-ORAL | — | Order matters here (Tuesday before Wednesday), so this is not part of SK-WORD-01. |
+
+### `SK-WORD-01` Say the English names of colours, body parts, family, fruits, flowers, animals and birds
+
+- ক্ষেত্র: শব্দ ও অর্থ · উৎস: No book page — syllabus oral list: 8 colours, 8 body parts, 4 family words, 10 fruits, 6 flowers, 10 animals, 8 birds (plans: part 6 periods 4–11, 14–16). Annual exam Q9 Oral. (যোগ: মালিকের নির্দেশে ৫ ডিসেম্বর ২০২৬)
+- অভিভাবকের জন্য বাড়ির টিপস: বাংলায় নাম বলে ইংরেজিটা জিজ্ঞেস করুন (আম → Mango); দিনে একটি তালিকা, পাঁচ মিনিট।
+
+| Code | Label | Tagged | Book ref (pages) | Assess | QT | Prereq | Claude note |
+|---|---|---|---|---|---|---|---|
+| `SK-WORD-01` | Say the English names of colours, body parts, family, fruits, flowers, animals and birds | ✓ | Syllabus/Oral: colours/—; Syllabus/Oral: body parts/—; Syllabus/Oral: family/—; Syllabus/Oral: fruits/—; Syllabus/Oral: flowers/—; Syllabus/Oral: animals/—; Syllabus/Oral: birds/— | রুব্রিক | QT-ORAL | — | One row for all the oral word lists: the skill is the same (hear the Bangla, say the English word); the list changes. |
+
+### `SK-NAME-01` Write my own name in English, first letter capital, the rest small
+
+- ক্ষেত্র: হাতের লেখা ও দেখে লেখা · উৎস: No book page — 'Writing my name' (plans: part 7 periods 1–5: touch and trace → copy beside the card → fold the card and write alone). (যোগ: মালিকের নির্দেশে ৫ ডিসেম্বর ২০২৬)
+- অভিভাবকের জন্য বাড়ির টিপস: শিশুর নাম ইংরেজিতে কার্ডে লিখে দিন (প্রথম letter বড় হাতের); আগে দেখে, পরে কার্ড ভাঁজ করে নিজে লিখুক।
+
+| Code | Label | Tagged | Book ref (pages) | Assess | QT | Prereq | Claude note |
+|---|---|---|---|---|---|---|---|
+| `SK-NAME-01` | Write my own name in English, first letter capital, the rest small | ✓ | Syllabus/Written: my name/— | রুব্রিক | QT-RUBRIC | SK-HW-01 | Separate from SK-HW-01 (tracing letters): the child's own name, letters in order, one capital, without looking. |
 
 ## Question types & marks (the published 2026 annual মানবন্টন rows, unchanged)
 

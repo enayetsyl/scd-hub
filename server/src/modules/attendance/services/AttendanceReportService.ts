@@ -21,6 +21,7 @@
  * own section, §8/§11). NO corpus path (ADR-005).
  */
 import { resolveDayType } from "../../routine/calendar";
+import { isPausedOn } from "../../academic-pause/services/AcademicPauseService";
 import { parseDateKey } from "../dates";
 import { StudentAttendanceDay, type IStudentAttendanceDay } from "../models/StudentAttendanceDay";
 import { StudentLeaveApplication, type IStudentLeaveApplication } from "../models/StudentLeaveApplication";
@@ -31,6 +32,7 @@ import { User } from "../../foundation/models/User";
 import { applicationCovers } from "./LeaveApplicationService";
 import { markerForUnit, AttendanceError } from "./StudentAttendanceService";
 import { resolveUnits, studentLitesOn, unitKey, type AttendanceUnit, type StudentLite } from "../attendanceUnit";
+import { examUnitStatusFn } from "../examDayStatus";
 import { enrolmentsInUse, placementSpans, spanOn, spansByStudent, type PlacementSpan } from "../../foundation/services/EnrolmentService";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
 import { currentYearSectionFilter } from "../../foundation/services/currentYear";
@@ -837,6 +839,7 @@ export async function unmarkedSections(
   const withMarkers = opts.withMarkers ?? true;
   const dayType = await resolveDayType(parseDateKey(dateKey));
   if (dayType !== "FULL") return [];
+  if (await isPausedOn("STUDENT_ATTENDANCE", dateKey)) return []; // academic pause: attendance not expected
 
   const [sections, marked, students] = await Promise.all([
     Section.find({ active: true, ...(await currentYearSectionFilter()) }).lean(),
@@ -845,6 +848,8 @@ export async function unmarkedSections(
   ]);
   const markedUnits = new Set((marked as unknown as DayLike[]).map(unitKeyOfDay));
   const units = await resolveUnits(students.map(toLite), dateKey); // D-#292: legacy dates are section-shaped
+  // D-#1709: a unit on an exam-period day (EXAM or NO_EXAM) is never chased for a teacher mark.
+  const examStatusOf = await examUnitStatusFn(dateKey, { lites: students.map(toLite), units });
 
   // section → the distinct units its students are captured in
   const unitsBySection = new Map<string, Map<string, AttendanceUnit>>();
@@ -884,7 +889,9 @@ export async function unmarkedSections(
     // A section with no active students has nothing to mark — never flag it, or it
     // would sit in the chase list forever with no way to clear it.
     if (!sectionUnits || sectionUnits.size === 0) continue;
-    const stillPending = [...sectionUnits.values()].filter((u) => !markedUnits.has(unitKey(u)));
+    const stillPending = [...sectionUnits.values()].filter(
+      (u) => !markedUnits.has(unitKey(u)) && examStatusOf(u) === "NONE",
+    );
     if (stillPending.length === 0) continue;
 
     const cls = classById.get(section.classId.toString());
@@ -997,7 +1004,11 @@ export async function attendanceUnitsForDate(dateKey: string): Promise<AdminUnit
   const groupNameById = new Map(groups.map((g) => [g._id.toString(), g.nameBn || g.code]));
 
   const out: AdminUnitDay[] = [];
+  // D-#1709: a NO_EXAM day in the exam period takes no attendance, so the unit is off the Office list.
+  // An EXAM day stays listed: its record comes from the exam and Office may still correct it.
+  const examStatusOf = await examUnitStatusFn(dateKey, { lites: students.map(toLite), units });
   for (const { unit, sectionIds, count } of byUnit.values()) {
+    if (examStatusOf(unit) === "NO_EXAM") continue;
     const marker = await markerForUnit(unit, dateKey);
     const teacher = marker.teacherId
       ? await User.findById(marker.teacherId).select("name").lean()

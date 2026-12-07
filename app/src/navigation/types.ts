@@ -165,6 +165,8 @@ export type ReviewStackParamList = {
   /** The Principal's "আরও কাজ দিন" settings + ladders. */
   ReviewSelfServe: { programId: string };
   ReviewSupervision: undefined;
+  /** "বই অনুযায়ী পর্যালোচনা": per-book chapter coverage (review rotation, owner 2 Dec 2026). */
+  ReviewCoverage: undefined;
   /** Review daily statistics: today vs yesterday, the day-by-day list, a reviewer picker for view_all. */
   ReviewStats: undefined;
   ReviewSupervisionReviewer: { programId: string; batch: number; reviewerId: string; reviewerName: string | null };
@@ -547,6 +549,7 @@ export type ExamsStackParamList = {
   /** MK-5: the Office board of every paper's script-check state. */
   ExamScriptBoard: { examId?: string; title?: string } | undefined;
   MyExamScriptBatches: undefined;
+  ExamScriptGroupGive: { examId?: string } | undefined;
   /** MK-3: per-question marking of one accepted batch. */
   ExamScriptMarking: { batchId: string };
   /** MK-4: tick / cross check of one accepted round-2/3 batch. */
@@ -710,6 +713,12 @@ export type ScholarshipStackParamList = {
    *  caller's own accessible classes. */
   ScholarshipTopics: { classLevel?: number } | undefined;
   ScholarshipCandidates: { sectionId: string };
+};
+/** Phonics Course (staff) — step 2 APP only. StaffCourseHome is FIRST and param-free. */
+export type StaffCourseStackParamList = {
+  StaffCourseHome: undefined;
+  /** `key` is the chapter key (e.g. "ch1"). Never first — param-requiring screen. */
+  StaffCourseChapter: { key: string };
 };
 /** Mastery tracker (M-0, docs/prd-mastery.md). MasteryHome is FIRST and param-free. */
 export type MasteryStackParamList = {
@@ -1013,6 +1022,8 @@ export type TabParamList = {
   TeachingNotesTab: NavigatorScreenParams<TeachingNotesStackParamList>;
   SyllabusTab: NavigatorScreenParams<SyllabusStackParamList>;
   ScholarshipTab: NavigatorScreenParams<ScholarshipStackParamList>;
+  /** Phonics Course (staff) — step 2 APP only. */
+  StaffCourseTab: NavigatorScreenParams<StaffCourseStackParamList>;
   MasteryTab: NavigatorScreenParams<MasteryStackParamList>;
   GuardianSyllabusTab: NavigatorScreenParams<GuardianSyllabusStackParamList>;
   RevisionTab: NavigatorScreenParams<RevisionStackParamList>;

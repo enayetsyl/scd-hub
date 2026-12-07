@@ -22,6 +22,7 @@ import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { personName } from "../../../lib/personName";
 import { assertGuardianOfStudent } from "../../../middleware/authz";
 import { Class } from "../../foundation/models/Class";
+import { Section } from "../../foundation/models/Section";
 import { Guardian } from "../../foundation/models/Guardian";
 import { GuardianLink } from "../../foundation/models/GuardianLink";
 import { Student } from "../../foundation/models/Student";
@@ -605,10 +606,20 @@ async function shapePlan(plan: IExamSeatPlan): Promise<SeatPlanShape> {
   };
 }
 
+/** Owner 3 Dec 2026: any teacher (exam_routine:view) may read PUBLISHED plans; only the manager sees the rest. */
+function viewerAuth(ctx: AppContext): { auth: NonNullable<AppContext["auth"]>; isManager: boolean } {
+  if (!ctx.auth) throw new ExamSeatPlanError("এই কাজের অনুমতি আপনার নেই।");
+  if (callerHasPermission(ctx.auth, "exam_routine:manage")) return { auth: ctx.auth, isManager: true };
+  if (callerHasPermission(ctx.auth, "exam_routine:view")) return { auth: ctx.auth, isManager: false };
+  throw new ExamSeatPlanError("এই কাজের অনুমতি আপনার নেই।");
+}
+
 export async function examSeatPlans(ctx: AppContext, examId: string): Promise<SeatPlanSummaryShape[]> {
-  must(ctx, "exam_routine:manage");
+  const { isManager } = viewerAuth(ctx);
   const exam = await mustExam(examId);
-  const plans = await ExamSeatPlan.find({ examId: exam._id }).sort({ dateKey: 1 }).lean();
+  const plans = await ExamSeatPlan.find({ examId: exam._id, ...(isManager ? {} : { publishedAt: { $ne: null } }) })
+    .sort({ dateKey: 1 })
+    .lean();
   return plans.map((p) => ({
     id: String(p._id),
     dateKey: p.dateKey,
@@ -616,13 +627,117 @@ export async function examSeatPlans(ctx: AppContext, examId: string): Promise<Se
     roomCount: p.rooms.length,
     studentCount: seatIds(p as unknown as { rooms: ISeatRoom[] }).length,
     missingInvigilators: p.rooms.filter((r) => !r.invigilatorUserId).length,
-    openCommentCount: (p.comments ?? []).filter((c) => !c.resolvedAt).length,
+    openCommentCount: isManager ? (p.comments ?? []).filter((c) => !c.resolvedAt).length : 0,
   }));
 }
 
 export async function examSeatPlan(ctx: AppContext, planId: string): Promise<SeatPlanShape> {
-  must(ctx, "exam_routine:manage");
-  return shapePlan(await mustPlan(planId));
+  const { isManager } = viewerAuth(ctx);
+  const plan = await mustPlan(planId);
+  // A viewer meets an unpublished day exactly like a missing one.
+  if (!isManager && !plan.publishedAt) throw new ExamSeatPlanError("আসন পরিকল্পনাটি পাওয়া যায়নি।");
+  const shaped = await shapePlan(plan);
+  // The senior teacher -> Principal check notes are not for viewers.
+  return isManager ? shaped : { ...shaped, comments: [] };
+}
+
+export interface SeatSearchDayShape {
+  planId: string;
+  dateKey: string;
+  roomNo: number;
+  roomTitle: string;
+  tableNo: number;
+  /** L | R | C */
+  tableSide: string;
+  /** 1 or 2 — the place at the table (a CIRCLE room: the position). */
+  seatNo: number;
+  published: boolean;
+}
+
+export interface SeatSearchHitShape {
+  studentId: string;
+  name: string;
+  schoolId: string;
+  classLabelBn: string;
+  sectionLabelBn: string;
+  days: SeatSearchDayShape[];
+}
+
+const SEARCH_MAX = 20;
+
+/**
+ * Find a seated child by name part or ID and say which room/table they sit at. Viewers see published
+ * days only; the manager sees all days (each flagged). IDs compare numerically ("59" finds "0059").
+ */
+export async function examSeatSearch(ctx: AppContext, examId: string, qRaw: string): Promise<SeatSearchHitShape[]> {
+  const { isManager } = viewerAuth(ctx);
+  // Bangla digits (U+09E6–U+09EF) -> ASCII, so "৫৯" finds "0059".
+  const q = (qRaw ?? "").trim().replace(/[০-৯]/g, (c) => String(c.charCodeAt(0) - 0x09e6));
+  if (q.length < 2) throw new ExamSeatPlanError("কমপক্ষে ২ অক্ষর লিখুন।");
+  const exam = await mustExam(examId);
+  const plans = await ExamSeatPlan.find({ examId: exam._id, ...(isManager ? {} : { publishedAt: { $ne: null } }) })
+    .sort({ dateKey: 1 })
+    .lean();
+  if (!plans.length) return [];
+  const ids = [
+    ...new Map(
+      plans
+        .flatMap((p) => seatIds(p as unknown as { rooms: ISeatRoom[] }))
+        .map((x) => [String(x), x] as const),
+    ).values(),
+  ];
+  const studs = await Student.find({ _id: { $in: ids } }, { name: 1, nameBn: 1, schoolId: 1, classId: 1, sectionId: 1 }).lean();
+  const needle = q.toLowerCase();
+  const qNum = numericId(q);
+  const hit = studs.filter((s) => {
+    if ((s.name ?? "").toLowerCase().includes(needle) || (s.nameBn ?? "").toLowerCase().includes(needle)) return true;
+    const sid = s.schoolId ?? "";
+    if (qNum !== null) {
+      const sNum = numericId(sid);
+      return sNum !== null && sNum === qNum;
+    }
+    return sid.toLowerCase().includes(needle);
+  });
+  hit.sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
+  const top = hit.slice(0, SEARCH_MAX);
+  if (!top.length) return [];
+  const [classes, sections] = await Promise.all([
+    Class.find({ _id: { $in: [...new Set(top.map((s) => String(s.classId)))] } }, { nameBn: 1 }).lean(),
+    Section.find({ _id: { $in: [...new Set(top.map((s) => String(s.sectionId)))] } }, { nameBn: 1 }).lean(),
+  ]);
+  const clsName = new Map(classes.map((c) => [String(c._id), c.nameBn]));
+  const secName = new Map(sections.map((c) => [String(c._id), c.nameBn]));
+  const wanted = new Set(top.map((s) => String(s._id)));
+  const days = new Map<string, SeatSearchDayShape[]>();
+  for (const p of plans) {
+    for (const r of p.rooms) {
+      for (const t of r.tables) {
+        (t.seats ?? []).forEach((x, idx) => {
+          if (!x || !wanted.has(String(x))) return;
+          const arr = days.get(String(x)) ?? [];
+          arr.push({
+            planId: String(p._id),
+            dateKey: p.dateKey,
+            roomNo: r.no,
+            roomTitle: r.title,
+            tableNo: t.t,
+            tableSide: t.side,
+            seatNo: idx + 1,
+            published: !!p.publishedAt,
+          });
+          days.set(String(x), arr);
+        });
+      }
+    }
+  }
+  return top.map((s) => ({
+    studentId: String(s._id),
+    name: s.name,
+    schoolId: s.schoolId ?? "",
+    classLabelBn: clsName.get(String(s.classId)) ?? "",
+    sectionLabelBn: secName.get(String(s.sectionId)) ?? "",
+    days: (days.get(String(s._id)) ?? []).sort((a, b) => a.dateKey.localeCompare(b.dateKey)),
+  }));
 }
 
 /** Who may be picked as an invigilator / support teacher. */
@@ -1000,13 +1115,21 @@ export async function emitExamSeatDayNotices(now: Date): Promise<number> {
 }
 
 /** The per-room envelope contents of a plan (what to put in each room envelope) with each room invigilator — the handover service reads it live. */
-export async function envelopesOfPlan(plan: IExamSeatPlan): Promise<{ rooms: (EnvelopeRoomShape & { invigilatorUserId: string; invigilatorName: string })[] }> {
+export interface EnvelopeStudentShape {
+  studentId: string;
+  name: string;
+  schoolId: string;
+  classLabelBn: string;
+}
+
+export async function envelopesOfPlan(plan: IExamSeatPlan): Promise<{ rooms: (EnvelopeRoomShape & { invigilatorUserId: string; invigilatorName: string; students: EnvelopeStudentShape[] })[] }> {
   const shaped = await shapePlan(plan);
   const env = computeEnvelopes(shaped.rooms);
   return {
     rooms: env.rooms.map((e) => {
       const r = shaped.rooms.find((x) => x.no === e.roomNo);
-      return { ...e, invigilatorUserId: r?.invigilatorUserId ?? "", invigilatorName: r?.invigilatorName ?? "" };
+      const students = (r?.tables ?? []).flatMap((t) => t.seats).filter((x) => x.studentId).map((x) => ({ studentId: x.studentId, name: x.name, schoolId: x.schoolId, classLabelBn: x.classLabelBn }));
+      return { ...e, invigilatorUserId: r?.invigilatorUserId ?? "", invigilatorName: r?.invigilatorName ?? "", students };
     }),
   };
 }

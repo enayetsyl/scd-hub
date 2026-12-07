@@ -52,8 +52,9 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
   const canPublish = can("exam_results:publish");
   const canCustody = can("exam_custody:view");
   const canAcknowledge = can("exam_custody:acknowledge");
-  // EF-1: the day-by-day room and seat plan is the Office/Principal's (exam_routine:manage).
-  const canSeatPlan = can("exam_routine:manage");
+  // EF-1: the day-by-day room and seat plan is edited by the Office/Principal (exam_routine:manage);
+  // every teacher (exam_routine:view) may open it read-only and search a student (3 Dec 2026).
+  const canSeatPlan = can("exam_routine:manage") || can("exam_routine:view");
   // EF-2: papers from the routine, checker/rechecker per paper, recheck mode.
   const canPaperDuties = can("exam_results:assign") || can("exam_results:settings");
   // EF-3: scan every script before it is archived (the class-test scan desk's permission).

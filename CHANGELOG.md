@@ -1973,3 +1973,17 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 - 2026-11-30 feat(exams): Arabic per-book question lists chosen by each student's Arabic group (MK-6, D-#1703) — commit TBD
 - 2026-11-30 feat(exams): exam-room envelope handover “খাম দিন” — Office gives, invigilator accepts and hands scripts back, Office receives (D-#1704) — commit TBD
 - 2026-12-01 fix(review): a review fold the server refuses no longer blanks the screen — BucketList reads a null page as empty (GlitchTip #96) — commit TBD
+- 2026-12-01 feat(academic-pause): pause kinds STUDENT_ATTENDANCE, CLASS_TEST_CHASE, TEACHING_NUDGES + Office labels + help guide (D-#1705) — commit TBD
+- 2026-12-01 fix(exam-papers): at the final step the reviewer sees only «চূড়ান্ত অনুমোদন» (no stray «রিভিউ শেষ — জমা দিন» unless a suggestion/unapproved question needs it); «সব অনুমোদন» now confirms on screen; guide updated — commit TBD
+- 2026-12-02 feat(exams): one script handover across classes (Arabic book-wise) — group create/accept/submit/return/receive, একসাথে খাতা বণ্টন screen, help guide (D-#1706) — commit TBD
+- 2026-12-02 feat(review): rotational self-serve review (rotationChapters, D-#1707) + coverage board বই অনুযায়ী পর্যালোচনা with entry points, settings field, help guides (D-#1708) — commit TBD
+- 2026-12-02 feat(attendance): exam-day attendance from the exam — NO_EXAM days not asked/counted, EXAM days auto from seat plan + invigilator absentees + viva absent; absentee chips at খাতা জমা দিলাম; scheduler sync (D-#1709) — commit TBD
+- 2026-12-02 fix(payroll): the পেমেন্ট এক্সপোর্ট card on an approved run gets a note + a "ব্যাংকের চিঠি ও শিট (PDF)" button (it read as an empty heading) — commit TBD
+- 2026-12-02 feat(review): coverage board shows chapter plans and session plans separately, with a definition line (D-#1710) — commit TBD
+- 2026-12-02 feat(popup): one answer per child on guardian pop-ups (perChild) + per-child report (D-#1711) — commit TBD
+- 2026-12-03 feat(exams): every teacher can read the published exam seat plan + search a student's room/table by name or ID (D-#1712) — commit TBD
+- 2026-12-05 docs(mastery): Nursery BAN/ENG trees — 10 strand rows for the syllabus-only parts (oral lists, own name, drawing, spoken English) + reviewer-added ENG 02-01.3 kept in the file (D-#1714) — commit TBD
+- 2026-12-05 docs(mastery): Class 5 Maths objective tree re-synced to the final book v1.3 (7 rows reworded, no code change) and re-imported on prod (round 1 kept); C5-MATH v1.3 imported into the book library as final (D-#1713) — commit TBD
+- 2026-12-05 docs(mastery): remove the C6 ICT objective tree + ICT domain file — ICT not taught in Classes 6–7; prod data deactivated (D-#1715) — commit TBD
+- 2026-12-05 feat(staff-course): private SCD Phonics study course — catalogue permission phonics_course:view, staff-course module, loader, drawer entry + list/chapter screens (D-#1716) — commit TBD
+- 2026-12-05 feat(staff-course): phonics course videos open on YouTube first, private Drive copy as the fallback (D-#1717) — commit TBD

@@ -49,6 +49,8 @@ export interface RecordHandoverInput {
   attachmentFileIds?: string[] | null;
   /** A room envelope handover: stored on the event so the chain can be read per room. */
   envelope?: IExamCustodyEnvelope | null;
+  /** The caller sends ONE combined notice instead (a multi-class script handover). */
+  quiet?: boolean;
 }
 
 /** The giver records the handover. Status starts PENDING_ACK — nothing is "handed over"
@@ -113,7 +115,7 @@ export async function recordHandover(
   });
 
   // "You have something to acknowledge" — to the named receiver only.
-  await notifyQuietly(() =>
+  if (!input.quiet) await notifyQuietly(() =>
     emit({
       recipientUserId: input.toUserId,
       kind: "EXAM_CUSTODY_HANDOVER",

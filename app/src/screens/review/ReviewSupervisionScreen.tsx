@@ -456,6 +456,12 @@ export default function ReviewSupervisionScreen({ navigation }: Props): React.Re
           ) : null}
         </QueryGate>
 
+        {/* The per-book coverage board. */}
+        <Card onPress={() => navigation.navigate("ReviewCoverage")}>
+          <Body style={{ fontWeight: "700" }}>{STR.rcvNav} ›</Body>
+          <Muted style={{ marginTop: 2 }}>{STR.rcvSubtitle}</Muted>
+        </Card>
+
         {/* "আরও কাজ দিন": the chunk size, the release rule and each reviewer's ladder. */}
         {program ? (
           <Card onPress={() => navigation.navigate("ReviewSelfServe", { programId: program.id })}>

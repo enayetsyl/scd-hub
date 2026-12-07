@@ -160,7 +160,7 @@ const STAFF_NAV: NavSection[] = [
       { route: "SyllabusTab", labelKey: "exrNav", icon: "🗓️", screen: "ExamRoutine", perms: ["exam_routine:view", "exam_routine:manage", "exam_routine:publish"] },
       // D-#1660: exam duty roster — Office assigns and changes; every teacher sees their own.
       { route: "SyllabusTab", labelKey: "edNav", icon: "🧑", screen: "ExamDutyRoster", perms: ["exam_routine:manage"] },
-      { route: "ExamsTab", labelKey: "espEntry", icon: "🪑", screen: "ExamSeatPlan", perms: ["exam_routine:manage"] },
+      { route: "ExamsTab", labelKey: "espEntry", icon: "🪑", screen: "ExamSeatPlan", perms: ["exam_routine:manage", "exam_routine:view"] },
       // MK-2: Office gives a paper's scripts to checkers; each teacher sees and accepts their own.
       { route: "ExamsTab", labelKey: "sbtNav", icon: "📦", screen: "ExamScriptBatches", perms: ["exam_results:assign"] },
       { route: "ExamsTab", labelKey: "sbdNav", icon: "📊", screen: "ExamScriptBoard", perms: ["exam_results:assign"] },
@@ -292,6 +292,8 @@ const STAFF_NAV: NavSection[] = [
       { route: "ReviewTab", labelKey: "tabReview", icon: "📝", perms: REVIEW_HOME_PERMS },
       // RS-4: the daily supervision view of the teacher review program (Principal; the deputy by grant).
       { route: "ReviewTab", labelKey: "rspNav", icon: "📈", screen: "ReviewSupervision", perms: ["review_program:supervise"] },
+      // Coverage board (owner 2 Dec 2026): per book and chapter, what is reviewed, in review or still needed.
+      { route: "ReviewTab", labelKey: "rcvNav", icon: "🧭", screen: "ReviewCoverage", perms: ["review_program:supervise", "plan_review:review", "question_review:review"] },
       // Daily review statistics (owner 22 Nov 2026): a reviewer's own numbers; Office/Principal see everyone's.
       { route: "ReviewTab", labelKey: "rvsNav", icon: "📊", screen: "ReviewStats", perms: ["review_stats:view_own", "review_stats:view_all"] },
       // Mastery tracker (M-0, docs/prd-mastery.md): catalogue, import, review, tags, policy & switch.
@@ -301,6 +303,8 @@ const STAFF_NAV: NavSection[] = [
       { route: "MasteryTab", labelKey: "msRvNav", icon: "📝", screen: "MasteryReviews", perms: ["mastery:review", "mastery:settings"] },
       { route: "MasteryTab", labelKey: "msTags", icon: "🏷️", screen: "MasteryTags", perms: ["mastery:view"] },
       { route: "MasteryTab", labelKey: "msPolicy", icon: "⚙️", screen: "MasteryPolicy", perms: ["mastery:view"] },
+      // Phonics Course (step 2 APP only) — visible with phonics_course:view.
+      { route: "StaffCourseTab", labelKey: "pcNavTitle", icon: "📖", perms: ["phonics_course:view"] },
       // Moved from the Admin hub card (D-#1654); the AdminTab is mounted only for those who open it today.
       { route: "AdminTab", labelKey: "importContent", icon: "📥", screen: "Import", perms: ["lesson_plans:import", "question_bank:import"] },
     ],

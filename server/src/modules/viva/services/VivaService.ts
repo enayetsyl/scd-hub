@@ -29,6 +29,7 @@ import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { VivaPaper, type IVivaPaper, type IVivaItem, type IVivaSet } from "../models/VivaPaper";
 import { VivaMark, type IVivaMark } from "../models/VivaMark";
 import { WorksheetPicture } from "../../worksheets/models/WorksheetPicture";
+import { syncExamAttendance } from "../../exams/services/ExamAttendanceService";
 
 export class VivaError extends Error {}
 
@@ -844,6 +845,12 @@ export async function drawVivaSet(ctx: AppContext, paperId: string, studentId: s
 export async function setVivaAbsent(ctx: AppContext, paperId: string, studentId: string, absent: boolean): Promise<VivaRowShape> {
   const { p, row } = await editableRow(ctx, paperId, studentId);
   await VivaMark.updateOne({ _id: row._id }, { $set: { absent, enteredBy: oid(ctx.auth!.userId), enteredAt: new Date() } });
+  // D-#1709: the oral absent tap is the day's attendance for that child - best effort, never fails the tap.
+  try {
+    await syncExamAttendance(p.dateKey);
+  } catch (err) {
+    console.error("[exam-attendance] sync after viva absent failed (tap unaffected):", err);
+  }
   return rowShape(ctx, p, (await VivaMark.findById(row._id))!);
 }
 

@@ -109,9 +109,11 @@ export interface ReviewMoreStatusT {
   requestsToday: number;
   maxRequestsPerDay: number;
   chunkChapters: number;
+  /** Rotation: chapters a book gives per round; 0 = off. */
+  rotationChapters: number;
 }
 
-const MORE_STATUS_FIELDS = "canRequest reason leftPlans leftQuestions requestsToday maxRequestsPerDay chunkChapters";
+const MORE_STATUS_FIELDS = "canRequest reason leftPlans leftQuestions requestsToday maxRequestsPerDay chunkChapters rotationChapters";
 
 export const MY_REVIEW_MORE_STATUS = gql<{ myReviewMoreStatus: ReviewMoreStatusT }, Record<string, never>>`
   query MyReviewMoreStatus {
@@ -125,6 +127,8 @@ export interface ReviewMoreResultT {
   bookTitleBn: string | null;
   anchorWord: string | null;
   chapters: string[];
+  /** Rotation round of the chapters given, or null. */
+  round: number | null;
   addedPlans: number;
   addedQuestions: number;
   status: ReviewMoreStatusT;
@@ -133,7 +137,7 @@ export interface ReviewMoreResultT {
 export const REQUEST_MORE_REVIEW = gql<{ requestMoreReview: ReviewMoreResultT }, Record<string, never>>`
   mutation RequestMoreReview {
     requestMoreReview {
-      outcome bookTitleBn anchorWord chapters addedPlans addedQuestions
+      outcome bookTitleBn anchorWord chapters round addedPlans addedQuestions
       status { ${MORE_STATUS_FIELDS} }
     }
   }
@@ -156,6 +160,7 @@ export interface ReviewSelfServeT {
     releasePlansLeft: number;
     releaseQuestionsLeft: number;
     maxRequestsPerDay: number;
+    rotationChapters: number;
   };
   ladders: { reviewerId: string; reviewerName: string | null; custom: boolean; books: ReviewLadderBookT[] }[];
   availableBooks: ReviewLadderBookT[];
@@ -163,7 +168,7 @@ export interface ReviewSelfServeT {
 
 const SELF_SERVE_FIELDS = `
   programId
-  settings { enabled chunkChapters releasePlansLeft releaseQuestionsLeft maxRequestsPerDay }
+  settings { enabled chunkChapters releasePlansLeft releaseQuestionsLeft maxRequestsPerDay rotationChapters }
   ladders { reviewerId reviewerName custom books { subject classLevel anchorWord labelBn } }
   availableBooks { subject classLevel anchorWord labelBn }
 `;
@@ -183,6 +188,7 @@ export const UPDATE_REVIEW_SELF_SERVE = gql<
     releasePlansLeft?: number | null;
     releaseQuestionsLeft?: number | null;
     maxRequestsPerDay?: number | null;
+    rotationChapters?: number | null;
   }
 >`
   mutation UpdateReviewSelfServe(
@@ -192,6 +198,7 @@ export const UPDATE_REVIEW_SELF_SERVE = gql<
     $releasePlansLeft: Int
     $releaseQuestionsLeft: Int
     $maxRequestsPerDay: Int
+    $rotationChapters: Int
   ) {
     updateReviewSelfServe(
       programId: $programId
@@ -200,6 +207,7 @@ export const UPDATE_REVIEW_SELF_SERVE = gql<
       releasePlansLeft: $releasePlansLeft
       releaseQuestionsLeft: $releaseQuestionsLeft
       maxRequestsPerDay: $maxRequestsPerDay
+      rotationChapters: $rotationChapters
     ) { ${SELF_SERVE_FIELDS} }
   }
 `;
@@ -210,5 +218,93 @@ export const SET_REVIEW_LADDER = gql<
 >`
   mutation SetReviewLadder($programId: String!, $reviewerId: String!, $books: [ReviewLadderBookInput!]) {
     setReviewLadder(programId: $programId, reviewerId: $reviewerId, books: $books) { ${SELF_SERVE_FIELDS} }
+  }
+`;
+
+// ---------------------------------------------------------------------------
+// Coverage board "বই অনুযায়ী পর্যালোচনা" (.claude/plans/review-rotation.md, Slice B)
+// ---------------------------------------------------------------------------
+
+export interface ReviewCoverageCountsT {
+  total: number;
+  reviewed: number;
+  inReview: number;
+  notStarted: number;
+}
+
+export interface ReviewCoverageChapterT {
+  number: string;
+  position: number;
+  /** Rotation round (1-based), or null when rotation is off. */
+  round: number | null;
+  plans: ReviewCoverageCountsT;
+  chapterPlans: ReviewCoverageCountsT;
+  sessionPlans: ReviewCoverageCountsT;
+  questions: ReviewCoverageCountsT;
+  /** DONE | IN_REVIEW | PARTLY | NOT_STARTED */
+  state: string;
+  reviewerNames: string[];
+}
+
+export interface ReviewCoverageStatesT {
+  done: number;
+  inReview: number;
+  partly: number;
+  notStarted: number;
+}
+
+export interface ReviewCoverageBookT {
+  key: string;
+  subject: string;
+  classLevel: number;
+  anchorWord: string;
+  labelBn: string;
+  plans: ReviewCoverageCountsT;
+  chapterPlans: ReviewCoverageCountsT;
+  sessionPlans: ReviewCoverageCountsT;
+  questions: ReviewCoverageCountsT;
+  chapterStates: ReviewCoverageStatesT;
+  chapters: ReviewCoverageChapterT[];
+}
+
+export interface ReviewCoverageT {
+  rotationChapters: number;
+  currentRound: number | null;
+  books: ReviewCoverageBookT[];
+  chapterStates: ReviewCoverageStatesT;
+  plans: ReviewCoverageCountsT;
+  chapterPlans: ReviewCoverageCountsT;
+  sessionPlans: ReviewCoverageCountsT;
+  questions: ReviewCoverageCountsT;
+}
+
+const COUNTS = "total reviewed inReview notStarted";
+const STATES = "done inReview partly notStarted";
+
+export const REVIEW_COVERAGE_QUERY = gql<{ reviewCoverage: ReviewCoverageT }, Record<string, never>>`
+  query ReviewCoverage {
+    reviewCoverage {
+      rotationChapters currentRound
+      chapterStates { ${STATES} }
+      plans { ${COUNTS} }
+      chapterPlans { ${COUNTS} }
+      sessionPlans { ${COUNTS} }
+      questions { ${COUNTS} }
+      books {
+        key subject classLevel anchorWord labelBn
+        plans { ${COUNTS} }
+        chapterPlans { ${COUNTS} }
+        sessionPlans { ${COUNTS} }
+        questions { ${COUNTS} }
+        chapterStates { ${STATES} }
+        chapters {
+          number position round state reviewerNames
+          plans { ${COUNTS} }
+          chapterPlans { ${COUNTS} }
+          sessionPlans { ${COUNTS} }
+          questions { ${COUNTS} }
+        }
+      }
+    }
   }
 `;

@@ -30,6 +30,7 @@ import {
   resolveExamSeatPlanComment,
   examSeatPlan,
   examSeatPlans,
+  examSeatSearch,
   guardianExamSeats,
   importExamSeatPlans,
   myExamSeatDuties,
@@ -301,8 +302,8 @@ describe("exam seat plan (EF-1)", () => {
     // a guardian cannot read another family's child, and a teacher cannot call the guardian query
     await expect(guardianExamSeats(guardianCtx(gAmina), s.camila)).rejects.toThrow();
     await expect(guardianExamSeats(teacherCtx(razia), s.amina)).rejects.toThrow();
-    // a non-manager cannot read the plan
-    await expect(examSeatPlan(teacherCtx(razia), row!.id)).rejects.toThrow("অনুমতি");
+    // once published a teacher may read the day (read-only; the unpublished case is in "teacher view + search")
+    expect((await examSeatPlan(teacherCtx(razia), row!.id)).published).toBe(true);
   });
 
   it("publish tells each teacher and each guardian once; a re-publish repeats nothing", async () => {
@@ -432,6 +433,81 @@ describe("exam seat plan (EF-1)", () => {
       await expect(renameExamRoom(t, d1, 12, 3, "কক্ষ ৩", false)).rejects.toThrow("অনুমতি");
       await expect(addExamSeatPlanComment(t, d1, "hi", null)).rejects.toThrow("অনুমতি");
       await expect(resolveExamSeatPlanComment(t, d1, new Types.ObjectId().toString(), true)).rejects.toThrow("অনুমতি");
+    });
+  });
+
+  describe("teacher view + search (3 Dec 2026)", () => {
+    async function twoDays() {
+      const s = await setup();
+      const tables = [
+        { t: 1, row: 0, side: "L", seats: [seat("Amina Rahman", "C2", s.amina), seat("Barira Noor", "C2", s.barira)] },
+        { t: 2, row: 0, side: "R", seats: [seat("Camila Hasan", "C3", s.camila), null] },
+      ];
+      await importExamSeatPlans(manager(), s.examId, JSON.stringify([day(D1, tables), day(D2, tables)]), false);
+      const rows = await examSeatPlans(manager(), s.examId);
+      return { s, d1: rows.find((r) => r.dateKey === D1)!.id, d2: rows.find((r) => r.dateKey === D2)!.id };
+    }
+
+    it("a teacher lists published days only; the unpublished id is not found; comments are hidden", async () => {
+      const { s, d1, d2 } = await twoDays();
+      const t = teacherCtx(await teacher("Razia"));
+      expect(await examSeatPlans(t, s.examId)).toEqual([]);
+      await publishExamSeatPlan(manager(), d1, true);
+      await addExamSeatPlanComment(manager(), d1, "check room 1", 1);
+      const list = await examSeatPlans(t, s.examId);
+      expect(list.map((r) => r.id)).toEqual([d1]);
+      expect(list[0]!.openCommentCount).toBe(0);
+      await expect(examSeatPlan(t, d2)).rejects.toThrow("পাওয়া যায়নি");
+      const plan = await examSeatPlan(t, d1);
+      expect(plan.comments).toEqual([]);
+      expect(plan.rooms[0]!.tables).toHaveLength(2);
+      // the manager still sees the comment and the unpublished day
+      expect((await examSeatPlan(manager(), d1)).comments).toHaveLength(1);
+      expect((await examSeatPlan(manager(), d2)).published).toBe(false);
+    });
+
+    it("a teacher cannot swap seats", async () => {
+      const { d1 } = await twoDays();
+      await publishExamSeatPlan(manager(), d1, true);
+      const t = teacherCtx(await teacher("Razia"));
+      await expect(swapSeats(t, d1, { roomNo: 1, t: 1, i: 0 }, { roomNo: 1, t: 1, i: 1 })).rejects.toThrow("অনুমতি");
+    });
+
+    it("search by a name part shows published days only for a teacher, all days for the manager", async () => {
+      const { s, d1 } = await twoDays();
+      await publishExamSeatPlan(manager(), d1, true);
+      const t = teacherCtx(await teacher("Razia"));
+      const hits = await examSeatSearch(t, s.examId, "  amin ");
+      expect(hits).toHaveLength(1);
+      expect(hits[0]).toMatchObject({ name: "Amina Rahman", schoolId: "0059", classLabelBn: "২য় শ্রেণি" });
+      expect(hits[0]!.days).toHaveLength(1);
+      expect(hits[0]!.days[0]).toMatchObject({ dateKey: D1, roomNo: 1, tableNo: 1, tableSide: "L", seatNo: 1, published: true });
+      const all = await examSeatSearch(manager(), s.examId, "amin");
+      expect(all[0]!.days.map((d) => d.published)).toEqual([true, false]);
+      // case-insensitive, sorted by name
+      expect((await examSeatSearch(t, s.examId, "RA")).map((h) => h.name)).toEqual(["Amina Rahman", "Barira Noor"]);
+    });
+
+    it('search "59" finds ID "0059" and "103" finds "103"; a day with no published plan finds nothing for a teacher', async () => {
+      const { s, d1 } = await twoDays();
+      const t = teacherCtx(await teacher("Razia"));
+      expect(await examSeatSearch(t, s.examId, "59")).toEqual([]);
+      await publishExamSeatPlan(manager(), d1, true);
+      expect((await examSeatSearch(t, s.examId, "59")).map((h) => h.name)).toEqual(["Amina Rahman"]);
+      expect((await examSeatSearch(t, s.examId, "0059")).map((h) => h.name)).toEqual(["Amina Rahman"]);
+      expect((await examSeatSearch(t, s.examId, "103")).map((h) => h.name)).toEqual(["Barira Noor"]);
+      // Bangla digits work too
+      expect((await examSeatSearch(t, s.examId, "৫৯")).map((h) => h.name)).toEqual(["Amina Rahman"]);
+      // Dina is not seated anywhere
+      expect(await examSeatSearch(t, s.examId, "Dina")).toEqual([]);
+    });
+
+    it("needs at least 2 characters; a guardian cannot search", async () => {
+      const { s, d1 } = await twoDays();
+      await publishExamSeatPlan(manager(), d1, true);
+      const t = teacherCtx(await teacher("Razia"));
+      await expect(examSeatSearch(t, s.examId, " a ")).rejects.toThrow("২ অক্ষর");
+      await expect(examSeatSearch(guardianCtx(await guardianOf(s.amina)), s.examId, "Amina")).rejects.toThrow("অনুমতি");
     });
   });
 });

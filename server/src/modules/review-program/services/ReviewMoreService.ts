@@ -73,6 +73,8 @@ export interface MoreStatus {
   requestsToday: number;
   maxRequestsPerDay: number;
   chunkChapters: number;
+  /** Rotation: chapters a book gives per round; 0 = off. */
+  rotationChapters: number;
 }
 
 export interface MoreResult {
@@ -82,6 +84,8 @@ export interface MoreResult {
   anchorWord: string | null;
   /** The chapters given, in order, on ADDED. */
   chapters: string[];
+  /** Rotation round (1-based) the chapters belong to, on ADDED with rotation on; else null. */
+  round: number | null;
   addedPlans: number;
   addedQuestions: number;
   status: MoreStatus;
@@ -133,6 +137,7 @@ export function settingsOf(p: Pick<IReviewProgram, "selfServe"> | null | undefin
     releasePlansLeft: s?.releasePlansLeft ?? DEFAULT_REVIEW_SELF_SERVE.releasePlansLeft,
     releaseQuestionsLeft: s?.releaseQuestionsLeft ?? DEFAULT_REVIEW_SELF_SERVE.releaseQuestionsLeft,
     maxRequestsPerDay: s?.maxRequestsPerDay ?? DEFAULT_REVIEW_SELF_SERVE.maxRequestsPerDay,
+    rotationChapters: s?.rotationChapters ?? DEFAULT_REVIEW_SELF_SERVE.rotationChapters,
   };
 }
 
@@ -179,21 +184,25 @@ async function requestsToday(userId: Types.ObjectId): Promise<number> {
   });
 }
 
-/** Chapters that still have draft plans or unassigned (draft) questions in one book, ascending. */
-async function candidateChapters(b: IReviewLadderBook): Promise<string[]> {
+/**
+ * Chapters of one book, ascending: by default only those that still have draft plans or unassigned
+ * (draft) questions; with `all` every chapter that has a current plan or question (the book order
+ * rotation counts positions in).
+ */
+async function candidateChapters(b: IReviewLadderBook, all = false): Promise<string[]> {
   const planNums = (await ContentArtifact.distinct("address.number", {
     docType: { $in: [...PLAN_TYPES] }, current: true, retiredAt: null,
-    subject: b.subject, classLevel: b.classLevel, "address.anchorWord": b.anchorWord, reviewStatus: "draft",
+    subject: b.subject, classLevel: b.classLevel, "address.anchorWord": b.anchorWord, ...(all ? {} : { reviewStatus: "draft" }),
   })) as Array<string | number>;
   const qFilter = await questionAnchorFilter(b.subject, b.classLevel, b.anchorWord);
   const questionNums = (await ContentArtifact.distinct("address.number", {
     docType: QUESTION_DOC_TYPE, current: true, retiredAt: null,
-    subject: b.subject, classLevel: b.classLevel, reviewStatus: "draft",
+    subject: b.subject, classLevel: b.classLevel, ...(all ? {} : { reviewStatus: "draft" }),
     ...(qFilter.anchorWord ? { "address.anchorWord": b.anchorWord } : {}),
   })) as Array<string | number>;
-  const all = [...new Set([...planNums, ...questionNums].map((n) => String(n).trim()).filter((n) => n !== ""))];
+  const nums = [...new Set([...planNums, ...questionNums].map((n) => String(n).trim()).filter((n) => n !== ""))];
   const num = (s: string): number => (Number.isFinite(Number(s)) ? Number(s) : Number.MAX_SAFE_INTEGER);
-  return all.sort((a, b2) => num(a) - num(b2) || a.localeCompare(b2));
+  return nums.sort((a, b2) => num(a) - num(b2) || a.localeCompare(b2));
 }
 
 /**
@@ -299,6 +308,7 @@ export async function myReviewMoreStatus(userId: string, caps: MoreCaps = BOTH):
   const base = {
     leftPlans: counts.leftPlans, leftQuestions: counts.leftQuestions, requestsToday: today,
     maxRequestsPerDay: settings.maxRequestsPerDay, chunkChapters: settings.chunkChapters,
+    rotationChapters: settings.rotationChapters,
   };
   if (!ctxProgram || !settings.enabled) return { ...base, canRequest: false, reason: "NOT_ENABLED" };
   if (!releaseAllowed(settings, counts)) return { ...base, canRequest: false, reason: "STILL_OPEN" };
@@ -310,7 +320,7 @@ export async function myReviewMoreStatus(userId: string, caps: MoreCaps = BOTH):
 export async function requestMoreReview(actor: Actor, caps: MoreCaps = BOTH): Promise<MoreResult> {
   const me = oid(actor.id, "user");
   const empty = (outcome: MoreOutcome, st: MoreStatus): MoreResult => ({
-    outcome, bookTitleBn: null, anchorWord: null, chapters: [], addedPlans: 0, addedQuestions: 0, status: st,
+    outcome, bookTitleBn: null, anchorWord: null, chapters: [], round: null, addedPlans: 0, addedQuestions: 0, status: st,
   });
   // A cheap look first (also the answer when the button should be off); the real check repeats inside the lock.
   const first = await myReviewMoreStatus(actor.id, caps);
@@ -343,13 +353,16 @@ async function runRequest(
   const ladder = await effectiveLadder(program, me);
 
   let usedBook: IReviewLadderBook | null = null;
+  let usedRound: number | null = null;
   const chapters: string[] = [];
   let addedPlans = 0;
   let addedQuestions = 0;
-  for (const book of ladder.books) {
-    const candidates = await candidateChapters(book);
+
+  /** Give up to chunkChapters free chapters of `book` (only those `accept` allows). */
+  const giveFrom = async (book: IReviewLadderBook, candidates: string[], accept: (chapter: string) => boolean): Promise<void> => {
     for (const chapter of candidates) {
       if (chapters.length >= settings.chunkChapters) break;
+      if (!accept(chapter)) continue;
       if (!(await chapterFree(book, chapter, me, caps))) continue;
       try {
         const res = await addTask({
@@ -369,10 +382,37 @@ async function runRequest(
         break;
       }
     }
-    // One book per request: the first ladder book that yields anything.
-    if (chapters.length > 0) break;
+  };
+
+  const rot = settings.rotationChapters;
+  if (rot > 0) {
+    // Rotation: each book is cut into rounds of `rot` chapters (by position in the book, so split books
+    // such as ch 13-20 still count right). Take the book whose first FREE chapter is in the lowest round
+    // (ladder order breaks a tie) and give chapters of that one round only.
+    type Pick = { idx: number; book: IReviewLadderBook; round: number; candidates: string[]; roundOf: Map<string, number> };
+    const picks: Pick[] = [];
+    for (let idx = 0; idx < ladder.books.length; idx += 1) {
+      const book = ladder.books[idx];
+      const [order, candidates] = await Promise.all([candidateChapters(book, true), candidateChapters(book)]);
+      const roundOf = new Map(order.map((c, i) => [c, Math.floor(i / rot) + 1] as const));
+      for (const c of candidates) {
+        if (await chapterFree(book, c, me, caps)) { picks.push({ idx, book, round: roundOf.get(c) ?? 1, candidates, roundOf }); break; }
+      }
+    }
+    picks.sort((a, b) => a.round - b.round || a.idx - b.idx);
+    for (const p of picks) {
+      await giveFrom(p.book, p.candidates, (c) => p.roundOf.get(c) === p.round);
+      if (chapters.length > 0) { usedRound = p.round; break; }
+    }
+  } else {
+    for (const book of ladder.books) {
+      await giveFrom(book, await candidateChapters(book), () => true);
+      // One book per request: the first ladder book that yields anything.
+      if (chapters.length > 0) break;
+    }
   }
-  if (chapters.length === 0 || !usedBook) return empty("NOTHING_LEFT", status);
+  const used = usedBook as IReviewLadderBook | null; // set inside giveFrom, which TS cannot see
+  if (chapters.length === 0 || !used) return empty("NOTHING_LEFT", status);
 
   await writeAudit({
     eventKind: "REVIEW_SELF_SERVE",
@@ -381,8 +421,8 @@ async function runRequest(
     targetId: program._id.toString(),
     targetKind: "ReviewProgram",
     meta: {
-      what: "requested", batch, subject: usedBook.subject, classLevel: usedBook.classLevel, anchorWord: usedBook.anchorWord,
-      chapters, plans: addedPlans, questions: addedQuestions,
+      what: "requested", batch, subject: used.subject, classLevel: used.classLevel, anchorWord: used.anchorWord,
+      chapters, plans: addedPlans, questions: addedQuestions, ...(usedRound != null ? { round: usedRound } : {}),
     },
   });
 
@@ -395,16 +435,17 @@ async function runRequest(
   for (const p of principals) {
     await emitReviewSelfServeNotice({
       principalId: p._id.toString(), reviewerName: names.get(actor.id) ?? "একজন শিক্ষক",
-      subject: usedBook.subject, classLevel: usedBook.classLevel, anchorWord: usedBook.anchorWord,
+      subject: used.subject, classLevel: used.classLevel, anchorWord: used.anchorWord,
       chapters, plans: addedPlans, questions: addedQuestions, stamp,
     });
   }
 
   return {
     outcome: "ADDED",
-    bookTitleBn: `${subjectLabel(usedBook.subject, usedBook.classLevel)} · ${classLabelBn(usedBook.classLevel)}`,
-    anchorWord: usedBook.anchorWord,
+    bookTitleBn: `${subjectLabel(used.subject, used.classLevel)} · ${classLabelBn(used.classLevel)}`,
+    anchorWord: used.anchorWord,
     chapters,
+    round: usedRound,
     addedPlans,
     addedQuestions,
     status: await myReviewMoreStatus(actor.id, caps),
@@ -456,6 +497,7 @@ export async function updateSelfServeSettings(input: {
   releasePlansLeft?: number | null;
   releaseQuestionsLeft?: number | null;
   maxRequestsPerDay?: number | null;
+  rotationChapters?: number | null;
   actor: Actor;
 }): Promise<SelfServeOverview> {
   const program = await loadProgramDoc(input.programId);
@@ -466,6 +508,7 @@ export async function updateSelfServeSettings(input: {
     releasePlansLeft: input.releasePlansLeft != null ? intIn(input.releasePlansLeft, 0, 50, "Plans left") : before.releasePlansLeft,
     releaseQuestionsLeft: input.releaseQuestionsLeft != null ? intIn(input.releaseQuestionsLeft, 0, 500, "Questions left") : before.releaseQuestionsLeft,
     maxRequestsPerDay: input.maxRequestsPerDay != null ? intIn(input.maxRequestsPerDay, 1, 20, "Requests per day") : before.maxRequestsPerDay,
+    rotationChapters: input.rotationChapters != null ? intIn(input.rotationChapters, 0, 30, "Rotation chapters") : before.rotationChapters,
   };
   program.selfServe = after;
   program.markModified("selfServe");

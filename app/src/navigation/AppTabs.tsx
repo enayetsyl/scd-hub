@@ -40,6 +40,7 @@ import type {
   TeachingNotesStackParamList,
   SyllabusStackParamList,
   ScholarshipStackParamList,
+  StaffCourseStackParamList,
   MasteryStackParamList,
   HelpStackParamList,
   GuardianSyllabusStackParamList,
@@ -214,6 +215,7 @@ import ReviewHomeScreen from "../screens/review/ReviewHomeScreen";
 import ReviewHubScreen from "../screens/review/ReviewHubScreen";
 import ReviewChapterScreen from "../screens/review/ReviewChapterScreen";
 import ReviewSelfServeScreen from "../screens/review/ReviewSelfServeScreen";
+import ReviewCoverageScreen from "../screens/review/ReviewCoverageScreen";
 import ReviewSubmitScreen from "../screens/review/ReviewSubmitScreen";
 import ReviewThreadScreen from "../screens/review/ReviewThreadScreen";
 import AssignReviewsScreen from "../screens/review/AssignReviewsScreen";
@@ -289,6 +291,7 @@ import ExamSeatPlanScreen from "../screens/exams/ExamSeatPlanScreen";
 import ExamPaperDutiesScreen from "../screens/exams/ExamPaperDutiesScreen";
 import ExamScriptBatchesScreen from "../screens/exams/ExamScriptBatchesScreen";
 import ExamScriptBoardScreen from "../screens/exams/ExamScriptBoardScreen";
+import ExamScriptGroupGiveScreen from "../screens/exams/ExamScriptGroupGiveScreen";
 import MyExamScriptBatchesScreen from "../screens/exams/MyExamScriptBatchesScreen";
 import ExamScriptMarkingScreen from "../screens/exams/ExamScriptMarkingScreen";
 import ExamScriptCheckScreen from "../screens/exams/ExamScriptCheckScreen";
@@ -350,6 +353,8 @@ import ScholarshipStudentScreen from "../screens/scholarship/ScholarshipStudentS
 import ScholarshipClassScreen from "../screens/scholarship/ScholarshipClassScreen";
 import ScholarshipTopicsScreen from "../screens/scholarship/ScholarshipTopicsScreen";
 import ScholarshipCandidatesScreen from "../screens/scholarship/ScholarshipCandidatesScreen";
+import StaffCourseHomeScreen from "../screens/staffcourse/StaffCourseHomeScreen";
+import StaffCourseChapterScreen from "../screens/staffcourse/StaffCourseChapterScreen";
 import MasteryHomeScreen from "../screens/mastery/MasteryHomeScreen";
 import MasteryCatalogueScreen from "../screens/mastery/MasteryCatalogueScreen";
 import MasteryMarksScreen from "../screens/mastery/MasteryMarksScreen";
@@ -1103,6 +1108,7 @@ function ReviewNavigator(): React.ReactElement {
       <ReviewStack.Screen name="ReviewHub" component={ReviewHubScreen} options={{ title: STR.rhTitle }} />
       <ReviewStack.Screen name="ReviewStats" component={ReviewStatsScreen} options={{ title: STR.rvsTitle }} />
       <ReviewStack.Screen name="ReviewChapter" component={ReviewChapterScreen} options={{ title: STR.rpChapterHeader }} />
+      <ReviewStack.Screen name="ReviewCoverage" component={ReviewCoverageScreen} options={{ title: STR.rcvHeader }} />
       <ReviewStack.Screen name="ReviewSelfServe" component={ReviewSelfServeScreen} options={{ title: STR.rssHeader }} />
       <ReviewStack.Screen name="ReviewSupervisionReviewer" component={ReviewSupervisionReviewerScreen} options={{ title: STR.rspReviewerHeader }} />
     </ReviewStack.Navigator>
@@ -1249,6 +1255,7 @@ function ExamsNavigator(): React.ReactElement {
       <ExamsStack.Screen name="ExamPaperDuties" component={ExamPaperDutiesScreen} options={{ title: STR.epdTitle }} />
       <ExamsStack.Screen name="ExamScriptBatches" component={ExamScriptBatchesScreen} options={{ title: STR.sbtTitle }} />
       <ExamsStack.Screen name="ExamScriptBoard" component={ExamScriptBoardScreen} options={{ title: STR.sbdTitle }} />
+      <ExamsStack.Screen name="ExamScriptGroupGive" component={ExamScriptGroupGiveScreen} options={{ title: STR.sbgTitle }} />
       <ExamsStack.Screen name="MyExamScriptBatches" component={MyExamScriptBatchesScreen} options={{ title: STR.sbtMyTitle }} />
       <ExamsStack.Screen name="ExamScriptMarking" component={ExamScriptMarkingScreen} options={{ title: STR.mkTitle }} />
       <ExamsStack.Screen name="ExamScriptCheck" component={ExamScriptCheckScreen} options={{ title: STR.ckTitle }} />
@@ -1551,6 +1558,22 @@ function ScholarshipNavigator(): React.ReactElement {
         options={{ title: STR.scTopics }}
       />
     </ScholarshipStack.Navigator>
+  );
+}
+
+const StaffCourseStack = createNativeStackNavigator<StaffCourseStackParamList>();
+function StaffCourseNavigator(): React.ReactElement {
+  const stackOptions = useStackOptions();
+  return (
+    // StaffCourseHome stays FIRST — the only param-free screen (the RN initial-route trap).
+    <StaffCourseStack.Navigator screenOptions={stackOptions}>
+      <StaffCourseStack.Screen name="StaffCourseHome" component={StaffCourseHomeScreen} options={{ title: STR.pcNavTitle }} />
+      <StaffCourseStack.Screen
+        name="StaffCourseChapter"
+        component={StaffCourseChapterScreen}
+        options={{ title: STR.pcChapter }}
+      />
+    </StaffCourseStack.Navigator>
   );
 }
 
@@ -2411,6 +2434,8 @@ export function AppTabs(): React.ReactElement {
   // drawer request, which is the shape that white-screened the app in 791e5fe.
   const canSyllabus = any("exam_syllabus:view", "exam_syllabus:edit");
   const canScholarship = any("scholarship_practice:view", "scholarship_practice:create", "scholarship_practice:enter_results");
+  // Phonics Course (staff) — step 2 APP only.
+  const canStaffCourse = can("phonics_course:view");
   // F-30: the Reports hub opens on any report leaf's action (DrawerContent gates each leaf).
   const canReports = any(...REPORT_ACTIONS);
   // Mastery tracker (M-0): the catalogue/policy admin. Every staff role holds mastery:read;
@@ -2452,7 +2477,7 @@ export function AppTabs(): React.ReactElement {
     canAssignment || canReview || canRoutine || canClassNotes || canAttendance || canPrint || canLibrary ||
     canChat || canPopup || canVocab || canClassTest || canComments || canObservation || canFreeMixing ||
     canEnglishDrive || canTeachingNotes || canRevision || canFinance || canHr || canReports ||
-    canSupportBook || canBookLc || canBookLcTeacher || canAdmin || canGuardian || canSyllabus || canScholarship || canMastery || canClassBooks || canWinterTask || canQuranExam || canViva || canAiAssist || canAiWorkspace || canDataAssistant || canExamPapers;
+    canSupportBook || canBookLc || canBookLcTeacher || canAdmin || canGuardian || canSyllabus || canScholarship || canMastery || canClassBooks || canWinterTask || canQuranExam || canViva || canAiAssist || canAiWorkspace || canDataAssistant || canExamPapers || canStaffCourse;
   if (!hasAnyTab) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: space(6), backgroundColor: colors.bg }}>
@@ -2545,6 +2570,7 @@ export function AppTabs(): React.ReactElement {
         {canTeachingNotes ? <Drawer.Screen name="TeachingNotesTab" component={TeachingNotesNavigator} /> : null}
         {canSyllabus ? <Drawer.Screen name="SyllabusTab" component={SyllabusNavigator} /> : null}
         {canScholarship ? <Drawer.Screen name="ScholarshipTab" component={ScholarshipNavigator} /> : null}
+        {canStaffCourse ? <Drawer.Screen name="StaffCourseTab" component={StaffCourseNavigator} /> : null}
         {canMastery ? <Drawer.Screen name="MasteryTab" component={MasteryNavigator} /> : null}
         {canRevision ? <Drawer.Screen name="RevisionTab" component={RevisionNavigator} /> : null}
         {canFinance ? <Drawer.Screen name="FinanceTab" component={FinanceNavigator} /> : null}

@@ -220,6 +220,7 @@ import "./modules/support-profile/resolvers/supportProfile";
 import "./modules/support-profile/resolvers/supportBatch";
 import "./modules/support-profile/resolvers/supportVersions";
 import "./modules/support-profile/resolvers/supportLifecycle";
+import "./modules/staff-course/resolvers/staffCourse";
 import "./modules/platform/safeguarding/safeguardingResolvers";
 // Review supervision RS-1 (.claude/plans/review-supervision.md): program, tasks, move/cancel/add.
 import "./modules/review-program/resolvers/reviewProgram";
@@ -227,6 +228,7 @@ import "./modules/review-program/resolvers/reviewProgram";
 import "./modules/review-program/resolvers/reviewHub";
 // The reviewer's ordered path + "আরও কাজ দিন" (.claude/plans/review-next-chunk.md): myReviewPath, requestMoreReview.
 import "./modules/review-program/resolvers/reviewPath";
+import "./modules/review-program/resolvers/reviewCoverage";
 // Review daily statistics (.claude/plans/review-daily-stats.md): myReviewStats, reviewStats.
 import "./modules/review-program/resolvers/reviewStats";
 // Review speed / rubber-stamp flag (D-#1684, .claude/plans/review-speed-flag.md): reviewQuality.
