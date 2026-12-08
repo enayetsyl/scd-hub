@@ -91,6 +91,8 @@ export interface GoldChangeRequestT {
   createdAt: string;
   title: string | null;
   questionText: string | null;
+  passageTitle: string | null;
+  passageText: string | null;
   payloadJson: string | null;
   artifactReviewStatus: string | null;
 }
@@ -98,7 +100,7 @@ export interface GoldChangeRequestT {
 const GOLD_CHANGE_FIELDS = `
   id artifactId docType subject classLevel anchorWord addressNumber qid sessionIndex
   reviewerId reviewerName comment proposalJson status decidedByName decidedAt note createdAt
-  title questionText payloadJson artifactReviewStatus
+  title questionText passageTitle passageText payloadJson artifactReviewStatus
 `;
 
 export const GOLD_CHANGE_REQUESTS = gql<{ goldChangeRequests: GoldChangeRequestT[] }, { status?: string | null }>`

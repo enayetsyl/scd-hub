@@ -13,6 +13,7 @@ import { SUBMIT_QUESTION_REVIEW, type QuestionReviewRoundT } from "../../graphql
 import type { GoldChangeRequestT, ReviewBucketKey } from "../../graphql/reviewFolds";
 import { Badge, Body, Button, Card, ErrorBanner, Field, Muted } from "../../components/ui";
 import { AnswerCarrier } from "../../components/QuestionAnswer";
+import { PassageBlock } from "../../components/PassageBlock";
 import { GoldChangeAsk } from "../../components/GoldChange";
 import { STR, subjectLabel, classLevelLabel, reviewVerdictLabel, bnNum } from "../../lib/labels";
 import { parsePayload } from "../../lib/question";
@@ -90,6 +91,7 @@ export function QuestionFoldRow({
         {bucket === "final" ? <Badge text={STR.rfFinal} tone="ok" /> : null}
         {round.important ? <Badge text={STR.qImportant} tone="gold" /> : null}
       </View>
+      <PassageBlock title={round.passageTitle} text={round.passageText} />
       <Body>{round.questionText ?? "—"}</Body>
       <View style={{ marginTop: space(1) }}>
         <AnswerCarrier payload={parsePayload(round.payloadJson)} correctColor={colors.primary} />

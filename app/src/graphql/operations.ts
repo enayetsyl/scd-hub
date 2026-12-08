@@ -1206,6 +1206,8 @@ export interface QuestionReviewRoundT {
   reason: string | null;
   submittedAt: string | null;
   questionText: string | null;
+  passageTitle: string | null;
+  passageText: string | null;
   questionType: string | null;
   /** PR-G: the school question type (QT-…) the question carries, or null. */
   qtCode: string | null;
@@ -1224,7 +1226,7 @@ export const QUESTION_ROUND_FIELDS = `
   id artifactId qid subject classLevel anchorWord addressNumber
   reviewerId reviewerName assignedAt roundNumber status
   verdict reason submittedAt
-  questionText questionType qtCode marks topicTag payloadJson
+  questionText passageTitle passageText questionType qtCode marks topicTag payloadJson
   artifactReviewStatus artifactSuperseded important
 `;
 

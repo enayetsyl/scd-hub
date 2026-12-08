@@ -51,6 +51,7 @@ import { STR, subjectLabel, classLevelLabel, reviewVerdictLabel, bnNum } from ".
 import { SUBJECTS, CLASS_LEVELS, QUESTION_TYPES } from "@scd/shared";
 import { parsePayload, prettyCode } from "../../lib/question";
 import { AnswerCarrier } from "../../components/QuestionAnswer";
+import { PassageBlock } from "../../components/PassageBlock";
 import { LoadOlder } from "../../components/LoadOlder";
 import { BucketFold } from "../../components/BucketFold";
 import { QuestionFoldRow } from "./QuestionFoldRow";
@@ -550,6 +551,7 @@ export default function QuestionReviewQueueScreen({ navigation, route }: Props):
                   />
                 </View>
 
+                <PassageBlock title={round.passageTitle} text={round.passageText} />
                 <Body>{round.questionText ?? "—"}</Body>
                 {/* The answer shows BY DEFAULT (owner ruling). 48 of the first chapter’s 241
                     questions are MCQ and 32 fill-in-the-blank, and the reviewer’s actual job is
