@@ -16,12 +16,12 @@ import PDFDocument from "pdfkit";
 import * as path from "path";
 import type { Router, Request, Response } from "express";
 import { Router as createRouter } from "express";
-import { mixedText } from "../../../routes/pdfRenderer";
+import { mixedText, mixedTextInBox } from "../../../routes/pdfRenderer";
 import { AssessmentSet } from "../models/AssessmentSet";
 import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { buildContext, type AppContext } from "../../../context";
 import { PrintRequest } from "../../printing/models/PrintRequest";
-import { callerHasPermission } from "@scd/shared";
+import { callerHasPermission, matchingLayout, type MatchingPair } from "@scd/shared";
 import type { IAssessmentSet, BasketItem } from "../models/AssessmentSet";
 import type { FlattenMaps, Types } from "mongoose";
 
@@ -183,7 +183,7 @@ async function renderSetToPdf(
   });
 }
 
-function renderQuestion(
+export function renderQuestion(
   doc: PDFKit.PDFDocument,
   num: number,
   marks: number,
@@ -196,6 +196,13 @@ function renderQuestion(
   // Question stem line (mixed Bengali/Latin via the shared fallback renderer)
   doc.fontSize(11);
   const marksSuffix = opts.showMarks ? `   [${marks} marks]` : "";
+  // A matching stem must not sit alone at the foot of a page with its rows on the next one:
+  // keep room for the stem plus about two rows, or start a new page.
+  if (questionType === "matching") {
+    const usable = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+    const stemH = doc.heightOfString(`${num}. ${questionText}${marksSuffix}`, { width: usable });
+    if (doc.y + stemH + 40 > doc.page.height - doc.page.margins.bottom) doc.addPage();
+  }
   mixedText(doc, `${num}. ${questionText}${marksSuffix}`, { lineGap: 2 });
   doc.moveDown(0.2);
 
@@ -220,11 +227,30 @@ function renderQuestion(
       doc.fontSize(10);
       mixedText(doc, `    শূন্যস্থান ${String(b.blank_no ?? "")}: ${accepted}`, { lineGap: 1 });
     }
-  } else if (opts.showAnswers && questionType === "matching") {
-    const pairs = (payload.pairs as Array<Record<string, unknown>>) ?? [];
-    for (const p of pairs) {
+  } else if (questionType === "matching") {
+    // Both columns are part of the QUESTION (the child cannot answer without them), so
+    // they print on the student copy too; the key is the ANSWER, gated by showAnswers.
+    const layout = matchingLayout(payload.pairs as MatchingPair[] | undefined, String(payload.qid ?? questionText));
+    const left = doc.page.margins.left + 14;
+    const colW = (doc.page.width - doc.page.margins.left - doc.page.margins.right - 14) / 2 - 8;
+    const rightX = left + colW + 16;
+    doc.fontSize(10);
+    for (let i = 0; i < layout.left.length; i++) {
+      const lt = `${layout.left[i].label}. ${layout.left[i].text}`;
+      const rt = `${layout.right[i].label}. ${layout.right[i].text}`;
+      // Measure first, so a row never splits across pages (also covers the Arabic pageBreak:false path).
+      const h = Math.max(doc.heightOfString(lt, { width: colW }), doc.heightOfString(rt, { width: colW })) + 3;
+      if (doc.y + h > doc.page.height - doc.page.margins.bottom) doc.addPage();
+      const y = doc.y;
+      mixedTextInBox(doc, lt, left, y, colW, { lineGap: 1 });
+      mixedTextInBox(doc, rt, rightX, y, colW, { lineGap: 1 });
+      doc.x = doc.page.margins.left;
+      doc.y = y + h;
+    }
+    if (opts.showAnswers) {
       doc.fontSize(10);
-      mixedText(doc, `    ${String(p.left ?? "")}  →  ${String(p.right ?? "")}`, { lineGap: 1 });
+      // "→" is in neither PDF font (it prints as an empty box), so the printed key uses "=" and "-".
+      for (const k of layout.key) mixedText(doc, `    ${k.left} = ${k.right}  (${k.leftText} - ${k.rightText})`, { lineGap: 1 });
     }
   } else if (opts.showAnswers && questionType === "short_answer") {
     const ak = (payload.answer_key ?? {}) as Record<string, unknown>;
