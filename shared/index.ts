@@ -11,3 +11,4 @@ export * from "./masteryPartners";
 export * from "./supportProfile";
 export * from "./bookLifecycle";
 export * from "./bookDiff";
+export * from "./questionPrint";

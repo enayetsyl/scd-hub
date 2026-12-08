@@ -7,6 +7,7 @@ import React from "react";
 import { View } from "react-native";
 import { Body, Muted } from "./ui";
 import { STR, bnNum } from "../lib/labels";
+import { MatchingColumns, matchingKeyLines } from "./MatchingColumns";
 import type { QuestionPayload } from "../lib/question";
 
 export function AnswerCarrier({
@@ -50,8 +51,9 @@ export function AnswerCarrier({
   if (type === "matching") {
     return (
       <View>
-        {(payload.pairs ?? []).map((p, i) => (
-          <Muted key={i}>{p.left ?? ""}  →  {p.right ?? ""}</Muted>
+        <MatchingColumns payload={payload} bare />
+        {matchingKeyLines(payload).map((line, i) => (
+          <Muted key={i}>{line}</Muted>
         ))}
       </View>
     );
