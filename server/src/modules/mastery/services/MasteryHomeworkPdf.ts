@@ -10,12 +10,12 @@ import path from "path";
 import { Types } from "mongoose";
 import PDFDocument from "pdfkit";
 
-import { HW_SUBJECT_LABELS_BN, HOMEWORK_FREE_LINE_KIND_LABELS_BN, callerHasPermission } from "@scd/shared";
+import { HW_SUBJECT_LABELS_BN, HOMEWORK_FREE_LINE_KIND_LABELS_BN, callerHasPermission, matchingLayout, type MatchingPair } from "@scd/shared";
 import type { HomeworkFreeLineKind } from "@scd/shared";
 import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { HomeworkItem } from "../../trackers/models/HomeworkItem";
 import { PrintRequest } from "../../printing/models/PrintRequest";
-import { BENGALI_FONT, mixedText } from "../../../routes/pdfRenderer";
+import { BENGALI_FONT, mixedText, mixedTextInBox } from "../../../routes/pdfRenderer";
 import { SCHOOL_PROFILE } from "../../exams/services/ReportCardService";
 import { MasteryPaper, type IMasteryPaper } from "../models/MasteryPaper";
 import { MasteryWorkError, assertMayWork, type Auth } from "./MasteryWorkService";
@@ -42,6 +42,30 @@ export async function loadPaperForPdf(paperId: string, auth: Auth): Promise<IMas
   return paper;
 }
 
+/** What the child needs besides the stem (student copy: no answers): MCQ option lines or matching rows. */
+export interface BankBody {
+  options: string[];
+  rows: { left: string; right: string }[];
+}
+
+export function bankBodyParts(payload: Record<string, unknown>): BankBody {
+  const type = String(payload.question_type ?? "");
+  const body: BankBody = { options: [], rows: [] };
+  if (type === "mcq") {
+    for (const o of (payload.options as Array<Record<string, unknown>> | undefined) ?? []) body.options.push(`${String(o.option_id ?? "")}. ${String(o.text ?? "")}`);
+  } else if (type === "matching") {
+    const l = matchingLayout(payload.pairs as MatchingPair[] | undefined, String(payload.qid ?? payload.question_text ?? ""));
+    for (let i = 0; i < l.left.length; i++) body.rows.push({ left: `${l.left[i].label}. ${l.left[i].text}`, right: `${l.right[i].label}. ${l.right[i].text}` });
+  }
+  return body;
+}
+
+/** Plain-text form of the body (used by the tests). */
+export function bankQuestionBody(payload: Record<string, unknown>): string {
+  const b = bankBodyParts(payload);
+  return [...b.options, ...b.rows.map((r) => `${r.left}      ${r.right}`)].join("\n");
+}
+
 export async function renderHomeworkPaperPdf(paperId: string, auth: Auth): Promise<{ pdf: Buffer; filename: string }> {
   const paper = await loadPaperForPdf(paperId, auth);
   if (paper.extra || (paper.source !== "HW" && paper.source !== "AS")) throw new MasteryWorkError("এটি বাড়ির কাজ বা অ্যাসাইনমেন্টের শিট নয়।");
@@ -50,9 +74,12 @@ export async function renderHomeworkPaperPdf(paperId: string, auth: Auth): Promi
   const [label, stems, arts] = await Promise.all([
     sectionLabel(paper.sectionId),
     stemsFor(paper.items),
-    bankIds.length ? ContentArtifact.find({ _id: { $in: bankIds } }).select("envelopeJson.payload.question_text").lean() : Promise.resolve([]),
+    bankIds.length ? ContentArtifact.find({ _id: { $in: bankIds } }).select("envelopeJson.payload").lean() : Promise.resolve([]),
   ]);
-  const textOf = new Map(arts.map((a) => [String(a._id), String(((a.envelopeJson as Record<string, unknown>)?.payload as Record<string, unknown> | undefined)?.question_text ?? "")]));
+  // A bank MCQ also prints its options and a matching item both columns (the child needs them to answer).
+  const payloadOf = (a: { envelopeJson?: unknown }) => ((a.envelopeJson as Record<string, unknown>)?.payload ?? {}) as Record<string, unknown>;
+  const textOf = new Map(arts.map((a) => [String(a._id), String(payloadOf(a).question_text ?? "")]));
+  const bodyOf = new Map(arts.map((a) => [String(a._id), bankBodyParts(payloadOf(a))]));
   const subjectBn = (HW_SUBJECT_LABELS_BN as Record<string, string>)[paper.subject] ?? paper.subject;
   const date = paper.date.toISOString().slice(0, 10);
   const total = paper.items.reduce((s, i) => s + i.marks, 0);
@@ -85,19 +112,40 @@ export async function renderHomeworkPaperPdf(paperId: string, auth: Auth): Promi
         doc.y = M;
       }
     };
-    const question = (lbl: string, text: string, marks: number, indent = 24) => {
-      needs(70);
+    const question = (lbl: string, text: string, marks: number, indent = 24, body?: BankBody) => {
+      const qW = W - indent - 60;
+      const boxH = marks <= 1 ? 26 : 48;
+      const colW = (qW - 10) / 2;
+      const opts = body?.options ?? [];
+      const rows = body?.rows ?? [];
+      // Estimate the whole item (stem + options/columns + answer box) so it stays on one page.
+      doc.font(BENGALI_FONT).fontSize(12);
+      const stemH = Math.max(doc.heightOfString(text, { width: qW }), 16);
+      doc.fontSize(11);
+      const optH = opts.map((o) => doc.heightOfString(o, { width: qW - 10 }) + 2);
+      const rowH = rows.map((r) => Math.max(doc.heightOfString(r.left, { width: colW }), doc.heightOfString(r.right, { width: colW })) + 3);
+      const sum = (xs: number[]) => xs.reduce((t, x) => t + x, 0);
+      needs(stemH + 6 + sum(optH) + sum(rowH) + boxH + 16);
       const y0 = doc.y;
       doc.fontSize(12).fillColor("#111111");
       if (lbl) doc.font(BENGALI_FONT).text(lbl, M, y0, { width: indent });
       doc.x = M + indent;
       doc.y = y0;
-      mixedText(doc, text, { width: W - indent - 60 } as PDFKit.Mixins.TextOptions);
-      const after = Math.max(doc.y, y0 + 16);
+      mixedText(doc, text, { width: qW } as PDFKit.Mixins.TextOptions);
+      let after = Math.max(doc.y, y0 + 16);
+      doc.fontSize(11);
+      opts.forEach((o, i) => {
+        mixedTextInBox(doc, o, M + indent + 10, after, qW - 10);
+        after += optH[i];
+      });
+      rows.forEach((r, i) => {
+        mixedTextInBox(doc, r.left, M + indent, after, colW);
+        mixedTextInBox(doc, r.right, M + indent + colW + 10, after, colW);
+        after += rowH[i];
+      });
       doc.rect(M + W - 52, y0, 52, 22).strokeColor("#9AA59F").lineWidth(0.8).stroke();
       doc.fontSize(9).fillColor("#46554E").font(BENGALI_FONT).text(`/${bn(marks)}`, M + W - 52, y0 + 6, { width: 52, align: "center" });
-      const boxH = marks <= 1 ? 26 : 48;
-      doc.rect(M + indent, after + 4, W - indent - 60, boxH).strokeColor("#9AA59F").lineWidth(0.8).stroke();
+      doc.rect(M + indent, after + 4, qW, boxH).strokeColor("#9AA59F").lineWidth(0.8).stroke();
       doc.x = M;
       doc.y = after + boxH + 12;
     };
@@ -115,11 +163,14 @@ export async function renderHomeworkPaperPdf(paperId: string, auth: Auth): Promi
     };
 
     for (const line of printPlan(paper.items, 0)) {
-      const text = line.item.textBn ?? (line.item.artifactId ? textOf.get(String(line.item.artifactId)) : "") ?? "";
+      const aid = line.item.artifactId ? String(line.item.artifactId) : "";
+      const stemText = line.item.textBn ?? (aid ? textOf.get(aid) : "") ?? "";
+      const body = aid ? bodyOf.get(aid) : undefined;
+      const text = stemText;
       if (line.stimulusRef && line.startsGroup) stem(line.no, line.stimulusRef);
-      if (line.partLabel) question(printLabel(bn(line.no), line.partLabel), text, line.item.marks, 44);
-      else if (line.stimulusRef) question("", text, line.item.marks);
-      else question(`${bn(line.no)}.`, text, line.item.marks);
+      if (line.partLabel) question(printLabel(bn(line.no), line.partLabel), text, line.item.marks, 44, body);
+      else if (line.stimulusRef) question("", text, line.item.marks, 24, body);
+      else question(`${bn(line.no)}.`, text, line.item.marks, 24, body);
     }
     const lines = item?.freeLines ?? [];
     if (lines.length > 0) {

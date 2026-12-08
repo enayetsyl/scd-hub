@@ -14,6 +14,7 @@ import {
   RESTORE_QUESTION,
   QUESTION_USAGE,
 } from "../../graphql/operations";
+import { MatchingColumns, matchingKeyLines } from "../../components/MatchingColumns";
 import { QuestionEditSheet } from "../../components/QuestionEditSheet";
 import { useAuth } from "../../auth/AuthContext";
 import type { QuestionsStackParamList } from "../../navigation/types";
@@ -84,9 +85,9 @@ function AnswerCarrier({ p }: { p: QuestionPayload }): React.ReactElement | null
       return (
         <View>
           <Muted>{STR.answer}</Muted>
-          {(p.pairs ?? []).map((pair, i) => (
+          {matchingKeyLines(p).map((line, i) => (
             <Body key={i} style={{ marginTop: 4 }}>
-              {pair.left ?? ""} → {pair.right ?? ""}
+              {line}
             </Body>
           ))}
         </View>
@@ -191,6 +192,8 @@ export default function QuestionPreviewScreen({ route }: Props): React.ReactElem
           </View>
         ) : null}
       </ChipRow>
+
+      <MatchingColumns payload={p} />
 
       <Card>
         <AnswerCarrier p={p} />
