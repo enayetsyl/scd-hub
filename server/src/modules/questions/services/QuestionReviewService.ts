@@ -24,6 +24,7 @@ import { REVIEW_VERDICTS } from "@scd/shared";
 import type { ReviewVerdict } from "@scd/shared";
 import { ReviewAssignment } from "../../content/models/ReviewAssignment";
 import { ContentArtifact } from "../../content/models/ContentArtifact";
+import { loadPassages, passageFor } from "../../content/services/StimulusLookup";
 import { User } from "../../foundation/models/User";
 import { writeAudit, writeAuditMany } from "../../platform/services/AuditService";
 import { emitQuestionReviewAssigned } from "../../notifications/services/emitters";
@@ -57,6 +58,9 @@ export const QUESTION_DOC_TYPE = "question";
 export interface QuestionReviewRoundDTO extends ReviewAssignmentDTO {
   /** From the artifact under review (null if it vanished). */
   questionText: string | null;
+  /** The passage the question is built on (stimulus_ref), or null. */
+  passageTitle: string | null;
+  passageText: string | null;
   questionType: string | null;
   /** PR-G: the school question type the question carries (`lesson_ref` = QT-…), or null. */
   qtCode: string | null;
@@ -694,14 +698,18 @@ async function decorate(rounds: RawAssignment[]): Promise<QuestionReviewRoundDTO
   const reviewerIds = [...new Set(rounds.map((r) => r.reviewerId.toString()))];
   const users = await User.find({ _id: { $in: reviewerIds } }).select({ name: 1 }).lean();
   const nameOf = new Map(users.map((u) => [u._id.toString(), u.name]));
+  const passages = await loadPassages(artifacts.map((a) => payloadOf(a)));
 
   return rounds.map((r) => {
     const a = artById.get(r.artifactId.toString());
     const payload = payloadOf(a);
     const tags = tagsOf(a);
+    const passage = passageFor(payload, passages);
     return {
       ...toDTO(r),
       questionText: str(payload.question_text),
+      passageTitle: passage.title,
+      passageText: passage.text,
       questionType: str(payload.question_type),
       qtCode: questionTypeCodeOf(payload),
       marks: typeof payload.marks === "number" ? payload.marks : null,

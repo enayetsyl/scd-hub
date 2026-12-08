@@ -98,6 +98,8 @@ QuestionReviewRoundRef.implement({
     reason: t.string({ nullable: true, resolve: (r) => r.feedback }),
     submittedAt: t.string({ nullable: true, resolve: (r) => r.submittedAt }),
     questionText: t.string({ nullable: true, resolve: (r) => r.questionText }),
+    passageTitle: t.string({ nullable: true, resolve: (r) => r.passageTitle }),
+    passageText: t.string({ nullable: true, resolve: (r) => r.passageText }),
     questionType: t.string({ nullable: true, resolve: (r) => r.questionType }),
     /** PR-G: the school question type (QT-…) the question carries, or null. */
     qtCode: t.string({ nullable: true, resolve: (r) => r.qtCode }),

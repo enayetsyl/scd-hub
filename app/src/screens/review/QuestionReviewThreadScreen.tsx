@@ -26,6 +26,7 @@ import { VoiceNoteList, VoiceNoteRecorder, MAX_VOICE_CLIPS } from "../../compone
 import type { Recording } from "../../lib/voiceRecorder";
 import { STR, subjectLabel, classLevelLabel, reviewVerdictLabel, reviewRoundStatusLabel, bnNum } from "../../lib/labels";
 import { AnswerCarrier } from "../../components/QuestionAnswer";
+import { PassageBlock } from "../../components/PassageBlock";
 import { parsePayload } from "../../lib/question";
 import { friendlyError } from "../../lib/errors";
 import { useColors } from "../../theme";
@@ -156,6 +157,7 @@ export default function QuestionReviewThreadScreen({ route, navigation }: Props)
           {first.qid ? <Badge text={first.qid} /> : null}
         </View>
       ) : null}
+      {first ? <PassageBlock title={first.passageTitle} text={first.passageText} /> : null}
       {first?.questionText ? <Body>{first.questionText}</Body> : null}
       {/* The options and the answer key. A thread exists to explain a verdict, and a
           verdict about an MCQ is unreadable without the options it was cast on. */}
