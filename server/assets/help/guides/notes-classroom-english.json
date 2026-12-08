@@ -1,0 +1,92 @@
+{
+  "id": "notes-classroom-english",
+  "kind": "read",
+  "category": "class_notes_routine",
+  "order": 53,
+  "title": "ইংরেজি ক্লাস পুরোটা ইংরেজিতে: শিক্ষকের কথা ও শিশুর কথা",
+  "intro": "ইংরেজি পিরিয়ড শুরু থেকে শেষ পর্যন্ত ইংরেজিতে চলবে। বাংলা শুধু এক শব্দের মানে হিসেবে — শিশু দুবার চেষ্টা করার পরে; তারপর ইংরেজিটা আবার বলবেন, শিশু পুনরাবৃত্তি করবে। প্রতিটি ইংরেজি পাঠ পরিকল্পনার ‘যা শেখাতে হবে’ অংশেও এই তালিকা আছে।",
+  "keywords": ["ইংরেজি", "Classroom English", "শ্রেণিকক্ষের ইংরেজি", "ইংরেজিতে কথা", "শিক্ষকের বাক্য", "পাঠ পরিকল্পনা"],
+  "perms": ["class_note:create"],
+  "sections": [
+    {
+      "heading": "১. ক্লাস চালানো",
+      "blocks": [
+        { "list": [
+          "Good morning, children. / Sit down, please. / Stand up, please.",
+          "Open your books to page ___. / Close your books. / Take out your copy and pencil.",
+          "Look at the board. / Look at me. / Listen carefully.",
+          "Work in pairs. / Work alone. / Turn to your partner.",
+          "Say it again, please. / Louder, please. / All together. / Only this row.",
+          "You have two minutes. / Stop, please. Pencils down. / Time is up.",
+          "Put your hand up. / Wait for your turn. / Quiet, please."
+        ] }
+      ]
+    },
+    {
+      "heading": "২. বোঝা যাচাই",
+      "blocks": [
+        { "list": [
+          "Do you understand? / Show me with your thumb: up, middle, down.",
+          "What does \"___\" mean? / Say it in your own words.",
+          "Which one is right: this one or that one?",
+          "Find the word in the book. Put your finger on it."
+        ] }
+      ]
+    },
+    {
+      "heading": "৩. প্রশংসা ও উৎসাহ",
+      "blocks": [
+        { "list": [
+          "MashaAllah, well done! / Good try! / Nice try — try once more. / That is right too.",
+          "I like how you said that. / Very good reading."
+        ] }
+      ]
+    },
+    {
+      "heading": "৪. কথা চালিয়ে যাওয়া",
+      "blocks": [
+        { "list": [
+          "Tell me more. / Why? / How do you know?",
+          "What about you? (আরেকজনকে) / Do you agree with him/her?",
+          "Can you say it in a full sentence? (\"Yes.\" → \"Yes, I like rice.\")",
+          "Ask your partner the same question."
+        ] }
+      ]
+    },
+    {
+      "heading": "৫. শিশু বাংলায় উত্তর দিলে",
+      "blocks": [
+        { "list": [
+          "হাসিমুখে শিশুর কথাটাই ইংরেজিতে বলবেন — শিশু: “আমি ভাত খাই।” → শিক্ষক: “Yes! <b>I eat rice.</b> Say it with me.”",
+          "শিশু ইংরেজি বাক্যটি বলবে, তারপর পুরো ক্লাস একবার।",
+          "একটি শব্দে আটকে গেলে: “Say it in English, please.” — ৫ সেকেন্ড অপেক্ষা — তারপর দুটি বিকল্প দিন (“rice or bread?”)।",
+          "কখনো হাসবেন না বা বকবেন না; ইংরেজিতে চেষ্টার প্রশংসা করবেন।"
+        ] }
+      ]
+    },
+    {
+      "heading": "৬. শিশুরা নিজেরা যা বলবে",
+      "blocks": [
+        { "list": [
+          "Ustaz/Ustazah, may I go out, please? / May I drink water?",
+          "I don't understand. / Please say it again. / How do you say \"___\" in English?",
+          "I have finished. / Can I borrow your pencil, please? / Sorry, I am late."
+        ] },
+        { "p": "এই বাক্যগুলো ইংরেজিতে বড় করে লিখে ক্লাসের দেয়ালে টাঙিয়ে রাখুন।" }
+      ]
+    },
+    {
+      "heading": "৭. মনে রাখার কথা",
+      "blocks": [
+        { "list": [
+          "ছোট বাক্য বলুন; প্রতিদিন একই কথা — রুটিন বারবার শুনে শিশুরা দ্রুত শেখে।",
+          "বাংলায় না গিয়ে হাতে দেখান (দেখানো, খোলা, বন্ধ)।"
+        ] },
+        { "check": [
+          "আজকের পিরিয়ড শুরু থেকে শেষ ইংরেজিতে চালিয়েছি।",
+          "শিশু বাংলায় বললে তার কথাটাই ইংরেজিতে বলে তাকে দিয়ে বলিয়েছি।"
+        ] }
+      ]
+    }
+  ]
+}
