@@ -48,6 +48,8 @@ GoldChangeRequestRef.implement({
     createdAt: t.exposeString("createdAt"),
     title: t.string({ nullable: true, resolve: (r) => r.title }),
     questionText: t.string({ nullable: true, resolve: (r) => r.questionText }),
+    passageTitle: t.string({ nullable: true, resolve: (r) => r.passageTitle }),
+    passageText: t.string({ nullable: true, resolve: (r) => r.passageText }),
     payloadJson: t.string({ nullable: true, resolve: (r) => r.payloadJson }),
     artifactReviewStatus: t.string({ nullable: true, resolve: (r) => r.artifactReviewStatus }),
   }),

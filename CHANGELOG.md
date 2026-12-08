@@ -1986,3 +1986,4 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 - 2026-12-05 feat(staff-course): private SCD Phonics study course — catalogue permission phonics_course:view, staff-course module, loader, drawer entry + list/chapter screens (D-#1716) — commit TBD
 - 2026-12-05 feat(staff-course): phonics course videos open on YouTube first, private Drive copy as the fallback (D-#1717) — commit TBD
 - 2026-12-08 docs(help): read guide notes-classroom-english — the owner-approved Classroom English phrase card for teachers (English periods run in English; recast when a child answers in Bangla); same text as the block added to 375 unreviewed English plans — commit TBD
+- 2026-12-08 feat(question-review): the passage (stimulus) a question is built on now shows above the question on the review queue, folds and thread (one batched lookup per page); help guide content-qr-review updated — commit TBD

@@ -21,6 +21,7 @@ import { PLAN_DOC_TYPES } from "@scd/shared";
 import type { Permission } from "@scd/shared";
 import { ContentArtifact } from "../models/ContentArtifact";
 import { ReviewAssignment } from "../models/ReviewAssignment";
+import { loadPassages, passageFor } from "./StimulusLookup";
 import { GoldChangeRequest, type IGoldChangeRequest, type GoldChangeStatus } from "../models/GoldChangeRequest";
 import { User } from "../../foundation/models/User";
 import { writeAudit } from "../../platform/services/AuditService";
@@ -75,6 +76,8 @@ export interface GoldChangeRequestDTO {
   /** The gold item itself, so the decision card shows the comment and the item together. */
   title: string | null;
   questionText: string | null;
+  passageTitle: string | null;
+  passageText: string | null;
   payloadJson: string | null;
   artifactReviewStatus: string | null;
 }
@@ -321,11 +324,15 @@ async function decorate(rows: RawRequest[]): Promise<GoldChangeRequestDTO[]> {
   ]);
   const artById = new Map(arts.map((a) => [a._id.toString(), a]));
   const nameOf = new Map(users.map((u) => [u._id.toString(), u.name as string]));
+  const passages = await loadPassages(
+    rows.filter((r) => r.docType === QUESTION).map((r) => (artById.get(r.artifactId.toString())?.envelopeJson?.payload ?? {}) as Record<string, unknown>),
+  );
   return rows.map((r) => {
     const a = artById.get(r.artifactId.toString());
     const isQ = r.docType === QUESTION;
     const payload = (a?.envelopeJson?.payload ?? null) as Record<string, unknown> | null;
     const qt = payload?.question_text;
+    const passage = isQ && payload ? passageFor(payload, passages) : { title: null, text: null };
     return {
       id: r._id.toString(),
       artifactId: r.artifactId.toString(),
@@ -347,6 +354,8 @@ async function decorate(rows: RawRequest[]): Promise<GoldChangeRequestDTO[]> {
       createdAt: r.createdAt.toISOString(),
       title: a?.address?.title ?? null,
       questionText: isQ && typeof qt === "string" ? qt : null,
+      passageTitle: passage.title,
+      passageText: passage.text,
       payloadJson: isQ && payload ? JSON.stringify(payload) : null,
       artifactReviewStatus: a?.reviewStatus ?? null,
     };
