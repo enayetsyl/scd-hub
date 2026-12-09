@@ -153,6 +153,18 @@ describe("buildQuestionList", () => {
     ]);
     expect(toBnDigits(10)).toBe("১০");
   });
+  test("English papers (ENG, ENG2) show 1(a), 1(b), 2; Bangla unchanged; keys identical so old marks still match", () => {
+    const draft = asDraft([section(1, [item("a"), item("b")], { marksEach: 5 }), section(2, [item("c")], { total: 10 })]);
+    const en = buildQuestionList(draft, 20, "ENG");
+    expect(en.questions.map((q) => q.label)).toEqual(["1(a)", "1(b)", "2"]);
+    expect(buildQuestionList(draft, 20, "ENG2").questions.map((q) => q.label)).toEqual(["1(a)", "1(b)", "2"]);
+    const bn = buildQuestionList(draft, 20, "BAN");
+    expect(bn.questions.map((q) => q.label)).toEqual(["১(ক)", "১(খ)", "২"]);
+    expect(buildQuestionList(draft, 20).questions.map((q) => q.label)).toEqual(["১(ক)", "১(খ)", "২"]);
+    // storage is by key: a mark saved earlier under the Bangla list validates against the English list
+    expect(en.questions.map((q) => q.key)).toEqual(bn.questions.map((q) => q.key));
+    expect(validateParts([{ key: "a", mark: 5 }, { key: "b", mark: 4 }, { key: "c", mark: 10 }], en.questions)).toBe(19);
+  });
   test("sum differing from the paper's full marks gives no list", () => {
     const draft = asDraft([section(1, [item("a"), item("b")], { marksEach: 5 })]);
     expect(buildQuestionList(draft, 20)).toEqual({ questions: [], reason: "SUM_MISMATCH", draftId: "d1" });
