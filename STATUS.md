@@ -1,5 +1,6 @@
 # STATUS
 
+- 2026-12-09: **BUILT — English papers number questions 1(a), 1(b) in mark entry (D-#1721)**, branch `hub/20261209-183428-scd-hub-9fa9` → PR to dev. Display only; marks stay keyed by item key. Printed question paper labels unchanged.
 - 2026-11-28: **BUILT — exam flow EF-1..EF-5 (D-#1690–#1694)**, branch `feat/exam-flow`. Help guides for the new screens are drafts (pictures to capture); the exam scan screen uses the file picker (no camera helper yet).
 - 2026-11-25: **BUILT — review speed / rubber-stamp flag (D-#1684)**, branch `feat/review-speed-flag` (off main): "গতি ও মান (শেষ ৭ দিন)" on the review statistics screen for Principal/Office/supervise holders only (green/amber/red per reviewer, median seconds per question/plan, reasons) + a 20:30 alert to `review_program:supervise` holders when anyone is amber/red that day. Reviewers never see it. Ships with D-#1683 via a promotion branch off main + OTA (D-#1680 screen reaches phones in the same OTA).
 - 2026-11-22: **FIX — class test after a teacher handover (D-#1681)**, branch `fix/ct-owner-after-handover`: Sajeda could not fix her sent-back Nursery Maths Test #4 after the 19 Nov routine handover; the exam's own teacher on the routine that exam day now passes the class-test gate. Server only (no OTA).
