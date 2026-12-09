@@ -1989,3 +1989,4 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 - 2026-12-08 feat(question-review): the passage (stimulus) a question is built on now shows above the question on the review queue, folds and thread (one batched lookup per page); help guide content-qr-review updated — commit TBD
 - 2026-12-09 feat(exams): খাতা বণ্টন pre-picks the paper’s planned checker / rechecker, shows the planned name(s) and adds সব বাছুন; help guide exam-sb-office updated (D-#1719) — commit TBD
 - 2026-12-09 fix(exams-nav): নম্বর ও ফলাফল always opens the exam hub; new sidebar leaf বিষয়পত্রের দায়িত্ব (opens on the current exam); help guide exam-paper-duties step 1 updated (D-#1720) — commit TBD
+- 2026-12-09 feat(exams): English papers show question numbers as 1(a), 1(b) in mark entry (display only; marks stay keyed by item key) (D-#1721) — commit TBD
