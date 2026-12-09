@@ -208,11 +208,13 @@ const NEW_STAFF_LEAVES = [
   "ExamsTab:ExamScriptBatches", // MK-2: Office gives scripts to checkers (exam_results:assign)
   "ExamsTab:ExamScriptBoard", // MK-5: Office board of every paper's script-check state (exam_results:assign / settings)
   "ExamsTab:MyExamScriptBatches", // MK-2: a teacher's own script batches (exam_custody:acknowledge)
+  "ExamsTab:ExamPaperDuties", // D-#1720: who checks / rechecks each paper (exam_results:assign / settings)
+  "ExamsTab:ExamHome", // D-#1720: নম্বর ও ফলাফল now names its screen (same gates as the old "ExamsTab:" leaf)
   "ReviewTab:ReviewCoverage", // owner 2 Dec 2026: the per-book review coverage board
 ];
 // "AdminTab:" (its gate is now split into the four section rows, whose union is the old gate plus routine:edit_calendar —
 // asserted below); "AdminTab:YearChange" lives in Admin ③ (the Admin hub card) now.
-const GONE = ["AdminTab:YearChange", "AdminTab:"];
+const GONE = ["AdminTab:YearChange", "AdminTab:", "ExamsTab:" /* D-#1720 → ExamsTab:ExamHome */];
 
 function gatesOf(l: Leaf): Record<string, unknown> {
   const o: Record<string, unknown> = { l: l.labelKey };
