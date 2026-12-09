@@ -543,7 +543,8 @@ export type ExamsStackParamList = {
   ExamReportCard: { examId: string; studentId: string; title?: string };
   ExamSeatPlan: { examId?: string; title?: string } | undefined;
   ExamScriptScan: { examId: string; title?: string };
-  ExamPaperDuties: { examId: string; academicYearId: string; title?: string };
+  /** D-#1720: no params from the sidebar — the screen opens on the current exam. */
+  ExamPaperDuties: { examId?: string; academicYearId?: string; title?: string } | undefined;
   /** MK-2: Office gives scripts out; the optional examId comes from the exam hub. */
   ExamScriptBatches: { examId?: string; paperId?: string; round?: number; title?: string } | undefined;
   /** MK-5: the Office board of every paper's script-check state. */

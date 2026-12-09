@@ -13,6 +13,7 @@ import { useMutation, useQuery } from "urql";
 import {
   ASSIGN_EXAM_DUTY,
   CLASSES_QUERY,
+  CURRENT_EXAM_ID_QUERY,
   EXAMS_QUERY,
   EXAM_ASSIGNMENTS_QUERY,
   EXAM_PAPERS_QUERY,
@@ -36,21 +37,34 @@ type Props = NativeStackScreenProps<ExamsStackParamList, "ExamPaperDuties">;
 type Duty = "CHECKER" | "RECHECKER";
 
 export default function ExamPaperDutiesScreen({ route }: Props): React.ReactElement {
-  const { examId, academicYearId } = route.params;
+  // From the exam hub the exam comes in the params; from the sidebar (D-#1720) there are none,
+  // so the screen opens on the current exam (the same one the hub opens on).
+  const params = route.params;
   const { can } = useAuth();
   const canAssign = can("exam_results:assign");
   const canSettings = can("exam_results:settings");
 
-  const [examsQ, refetchExams] = useQuery({ query: EXAMS_QUERY, variables: { academicYearId } });
+  const [curQ] = useQuery({ query: CURRENT_EXAM_ID_QUERY, pause: !!params?.examId });
+  const [allExamsQ] = useQuery({ query: EXAMS_QUERY, variables: { academicYearId: null }, pause: !!params?.academicYearId });
+  const examId = params?.examId ?? curQ.data?.currentExamId ?? "";
+  const academicYearId =
+    params?.academicYearId ?? (allExamsQ.data?.exams ?? []).find((e) => e.id === examId)?.academicYearId ?? "";
+
+  const [examsQ, refetchExams] = useQuery({ query: EXAMS_QUERY, variables: { academicYearId }, pause: !academicYearId });
   const exam = (examsQ.data?.exams ?? []).find((e) => e.id === examId) ?? null;
-  const [papersQ, refetchPapers] = useQuery({ query: EXAM_PAPERS_QUERY, variables: { examId }, requestPolicy: "cache-and-network" });
+  const [papersQ, refetchPapers] = useQuery({
+    query: EXAM_PAPERS_QUERY,
+    variables: { examId },
+    requestPolicy: "cache-and-network",
+    pause: !examId,
+  });
   const [assignQ, refetchAssign] = useQuery({
     query: EXAM_ASSIGNMENTS_QUERY,
     variables: { examId, paperId: null },
     requestPolicy: "cache-and-network",
-    pause: !canAssign,
+    pause: !canAssign || !examId,
   });
-  const [classesQ] = useQuery({ query: CLASSES_QUERY, variables: { academicYearId } });
+  const [classesQ] = useQuery({ query: CLASSES_QUERY, variables: { academicYearId }, pause: !academicYearId });
   const [staffQ] = useQuery({ query: EXAM_DUTY_STAFF_CANDIDATES, pause: !canAssign });
 
   const [, setup] = useMutation(SETUP_EXAM_PAPERS_FROM_ROUTINE);
