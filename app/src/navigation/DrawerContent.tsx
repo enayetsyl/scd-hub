@@ -162,6 +162,8 @@ const STAFF_NAV: NavSection[] = [
       { route: "SyllabusTab", labelKey: "edNav", icon: "🧑", screen: "ExamDutyRoster", perms: ["exam_routine:manage"] },
       { route: "ExamsTab", labelKey: "espEntry", icon: "🪑", screen: "ExamSeatPlan", perms: ["exam_routine:manage"] },
       // MK-2: Office gives a paper's scripts to checkers; each teacher sees and accepts their own.
+      // D-#1720: who checks / rechecks each paper, one tap from the menu (it was only a hub button).
+      { route: "ExamsTab", labelKey: "epdTitle", icon: "🧑‍🏫", screen: "ExamPaperDuties", perms: ["exam_results:assign", "exam_results:settings"] },
       { route: "ExamsTab", labelKey: "sbtNav", icon: "📦", screen: "ExamScriptBatches", perms: ["exam_results:assign"] },
       { route: "ExamsTab", labelKey: "sbdNav", icon: "📊", screen: "ExamScriptBoard", perms: ["exam_results:assign"] },
       { route: "ExamsTab", labelKey: "sbtMyNav", icon: "📥", screen: "MyExamScriptBatches", perms: ["exam_custody:acknowledge"] },
@@ -179,7 +181,8 @@ const STAFF_NAV: NavSection[] = [
       // Nursery & KG oral exam (D-#1080): papers, examiners, live marks — one tab for Office and examiners.
       { route: "VivaTab", labelKey: "vivaNav", icon: "🗣️", perms: ["viva:view", "viva:manage", "viva:examine"] },
       // Exams EX-1..EX-9 (D-#375–#382): marks, recheck, custody chain, report cards — one stack.
-      { route: "ExamsTab", labelKey: "exNavResults", icon: "🧾", perms: ["exam_results:view", "exam_custody:view"] },
+      // D-#1720: always the exam hub — without a screen the tap reopened the last exam screen (looked dead).
+      { route: "ExamsTab", labelKey: "exNavResults", icon: "🧾", screen: "ExamHome", perms: ["exam_results:view", "exam_custody:view"] },
       { route: "ScholarshipTab", labelKey: "scPapersNav", icon: "🎓", screen: "ScholarshipHome", perms: ["scholarship_practice:view"] },
       {
         route: "ScholarshipTab",
