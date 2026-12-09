@@ -15,6 +15,7 @@ import {
   CLASSES_QUERY,
   CURRENT_EXAM_ID_QUERY,
   EXAMS_QUERY,
+  EXAM_ASSIGNMENTS_QUERY,
   EXAM_PAPERS_QUERY,
   EXAM_PAPER_ROSTER_QUERY,
 } from "../../graphql/operations";
@@ -113,6 +114,33 @@ export default function ExamScriptBatchesScreen({ route, navigation }: Props): R
     if (paramRound) setRound(paramRound);
     if (paramPaperId || paramRound) setTicked(new Set());
   }, [paramPaperId, paramRound]);
+  // The paper's planned checkers (খাতা চেককারী / রিচেককারী, set on বিষয়পত্রের দায়িত্ব): round 1 is
+  // given to the CHECKER, rounds 2–3 to a RECHECKER. When exactly one person is planned, the
+  // teacher picker starts on them each time the paper or round changes; the Office can still pick
+  // someone else. Arabic papers carry several (book-wise), so nobody is pre-picked there.
+  const [dutiesQ] = useQuery({
+    query: EXAM_ASSIGNMENTS_QUERY,
+    variables: { examId: examId ?? "", paperId: paperId ?? null },
+    pause: !examId || !paperId || !canAssign,
+    requestPolicy: "cache-and-network",
+  });
+  const planned = useMemo(() => {
+    const role = round === 1 ? "CHECKER" : "RECHECKER";
+    const seen = new Map<string, string>();
+    for (const a of dutiesQ.data?.examAssignments ?? []) {
+      if (a.paperId === paperId && a.role === role) seen.set(a.userId, a.userName ?? "—");
+    }
+    return [...seen.entries()].map(([userId, name]) => ({ userId, name }));
+  }, [dutiesQ.data, paperId, round]);
+  const [prefilledFor, setPrefilledFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!paperId || !dutiesQ.data || dutiesQ.fetching) return;
+    const key = `${paperId}|${round}`;
+    if (prefilledFor === key) return;
+    setPrefilledFor(key);
+    if (planned.length === 1) setTeacherId(planned[0].userId);
+  }, [paperId, round, planned, dutiesQ.data, dutiesQ.fetching, prefilledFor]);
+
   const [cancelId, setCancelId] = useState<string | null>(null);
   const [receiveId, setReceiveId] = useState<string | null>(null);
   const [recvCount, setRecvCount] = useState("");
@@ -307,6 +335,11 @@ export default function ExamScriptBatchesScreen({ route, navigation }: Props): R
               searchable
               onChange={setTeacherId}
             />
+            {planned.length ? (
+              <Muted style={{ marginTop: space(1) }}>
+                {STR.sbtPlanned}: {planned.map((p) => p.name).join(", ")}
+              </Muted>
+            ) : null}
           </View>
 
           <View style={{ marginTop: space(3) }}>
@@ -318,6 +351,12 @@ export default function ExamScriptBatchesScreen({ route, navigation }: Props): R
             ) : (
               <>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
+                  <Button
+                    title={STR.sbtSelectAll}
+                    variant="secondary"
+                    onPress={() => setTicked(new Set(eligible.map((s) => s.id)))}
+                    disabled={chosen.length === eligible.length}
+                  />
                   <Button title={STR.sbtNext10} variant="secondary" onPress={nextTen} />
                   <Button title={STR.sbtSelectNone} variant="ghost" onPress={() => setTicked(new Set())} disabled={chosen.length === 0} />
                 </View>
