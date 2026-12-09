@@ -52,6 +52,15 @@ export const BN_ITEM_LETTERS = [
 ];
 const letterOf = (i: number): string => BN_ITEM_LETTERS[i] ?? String(i + 1);
 
+/** English papers (ENG, and ENG2 = English 2nd paper) number questions 1(a), 1(b), 2 …. Display only:
+ *  marks are stored by item `key`, never by label, so old entries are untouched. */
+export const isEnglishSubject = (subject?: string | null): boolean => subject === "ENG" || subject === "ENG2";
+const EN_LETTERS = "abcdefghijklmnopqrstuvwxyz";
+export function questionLabel(seq: number, idx: number, single: boolean, subject?: string | null): string {
+  if (isEnglishSubject(subject)) return single ? String(seq) : `${seq}(${EN_LETTERS[idx] ?? idx + 1})`;
+  return single ? toBnDigits(seq) : `${toBnDigits(seq)}(${letterOf(idx)})`;
+}
+
 export interface DraftMatchKey {
   year: number;
   term: ExamTerm;
@@ -84,7 +93,7 @@ type DraftForQuestions = Pick<IExamPaperDraft, "sections"> & { _id?: { toString(
 /** The WRITTEN sections' live items in order, each with its own maximum. The sum must equal
  *  the paper's FINAL scale, else the list is refused (a choice-question section — "answer any
  *  5 of 7" — cannot be added up per item, so it falls back to the total box). */
-export function buildQuestionList(draft: DraftForQuestions, paperFullMarks: number): QuestionList {
+export function buildQuestionList(draft: DraftForQuestions, paperFullMarks: number, subject?: string | null): QuestionList {
   const draftId = draft._id ? draft._id.toString() : null;
   const questions: PaperQuestion[] = [];
   let unknown = false;
@@ -102,7 +111,7 @@ export function buildQuestionList(draft: DraftForQuestions, paperFullMarks: numb
       }
       questions.push({
         key: item.key,
-        label: live.length === 1 ? toBnDigits(section.seq) : `${toBnDigits(section.seq)}(${letterOf(idx)})`,
+        label: questionLabel(section.seq, idx, live.length === 1, subject),
         maxMarks: max,
       });
     });

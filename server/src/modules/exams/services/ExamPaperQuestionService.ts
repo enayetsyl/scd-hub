@@ -30,7 +30,7 @@ export async function questionsForPaper(paper: Pick<IExamPaper, "examId" | "clas
   });
   const { draft, reason } = matchDraft(drafts, { year: y, term: exam.term, classLevel: cls.level, subject: paper.subject });
   if (!draft) return { questions: [], reason, draftId: null };
-  return buildQuestionList(draft, paper.paperFullMarks);
+  return buildQuestionList(draft, paper.paperFullMarks, paper.subject);
 }
 
 /** MK-2: the scale a paper's scripts are marked out of, read from its question paper (any
