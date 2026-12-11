@@ -125,3 +125,17 @@ test("a listed ambiguous group is capped at 20 rows a side with a '+N more' coun
   expect(r.ambiguous[0].app).toHaveLength(20);
   expect(r.ambiguous[0]).toMatchObject({ moreEximus: 10, moreApp: 11 });
 });
+
+test("a big ambiguous group that mostly lies outside the window still shows its in-window rows (checked before the cap)", () => {
+  // 22 rows the day before the window + 3 inside it; the app side mixes heads so nothing can be paired
+  const es = [...Array.from({ length: 22 }, (_, i) => ex(i + 1, "2026-12-07", 500, null)), ...Array.from({ length: 3 }, (_, i) => ex(23 + i, "2026-12-08", 500, null))];
+  const as = Array.from({ length: 26 }, (_, i) => ap(`a${i}`, "2026-12-07", 500, i % 2 ? "FEE:TUITION" : "INC:SADAKA"));
+  const inWin = (k: string): boolean => k >= "2026-12-08" && k <= "2026-12-09";
+  const r = matchItems(es, as, inWin);
+  expect(r.ambiguous).toHaveLength(1);
+  expect(r.ambiguous[0].eximus.slice(0, 3).map((e) => e.rowNo)).toEqual([23, 24, 25]);
+  expect(r.ambiguous[0].eximus).toHaveLength(20);
+  expect(r.ambiguous[0].moreEximus).toBe(5);
+  // a group wholly outside the window is not reported at all
+  expect(matchItems(es.slice(0, 22), as, inWin).ambiguous).toEqual([]);
+});

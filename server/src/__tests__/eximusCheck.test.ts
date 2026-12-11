@@ -174,3 +174,37 @@ test("Qard/IOU ledgers compare but cannot be recorded", async () => {
 test("a file without an opening row is refused", async () => {
   await expect(checkEximus({ csvText: '"08-12-2026","Tuition Fee","V","Sylhet Branch","1","","1"', fileName: "x.csv", ledger: "CASH" })).rejects.toThrow();
 });
+
+test("opening day: the file's opening figure is the balance BEFORE that day's rows (the day's own rows are not absorbed into the gap)", async () => {
+  const csv = [
+    '"01-05-2027","Opening Balance","Voucher","Branch","Deposit","Withdrawal","50,000.00"',
+    '"01-05-2027","Exam Fee","O-1","Sylhet Branch","2,000.00","","52,000.00"',
+  ].join("\n");
+  // the app's own opening is declared so that its balance at the start of 01-05 is 50,000, and it holds the Exam Fee
+  const { setOpeningBalance: declare } = await import("../modules/finance/services/FinanceLedgerService");
+  await declare({ ledger: "BANK", amount: 49000, effectiveDate: d("2027-05-01") }, actor); // + the 1,000 transferred in earlier = 50,000
+  await recordPosting({ date: d("2027-05-01"), kind: "OTHER_INCOME", mode: "BANK", amount: 2000, incomeHead: "EXAM_FEE" }, actor);
+  const args = { csvText: csv, fileName: "open.csv", ledger: "BANK", from: "2027-05-01", to: "2027-05-01" };
+  const ok = await checkEximus(args);
+  expect(ok.openingDifference).toBe(0);
+  expect(ok.days[0]).toMatchObject({ netDifference: 0, closingDifference: 0 });
+  // the SAME file with a row the app does not hold (a real missing entry on the opening day) shows as −amount, not absorbed
+  const missing = csv + '\n"01-05-2027","Exam Fee","O-2","Sylhet Branch","300.00","","52,300.00"';
+  const bad = await checkEximus({ ...args, csvText: missing });
+  expect(bad.openingDifference).toBe(0);
+  expect(bad.days[0]).toMatchObject({ netDifference: -300, closingDifference: -300 });
+});
+
+test("the app's own opening takes effect later than the file's opening date: the gap is measured from the later day", async () => {
+  const csv = [
+    '"01-07-2027","Opening Balance","Voucher","Branch","Deposit","Withdrawal","10,000.00"',
+    '"03-07-2027","Exam Fee","L-1","Sylhet Branch","100.00","","10,100.00"',
+  ].join("\n");
+  const { setOpeningBalance: declare } = await import("../modules/finance/services/FinanceLedgerService");
+  await declare({ ledger: "ONLINE", amount: 10500, effectiveDate: d("2027-07-03") }, actor); // the app starts its own books on 03-07
+  await recordPosting({ date: d("2027-07-03"), kind: "OTHER_INCOME", mode: "ONLINE", amount: 100, incomeHead: "EXAM_FEE" }, actor);
+  const r = await checkEximus({ csvText: csv, fileName: "later.csv", ledger: "ONLINE", from: "2027-07-03", to: "2027-07-03" });
+  // app start of 03-07 = 10,500 + the 140 posted earlier = 10,640 vs the file's 10,000 → gap 640; the day itself matches
+  expect(r.openingDifference).toBe(640);
+  expect(r.days[0]).toMatchObject({ netDifference: 0, closingDifference: 0 });
+});
