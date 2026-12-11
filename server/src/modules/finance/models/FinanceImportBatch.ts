@@ -6,7 +6,7 @@
  */
 import { Schema, model, Document, Types } from "mongoose";
 
-export const IMPORT_BATCH_STATUSES = ["DRY_RUN", "APPLIED"] as const;
+export const IMPORT_BATCH_STATUSES = ["DRY_RUN", "APPLYING", "APPLIED"] as const;
 
 export interface IImportCounts {
   rows: number;
@@ -34,6 +34,8 @@ export interface IFinanceImportBatch extends Document {
   from?: string | null;
   to?: string | null;
   createdByUserId: Types.ObjectId;
+  /** When the APPLYING lock was taken (a lock older than 15 min may be taken over). */
+  applyingAt?: Date | null;
   appliedByUserId?: Types.ObjectId | null;
   appliedAt?: Date | null;
   appliedCounts?: { postings: number; opening: boolean } | null;
@@ -68,6 +70,7 @@ const FinanceImportBatchSchema = new Schema<IFinanceImportBatch>(
     from: { type: String, default: null },
     to: { type: String, default: null },
     createdByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    applyingAt: { type: Date, default: null },
     appliedByUserId: { type: Schema.Types.ObjectId, ref: "User", default: null },
     appliedAt: { type: Date, default: null },
     appliedCounts: { type: new Schema({ postings: Number, opening: Boolean }, { _id: false }), default: null },
@@ -76,5 +79,7 @@ const FinanceImportBatchSchema = new Schema<IFinanceImportBatch>(
 );
 
 FinanceImportBatchSchema.index({ createdAt: -1 });
+// Per-ledger apply lock: at most ONE batch per ledger may be APPLYING (two applies cannot both write).
+FinanceImportBatchSchema.index({ ledger: 1 }, { unique: true, partialFilterExpression: { status: "APPLYING" }, name: "one_applying_per_ledger" });
 
 export const FinanceImportBatch = model<IFinanceImportBatch>("FinanceImportBatch", FinanceImportBatchSchema);

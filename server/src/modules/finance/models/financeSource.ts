@@ -15,6 +15,8 @@ export interface IFinanceSource {
   student?: { schoolId: string; name?: string | null } | null;
   voucherNo?: string | null;
   lineNo?: number | null;
+  /** EXIMUS only: the row's day (YYYY-MM-DD, Dhaka) — part of the line key. */
+  dateKey?: string | null;
   branch?: string | null;
   batchId?: Types.ObjectId | null;
 }
@@ -26,16 +28,26 @@ export const FinanceSourceSchema = new Schema<IFinanceSource>(
     student: { type: new Schema({ schoolId: { type: String, required: true }, name: { type: String, default: null } }, { _id: false }), default: null },
     voucherNo: { type: String, default: null },
     lineNo: { type: Number, default: null },
+    dateKey: { type: String, default: null },
     branch: { type: String, default: null },
     batchId: { type: Schema.Types.ObjectId, ref: "FinanceImportBatch", default: null },
   },
   { _id: false },
 );
 
-/** Unique key for imported rows only (APP rows have no voucher). */
-export const EXIMUS_SOURCE_INDEX = { "source.system": 1, "source.ledger": 1, "source.voucherNo": 1, "source.lineNo": 1 } as const;
+/** Unique key for imported rows only (APP rows have no voucher; a reversal copies the source
+ *  but NOT voucherNo/lineNo/dateKey, so it is outside the partial filter). lineNo counts within
+ *  (branch, dateKey, voucherNo), so a re-export with another date range gives the same key. */
+export const EXIMUS_SOURCE_INDEX = {
+  "source.system": 1,
+  "source.ledger": 1,
+  "source.branch": 1,
+  "source.dateKey": 1,
+  "source.voucherNo": 1,
+  "source.lineNo": 1,
+} as const;
 export const EXIMUS_SOURCE_INDEX_OPTS = {
   unique: true,
-  partialFilterExpression: { "source.system": "EXIMUS" },
+  partialFilterExpression: { "source.system": "EXIMUS", "source.voucherNo": { $type: "string" } },
   name: "source_eximus_unique",
 } as const;

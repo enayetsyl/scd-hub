@@ -1,13 +1,14 @@
 /** Finance adoption S1 — EximusImportService on a real in-memory Mongo (synthetic data only). */
 import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
-import { dryRun, apply, batchesPage, linkImportedStudents } from "../modules/finance/services/EximusImportService";
+import { dryRun, apply, previewImport, batchesPage, linkImportedStudents } from "../modules/finance/services/EximusImportService";
 import { FinancePosting } from "../modules/finance/models/FinancePosting";
 import { QardIouEntry } from "../modules/finance/models/QardIouEntry";
 import { LedgerOpeningBalance } from "../modules/finance/models/LedgerOpeningBalance";
 import { FinanceImportBatch } from "../modules/finance/models/FinanceImportBatch";
 import { Student } from "../modules/foundation/models/Student";
 import { ledgerBalanceAsOf } from "../modules/finance/services/FinanceLedgerService";
+import { reversePosting } from "../modules/finance/services/FinanceSnapshotService";
 import { SYN_CSV } from "./eximusFixture";
 
 let mongo: MongoMemoryServer;
@@ -78,7 +79,7 @@ test("same voucher number in another ledger is a different row (key includes led
 
 test("the unique index refuses the same EXIMUS ledger/voucher line twice; APP rows are unaffected", async () => {
   await expect(
-    FinancePosting.create({ date: new Date(), kind: "OTHER_INCOME", mode: "CASH", amount: 1, incomeHead: "OTHER", enteredByUserId: actor.userId, source: { system: "EXIMUS", ledger: "CASH", voucherNo: "V-1002", lineNo: 1 } }),
+    FinancePosting.create({ date: new Date(), kind: "OTHER_INCOME", mode: "CASH", amount: 1, incomeHead: "OTHER", enteredByUserId: actor.userId, source: { system: "EXIMUS", ledger: "CASH", branch: "Sylhet Branch", dateKey: "2026-01-02", voucherNo: "V-1002", lineNo: 1 } }),
   ).rejects.toThrow(/duplicate key|E11000/);
   const a = await FinancePosting.create({ date: new Date(), kind: "OTHER_INCOME", mode: "CASH", amount: 1, incomeHead: "OTHER", enteredByUserId: actor.userId });
   const b = await FinancePosting.create({ date: new Date(), kind: "OTHER_INCOME", mode: "CASH", amount: 1, incomeHead: "OTHER", enteredByUserId: actor.userId });
@@ -119,4 +120,110 @@ test("batches are paged, newest first, without the raw upload", async () => {
   expect(page.total).toBeGreaterThanOrEqual(4);
   expect(page.rows).toHaveLength(2);
   expect((page.rows[0] as unknown as { csvText?: string }).csvText).toBeUndefined();
+});
+
+const HEAD = '"01-01-2026","Opening Balance","Voucher","Branch","Deposit","Withdrawal","';
+const mini = (opening: string, ...rows: string[]) => `${HEAD}${opening}"\n${rows.join("\n")}`;
+
+describe("later files, locks, reversals (fix round)", () => {
+  beforeAll(async () => {
+    await FinancePosting.deleteMany({});
+    await LedgerOpeningBalance.deleteMany({});
+    await FinanceImportBatch.deleteMany({});
+  });
+
+  test("preview writes nothing at all; a missing Opening Balance row is a reported error", async () => {
+    const before = [await FinanceImportBatch.countDocuments(), await FinancePosting.countDocuments()];
+    const rep = await previewImport({ csvText: single, fileName: "p.csv", ledger: "CASH" });
+    expect(rep.new).toBeGreaterThan(0);
+    const bad = await previewImport({ csvText: '"02-01-2026","Tuition Fee","V-1","Sylhet Branch","10.00","","10.00"', fileName: "n.csv", ledger: "CASH" });
+    expect(bad.fatalError).toMatch(/Opening Balance/);
+    expect(bad.new).toBe(0);
+    expect([await FinanceImportBatch.countDocuments(), await FinancePosting.countDocuments()]).toEqual(before);
+    await expect(dryRun({ csvText: '"02-01-2026","Tuition Fee","V-1","Sylhet Branch","10.00","","10.00"', fileName: "n.csv", ledger: "CASH" }, actor)).rejects.toThrow();
+    expect(await FinanceImportBatch.countDocuments()).toBe(before[0]);
+  });
+
+  test("from/to must be real YYYY-MM-DD; the branch must be in the file", async () => {
+    await expect(previewImport({ csvText: single, fileName: "x.csv", ledger: "CASH", from: "01-01-2026" })).rejects.toThrow(/YYYY-MM-DD/);
+    await expect(previewImport({ csvText: single, fileName: "x.csv", ledger: "CASH", to: "2026-02-30" })).rejects.toThrow(/YYYY-MM-DD/);
+    expect((await previewImport({ csvText: single, fileName: "x.csv", ledger: "CASH", branch: "Dhaka Branch" })).fatalError).toMatch(/not in the file/);
+  });
+
+  test("first file writes the opening; a later file writes none, and shows the gap against the app's balance", async () => {
+    const first = mini("1,000.00", '"02-01-2026","Tuition Fee","V-1","Sylhet Branch","200.00","","1,200.00"');
+    const d1 = await dryRun({ csvText: first, fileName: "jan.csv", ledger: "CASH" }, actor);
+    expect(d1.report.openingBalance).toMatchObject({ willWrite: true });
+    expect((await apply(d1.batch._id.toString(), actor)).openingWritten).toBe(true);
+    // a later file: opening 1,300 on 01-02 while the app holds 1,200 → willWrite false, difference 100
+    const later = '"01-02-2026","Opening Balance","Voucher","Branch","Deposit","Withdrawal","1,300.00"\n"05-02-2026","Tuition Fee","V-2","Sylhet Branch","50.00","","1,350.00"';
+    const d2 = await dryRun({ csvText: later, fileName: "feb.csv", ledger: "CASH" }, actor);
+    expect(d2.report.openingBalance?.willWrite).toBe(false);
+    expect(d2.report.openingCheck).toMatchObject({ fileOpening: 1300, appBalanceDayBefore: 1200, difference: 100, matches: false });
+    const r2 = await apply(d2.batch._id.toString(), actor);
+    expect(r2.openingWritten).toBe(false);
+    expect(await LedgerOpeningBalance.countDocuments({ ledger: "CASH" })).toBe(1);
+    expect(await ledgerBalanceAsOf("CASH", new Date("2026-02-28T00:00:00+06:00"))).toBe(1250);
+  });
+
+  test("no opening declaration but a posting before the file's first day → no opening either", async () => {
+    await FinancePosting.create({ date: new Date("2025-12-01T00:00:00+06:00"), kind: "OTHER_INCOME", mode: "ONLINE", amount: 5, incomeHead: "OTHER", enteredByUserId: actor.userId });
+    const rep = await previewImport({ csvText: mini("0.00", '"02-01-2026","Tuition Fee","V-1","Sylhet Branch","1.00","","1.00"'), fileName: "o.csv", ledger: "ONLINE" });
+    expect(rep.openingBalance).toMatchObject({ willWrite: false });
+    expect(rep.openingBalance?.reason).toMatch(/before/);
+  });
+
+  test("the same Sylhet line from a re-export with another date range and another branch's rows is a duplicate, not a new row", async () => {
+    const a = mini("0.00", '"02-01-2026","Tuition Fee","V-9","Sylhet Branch","10.00","","10.00"');
+    const d = await dryRun({ csvText: a, fileName: "a.csv", ledger: "BANK" }, actor);
+    await apply(d.batch._id.toString(), actor);
+    const b = '"02-01-2026","Opening Balance","Voucher","Branch","Deposit","Withdrawal","0.00"\n"02-01-2026","Tuition Fee","V-9","Other Branch","99.00","","99.00"\n"02-01-2026","Tuition Fee","V-9","Sylhet Branch","10.00","","109.00"';
+    const rep = await previewImport({ csvText: b, fileName: "b.csv", ledger: "BANK" });
+    expect(rep).toMatchObject({ new: 0, duplicate: 1 });
+  });
+
+  test("two applies cannot both write: the second is refused while the first holds the ledger lock; a failure leaves the batch re-runnable", async () => {
+    const csv = mini("0.00", '"02-01-2026","Tuition Fee","V-L1","Sylhet Branch","10.00","","10.00"');
+    const d = await dryRun({ csvText: csv, fileName: "l.csv", ledger: "ONLINE" }, actor);
+    const other = await dryRun({ csvText: csv, fileName: "l2.csv", ledger: "ONLINE" }, actor);
+    // simulate a running apply on the ledger
+    await FinanceImportBatch.updateOne({ _id: other.batch._id }, { $set: { status: "APPLYING", applyingAt: new Date() } });
+    await expect(apply(d.batch._id.toString(), actor)).rejects.toThrow(/আরেকটি আমদানি/);
+    expect(await FinancePosting.countDocuments({ "source.voucherNo": "V-L1" })).toBe(0);
+    await FinanceImportBatch.updateOne({ _id: other.batch._id }, { $set: { status: "DRY_RUN", applyingAt: null } });
+    expect((await FinanceImportBatch.findById(d.batch._id).lean())?.status).toBe("DRY_RUN"); // still re-runnable
+    // a failure mid-way (actor id that is not valid for the audit/opening) puts the batch back to DRY_RUN
+    const spy = jest.spyOn(FinancePosting, "insertMany").mockRejectedValueOnce(new Error("boom"));
+    await expect(apply(d.batch._id.toString(), actor)).rejects.toThrow("boom");
+    spy.mockRestore();
+    expect((await FinanceImportBatch.findById(d.batch._id).lean())?.status).toBe("DRY_RUN");
+    expect((await apply(d.batch._id.toString(), actor)).written).toBe(1);
+    expect((await apply(other.batch._id.toString(), actor)).written).toBe(0); // re-plan skips what exists
+  });
+
+  test("a reversal of an imported posting keeps source.student/system/ledger/batch (not the line key), can be repeated for others, and links with its original", async () => {
+    await Student.collection.insertOne({ schoolId: "SYN-R" });
+    const csv = mini("0.00", '"02-01-2026","Tuition Fee","V-R1","Sylhet Branch","10.00","","10.00"', '"02-01-2026","Tuition Fee","V-R2","Sylhet Branch","20.00","","30.00"');
+    const d = await dryRun({ csvText: csv, fileName: "r.csv", ledger: "CASH", sidecarText: "V-R1,SYN-R,Syn R\nV-R2,SYN-R,Syn R\n" }, actor);
+    // SYN-R is on the roster only after the import → not linked yet
+    await Student.deleteOne({ schoolId: "SYN-R" });
+    await apply(d.batch._id.toString(), actor);
+    const o1 = await FinancePosting.findOne({ "source.voucherNo": "V-R1" });
+    const o2 = await FinancePosting.findOne({ "source.voucherNo": "V-R2" });
+    const rev1 = await reversePosting(String(o1!._id), actor);
+    const rev2 = await reversePosting(String(o2!._id), actor); // two reversals: no unique-key clash
+    expect(rev1.source).toMatchObject({ system: "EXIMUS", ledger: "CASH", student: { schoolId: "SYN-R" } });
+    expect(rev1.source?.batchId).toBeTruthy();
+    expect(rev1.source?.voucherNo).toBeNull();
+    expect(rev1.source?.lineNo).toBeNull();
+    expect(rev2.source?.voucherNo).toBeNull();
+    await Student.collection.insertOne({ schoolId: "SYN-R" });
+    const sid = (await Student.findOne({ schoolId: "SYN-R" }).lean())!._id;
+    expect(await linkImportedStudents(null, actor)).toBe(4); // 2 originals + their 2 reversals
+    for (const r of [rev1, rev2]) expect(String((await FinancePosting.findById(r._id).lean())?.studentId)).toBe(String(sid));
+    // an older reversal (made before the fix: no source.student) is linked via reversesPostingId
+    await FinancePosting.updateOne({ _id: rev1._id }, { $set: { studentId: null, source: { system: "APP" } } });
+    expect(await linkImportedStudents(null, actor)).toBe(1);
+    expect(String((await FinancePosting.findById(rev1._id).lean())?.studentId)).toBe(String(sid));
+  });
 });

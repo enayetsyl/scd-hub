@@ -1,6 +1,6 @@
 /** Finance adoption S1 — the PURE Eximus CSV parser + head map + planner (synthetic fixtures only). */
 import { parseEximusCsv, parseAmount, parseEximusDate, splitCsv } from "../modules/finance/eximusParser";
-import { planEximusImport, parseSidecar, headOf } from "../modules/finance/eximusImportPlan";
+import { planEximusImport, parseSidecar, headOf, sourceKey } from "../modules/finance/eximusImportPlan";
 import { mapEximusHead } from "@scd/shared";
 import { SYN_CSV } from "./eximusFixture";
 
@@ -49,14 +49,49 @@ describe("parseEximusCsv", () => {
     const q = parseEximusCsv(SYN_CSV.replace('"12,500.00"', '"12,400.00"'));
     expect(q.chainBreaks[0]).toMatchObject({ rowNo: 2, expected: 12500, actual: 12400 });
   });
-  test("the same voucher on two lines gets lineNo 1 and 2", () => {
-    expect(p.rows.filter((r) => r.voucherNo === "V-1001").map((r) => r.lineNo)).toEqual([1, 2]);
+  test("lineNo counts within (branch, day, voucher): same voucher on another day is line 1 again, twice on one day is 1 and 2", () => {
+    expect(p.rows.filter((r) => r.voucherNo === "V-1001").map((r) => r.lineNo)).toEqual([1, 1]);
+    const q = parseEximusCsv(
+      '"01-01-2026","Opening Balance","Voucher","Branch","Deposit","Withdrawal","0.00"\n' +
+        '"02-01-2026","Tuition Fee","V-7","Sylhet Branch","10.00","","10.00"\n' +
+        '"02-01-2026","Tuition Fee","V-7","Sylhet Branch","5.00","","15.00"\n' +
+        '"02-01-2026","Tuition Fee","V-7","Other Branch","1.00","","16.00"',
+    );
+    expect(q.rows.map((r) => r.lineNo)).toEqual([1, 2, 1]);
+  });
+  test("the same Sylhet line has the same key in a full export and in a later slice with other branches' rows", () => {
+    const full = parseEximusCsv(SYN_CSV).selected.find((r) => r.voucherNo === "V-1002")!;
+    const slice = parseEximusCsv(
+      '"03-01-2026","Opening Balance","Voucher","Branch","Deposit","Withdrawal","12,000.00"\n' +
+        '"03-01-2026","Tuition Fee","V-5","Other Branch","5.00","","12,005.00"\n' +
+        '"03-01-2026","RentOffice, ground floor","V-1002","Sylhet Branch","","3,000.00","9,005.00"',
+    ).selected[0];
+    expect(slice.dateKey).toBe("2026-01-03"); // a different date → a different row (no collision)
+    const same = parseEximusCsv(
+      '"02-01-2026","Opening Balance","Voucher","Branch","Deposit","Withdrawal","12,500.00"\n' +
+        '"02-01-2026","Tuition Fee","V-5","Other Branch","5.00","","12,505.00"\n' +
+        '"02-01-2026","RentOffice, ground floor","V-1002","Sylhet Branch","","3,000.00","9,505.00"',
+    ).selected[0];
+    expect(sourceKey(same.branch, same.dateKey, same.voucherNo, same.lineNo)).toBe(sourceKey(full.branch, full.dateKey, full.voucherNo, full.lineNo));
+  });
+  test("the opening row is found by its particulars; a file without one is fatal and plans nothing", () => {
+    const q = parseEximusCsv('"02-01-2026","Tuition Fee","V-1","Sylhet Branch","10.00","","10.00"');
+    expect(q.opening).toBeNull();
+    expect(q.fatal).toMatch(/Opening Balance/);
+    expect(q.rows).toHaveLength(0);
+    expect(planEximusImport({ parsed: q, ledger: "CASH", existingKeys: new Set(), sidecar: new Map(), knownSchoolIds: new Set() })).toEqual([]);
+    // an opening row with real money in its cells is a movement, not an opening
+    expect(parseEximusCsv('"01-01-2026","Opening Balance","V","Sylhet Branch","5.00","","5.00"').fatal).toMatch(/Opening Balance/);
+  });
+  test("a branch that is not in the file is fatal", () => {
+    expect(parseEximusCsv(SYN_CSV, { branch: "Dhaka Branch" }).fatal).toMatch(/not in the file/);
+    expect(p.fatal).toBeNull();
   });
   test("a bad date/number row is an error, not a crash", () => {
     expect(parseEximusCsv(SYN_CSV + '\nxx,Rent,V-9,Sylhet Branch,,5.00,1').errors).toHaveLength(1);
   });
   test("a header row is honoured when present", () => {
-    const q = parseEximusCsv("Date,Particulars,Voucher,Branch,Deposit,Withdrawal,Running Balance\n01-01-2026,Opening,,Sylhet Branch,,,100\n02-01-2026,Rent,V-1,Sylhet Branch,,10,90");
+    const q = parseEximusCsv("Date,Particulars,Voucher,Branch,Deposit,Withdrawal,Running Balance\n01-01-2026,Opening Balance,,Sylhet Branch,,,100\n02-01-2026,Rent,V-1,Sylhet Branch,,10,90");
     expect(q.rows[0]).toMatchObject({ withdrawal: 10, balance: 90 });
   });
 });
@@ -82,7 +117,7 @@ describe("head map + planner", () => {
     expect(headOf("Mystery Head - something")).toBe("Mystery Head");
   });
   test("every selected row lands in exactly one bucket; unmapped is never dropped", () => {
-    const items = plan({ existingKeys: new Set(["V-1002|1"]), sidecar: new Map([["V-1001", { schoolId: "SYN-1", name: "Syn One" }]]), knownSchoolIds: new Set(["SYN-1"]) });
+    const items = plan({ existingKeys: new Set([sourceKey("Sylhet Branch", "2026-01-02", "V-1002", 1)]), sidecar: new Map([["V-1001", { schoolId: "SYN-1", name: "Syn One" }]]), knownSchoolIds: new Set(["SYN-1"]) });
     expect(items).toHaveLength(9);
     const n = (a: string) => items.filter((i) => i.action === a).length;
     // V-1001 x2 fee, V-1005 deposit, V-1007 withdrawal, V-1009 exam fee = 5 NEW; V-1002 duplicate;
@@ -100,7 +135,7 @@ describe("head map + planner", () => {
     const items = plan({ sidecar: new Map([["V-1001", { schoolId: "GONE", name: "Left Student" }]]) });
     expect(by(items, "V-1001").posting).toMatchObject({ kind: "FEE_COLLECTION", feeHead: "TUITION", studentSchoolId: "GONE", studentLinked: false });
     expect(by(items, "V-1001").studentNotLinked).toBe(true);
-    expect(by(plan(), "V-1001", 2).studentNotLinked).toBe(true);
+    expect(plan().filter((i) => i.row.voucherNo === "V-1001").every((i) => i.studentNotLinked)).toBe(true);
   });
   test("transfers: Cash→Bank deposit and Bank→Cash withdrawal each import once, from the Cash export", () => {
     const items = plan();
@@ -108,6 +143,23 @@ describe("head map + planner", () => {
     expect(by(items, "V-1007").posting).toMatchObject({ kind: "TRANSFER", mode: "BANK", toLedger: "CASH", movementHead: "BANK_WITHDRAWAL" });
     const bank = planEximusImport({ parsed: parseEximusCsv('"01-01-2026","Opening Balance","Voucher","Branch","Deposit","Withdrawal","0.00"\n"02-01-2026","Transfer In from Cash (Syl)","V-1005","Sylhet Branch","1,000.00","","1,000.00"'), ledger: "BANK", existingKeys: new Set(), sidecar: new Map(), knownSchoolIds: new Set() });
     expect(bank[0].action).toBe("SKIPPED");
+  });
+  test("a transfer rule is applied only on the ledger whose side of the move the row is", () => {
+    const csv = (ledgerRows: string) => parseEximusCsv('"01-01-2026","Opening Balance","Voucher","Branch","Deposit","Withdrawal","0.00"\n' + ledgerRows);
+    const row = '"02-01-2026","Transfer Out to Bank (Syl)","V-1","Sylhet Branch","","100.00","-100.00"';
+    const back = '"03-01-2026","Transfer In from Bank (Syl)","V-2","Sylhet Branch","50.00","","-50.00"';
+    const run = (ledger: string, r: string) => planEximusImport({ parsed: csv(r), ledger, existingKeys: new Set(), sidecar: new Map(), knownSchoolIds: new Set() })[0];
+    expect(run("CASH", row).action).toBe("NEW");
+    expect(run("ONLINE", row).action).toBe("UNMAPPED"); // BANK_DEPOSIT head on the wrong ledger
+    expect(run("BANK", row).action).toBe("UNMAPPED");
+    expect(run("CASH", back).action).toBe("NEW");
+    expect(run("ONLINE", back).action).toBe("UNMAPPED"); // BANK_WITHDRAWAL head on the wrong ledger
+    expect(run("BANK", back).action).toBe("UNMAPPED");
+  });
+  test("a negative deposit or withdrawal cell is INVALID, never posted", () => {
+    const q = parseEximusCsv('"01-01-2026","Opening Balance","Voucher","Branch","Deposit","Withdrawal","0.00"\n"02-01-2026","Tuition Fee","V-1","Sylhet Branch","-5.00","","-5.00"\n"02-01-2026","Rent","V-2","Sylhet Branch","","-7.00","2.00"');
+    const items = planEximusImport({ parsed: q, ledger: "CASH", existingKeys: new Set(), sidecar: new Map(), knownSchoolIds: new Set() });
+    expect(items.map((i) => i.action)).toEqual(["INVALID", "INVALID"]);
   });
   test("Qard/IOU ledgers plan nothing for posting (S4)", () => {
     expect(plan({ ledger: "QARD_CONTROL" }).every((i) => i.action === "SKIPPED")).toBe(true);

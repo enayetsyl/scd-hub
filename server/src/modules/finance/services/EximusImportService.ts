@@ -3,10 +3,14 @@
  * finance ledgers. Two steps, both safe to repeat:
  *   dryRun(file, ledger) → stores a DRY_RUN FinanceImportBatch + returns the report
  *       {new, duplicate, unmapped, studentNotFound, openingBalance, closingCheck, …}; writes NO posting.
- *   apply(batchId)       → re-plans against the live DB (so a re-run creates nothing new) and
- *       writes the NEW rows as APPEND-ONLY postings stamped source={EXIMUS, voucherNo, lineNo,
- *       branch, batchId}, plus the LedgerOpeningBalance from the first row when none exists
- *       for that date. Never edits or deletes a posting (D-#224).
+ *   apply(batchId)       → locks the batch (one APPLYING batch per ledger), re-plans against the live DB
+ *       (so a re-run creates nothing new) and writes the NEW rows as APPEND-ONLY postings stamped
+ *       source={EXIMUS, ledger, branch, dateKey, voucherNo, lineNo, batchId}. The ledger balance is
+ *       "latest opening ≤ date + ALL postings ≤ date", so the file's opening figure is written ONLY
+ *       when the ledger has no opening at all and no posting before the file's first day; a later
+ *       file just gets a "app balance the day before vs the file's opening" check.
+ *       Never edits or deletes a posting (D-#224).
+ *   previewImport(file)  → the same report in memory: writes NOTHING (used by the CLI dry run).
  * Identity/operational plane; no corpus path (ADR-005). RBAC is the resolver's concern.
  */
 import mongoose from "mongoose";
@@ -15,7 +19,7 @@ import { FinancePosting } from "../models/FinancePosting";
 import { FinanceImportBatch, type IFinanceImportBatch, type IImportCounts } from "../models/FinanceImportBatch";
 import { LedgerOpeningBalance } from "../models/LedgerOpeningBalance";
 import { Student } from "../../foundation/models/Student";
-import { FinanceError, setOpeningBalance, type FinanceActor } from "./FinanceLedgerService";
+import { FinanceError, setOpeningBalance, ledgerBalanceAsOf, type FinanceActor } from "./FinanceLedgerService";
 import { parseEximusCsv, type ParsedEximus } from "../eximusParser";
 import { planEximusImport, parseSidecar, headOf, sourceKey, type PlanItem } from "../eximusImportPlan";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
@@ -64,7 +68,11 @@ export interface EximusReport {
   studentNotLinkedRows: Array<{ rowNo: number; voucherNo: string; schoolId: string | null }>;
   parseErrors: Array<{ rowNo: number; message: string }>;
   sidecarConflicts: number;
+  /** Set when the file cannot be planned at all (no Opening Balance row, unknown branch) — nothing is planned. */
+  fatalError: string | null;
   openingBalance: { date: string; amount: number; willWrite: boolean; reason: string } | null;
+  /** The app's balance on the day before the file starts vs the file's opening figure (a gap = missing/extra money). */
+  openingCheck: { date: string; fileOpening: number; appBalanceDayBefore: number; difference: number; matches: boolean } | null;
   closingCheck: {
     chainOk: boolean;
     breakCount: number;
@@ -89,6 +97,16 @@ function assertInput(input: EximusImportInput): void {
   if (Buffer.byteLength(input.csvText, "utf8") > MAX_TEXT_BYTES) throw new FinanceError("CSV ফাইল ১০ MB-এর বেশি");
   if (input.sidecarText && Buffer.byteLength(input.sidecarText, "utf8") > MAX_TEXT_BYTES) throw new FinanceError("আইডি ফাইল ১০ MB-এর বেশি");
   if (!input.fileName || !input.fileName.trim()) throw new FinanceError("ফাইলের নাম দিন");
+  for (const [label, v] of [["from", input.from], ["to", input.to]] as const) {
+    if (v && !isDateKey(v)) throw new FinanceError(`${label} must be a real date as YYYY-MM-DD (got "${v}")`);
+  }
+  if (input.from && input.to && input.from > input.to) throw new FinanceError("from is after to");
+}
+
+function isDateKey(v: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
 }
 
 interface Planned {
@@ -96,7 +114,11 @@ interface Planned {
   items: PlanItem[];
   studentBySchoolId: Map<string, mongoose.Types.ObjectId>;
   sidecarConflicts: number;
-  openingExists: boolean;
+  /** The ledger already has ANY opening declaration. */
+  hasDeclaration: boolean;
+  /** A posting on this ledger is dated before the file's first day. */
+  postingBefore: boolean;
+  appBalanceDayBefore: number | null;
 }
 
 async function plan(input: EximusImportInput): Promise<Planned> {
@@ -106,10 +128,10 @@ async function plan(input: EximusImportInput): Promise<Planned> {
   const vouchers = [...new Set(parsed.selected.map((r) => r.voucherNo).filter(Boolean))];
   const existing = vouchers.length
     ? await FinancePosting.find({ "source.system": "EXIMUS", "source.ledger": input.ledger, "source.voucherNo": { $in: vouchers } })
-        .select("source.voucherNo source.lineNo")
-        .lean<Array<{ source: { voucherNo: string; lineNo: number } }>>()
+        .select("source.voucherNo source.lineNo source.branch source.dateKey")
+        .lean<Array<{ source: { voucherNo: string; lineNo: number; branch?: string | null; dateKey?: string | null } }>>()
     : [];
-  const existingKeys = new Set(existing.map((e) => sourceKey(e.source.voucherNo, e.source.lineNo)));
+  const existingKeys = new Set(existing.map((e) => sourceKey(e.source.branch ?? "", e.source.dateKey ?? "", e.source.voucherNo, e.source.lineNo)));
 
   const schoolIds = [...new Set([...sidecar.values()].map((e) => e.schoolId))];
   const students = schoolIds.length
@@ -117,27 +139,40 @@ async function plan(input: EximusImportInput): Promise<Planned> {
     : [];
   const studentBySchoolId = new Map(students.map((s) => [s.schoolId, s._id]));
 
-  const items = planEximusImport({
-    parsed,
-    ledger: input.ledger,
-    existingKeys,
-    sidecar,
-    knownSchoolIds: new Set(studentBySchoolId.keys()),
-  });
+  const items = parsed.fatal
+    ? []
+    : planEximusImport({
+        parsed,
+        ledger: input.ledger,
+        existingKeys,
+        sidecar,
+        knownSchoolIds: new Set(studentBySchoolId.keys()),
+      });
 
-  const openingExists = parsed.opening
-    ? !!(await LedgerOpeningBalance.findOne({ ledger: input.ledger, effectiveDate: parsed.opening.date }).lean())
-    : false;
-  return { parsed, items, studentBySchoolId, sidecarConflicts: conflicts, openingExists };
+  let hasDeclaration = false;
+  let postingBefore = false;
+  let appBalanceDayBefore: number | null = null;
+  if (parsed.opening && !parsed.fatal) {
+    const first = parsed.opening.date;
+    hasDeclaration = !!(await LedgerOpeningBalance.exists({ ledger: input.ledger }));
+    postingBefore = !!(await FinancePosting.exists({ date: { $lt: first }, $or: [{ mode: input.ledger }, { toLedger: input.ledger }] }));
+    appBalanceDayBefore = await ledgerBalanceAsOf(input.ledger, new Date(first.getTime() - 1));
+  }
+  return { parsed, items, studentBySchoolId, sidecarConflicts: conflicts, hasDeclaration, postingBefore, appBalanceDayBefore };
 }
 
-/** Opening is written only for a single-branch file (a mixed ledger's opening is not ours). */
+/**
+ * The file's opening is written ONLY when the ledger has no opening declaration at all and no posting
+ * before the file's first day (balance = latest opening ≤ date + ALL postings ≤ date, so a second
+ * opening would double-count everything before it). A mixed-branch file's opening is not ours either.
+ */
 function openingDecision(p: Planned, branchFilter: string): { write: boolean; reason: string } {
   if (!p.parsed.opening) return { write: false, reason: "no opening row in the file" };
-  if (p.openingExists) return { write: false, reason: "an opening already exists for that date" };
+  if (p.hasDeclaration) return { write: false, reason: "the ledger already has an opening balance — a later file does not write another (see openingCheck for any gap)" };
+  if (p.postingBefore) return { write: false, reason: "the ledger already has postings dated before this file starts — an opening here would double-count them; set it by hand" };
   const others = p.parsed.branchesInFile.filter((b) => b.toLowerCase() !== branchFilter.toLowerCase());
   if (others.length) return { write: false, reason: `file mixes other branches (${others.join(", ")}) — the opening is not the ${branchFilter} figure; set it by hand` };
-  return { write: true, reason: "no opening exists for that date" };
+  return { write: true, reason: "the ledger has no opening and nothing before this file" };
 }
 
 function buildReport(input: EximusImportInput, p: Planned): EximusReport {
@@ -182,7 +217,18 @@ function buildReport(input: EximusImportInput, p: Planned): EximusReport {
     studentNotLinkedRows: nf.slice(0, LIST_CAP).map((i) => ({ rowNo: i.row.rowNo, voucherNo: i.row.voucherNo, schoolId: sidecar.get(i.row.voucherNo)?.schoolId ?? null })),
     parseErrors: p.parsed.errors.slice(0, LIST_CAP),
     sidecarConflicts: p.sidecarConflicts,
+    fatalError: p.parsed.fatal,
     openingBalance: opening ? { date: opening.dateKey, amount: opening.balance, willWrite: od.write, reason: od.reason } : null,
+    openingCheck:
+      opening && p.appBalanceDayBefore !== null
+        ? {
+            date: opening.dateKey,
+            fileOpening: opening.balance,
+            appBalanceDayBefore: sum2(p.appBalanceDayBefore),
+            difference: sum2(opening.balance - p.appBalanceDayBefore),
+            matches: Math.abs(opening.balance - p.appBalanceDayBefore) < 0.005,
+          }
+        : null,
     closingCheck: {
       chainOk: p.parsed.chainBreaks.length === 0 && p.parsed.errors.length === 0,
       breakCount: p.parsed.chainBreaks.length,
@@ -213,15 +259,20 @@ function countsOf(r: EximusReport): IImportCounts {
   return { rows: r.rowsSelected, new: r.new, duplicate: r.duplicate, unmapped: r.unmapped, skipped: r.skipped, studentNotFound: r.studentNotLinked, invalid: r.invalid };
 }
 
-/** Parse + plan + report; stores a DRY_RUN batch. Writes no posting. */
+/** Parse + plan + report IN MEMORY: writes nothing at all (no batch, no stored CSV, no posting). */
+export async function previewImport(input: EximusImportInput): Promise<EximusReport> {
+  assertInput(input);
+  return buildReport(input, await plan(input));
+}
+
+/** previewImport + store a DRY_RUN batch (with the upload) so `apply(batchId)` writes what was shown. Writes no posting. */
 export async function dryRun(
   input: EximusImportInput,
   actor: FinanceActor,
 ): Promise<{ batch: IFinanceImportBatch; report: EximusReport }> {
-  assertInput(input);
-  const p = await plan(input);
-  if (!p.parsed.opening && p.parsed.errors.length) throw new FinanceError(`ফাইল পড়া যায়নি: ${p.parsed.errors[0].message}`);
-  const report = buildReport(input, p);
+  const report = await previewImport(input);
+  if (report.fatalError) throw new FinanceError(`ফাইল পড়া যায়নি: ${report.fatalError}`);
+  const p = { parsed: { branchFilter: report.branch } };
   const batch = await FinanceImportBatch.create({
     system: "EXIMUS",
     ledger: input.ledger,
@@ -239,18 +290,49 @@ export async function dryRun(
   return { batch, report };
 }
 
-/** Write the batch's NEW rows (append-only). Re-plans against the live DB: re-running adds nothing. */
+const LOCK_STALE_MS = 15 * 60 * 1000;
+
+/**
+ * Write the batch's NEW rows (append-only). Takes a per-ledger lock first (batch DRY_RUN → APPLYING;
+ * a partial unique index allows one APPLYING batch per ledger), re-plans against the live DB so a
+ * re-run adds nothing, and on any failure puts the batch back to DRY_RUN — what was already written
+ * is simply skipped by the next plan, so a failed apply is safe to run again.
+ */
 export async function apply(
   batchId: string,
   actor: FinanceActor,
 ): Promise<{ batch: IFinanceImportBatch; written: number; openingWritten: boolean; report: EximusReport }> {
   if (!mongoose.isValidObjectId(batchId) || !batchId) throw new FinanceError("আমদানি ব্যাচ বৈধ নয়");
-  const batch = await FinanceImportBatch.findById(batchId).select("+csvText +sidecarText");
-  if (!batch) throw new FinanceError("আমদানি ব্যাচ পাওয়া যায়নি");
-  if (batch.status === "APPLIED") throw new FinanceError("এই ব্যাচ আগেই প্রয়োগ করা হয়েছে");
-  if (batch.ledger !== "CASH" && batch.ledger !== "BANK" && batch.ledger !== "ONLINE") {
+  const probe = await FinanceImportBatch.findById(batchId).select("ledger status");
+  if (!probe) throw new FinanceError("আমদানি ব্যাচ পাওয়া যায়নি");
+  if (probe.status === "APPLIED") throw new FinanceError("এই ব্যাচ আগেই প্রয়োগ করা হয়েছে");
+  if (probe.ledger !== "CASH" && probe.ledger !== "BANK" && probe.ledger !== "ONLINE") {
     throw new FinanceError("Qard/IOU আমদানি পরবর্তী ধাপে (S4) আসছে");
   }
+  let batch: (IFinanceImportBatch & { csvText?: string; sidecarText?: string | null }) | null;
+  try {
+    batch = await FinanceImportBatch.findOneAndUpdate(
+      { _id: batchId, $or: [{ status: "DRY_RUN" }, { status: "APPLYING", applyingAt: { $lt: new Date(Date.now() - LOCK_STALE_MS) } }] },
+      { $set: { status: "APPLYING", applyingAt: new Date() } },
+      { new: true },
+    ).select("+csvText +sidecarText");
+  } catch (e) {
+    if (/E11000|duplicate key/i.test(String((e as Error)?.message))) throw new FinanceError("এই লেজারে আরেকটি আমদানি এখন চলছে — একটু পরে আবার চেষ্টা করুন");
+    throw e;
+  }
+  if (!batch) throw new FinanceError("এই ব্যাচ এখন অন্যজন প্রয়োগ করছেন বা আগেই প্রয়োগ হয়েছে");
+  try {
+    return await applyLocked(batch, actor);
+  } catch (e) {
+    await FinanceImportBatch.updateOne({ _id: batch._id, status: "APPLYING" }, { $set: { status: "DRY_RUN", applyingAt: null } });
+    throw e;
+  }
+}
+
+async function applyLocked(
+  batch: IFinanceImportBatch & { csvText?: string; sidecarText?: string | null },
+  actor: FinanceActor,
+): Promise<{ batch: IFinanceImportBatch; written: number; openingWritten: boolean; report: EximusReport }> {
   const input: EximusImportInput = {
     csvText: batch.csvText ?? "",
     fileName: batch.fileName,
@@ -260,7 +342,9 @@ export async function apply(
     from: batch.from ?? null,
     to: batch.to ?? null,
   };
+  assertInput(input);
   const p = await plan(input);
+  if (p.parsed.fatal) throw new FinanceError(`ফাইল পড়া যায়নি: ${p.parsed.fatal}`);
   const report = buildReport(input, p);
 
   const docs = p.items
@@ -284,6 +368,7 @@ export async function apply(
           ledger: input.ledger,
           voucherNo: i.row.voucherNo,
           lineNo: i.row.lineNo,
+          dateKey: i.row.dateKey,
           branch: i.row.branch,
           batchId: batch._id,
           student: x.studentSchoolId ? { schoolId: x.studentSchoolId, name: x.studentName } : null,
@@ -291,8 +376,8 @@ export async function apply(
         enteredByUserId: actor.userId,
       };
     });
-  if (docs.length) await FinancePosting.insertMany(docs, { ordered: true });
 
+  // Opening first: if the postings then fail half-way the opening is already right and a re-run only adds the rest.
   const od = openingDecision(p, p.parsed.branchFilter);
   let openingWritten = false;
   if (od.write && p.parsed.opening) {
@@ -302,8 +387,10 @@ export async function apply(
     );
     openingWritten = true;
   }
+  if (docs.length) await FinancePosting.insertMany(docs, { ordered: true });
 
   batch.status = "APPLIED";
+  batch.applyingAt = null;
   batch.appliedByUserId = new mongoose.Types.ObjectId(actor.userId);
   batch.appliedAt = new Date();
   batch.appliedCounts = { postings: docs.length, opening: openingWritten };
@@ -336,9 +423,10 @@ export async function linkImportedStudents(schoolId: string | null, actor: Finan
   const filter: Record<string, unknown> = { "source.system": "EXIMUS", kind: "FEE_COLLECTION", studentId: null, "source.student.schoolId": { $exists: true, $ne: null } };
   if (schoolId && schoolId.trim()) filter["source.student.schoolId"] = schoolId.trim();
   const ids = (await FinancePosting.distinct("source.student.schoolId", filter)) as string[];
-  if (!ids.length) return 0;
-  const students = await Student.find({ schoolId: { $in: ids } }).select("_id schoolId").lean<Array<{ _id: mongoose.Types.ObjectId; schoolId: string }>>();
   let linked = 0;
+  const all = !schoolId || !schoolId.trim();
+  if (!ids.length) return finish(all ? await linkReversalsOfLinked() : 0);
+  const students = await Student.find({ schoolId: { $in: ids } }).select("_id schoolId").lean<Array<{ _id: mongoose.Types.ObjectId; schoolId: string }>>();
   for (const st of students) {
     const r = await FinancePosting.updateMany(
       { "source.system": "EXIMUS", kind: "FEE_COLLECTION", studentId: null, "source.student.schoolId": st.schoolId },
@@ -346,14 +434,38 @@ export async function linkImportedStudents(schoolId: string | null, actor: Finan
     );
     linked += r.modifiedCount;
   }
-  if (linked > 0) {
-    await writeAudit({
-      eventKind: "FINANCE_IMPORT_STUDENTS_LINKED",
-      actorId: actor.userId,
-      actorRole: actor.role,
-      targetKind: "FinancePosting",
-      meta: { linked, schoolId: schoolId ?? null },
-    });
+  if (all) linked += await linkReversalsOfLinked();
+  return finish(linked);
+
+  async function finish(n: number): Promise<number> {
+    if (n > 0) {
+      await writeAudit({
+        eventKind: "FINANCE_IMPORT_STUDENTS_LINKED",
+        actorId: actor.userId,
+        actorRole: actor.role,
+        targetKind: "FinancePosting",
+        meta: { linked: n, schoolId: schoolId ?? null },
+      });
+    }
+    return n;
   }
-  return linked;
+}
+
+/** A reversal of an imported fee posting takes the student its original now has (older reversals carry no source.student). */
+async function linkReversalsOfLinked(): Promise<number> {
+  const revs = await FinancePosting.find({ kind: "FEE_COLLECTION", studentId: null, reversesPostingId: { $ne: null } })
+    .select("_id reversesPostingId")
+    .lean<Array<{ _id: mongoose.Types.ObjectId; reversesPostingId: mongoose.Types.ObjectId }>>();
+  if (!revs.length) return 0;
+  const originals = await FinancePosting.find({ _id: { $in: revs.map((r) => r.reversesPostingId) }, "source.system": "EXIMUS", studentId: { $ne: null } })
+    .select("_id studentId")
+    .lean<Array<{ _id: mongoose.Types.ObjectId; studentId: mongoose.Types.ObjectId }>>();
+  const byId = new Map(originals.map((o) => [String(o._id), o.studentId]));
+  let n = 0;
+  for (const r of revs) {
+    const sid = byId.get(String(r.reversesPostingId));
+    if (!sid) continue;
+    n += (await FinancePosting.updateOne({ _id: r._id, studentId: null }, { $set: { studentId: sid } })).modifiedCount;
+  }
+  return n;
 }

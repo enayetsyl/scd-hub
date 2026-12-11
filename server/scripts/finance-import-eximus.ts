@@ -1,8 +1,9 @@
 /**
- * Bulk Eximus import (finance adoption S1). DRY-RUN by default; APPLY=1 writes.
+ * Bulk Eximus import (finance adoption S1). DRY-RUN by default (plans in memory — writes NOTHING, not even a
+ * batch row); APPLY=1 writes, and only with CONFIRM_DB=<the databaseName printed above>.
  *
  *   npx tsx server/scripts/finance-import-eximus.ts <file.csv> --ledger CASH [--branch "Sylhet Branch"] [--ids vouchers.csv] [--from 2026-01-01] [--to 2026-11-30]
- *   APPLY=1 npx tsx server/scripts/finance-import-eximus.ts <file.csv> --ledger CASH
+ *   APPLY=1 CONFIRM_DB=<databaseName> ACTOR_USER_ID=<User _id> npx tsx server/scripts/finance-import-eximus.ts <file.csv> --ledger CASH
  *
  * Uses MONGODB_URI from env (never printed); prints databaseName first — check it before APPLY=1.
  * --ids = lines `voucherNo,schoolId[,name]` (from the PDF voucher list). Re-running the same file writes nothing new. Writes are attributed to ACTOR_USER_ID (a User _id;
@@ -17,7 +18,7 @@ import mongoose from "mongoose";
 import { connectDb, disconnectDb } from "../src/db";
 import { FinancePosting } from "../src/modules/finance/models/FinancePosting";
 import { FinanceImportBatch } from "../src/modules/finance/models/FinanceImportBatch";
-import { dryRun, apply } from "../src/modules/finance/services/EximusImportService";
+import { dryRun, apply, previewImport } from "../src/modules/finance/services/EximusImportService";
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -39,30 +40,35 @@ async function main(): Promise<void> {
   }
   const ids = arg("--ids");
   await connectDb();
-  console.log(`databaseName: ${mongoose.connection.db?.databaseName ?? "(unknown)"}`);
-  console.log(APPLY ? "MODE: APPLY (writing)" : "MODE: dry-run (no postings written)");
-  if (APPLY) await FinancePosting.init();
-  await FinanceImportBatch.init();
+  const dbName = mongoose.connection.db?.databaseName ?? "(unknown)";
+  console.log(`databaseName: ${dbName}`);
+  if (APPLY && process.env.CONFIRM_DB !== dbName) {
+    console.error(`APPLY=1 refused: set CONFIRM_DB=${dbName} to confirm this is the database you mean to write to.`);
+    await disconnectDb().catch(() => undefined);
+    process.exit(2);
+  }
+  console.log(APPLY ? "MODE: APPLY (writing)" : "MODE: dry-run (plans in memory; writes nothing)");
 
-  const actor = { userId: actorId || new mongoose.Types.ObjectId().toString(), role: "PRINCIPAL" };
-  const { batch, report } = await dryRun(
-    {
-      csvText: fs.readFileSync(file, "utf8"),
-      fileName: path.basename(file),
-      ledger,
-      branch: arg("--branch") ?? null,
-      sidecarText: ids ? fs.readFileSync(ids, "utf8") : null,
-      from: arg("--from") ?? null,
-      to: arg("--to") ?? null,
-    },
-    actor,
-  );
-  console.log(JSON.stringify(report, null, 2));
-  if (APPLY) {
+  const input = {
+    csvText: fs.readFileSync(file, "utf8"),
+    fileName: path.basename(file),
+    ledger,
+    branch: arg("--branch") ?? null,
+    sidecarText: ids ? fs.readFileSync(ids, "utf8") : null,
+    from: arg("--from") ?? null,
+    to: arg("--to") ?? null,
+  };
+  if (!APPLY) {
+    console.log(JSON.stringify(await previewImport(input), null, 2));
+    console.log("(dry-run only — nothing was written. Re-run with APPLY=1 CONFIRM_DB=… ACTOR_USER_ID=… to write.)");
+  } else {
+    await FinancePosting.init();
+    await FinanceImportBatch.init();
+    const actor = { userId: actorId, role: "PRINCIPAL" };
+    const { batch, report } = await dryRun(input, actor);
+    console.log(JSON.stringify(report, null, 2));
     const r = await apply(batch._id.toString(), actor);
     console.log(`APPLIED batch ${batch._id}: ${r.written} postings written, opening ${r.openingWritten ? "written" : "not written"}`);
-  } else {
-    console.log(`(dry-run batch ${batch._id} saved; nothing else written. Re-run with APPLY=1 ACTOR_USER_ID=… to write.)`);
   }
   await disconnectDb();
 }

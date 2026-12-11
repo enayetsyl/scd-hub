@@ -41,7 +41,7 @@ export interface PlanItem {
 export interface PlanInput {
   parsed: ParsedEximus;
   ledger: string;
-  /** "voucherNo|lineNo" keys already imported from EXIMUS. */
+  /** `sourceKey(branch, dateKey, voucherNo, lineNo)` keys already imported from EXIMUS for this ledger. */
   existingKeys: ReadonlySet<string>;
   /** voucherNo → {school id, name} (the optional sidecar). */
   sidecar: ReadonlyMap<string, SidecarEntry>;
@@ -55,7 +55,8 @@ export interface SidecarEntry {
   name: string | null;
 }
 
-export const sourceKey = (voucherNo: string, lineNo: number): string => `${voucherNo}|${lineNo}`;
+export const sourceKey = (branch: string, dateKey: string, voucherNo: string, lineNo: number): string =>
+  `${branch.trim().toLowerCase()}|${dateKey}|${voucherNo}|${lineNo}`;
 
 /** Head grouping key for the unmapped report: the text before the first " - ", ":" or "/". */
 export function headOf(particulars: string): string {
@@ -87,6 +88,10 @@ export function planEximusImport(input: PlanInput): PlanItem[] {
   const items: PlanItem[] = [];
 
   for (const row of parsed.selected) {
+    if (row.deposit < 0 || row.withdrawal < 0) {
+      items.push({ row, action: "INVALID", reason: "negative deposit/withdrawal amount" });
+      continue;
+    }
     const money = row.deposit > 0 && row.withdrawal > 0;
     if (money) {
       items.push({ row, action: "INVALID", reason: "both deposit and withdrawal are filled" });
@@ -115,7 +120,17 @@ export function planEximusImport(input: PlanInput): PlanItem[] {
       items.push({ row, action: "SKIPPED", reason: rule.reason ?? "deliberately not imported" });
       continue;
     }
-    if (existingKeys.has(sourceKey(row.voucherNo, row.lineNo))) {
+    // A transfer rule is only valid for the ledger whose side of the move this row is: money OUT of
+    // `fromLedger`, money IN to `toLedger`. Anything else (e.g. a "to bank" row in the Online export,
+    // or a BANK_WITHDRAWAL / BANK_DEPOSIT head on the wrong ledger) is reported, never posted.
+    if (rule.kind === "TRANSFER") {
+      const own = direction === "OUT" ? rule.fromLedger : rule.toLedger;
+      if (own !== ledger) {
+        items.push({ row, action: "UNMAPPED", reason: `transfer rule belongs to the ${own ?? "?"} ledger, not ${ledger}: "${headOf(row.particulars)}"` });
+        continue;
+      }
+    }
+    if (existingKeys.has(sourceKey(row.branch, row.dateKey, row.voucherNo, row.lineNo))) {
       items.push({ row, action: "DUPLICATE" });
       continue;
     }

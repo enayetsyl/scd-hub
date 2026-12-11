@@ -19,7 +19,7 @@ export interface EximusRow {
   dateKey: string;
   particulars: string;
   voucherNo: string;
-  /** 1-based occurrence of this voucher in the file (the dedupe key's lineNo). */
+  /** 1-based occurrence of this voucher within (branch, dateKey, voucherNo) — the dedupe key's lineNo. */
   lineNo: number;
   branch: string;
   deposit: number;
@@ -54,6 +54,8 @@ export interface ParsedEximus {
   /** Rows of the chosen branch outside the from/to window (not selected). */
   outOfRange: number;
   errors: ParseError[];
+  /** A problem that stops the import (no "Opening Balance" row, chosen branch not in the file); nothing is planned. */
+  fatal: string | null;
 }
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -171,6 +173,7 @@ export function parseEximusCsv(text: string, opts: ParseOptions = {}): ParsedExi
     declaredTotals: null,
     outOfRange: 0,
     errors: [],
+    fatal: null,
   };
   if (grid.length === 0) return res;
 
@@ -193,7 +196,18 @@ export function parseEximusCsv(text: string, opts: ParseOptions = {}): ParsedExi
       if (dep !== null && wd !== null && cl !== null) res.declaredTotals = { deposit: dep, withdrawal: wd, closing: cl };
       continue;
     }
-    // The opening row carries the literal words "Deposit"/"Withdrawal" in those cells.
+    // The opening row is identified by its particulars ("Opening Balance") and carries the literal
+    // words "Deposit"/"Withdrawal" (or nothing) in the money cells — never "the first row that parses".
+    if (firstData) {
+      const isOpeningRow =
+        /^opening balance\b/i.test(cell(r, "particulars").replace(/\s+/g, " ")) &&
+        [cell(r, "deposit"), cell(r, "withdrawal")].every((c, idx) => c === "" || c.toLowerCase() === (idx === 0 ? "deposit" : "withdrawal") || parseAmount(c) === 0);
+      if (!isOpeningRow) {
+        res.fatal = `no "Opening Balance" row at the top of the file (first row ${rowNo}: "${cell(r, "particulars").slice(0, 40)}") — nothing planned`;
+        res.errors.push({ rowNo, message: res.fatal });
+        return res;
+      }
+    }
     const isOpening = firstData;
     const deposit = isOpening ? (parseAmount(cell(r, "deposit")) ?? 0) : parseAmount(cell(r, "deposit"));
     const withdrawal = isOpening ? (parseAmount(cell(r, "withdrawal")) ?? 0) : parseAmount(cell(r, "withdrawal"));
@@ -209,17 +223,16 @@ export function parseEximusCsv(text: string, opts: ParseOptions = {}): ParsedExi
     if (firstData) {
       firstData = false;
       res.opening = { rowNo, date: d.date, dateKey: d.dateKey, balance };
-      if (deposit !== 0 || withdrawal !== 0) {
-        res.errors.push({ rowNo, message: "first row (opening) carries a deposit/withdrawal — used as the opening balance anyway" });
-      }
       prevBalance = balance;
       continue;
     }
     const branch = cell(r, "branch");
     const voucherNo = cell(r, "voucher");
     branches.add(branch);
-    const lineNo = voucherNo ? (voucherCount.get(voucherNo) ?? 0) + 1 : 0;
-    if (voucherNo) voucherCount.set(voucherNo, lineNo);
+    // lineNo counts within (branch, day, voucher): the same Sylhet line gets the same key in any export.
+    const vKey = `${branch.toLowerCase()}|${d.dateKey}|${voucherNo}`;
+    const lineNo = voucherNo ? (voucherCount.get(vKey) ?? 0) + 1 : 0;
+    if (voucherNo) voucherCount.set(vKey, lineNo);
 
     const expected = round2((prevBalance ?? 0) + deposit - withdrawal);
     if (Math.abs(expected - balance) > 0.005) res.chainBreaks.push({ rowNo, expected, actual: balance });
@@ -240,6 +253,15 @@ export function parseEximusCsv(text: string, opts: ParseOptions = {}): ParsedExi
   }
 
   res.branchesInFile = [...branches].sort();
+  if (!res.opening) {
+    res.fatal = res.fatal ?? "no \"Opening Balance\" row in the file — nothing planned";
+    return res;
+  }
+  if (!res.branchesInFile.some((b) => b.toLowerCase() === branchFilter.toLowerCase())) {
+    res.fatal = `branch "${branchFilter}" is not in the file (branches found: ${res.branchesInFile.join(", ") || "none"})`;
+    res.errors.push({ rowNo: 0, message: res.fatal });
+    return res;
+  }
   const want = branchFilter.toLowerCase();
   const from = opts.from ?? null;
   const to = opts.to ?? null;
