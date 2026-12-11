@@ -486,6 +486,7 @@ export interface ReconciliationEntryT {
   bankStatementBalance: number | null;
   /** STATEMENT (last line of that day) | STATEMENT_CARRIED (earlier day's last line) | MANUAL (typed). */
   bankBalanceSource: string | null;
+  bankBalanceLineDate: string | null;
   appBankBalance: number;
   bankDiff: number | null;
   eximusClosing: FinanceLedgerVecT | null;
@@ -500,7 +501,7 @@ export interface EximusClosingInput {
   ONLINE: number;
 }
 
-const RECON_FIELDS = `id date bankStatementBalance bankBalanceSource appBankBalance bankDiff eximusClosing { ${LEDGER_VEC} } appClosing { ${LEDGER_VEC} } eximusDiff { ${LEDGER_VEC} } note createdAt`;
+const RECON_FIELDS = `id date bankStatementBalance bankBalanceSource bankBalanceLineDate appBankBalance bankDiff eximusClosing { ${LEDGER_VEC} } appClosing { ${LEDGER_VEC} } eximusDiff { ${LEDGER_VEC} } note createdAt`;
 
 export const RECORD_RECONCILIATION = gql<
   { recordReconciliation: ReconciliationEntryT },

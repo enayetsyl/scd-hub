@@ -13,6 +13,7 @@ const mockRecons: Row[] = [];
 let mockSeq = 0;
 const mockAudits: Array<Record<string, unknown>> = [];
 let mockStatementLine: { balance: number; txnDate: Date } | null = null;
+let mockLaterLine = false;
 
 const matchVal = (rv: unknown, cond: unknown): boolean => {
   if (cond && typeof cond === "object" && !(cond instanceof Date)) {
@@ -50,7 +51,7 @@ jest.mock("../modules/finance/models/FinancePosting", () => ({ FinancePosting: m
 jest.mock("../modules/finance/models/QardIouEntry", () => ({ QardIouEntry: makeModel(mockQard, "qe") }));
 jest.mock("../modules/finance/models/ReconciliationEntry", () => ({ ReconciliationEntry: makeModel(mockRecons, "rc") }));
 jest.mock("../modules/finance/models/BankStatementLine", () => ({
-  BankStatementLine: { findOne: () => ({ sort: () => Promise.resolve(mockStatementLine) }) },
+  BankStatementLine: { findOne: () => ({ sort: () => Promise.resolve(mockStatementLine) }), exists: () => Promise.resolve(mockLaterLine ? { _id: 1 } : null) },
 }));
 jest.mock("../modules/platform/services/AuditService", () => ({
   writeAudit: (p: Record<string, unknown>) => { mockAudits.push(p); return Promise.resolve(); },
@@ -67,6 +68,7 @@ beforeEach(() => {
   mockAudits.length = 0;
   mockSeq = 0;
   mockStatementLine = null;
+  mockLaterLine = false;
 });
 
 const seedOpening = (ledger: string, amount: number) =>
@@ -88,10 +90,19 @@ describe("ReconciliationService", () => {
   test("S2 a day with no statement line carries the last earlier line forward and says so", async () => {
     seedOpening("BANK", 9000);
     mockStatementLine = { balance: 8800, txnDate: d("2026-06-12") };
+    mockLaterLine = true; // an upload runs past the day
     const r = await RS.recordReconciliation({ date: "2026-06-15" }, ACTOR);
     expect(r.bankStatementBalance).toBe(8800);
     expect(r.bankBalanceSource).toBe("STATEMENT_CARRIED");
+    expect(r.bankBalanceLineDate).toBe("2026-06-12");
     expect(r.bankDiff).toBe(200);
+  });
+
+  test("S2 a day past every uploaded line is NOT carried forward — the upload-the-statement message fires", async () => {
+    seedOpening("BANK", 9000);
+    mockStatementLine = { balance: 8800, txnDate: d("2026-06-12") };
+    mockLaterLine = false;
+    await expect(RS.recordReconciliation({ date: "2026-06-15" }, ACTOR)).rejects.toThrow(/upload the statement/);
   });
 
   test("S2 Eximus blank (null) with a statement figure → no Eximus diff stored", async () => {

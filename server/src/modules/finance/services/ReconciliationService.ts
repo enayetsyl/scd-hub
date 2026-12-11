@@ -54,11 +54,13 @@ export async function recordReconciliation(
   // (when a statement covers it). A typed figure always wins.
   let bankStatementBalance = input.bankStatementBalance ?? null;
   let bankBalanceSource: "STATEMENT" | "STATEMENT_CARRIED" | "MANUAL" | null = bankStatementBalance != null ? "MANUAL" : null;
+  let bankBalanceLineDate: string | null = null;
   if (bankStatementBalance == null) {
     const fromStatement = await statementBalanceForDate(input.date);
     if (fromStatement != null) {
       bankStatementBalance = fromStatement.balance;
       bankBalanceSource = fromStatement.source;
+      bankBalanceLineDate = fromStatement.lineDate;
     }
   }
   if (bankStatementBalance != null && !Number.isFinite(bankStatementBalance)) {
@@ -92,6 +94,7 @@ export async function recordReconciliation(
     date: dayEnd,
     bankStatementBalance,
     bankBalanceSource,
+    bankBalanceLineDate,
     appBankBalance: bank,
     bankDiff,
     eximusClosing,

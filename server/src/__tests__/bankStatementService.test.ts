@@ -168,7 +168,16 @@ describe("statement balance for a date", () => {
   });
   test("a day with no line carries the previous closing forward and says so", async () => {
     expect(await statementBalanceForDate("2026-06-11")).toMatchObject({ balance: 1070, source: "STATEMENT_CARRIED", lineDate: "2026-06-10" });
-    expect(await statementBalanceForDate("2026-06-30")).toMatchObject({ balance: 1120, source: "STATEMENT_CARRIED" });
+  });
+  test("a day AFTER the newest uploaded line is not covered by any upload → null (no stale carry-forward)", async () => {
+    expect(await statementBalanceForDate("2026-06-12")).toMatchObject({ balance: 1120, source: "STATEMENT" });
+    expect(await statementBalanceForDate("2026-06-13")).toBeNull();
+    expect(await statementBalanceForDate("2026-06-30")).toBeNull();
+  });
+  test("once a later upload runs past the gap, the carried figure appears with its lineDate", async () => {
+    await applyStatementImport(csv("20/06/2026,20/06/2026,Deposit,,,10,1130"), "later.csv", ACTOR);
+    expect(await statementBalanceForDate("2026-06-15")).toMatchObject({ balance: 1120, source: "STATEMENT_CARRIED", lineDate: "2026-06-12" });
+    expect(await statementBalanceForDate("2026-06-30")).toBeNull();
   });
   test("before the first line there is nothing", async () => {
     expect(await statementBalanceForDate("2026-06-09")).toBeNull();

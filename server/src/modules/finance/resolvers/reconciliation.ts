@@ -50,6 +50,7 @@ ReconRef.implement({
     date: t.string({ resolve: (r) => r.date.toISOString() }),
     bankStatementBalance: t.float({ nullable: true, resolve: (r) => r.bankStatementBalance ?? null }),
     bankBalanceSource: t.string({ nullable: true, resolve: (r) => r.bankBalanceSource ?? null }),
+    bankBalanceLineDate: t.string({ nullable: true, resolve: (r) => r.bankBalanceLineDate ?? null }),
     appBankBalance: t.exposeFloat("appBankBalance"),
     bankDiff: t.float({ nullable: true, resolve: (r) => r.bankDiff ?? null }),
     eximusClosing: t.field({ type: TripleRef, nullable: true, resolve: (r) => r.eximusClosing ?? null }),

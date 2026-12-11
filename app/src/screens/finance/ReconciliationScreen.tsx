@@ -35,6 +35,7 @@ export default function ReconciliationScreen(): React.ReactElement {
   const [last, setLast] = useState<{
     bankDiff: number | null;
     source: string | null;
+    lineDate: string | null;
     eximus: { cash: number; bank: number; online: number } | null;
   } | null>(null);
 
@@ -79,6 +80,7 @@ export default function ReconciliationScreen(): React.ReactElement {
       setLast({
         bankDiff: r.bankDiff ?? null,
         source: r.bankBalanceSource ?? null,
+        lineDate: r.bankBalanceLineDate ?? null,
         eximus: xd ? { cash: xd.CASH, bank: xd.BANK, online: xd.ONLINE } : null,
       });
     }
@@ -106,7 +108,7 @@ export default function ReconciliationScreen(): React.ReactElement {
             <View style={{ marginTop: space(2) }}>
               <Divider />
               {last.bankDiff != null ? <Row label={STR.finBankDiff} value={money(last.bankDiff)} /> : null}
-              {last.source ? <Row label={STR.finBankBalanceSource} value={reconSourceLabel(last.source)} /> : null}
+              {last.source ? <Row label={STR.finBankBalanceSource} value={`${reconSourceLabel(last.source)}${last.lineDate ? ` · ${last.lineDate}` : ""}`} /> : null}
               {last.eximus ? (
                 <>
                   <Row label={`${STR.finEximusDiff} · ${STR.finEximusCash}`} value={money(last.eximus.cash)} />
@@ -134,7 +136,7 @@ export default function ReconciliationScreen(): React.ReactElement {
               <Row
                 key={r.id}
                 label={r.date}
-                value={`${STR.finBankDiff}: ${r.bankDiff != null ? money(r.bankDiff) : "—"}${r.bankBalanceSource ? ` · ${reconSourceLabel(r.bankBalanceSource)}` : ""}`}
+                value={`${STR.finBankDiff}: ${r.bankDiff != null ? money(r.bankDiff) : "—"}${r.bankBalanceSource ? ` · ${reconSourceLabel(r.bankBalanceSource)}${r.bankBalanceLineDate ? ` · ${r.bankBalanceLineDate}` : ""}` : ""}`}
               />
             ))
           )}

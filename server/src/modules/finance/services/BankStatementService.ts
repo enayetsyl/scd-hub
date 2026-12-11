@@ -427,9 +427,12 @@ export interface StatementBalance {
 
 /**
  * The statement's balance at the end of a day = the printed balance of the LAST line on or
- * before that day (a day with no line carries the previous day's closing forward; the source
- * says which). Within a day the latest upload / highest row wins. null = no line at all on
- * or before the date.
+ * before that day. A day with no line of its own carries the previous line's closing forward
+ * ONLY when an upload covers the day — a LATER-dated line exists (the statement ran past it;
+ * the file's to-date is its last line's date, so that is the whole of "inside an uploaded
+ * period"). A day after the newest line is NOT covered → null, so the "upload the statement"
+ * message fires instead of a stale figure. Within a day the latest upload / highest row wins.
+ * null = no line on or before the date, or the day is past the uploaded periods.
  */
 export async function statementBalanceForDate(dateKey: string): Promise<StatementBalance | null> {
   const end = new Date(`${dateKey}T23:59:59.999Z`);
@@ -437,5 +440,8 @@ export async function statementBalanceForDate(dateKey: string): Promise<Statemen
   const last = await BankStatementLine.findOne({ txnDate: { $lte: end } }).sort({ txnDate: -1, importedAt: -1, rowNo: -1 });
   if (!last) return null;
   const lineDate = dateKeyOf(last.txnDate);
-  return { balance: last.balance, source: lineDate === dateKey ? "STATEMENT" : "STATEMENT_CARRIED", lineDate };
+  if (lineDate === dateKey) return { balance: last.balance, source: "STATEMENT", lineDate };
+  const covered = await BankStatementLine.exists({ txnDate: { $gt: end } });
+  if (!covered) return null;
+  return { balance: last.balance, source: "STATEMENT_CARRIED", lineDate };
 }
