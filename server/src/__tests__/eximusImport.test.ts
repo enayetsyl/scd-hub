@@ -30,11 +30,11 @@ afterAll(async () => {
   await mongo.stop();
 });
 
-test("dry run writes no posting; reports unmapped (zakat), skipped, opening, chain and footer", async () => {
+test("dry run writes no posting; reports unmapped, zakat pass-through, skipped, opening, chain and footer", async () => {
   const { report, batch } = await dryRun({ csvText: SYN_CSV, fileName: "syn.csv", ledger: "CASH", sidecarText: SIDECAR }, actor);
   expect(await FinancePosting.countDocuments()).toBe(0);
-  expect(report).toMatchObject({ new: 6, duplicate: 0, unmapped: 2, skipped: 1, rowsSelected: 9, studentNotLinked: 0 });
-  expect(report.unmappedHeads.map((h) => h.head).sort()).toEqual(["Mystery HeadSomething", "Zakat"]);
+  expect(report).toMatchObject({ new: 7, duplicate: 0, unmapped: 1, skipped: 1, rowsSelected: 9, studentNotLinked: 0 });
+  expect(report.unmappedHeads.map((h) => h.head).sort()).toEqual(["Mystery HeadSomething"]);
   expect(report.closingCheck).toMatchObject({ chainOk: true, fileClosing: 9500, footerCheck: { depositMatches: true, withdrawalMatches: true, closingMatches: true } });
   expect(report.openingBalance).toMatchObject({ amount: 10000, willWrite: false }); // mixed-branch file
   expect(batch.status).toBe("DRY_RUN");
@@ -43,7 +43,7 @@ test("dry run writes no posting; reports unmapped (zakat), skipped, opening, cha
 test("apply: fee keeps its fee head with source.student; links when on roster; transfers carry the right movement head; idempotent", async () => {
   const { batch } = await dryRun({ csvText: single, fileName: "syn.csv", ledger: "CASH", sidecarText: SIDECAR }, actor);
   const r = await apply(batch._id.toString(), actor);
-  expect(r.written).toBe(7); // 1001 x2, 1002, 1004, 1005, 1007, 1009
+  expect(r.written).toBe(8); // 1001 x2, 1002, 1004, 1005, 1007, 1008 (zakat), 1009
   expect(r.openingWritten).toBe(true);
   const fee = await FinancePosting.findOne({ "source.voucherNo": "V-1001", "source.lineNo": 1 }).lean();
   expect(fee).toMatchObject({ kind: "FEE_COLLECTION", amount: 2500, mode: "CASH", feeLines: [{ head: "TUITION", amount: 2500 }] });
@@ -56,16 +56,16 @@ test("apply: fee keeps its fee head with source.student; links when on roster; t
   expect(await FinancePosting.findOne({ "source.voucherNo": "V-1005" }).lean()).toMatchObject({ kind: "TRANSFER", mode: "CASH", toLedger: "BANK", movementHead: "BANK_DEPOSIT" });
   expect(await FinancePosting.findOne({ "source.voucherNo": "V-1007" }).lean()).toMatchObject({ kind: "TRANSFER", mode: "BANK", toLedger: "CASH", movementHead: "BANK_WITHDRAWAL" });
   expect(await FinancePosting.findOne({ "source.voucherNo": "V-1009" }).lean()).toMatchObject({ kind: "OTHER_INCOME", incomeHead: "EXAM_FEE" });
-  // CASH: 10000 +2500 −3000 +500 −1000 +50 +400(withdrawn from bank) +30 = 9480; bank→cash row is a Cash IN, IOU/zakat/mystery not posted
-  expect(await ledgerBalanceAsOf("CASH", new Date("2026-01-31T00:00:00.000Z"))).toBe(9480);
+  // CASH: 10000 +2500 −3000 +500 −1000 +50 +400(withdrawn from bank) +70(zakat, pass-through but real cash) +30 = 9550; IOU/mystery not posted
+  expect(await ledgerBalanceAsOf("CASH", new Date("2026-01-31T00:00:00.000Z"))).toBe(9550);
   expect(await ledgerBalanceAsOf("BANK", new Date("2026-01-31T00:00:00.000Z"))).toBe(1000 - 400);
 
   const again = await dryRun({ csvText: single, fileName: "syn.csv", ledger: "CASH", sidecarText: SIDECAR }, actor);
-  expect(again.report).toMatchObject({ new: 0, duplicate: 7 });
+  expect(again.report).toMatchObject({ new: 0, duplicate: 8 });
   const r2 = await apply(again.batch._id.toString(), actor);
   expect(r2.written).toBe(0);
   expect(r2.openingWritten).toBe(false);
-  expect(await FinancePosting.countDocuments()).toBe(7);
+  expect(await FinancePosting.countDocuments()).toBe(8);
   expect(await LedgerOpeningBalance.countDocuments({ ledger: "CASH" })).toBe(1);
   await expect(apply(batch._id.toString(), actor)).rejects.toThrow();
 });
@@ -119,10 +119,10 @@ test("a date window imports only that window", async () => {
   expect(report.outOfRange).toBe(8);
 });
 
-test("Qard/IOU ledger: dry run reports, apply refuses (S4); bad input is a readable error", async () => {
-  const { batch, report } = await dryRun({ csvText: single, fileName: "q.csv", ledger: "QARD_CONTROL" }, actor);
-  expect(report.new).toBe(0);
-  await expect(apply(batch._id.toString(), actor)).rejects.toThrow(/S4/);
+test("Qard/IOU ledger: a cash-style file is planned by the Qard planner (rows that are not Cash/Bank transfers stay unmapped); bad input is a readable error", async () => {
+  const { report } = await dryRun({ csvText: single, fileName: "q.csv", ledger: "QARD_CONTROL" }, actor);
+  expect(report.qard).not.toBeNull();
+  expect(report.unmapped).toBeGreaterThan(0); // fees / rent are not Qard/IOU transfers — reported, never posted
   await expect(dryRun({ csvText: "", fileName: "x.csv", ledger: "CASH" }, actor)).rejects.toThrow();
   await expect(dryRun({ csvText: single, fileName: "x.csv", ledger: "NOPE" }, actor)).rejects.toThrow();
   await expect(apply("not-an-id", actor)).rejects.toThrow();

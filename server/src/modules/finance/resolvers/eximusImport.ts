@@ -27,6 +27,7 @@ CountsRef.implement({
     skipped: t.exposeInt("skipped"),
     studentNotLinked: t.int({ resolve: (c) => c.studentNotFound }),
     invalid: t.exposeInt("invalid"),
+    excluded: t.int({ resolve: (c) => c.excluded ?? 0 }),
   }),
 });
 
@@ -55,6 +56,8 @@ builder.mutationField("financeImportEximusDryRun", (t) =>
     description:
       "Read an Eximus ledger CSV (text) and return a dry-run batch whose reportJson lists new / duplicate / " +
       "unmapped / student-not-found rows, the opening balance and the running-balance check. Writes NO posting. " +
+      "Qard/IOU ledgers (QARD_CONTROL / IOU_CONTROL) create QardIouEntry rows with parties resolved from the free text " +
+      "(new parties are listed in the report and created only on apply). " +
       "Optional sidecar = lines `voucherNo,schoolId[,name]`; from/to = YYYY-MM-DD window. Requires finance_ledger:create.",
     authScopes: { hasPermission: "finance_ledger:create" },
     args: {
@@ -63,11 +66,13 @@ builder.mutationField("financeImportEximusDryRun", (t) =>
       ledger: t.arg.string({ required: true }),
       branch: t.arg.string({ required: false }),
       sidecar: t.arg.string({ required: false }),
+      aliases: t.arg.string({ required: false, description: "Qard/IOU ledgers: `alias,canonical` lines (party spellings the lead maps to one name)." }),
+      openingSplit: t.arg.string({ required: false, description: "Qard/IOU ledgers: `party,amount` lines splitting the 1-Jan opening by person." }),
       from: t.arg.string({ required: false }),
       to: t.arg.string({ required: false }),
     },
     resolve: async (_root, args, ctx) =>
-      (await dryRun({ csvText: args.csv, fileName: args.fileName, ledger: args.ledger, branch: args.branch ?? null, sidecarText: args.sidecar ?? null, from: args.from ?? null, to: args.to ?? null }, actorOf(ctx))).batch,
+      (await dryRun({ csvText: args.csv, fileName: args.fileName, ledger: args.ledger, branch: args.branch ?? null, sidecarText: args.sidecar ?? null, aliasText: args.aliases ?? null, openingSplitText: args.openingSplit ?? null, from: args.from ?? null, to: args.to ?? null }, actorOf(ctx))).batch,
   }),
 );
 

@@ -8,7 +8,7 @@
 import { mapEximusHead, type EximusHeadRule } from "@scd/shared";
 import { splitCsv, type EximusRow, type ParsedEximus } from "./eximusParser";
 
-export type PlanAction = "NEW" | "DUPLICATE" | "UNMAPPED" | "SKIPPED" | "INVALID";
+export type PlanAction = "NEW" | "DUPLICATE" | "UNMAPPED" | "SKIPPED" | "INVALID" | "EXCLUDED";
 
 /** The posting a NEW row becomes (the service adds enteredBy + batch). */
 export interface PlannedPosting {
@@ -102,7 +102,8 @@ export function planEximusImport(input: PlanInput): PlanItem[] {
       continue;
     }
     if (!cashLike) {
-      items.push({ row, action: "SKIPPED", reason: "Qard/IOU ledgers are imported in step S4" });
+      // Qard/IOU ledger files are planned by planQardIouImport (qardIouImportPlan.ts).
+      items.push({ row, action: "SKIPPED", reason: "Qard/IOU ledger rows are planned by the Qard/IOU planner" });
       continue;
     }
     if (!row.voucherNo) {
@@ -114,6 +115,10 @@ export function planEximusImport(input: PlanInput): PlanItem[] {
     const rule = mapEximusHead(row.particulars, direction, rules);
     if (!rule) {
       items.push({ row, action: "UNMAPPED", reason: `no head rule for ${direction}: "${headOf(row.particulars)}"` });
+      continue;
+    }
+    if (rule.kind === "EXCLUDE") {
+      items.push({ row, action: "EXCLUDED", reason: rule.reason ?? "excluded" });
       continue;
     }
     if (rule.kind === "SKIP") {

@@ -3719,6 +3719,7 @@ export const FINANCE_INCOME_HEADS = [
   "EXAM_FEE",
   "ID_CARD_FEE",
   "OTHER_FEE",
+  "ZAKAT_RECEIVED",
   "OTHER",
 ] as const;
 export type FinanceIncomeHead = (typeof FINANCE_INCOME_HEADS)[number];
@@ -3735,6 +3736,7 @@ export const FINANCE_INCOME_HEAD_LABELS_BN: Record<FinanceIncomeHead, string> = 
   EXAM_FEE: "পরীক্ষা ফি",
   ID_CARD_FEE: "আইডি কার্ড ফি",
   OTHER_FEE: "অন্যান্য ফি",
+  ZAKAT_RECEIVED: "জাকাত প্রাপ্তি (পাস-থ্রু)",
   OTHER: "অন্যান্য",
 };
 export const FINANCE_INCOME_HEAD_LABELS_EN: Record<FinanceIncomeHead, string> = {
@@ -3750,6 +3752,7 @@ export const FINANCE_INCOME_HEAD_LABELS_EN: Record<FinanceIncomeHead, string> = 
   EXAM_FEE: "Exam Fee",
   ID_CARD_FEE: "ID Card Fee",
   OTHER_FEE: "Other Fee",
+  ZAKAT_RECEIVED: "Zakat received (pass-through)",
   OTHER: "Other",
 };
 
@@ -3832,6 +3835,7 @@ export const FINANCE_EXPENSE_HEADS = [
   "TRAINING",
   "ASSETS",
   "ELECTRIC_EQUIPMENT",
+  "ZAKAT_PASSED_ON",
   "OTHER",
 ] as const;
 export type FinanceExpenseHead = (typeof FINANCE_EXPENSE_HEADS)[number];
@@ -3859,6 +3863,7 @@ export const FINANCE_EXPENSE_HEAD_LABELS_BN: Record<FinanceExpenseHead, string> 
   TRAINING: "প্রশিক্ষণ",
   ASSETS: "সম্পদ (আসবাব, বিছানা ইত্যাদি)",
   ELECTRIC_EQUIPMENT: "বৈদ্যুতিক সরঞ্জাম",
+  ZAKAT_PASSED_ON: "জাকাত হস্তান্তর (পাস-থ্রু)",
   OTHER: "অন্যান্য",
 };
 export const FINANCE_EXPENSE_HEAD_LABELS_EN: Record<FinanceExpenseHead, string> = {
@@ -3885,8 +3890,19 @@ export const FINANCE_EXPENSE_HEAD_LABELS_EN: Record<FinanceExpenseHead, string> 
   TRAINING: "Training",
   ASSETS: "Assets (furniture, bedding…)",
   ELECTRIC_EQUIPMENT: "Electric Equipment",
+  ZAKAT_PASSED_ON: "Zakat passed on (pass-through)",
   OTHER: "Other",
 };
+
+/** PASS-THROUGH heads (owner ruling 11 Dec 2026): money received as Zakat and handed on is NOT
+ *  the school's income or expense. The ledger balances still move (the cash is really there),
+ *  but every operating figure — income, expense, surplus, budget actuals, subsidy — leaves
+ *  these heads out and shows them in their own section. */
+export const FINANCE_PASS_THROUGH_HEADS = ["ZAKAT_RECEIVED", "ZAKAT_PASSED_ON"] as const;
+export type FinancePassThroughHead = (typeof FINANCE_PASS_THROUGH_HEADS)[number];
+export function isPassThroughHead(head: string | null | undefined): boolean {
+  return head === "ZAKAT_RECEIVED" || head === "ZAKAT_PASSED_ON";
+}
 
 /** Qard/IOU register directions (FIN-1 §4; REQ §3). ADJUSTMENT = opening balance.
  *  The register itself is FIN-3; FIN-1 only freezes the dir/type enums. */
