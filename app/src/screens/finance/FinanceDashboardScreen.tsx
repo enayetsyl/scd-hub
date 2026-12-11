@@ -23,6 +23,12 @@ import {
 } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
+
+const LEDGER_LABEL: Record<string, string> = {
+  CASH: STR.finEximusLedgerCash,
+  BANK: STR.finEximusLedgerBank,
+  ONLINE: STR.finEximusLedgerOnline,
+};
 import { useAuth } from "../../auth/AuthContext";
 
 export default function FinanceDashboardScreen(): React.ReactElement {
@@ -95,7 +101,7 @@ export default function FinanceDashboardScreen(): React.ReactElement {
                 <>
                   <Divider />
                   {latestChecks.map((c) => (
-                    <Row key={c.id} label={`${STR.finEximusChecksLatest} · ${c.ledger}`} value={`${c.dateKey} · ${STR.finEximusDiff}: ${money(c.difference)}`} />
+                    <Row key={c.id} label={`${STR.finEximusChecksLatest} · ${LEDGER_LABEL[c.ledger] ?? c.ledger}`} value={`${c.dateKey} · ${STR.finEximusDiff}: ${money(c.difference)}`} />
                   ))}
                 </>
               ) : null}

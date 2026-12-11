@@ -211,6 +211,7 @@ export default function EximusCheckScreen(): React.ReactElement {
                 <View key={i}>
                   {g.eximus.map((e) => <ItemCard key={`ge${e.rowNo}`} title={`Eximus · ${eximusTitle(e)}`} lines={eximusLines(e)} />)}
                   {g.app.map((a) => <ItemCard key={`ga${a.refId}${a.amount}`} title={`App · ${appTitle(a)}`} lines={appLines(a)} />)}
+                  {(g.moreEximus ?? 0) + (g.moreApp ?? 0) > 0 ? <Muted>{`+${bnNum((g.moreEximus ?? 0) + (g.moreApp ?? 0))} ${STR.finEximusMore}`}</Muted> : null}
                 </View>
               ))}
             </Section>

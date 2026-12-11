@@ -86,7 +86,8 @@ export interface EximusCheckResult {
   counts: { eximusItems: number; matched: number; matchedImported: number; matchedNextDay: number; eximusOnly: number; appOnly: number; ambiguous: number; possibleTypos: number; excludedRows: number; otherBranchRows: number; unmappedHeadRows: number };
   eximusOnly: CheckEximusItemOut[];
   appOnly: CheckAppItemOut[];
-  ambiguous: Array<{ eximus: CheckEximusItemOut[]; app: CheckAppItemOut[] }>;
+  /** A group lists at most 20 rows a side; moreEximus / moreApp count the rest. */
+  ambiguous: Array<{ eximus: CheckEximusItemOut[]; app: CheckAppItemOut[]; moreEximus: number; moreApp: number }>;
   possibleTypos: Array<{ eximus: CheckEximusItemOut; app: CheckAppItemOut }>;
   /** True when a list was cut at LIST_CAP (the counts are always complete). */
   truncated: boolean;
@@ -405,7 +406,7 @@ async function compute(input: EximusCheckInput): Promise<Computed> {
     },
     eximusOnly: cap(eximusOnly).map(outE),
     appOnly: cap(appOnly).map(outA),
-    ambiguous: cap(ambiguous).map((g) => ({ eximus: g.eximus.map(outE), app: g.app.map(outA) })),
+    ambiguous: cap(ambiguous).map((g) => ({ eximus: g.eximus.map(outE), app: g.app.map(outA), moreEximus: g.moreEximus, moreApp: g.moreApp })),
     possibleTypos: cap(typos).map((t) => ({ eximus: outE(t.eximus), app: outA(t.app) })),
     truncated,
     canRecord: (RECON_LEDGERS as readonly string[]).includes(input.ledger),

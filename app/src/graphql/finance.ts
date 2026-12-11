@@ -863,7 +863,7 @@ export interface EximusCheckResultT {
   counts: { eximusItems: number; matched: number; matchedImported: number; matchedNextDay: number; eximusOnly: number; appOnly: number; ambiguous: number; possibleTypos: number; excludedRows: number; otherBranchRows: number; unmappedHeadRows: number };
   eximusOnly: EximusCheckEximusItemT[];
   appOnly: EximusCheckAppItemT[];
-  ambiguous: Array<{ eximus: EximusCheckEximusItemT[]; app: EximusCheckAppItemT[] }>;
+  ambiguous: Array<{ eximus: EximusCheckEximusItemT[]; app: EximusCheckAppItemT[]; moreEximus?: number; moreApp?: number }>;
   possibleTypos: Array<{ eximus: EximusCheckEximusItemT; app: EximusCheckAppItemT }>;
   truncated: boolean;
   canRecord: boolean;

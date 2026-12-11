@@ -6938,7 +6938,7 @@ const STR_BN = {
   finEximusKnownDiff: "জানা পার্থক্য (আলাদা দেখানো)",
   finEximusExcluded: "বাদ দেওয়া সারি (গার্ডিয়ান কুরআন স্টাডি)",
   finEximusOtherBranch: "অন্য শাখার সারি",
-  finEximusOpeningGap: "শুরুর আগের পার্থক্য",
+  finEximusOpeningGap: "ফাইলের শুরুর পার্থক্য",
   finEximusChainBroken: "ফাইলের ব্যালেন্সের ধারা ভাঙা — ফাইলটি আবার নামান",
   finEximusDays: "দিন ধরে",
   finEximusDayAgree: "মিলেছে",
@@ -6985,6 +6985,7 @@ const STR_BN = {
   finEximusOnline: "এক্সিমাস অনলাইন",
   finBankDiff: "ব্যাংক পার্থক্য",
   finEximusDiff: "এক্সিমাস পার্থক্য",
+  finEximusMore: "আরও",
   finAppBank: "অ্যাপ ব্যাংক ব্যালেন্স",
   finReconHistory: "হিসাব মিলানোর ইতিহাস",
   finReconHistoryFrom: "শুরুর তারিখ", // D-#761
@@ -17005,7 +17006,7 @@ const STR_EN: StrTable = {
   finEximusKnownDiff: "Known differences (shown separately)",
   finEximusExcluded: "Excluded rows (Guardian Quran Study)",
   finEximusOtherBranch: "Other-branch rows",
-  finEximusOpeningGap: "Gap before this period",
+  finEximusOpeningGap: "Gap at the file's opening",
   finEximusChainBroken: "The file's balance chain is broken — export it again",
   finEximusDays: "Day by day",
   finEximusDayAgree: "Agrees",
@@ -17052,6 +17053,7 @@ const STR_EN: StrTable = {
   finEximusOnline: "Eximus online",
   finBankDiff: "Bank diff",
   finEximusDiff: "Eximus diff",
+  finEximusMore: "more",
   finAppBank: "App bank balance",
   finReconHistory: "Reconciliation history",
   finReconHistoryFrom: "From", // D-#761
