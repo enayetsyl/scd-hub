@@ -230,7 +230,7 @@ export const isOnlineBridge = (p: { kind: string; mode: string; toLedger?: strin
  * words are left to the env pattern. An invalid env value falls back to the default.
  * S3 auto-claims such lines; S2 treats them like ONLINE lines (only the ONLINE→BANK bridge may take them).
  */
-export const DEFAULT_GATEWAY_PATTERN = "(^|[^A-Z])SSL|SOFTWARE ?SHOP|SHURJO|AAMAR ?PAY|PORT ?WALLET|PAYSTATION|PAYMENT ?GATEWAY";
+export const DEFAULT_GATEWAY_PATTERN = "SSL(?![A-Z])|SSL ?COMMERZ|SOFTWARE ?SHOP|SHURJO|AAMAR ?PAY|PORT ?WALLET|PAYSTATION|PAYMENT ?GATEWAY";
 export function gatewayPattern(): RegExp {
   const raw = process.env.ONLINE_GATEWAY_PATTERN;
   if (raw && raw.trim()) {
@@ -238,5 +238,6 @@ export function gatewayPattern(): RegExp {
   }
   return new RegExp(DEFAULT_GATEWAY_PATTERN, "i");
 }
-/** "SSL" counts only at a word start, so TUSSLE / HASSLE do not match. */
+/** "SSL" counts when no letter follows it (a gateway code may be glued in front, e.g. "XYZSSL"), or as SSLCOMMERZ;
+ *  TUSSLE / HASSLE do not match. */
 export const isGatewayLine = (particulars: string | null | undefined) => gatewayPattern().test(particulars ?? "");

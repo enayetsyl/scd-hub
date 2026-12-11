@@ -575,6 +575,9 @@ describe("fix round 3", () => {
     expect(isGatewayLine("HASSLE TRADERS")).toBe(false);
     expect(isGatewayLine("TUSSLE LTD")).toBe(false);
     expect(isGatewayLine("SSL WIRELESS SMS BILL")).toBe(true);
+    // a gateway code glued in front of SSL still counts; SSLCOMMERZ counts
+    expect(isGatewayLine("TRANSFER(XYZSSL TCSA|INWARD EFT")).toBe(true);
+    expect(isGatewayLine("SSLCOMMERZ SETTLEMENT")).toBe(true);
     const exp = await FinancePosting.create({ date: d("2026-11-03"), kind: "EXPENSE", mode: "BANK", amount: 700, expenseHead: "RENT", enteredByUserId: userId });
     row += 1;
     const debitLine = await BankStatementLine.create({
@@ -654,7 +657,7 @@ describe("fix round 3", () => {
     expect(feeTolerance().pct).toBe(3.5);
     delete process.env.ONLINE_FEE_PCT;
     const { DEFAULT_GATEWAY_PATTERN } = await import("../modules/finance/onlineSettleMatch");
-    expect(DEFAULT_GATEWAY_PATTERN).toBe("(^|[^A-Z])SSL|SOFTWARE ?SHOP|SHURJO|AAMAR ?PAY|PORT ?WALLET|PAYSTATION|PAYMENT ?GATEWAY");
+    expect(DEFAULT_GATEWAY_PATTERN).toBe("SSL(?![A-Z])|SSL ?COMMERZ|SOFTWARE ?SHOP|SHURJO|AAMAR ?PAY|PORT ?WALLET|PAYSTATION|PAYMENT ?GATEWAY");
     // 0.6 % over is outside the default tolerance, 0.4 % is inside
     expect(planSettlement([{ id: "L", date: d("2026-11-03"), cents: 99_400 }], [{ id: "a", date: d("2026-11-01"), cents: 100_000 }]).matches).toEqual([]);
     expect(planSettlement([{ id: "L", date: d("2026-11-03"), cents: 99_600 }], [{ id: "a", date: d("2026-11-01"), cents: 100_000 }]).matches).toHaveLength(1);
