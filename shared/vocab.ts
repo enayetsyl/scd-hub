@@ -3736,7 +3736,7 @@ export const FINANCE_INCOME_HEAD_LABELS_BN: Record<FinanceIncomeHead, string> = 
   EXAM_FEE: "পরীক্ষা ফি",
   ID_CARD_FEE: "আইডি কার্ড ফি",
   OTHER_FEE: "অন্যান্য ফি",
-  ZAKAT_RECEIVED: "জাকাত প্রাপ্তি (পাস-থ্রু)",
+  ZAKAT_RECEIVED: "যাকাত প্রাপ্তি (পাস-থ্রু)",
   OTHER: "অন্যান্য",
 };
 export const FINANCE_INCOME_HEAD_LABELS_EN: Record<FinanceIncomeHead, string> = {
@@ -3863,7 +3863,7 @@ export const FINANCE_EXPENSE_HEAD_LABELS_BN: Record<FinanceExpenseHead, string> 
   TRAINING: "প্রশিক্ষণ",
   ASSETS: "সম্পদ (আসবাব, বিছানা ইত্যাদি)",
   ELECTRIC_EQUIPMENT: "বৈদ্যুতিক সরঞ্জাম",
-  ZAKAT_PASSED_ON: "জাকাত হস্তান্তর (পাস-থ্রু)",
+  ZAKAT_PASSED_ON: "যাকাত হস্তান্তর (পাস-থ্রু)",
   OTHER: "অন্যান্য",
 };
 export const FINANCE_EXPENSE_HEAD_LABELS_EN: Record<FinanceExpenseHead, string> = {

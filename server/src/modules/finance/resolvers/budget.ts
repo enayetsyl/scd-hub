@@ -139,9 +139,10 @@ SubsidyTotalsRef.implement({
   fields: (t) => ({
     operatingIncome: t.exposeFloat("operatingIncome"),
     expense: t.exposeFloat("expense"),
-    deficit: t.exposeFloat("deficit"),
+    surplusDeficit: t.exposeFloat("surplusDeficit", { description: "Σ operating income − Σ expense (negative = net deficit)." }),
+    deficit: t.exposeFloat("deficit", { description: "max(0, Σ expense − Σ operating income)." }),
     subsidyReceived: t.exposeFloat("subsidyReceived"),
-    gap: t.exposeFloat("gap"),
+    gap: t.exposeFloat("gap", { description: "YTD deficit − Σ subsidy received (< 0 = extra received)." }),
   }),
 });
 const PassThroughMonthRef = builder.objectRef<SubsidyView["passThrough"]["months"][number]>("BudgetPassThroughMonth");

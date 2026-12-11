@@ -176,18 +176,22 @@ export default function BudgetScreen(): React.ReactElement {
             <>
               <Row label={STR.finOperatingIncome} value={money(subsidy.ytd.operatingIncome)} />
               <Row label={STR.finYtdExpense} value={money(subsidy.ytd.expense)} />
+              <Row label={STR.finYtdNet} value={money(subsidy.ytd.surplusDeficit)} />
               <Row label={STR.finDeficit} value={money(subsidy.ytd.deficit)} />
               <Row label={STR.finSubsidyReceived} value={money(subsidy.ytd.subsidyReceived)} />
-              <Row label={STR.finSubsidyGap} value={money(subsidy.ytd.gap)} />
+              <Row
+                label={subsidy.ytd.gap < 0 ? STR.finSubsidyExtra : STR.finSubsidyGap}
+                value={money(Math.abs(subsidy.ytd.gap))}
+              />
               <Divider />
               {subsidy.months.map((m) => (
                 <View key={m.monthKey} style={{ marginTop: space(2) }}>
-                  <Body style={{ fontWeight: "700" }}>{m.monthKey}</Body>
+                  <Body style={{ fontWeight: "700" }}>{STR.finSubsidyMonthTitle.replace("{month}", m.monthKey)}</Body>
                   <Row label={STR.finOperatingIncome} value={money(m.operatingIncome)} />
-                  <Row label={STR.finYtdExpense} value={money(m.expense)} />
+                  <Row label={STR.finMonthExpense} value={money(m.expense)} />
                   <Row label={STR.finDeficit} value={money(m.deficit)} />
                   <Row label={STR.finSubsidyReceived} value={money(m.subsidyReceived)} />
-                  <Row label={STR.finSubsidyGap} value={money(m.gap)} />
+                  <Row label={m.gap < 0 ? STR.finSubsidyExtra : STR.finSubsidyGap} value={money(Math.abs(m.gap))} />
                 </View>
               ))}
               <Divider />

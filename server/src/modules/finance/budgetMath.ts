@@ -123,11 +123,16 @@ export interface SubsidyMonth {
   /** deficit − subsidyReceived: > 0 still to receive, < 0 more received than the month's deficit. */
   gap: number;
 }
+/** Year-to-date line — NET, not a sum of the monthly deficits. */
 export interface SubsidyTotals {
   operatingIncome: number;
   expense: number;
+  /** Σ operating income − Σ expense (negative = a net deficit). */
+  surplusDeficit: number;
+  /** max(0, Σ expense − Σ operating income). */
   deficit: number;
   subsidyReceived: number;
+  /** YTD deficit − Σ subsidy received. Negative = received more than needed ("extra received"). */
   gap: number;
 }
 export interface PassThroughMonth {
@@ -156,17 +161,19 @@ export function subsidyMonths(actuals: ActualsByHead, monthKeys: readonly string
   });
 }
 
-/** Year-to-date totals (months ≤ asOfMonth). */
+/** Year-to-date totals (months ≤ asOfMonth): NET over the period, not the sum of monthly deficits. */
 export function subsidyTotals(months: readonly SubsidyMonth[], asOfMonth: string): SubsidyTotals {
-  const t = { operatingIncome: 0, expense: 0, deficit: 0, subsidyReceived: 0, gap: 0 };
+  let inc = 0;
+  let exp = 0;
+  let sub = 0;
   for (const m of months) {
     if (m.monthKey > asOfMonth) continue;
-    t.operatingIncome += m.operatingIncome;
-    t.expense += m.expense;
-    t.deficit += m.deficit;
-    t.subsidyReceived += m.subsidyReceived;
+    inc += m.operatingIncome;
+    exp += m.expense;
+    sub += m.subsidyReceived;
   }
-  return { operatingIncome: r2(t.operatingIncome), expense: r2(t.expense), deficit: r2(t.deficit), subsidyReceived: r2(t.subsidyReceived), gap: r2(t.deficit - t.subsidyReceived) };
+  const deficit = r2(Math.max(0, exp - inc));
+  return { operatingIncome: r2(inc), expense: r2(exp), surplusDeficit: r2(inc - exp), deficit, subsidyReceived: r2(sub), gap: r2(deficit - sub) };
 }
 
 export function passThroughMonths(actuals: ActualsByHead, monthKeys: readonly string[]): PassThroughMonth[] {

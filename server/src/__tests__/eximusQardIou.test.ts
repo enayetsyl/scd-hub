@@ -287,7 +287,9 @@ describe("Subsidy view", () => {
     const feb = v.months.find((m) => m.monthKey === "2026-02")!;
     expect(jan).toEqual({ monthKey: "2026-01", operatingIncome: 6000, expense: 1000, deficit: 0, subsidyReceived: 6000, gap: -6000 });
     expect(feb).toEqual({ monthKey: "2026-02", operatingIncome: 2000, expense: 20000, deficit: 18000, subsidyReceived: 8000, gap: 10000 });
-    expect(v.ytd).toEqual({ operatingIncome: 8000, expense: 21000, deficit: 18000, subsidyReceived: 14000, gap: 4000 });
+    // NET: Σ income 8000 − Σ expense 21000 = −13000 → deficit 13000; received 14000 → gap −1000 (extra received).
+    // (The sum of the monthly deficits would have been 18000 — January's surplus must offset February.)
+    expect(v.ytd).toEqual({ operatingIncome: 8000, expense: 21000, surplusDeficit: -13000, deficit: 13000, subsidyReceived: 14000, gap: -1000 });
     expect(v.passThrough.ytd).toEqual({ received: 900, passedOn: 800, held: 100 });
     expect(v.passThrough.months.find((m) => m.monthKey === "2026-01")).toMatchObject({ received: 900, passedOn: 800, held: 100 });
   });
@@ -319,5 +321,14 @@ describe("dates: imported rows are UTC midnight like every other row", () => {
     expect(rent.months.find((m) => m.monthKey === "2026-02")).toMatchObject({ actual: 100 });
     expect(rent.months.find((m) => m.monthKey === "2026-03")).toMatchObject({ actual: 50 });
     expect(rent.cumulativeActual).toBe(150);
+  });
+});
+
+describe("BudgetScreen subsidy rows", () => {
+  test("a monthly row never wears the year-to-date label", () => {
+    const src = require("fs").readFileSync(require("path").join(__dirname, "../../../app/src/screens/finance/BudgetScreen.tsx"), "utf8") as string;
+    const months = src.slice(src.indexOf("subsidy.months.map"), src.indexOf("finZakatSection"));
+    expect(months).toContain("finMonthExpense");
+    expect(months).not.toContain("finYtdExpense");
   });
 });

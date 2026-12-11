@@ -59,7 +59,7 @@ function snapshot(line: IBudgetLine) {
  *  prior+new (the budget's history, D-#101 pattern). */
 export async function setBudgetLine(input: SetBudgetLineInput, actor: FinanceActor): Promise<IBudgetLine> {
   if (!KIND_SET.has(input.kind)) throw new FinanceError(`অজানা বাজেট ধরন: ${input.kind}`);
-  if (isPassThroughHead(input.head)) throw new FinanceError("জাকাত পাস-থ্রু — স্কুলের বাজেটে ধরা হয় না");
+  if (isPassThroughHead(input.head)) throw new FinanceError("যাকাত পাস-থ্রু — স্কুলের বাজেটে ধরা হয় না");
   const validHead = input.kind === "EXPENSE" ? EXPENSE_SET.has(input.head) : INCOME_SET.has(input.head);
   if (!validHead) throw new FinanceError(`“${input.head}” খাতটি ${input.kind} বাজেটের জন্য বৈধ নয়`);
   if (!Number.isFinite(input.annualAmount) || input.annualAmount < 0) throw new FinanceError("বার্ষিক পরিমাণ বৈধ নয়");

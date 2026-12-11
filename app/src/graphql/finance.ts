@@ -684,7 +684,7 @@ export interface BudgetSubsidyViewT {
   academicYearId: string;
   asOfMonth: string;
   months: BudgetSubsidyMonthT[];
-  ytd: { operatingIncome: number; expense: number; deficit: number; subsidyReceived: number; gap: number };
+  ytd: { operatingIncome: number; expense: number; surplusDeficit: number; deficit: number; subsidyReceived: number; gap: number };
   zakatMonths: Array<{ monthKey: string; received: number; passedOn: number; held: number }>;
   zakatYtd: { received: number; passedOn: number; held: number };
 }
@@ -698,7 +698,7 @@ export const BUDGET_SUBSIDY_VIEW_QUERY = gql<
       academicYearId
       asOfMonth
       months { monthKey operatingIncome expense deficit subsidyReceived gap }
-      ytd { operatingIncome expense deficit subsidyReceived gap }
+      ytd { operatingIncome expense surplusDeficit deficit subsidyReceived gap }
       zakatMonths { monthKey received passedOn held }
       zakatYtd { received passedOn held }
     }
