@@ -51,11 +51,11 @@ export default function ReconciliationScreen(): React.ReactElement {
   async function onRecord(): Promise<void> {
     setError(null);
     setOk(null);
-    if (!date.trim() || !bankBal.trim()) return setError(STR.errGeneric);
+    if (!date.trim()) return setError(STR.errGeneric);
     setBusy(true);
     const res = await record({
       date: date.trim(),
-      bankStatementBalance: Number(bankBal),
+      bankStatementBalance: bankBal.trim() ? Number(bankBal) : null, // blank → the server takes the uploaded statement's balance
       eximusClosing: {
         CASH: eximusCash.trim() ? Number(eximusCash) : 0,
         BANK: eximusBank.trim() ? Number(eximusBank) : 0,

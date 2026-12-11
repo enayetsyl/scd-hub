@@ -25,6 +25,8 @@ export interface IReconciliationEntry extends Document {
   date: Date;
   // --- bank ---
   bankStatementBalance?: number | null;
+  /** STATEMENT = taken from the uploaded bank statement; MANUAL = typed in (S2). */
+  bankBalanceSource?: "STATEMENT" | "MANUAL" | null;
   appBankBalance: number; // DERIVED at save
   bankDiff?: number | null;
   // --- Eximus (per ledger) ---
@@ -50,6 +52,7 @@ const ReconciliationEntrySchema = new Schema<IReconciliationEntry>(
   {
     date: { type: Date, required: true },
     bankStatementBalance: { type: Number, default: null },
+    bankBalanceSource: { type: String, enum: ["STATEMENT", "MANUAL", null], default: null },
     appBankBalance: { type: Number, required: true },
     bankDiff: { type: Number, default: null },
     eximusClosing: { type: TripleSchema, default: null },

@@ -14,6 +14,7 @@ import {
 } from "../models/ReconciliationEntry";
 import { FinancePosting } from "../models/FinancePosting";
 import { QardIouEntry } from "../models/QardIouEntry";
+import { statementBalanceForDate } from "./BankStatementService";
 import { FinanceError, type FinanceActor, ledgerBalanceAsOf } from "./FinanceLedgerService";
 import { writeAudit } from "../../platform/services/AuditService";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
@@ -49,7 +50,17 @@ export async function recordReconciliation(
   ]);
   const appClosing: ILedgerTriple = { CASH: cash, BANK: bank, ONLINE: online };
 
-  const bankStatementBalance = input.bankStatementBalance ?? null;
+  // S2: no typed bank balance → take the uploaded statement's closing balance for that day
+  // (when a statement covers it). A typed figure always wins.
+  let bankStatementBalance = input.bankStatementBalance ?? null;
+  let bankBalanceSource: "STATEMENT" | "MANUAL" | null = bankStatementBalance != null ? "MANUAL" : null;
+  if (bankStatementBalance == null) {
+    const fromStatement = await statementBalanceForDate(input.date);
+    if (fromStatement != null) {
+      bankStatementBalance = fromStatement;
+      bankBalanceSource = "STATEMENT";
+    }
+  }
   if (bankStatementBalance != null && !Number.isFinite(bankStatementBalance)) {
     throw new FinanceError("ব্যাংক ব্যালেন্স বৈধ নয়");
   }
@@ -77,6 +88,7 @@ export async function recordReconciliation(
   const row = await ReconciliationEntry.create({
     date: dayEnd,
     bankStatementBalance,
+    bankBalanceSource,
     appBankBalance: bank,
     bankDiff,
     eximusClosing,

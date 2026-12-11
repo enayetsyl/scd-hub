@@ -804,6 +804,7 @@ export type FinanceStackParamList = {
   FeesZakat: undefined;
   QardIou: undefined;
   Reconciliation: undefined;
+  BankStatement: undefined;
   Budget: undefined;
   FinanceDashboard: undefined;
 };

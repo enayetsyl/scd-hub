@@ -447,6 +447,8 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   FINANCE_FEE_DUE_CHASED: { bn: "বকেয়া ফি-র তাগাদা দিয়েছেন", en: "Chased a fee due", group: "FINANCE" },
   FINANCE_PARTY_SET: { bn: "লেনদেনের পক্ষ যুক্ত/সম্পাদনা করেছেন", en: "Set a finance counterparty", group: "FINANCE" },
   QARD_IOU_ENTRY_RECORDED: { bn: "কর্জ/দেনা-পাওনার হিসাব লিখেছেন", en: "Recorded a Qard/IOU entry", group: "FINANCE" },
+  BANK_STATEMENT_IMPORTED: { bn: "ব্যাংক স্টেটমেন্ট আপলোড করেছেন", en: "Uploaded a bank statement", group: "FINANCE" },
+  BANK_STATEMENT_MATCHED: { bn: "ব্যাংক স্টেটমেন্টের লাইন মিলিয়েছেন", en: "Matched a bank statement line", group: "FINANCE" },
   RECONCILIATION_RECORDED: { bn: "ব্যাংক মিলকরণ লিখেছেন", en: "Recorded a reconciliation", group: "FINANCE" },
   BUDGET_LINE_SET: { bn: "বাজেটের খাত নির্ধারণ করেছেন", en: "Set a budget line", group: "FINANCE" },
 

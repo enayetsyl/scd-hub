@@ -502,9 +502,9 @@ const RECON_FIELDS = `id date bankStatementBalance appBankBalance bankDiff eximu
 
 export const RECORD_RECONCILIATION = gql<
   { recordReconciliation: ReconciliationEntryT },
-  { date: string; bankStatementBalance: number; eximusClosing: EximusClosingInput; note?: string | null }
+  { date: string; bankStatementBalance?: number | null; eximusClosing: EximusClosingInput; note?: string | null }
 >`
-  mutation RecordReconciliation($date: String!, $bankStatementBalance: Float!, $eximusClosing: FinanceLedgerTripleInput!, $note: String) {
+  mutation RecordReconciliation($date: String!, $bankStatementBalance: Float, $eximusClosing: FinanceLedgerTripleInput!, $note: String) {
     recordReconciliation(date: $date, bankStatementBalance: $bankStatementBalance, eximusClosing: $eximusClosing, note: $note) {
       ${RECON_FIELDS}
     }
