@@ -780,7 +780,7 @@ async function writeQardEntries(
 
 /** One page of import batches, newest first (D-#761). */
 export async function batchesPage(args: PageArgs): Promise<Page<IFinanceImportBatch>> {
-  return queryPage<IFinanceImportBatch, IFinanceImportBatch>(FinanceImportBatch, {}, { createdAt: -1 }, args, (docs) => docs);
+  return queryPage<IFinanceImportBatch, IFinanceImportBatch>(FinanceImportBatch, { kind: { $ne: "CHECK" } }, { createdAt: -1 }, args, (docs) => docs);
 }
 
 /**

@@ -1,0 +1,72 @@
+/** Finance adoption S6 — the pure matching + day-figure maths (synthetic values only). */
+import { matchItems, eximusDays, dayFigure, type EximusItem, type AppItem } from "../modules/finance/eximusCheckMath";
+
+const ex = (rowNo: number, dateKey: string, delta: number, key: string | null, studentSchoolId: string | null = null, srcKey: string | null = null): EximusItem => ({
+  rowNo, dateKey, delta, key, studentSchoolId, voucherNo: `V${rowNo}`, particulars: "p", srcKey,
+});
+const ap = (id: string, dateKey: string, delta: number, key: string, studentSchoolId: string | null = null, srcKey: string | null = null): AppItem => ({
+  id, refId: id, refKind: "POSTING", dateKey, delta, key, studentSchoolId, srcKey, label: id,
+});
+
+test("same day, then next day; imported rows by identity", () => {
+  const r = matchItems(
+    [ex(1, "2026-12-08", 100, "FEE:TUITION"), ex(2, "2026-12-09", -50, "EXP:RENT"), ex(3, "2026-12-09", 70, "INC:SADAKA", null, "k3")],
+    [ap("a", "2026-12-08", 100, "FEE:TUITION"), ap("b", "2026-12-10", -50, "EXP:RENT"), ap("c", "2026-12-20", 1, "INC:OTHER", null, "k3")],
+  );
+  expect(r.matched.map((m) => m.how).sort()).toEqual(["IMPORTED", "NEXT_DAY", "SAME_DAY"]);
+  expect(r.eximusOnly).toEqual([]);
+  expect(r.appOnly).toEqual([]);
+});
+
+test("a different head or a different student never matches", () => {
+  const r = matchItems([ex(1, "2026-12-08", 100, "FEE:TUITION", "S1")], [ap("a", "2026-12-08", 100, "FEE:SESSION", "S1"), ap("b", "2026-12-08", 100, "FEE:TUITION", "S2")]);
+  expect(r.matched).toEqual([]);
+  expect(r.eximusOnly).toHaveLength(1);
+  expect(r.appOnly).toHaveLength(2);
+});
+
+test("identical rows are interchangeable: min(n, m) pair up, the rest stay unmatched", () => {
+  const r = matchItems([ex(1, "2026-12-08", 500, "FEE:TUITION"), ex(2, "2026-12-08", 500, "FEE:TUITION")], [ap("a", "2026-12-08", 500, "FEE:TUITION")]);
+  expect(r.matched).toHaveLength(1);
+  expect(r.eximusOnly.map((e) => e.rowNo)).toEqual([2]);
+  expect(r.ambiguous).toEqual([]);
+});
+
+test("not-interchangeable candidates are listed as ambiguous, never guessed", () => {
+  // e1 has no head rule (matches anything); e2 is tuition. a1 tuition, a2 sadaka → e2 can only take a1, e1 could take either.
+  const r = matchItems(
+    [ex(1, "2026-12-08", 500, null), ex(2, "2026-12-08", 500, "FEE:TUITION")],
+    [ap("a1", "2026-12-08", 500, "FEE:TUITION"), ap("a2", "2026-12-08", 500, "INC:SADAKA")],
+  );
+  expect(r.matched).toEqual([]);
+  expect(r.ambiguous).toHaveLength(1);
+  expect(r.ambiguous[0].eximus).toHaveLength(2);
+  expect(r.ambiguous[0].app).toHaveLength(2);
+  expect(r.eximusOnly).toEqual([]);
+  expect(r.appOnly).toEqual([]);
+});
+
+test("same day + head + student with another amount is a possible typo (listed, still unmatched)", () => {
+  const r = matchItems([ex(1, "2026-12-08", -1200, "EXP:UTILITIES")], [ap("a", "2026-12-08", -1020, "EXP:UTILITIES")]);
+  expect(r.eximusOnly).toHaveLength(1);
+  expect(r.appOnly).toHaveLength(1);
+  expect(r.possibleTypos).toHaveLength(1);
+});
+
+test("day figures: known differences are separate; closing carries over quiet days", () => {
+  const days = eximusDays(
+    [
+      { dateKey: "2026-12-08", branchNet: 100, excluded: false, other: false, balance: 1100 },
+      { dateKey: "2026-12-08", branchNet: -30, excluded: true, other: false, balance: 1070 },
+      { dateKey: "2026-12-10", branchNet: 40, excluded: false, other: true, balance: 1110 },
+    ],
+    1000, "2026-12-08", "2026-12-10",
+  );
+  expect(days.map((d) => d.closing)).toEqual([1070, 1070, 1110]);
+  const f = dayFigure(days[0], 100, 1100, 1);
+  expect(f).toMatchObject({ eximusNet: 100, excludedNet: -30, knownDifference: -30, netDifference: 0, closingDifference: 0, differs: false });
+  const quiet = dayFigure(days[1], 0, 1100, 0);
+  expect(quiet.active).toBe(false);
+  const other = dayFigure(days[2], 0, 1100, 0);
+  expect(other).toMatchObject({ otherBranchesNet: 40, knownDifference: 10, closingDifference: 0 });
+});

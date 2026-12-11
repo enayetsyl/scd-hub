@@ -20,6 +20,22 @@ export interface ILedgerTriple {
   ONLINE: number;
 }
 
+/** One ledger's Eximus closing as recorded from an uploaded ledger file (finance adoption S6). */
+export interface IEximusLedgerCheck {
+  /** The Eximus running balance at the end of the day (all branches, as the file shows it). */
+  closing: number;
+  /** The part of `closing` the app never holds (excluded rows + other branches' rows), cumulative to the day. */
+  knownDifference: number;
+  /** The app's derived closing when it was recorded. */
+  appClosing: number;
+  /** appClosing − (closing − knownDifference). */
+  difference: number;
+  batchId: Types.ObjectId;
+  fileName: string;
+  recordedAt: Date;
+  recordedByUserId: Types.ObjectId;
+}
+
 export interface IReconciliationEntry extends Document {
   _id: Types.ObjectId;
   date: Date;
@@ -31,6 +47,8 @@ export interface IReconciliationEntry extends Document {
   eximusClosing?: ILedgerTriple | null;
   appClosing: ILedgerTriple; // DERIVED at save
   eximusDiff?: ILedgerTriple | null;
+  /** S6: the per-ledger figures taken from uploaded Eximus ledger files (latest upload wins). */
+  eximusCheck?: { CASH?: IEximusLedgerCheck | null; BANK?: IEximusLedgerCheck | null; ONLINE?: IEximusLedgerCheck | null } | null;
   note?: string | null;
   enteredByUserId: Types.ObjectId;
   createdAt: Date;
@@ -46,6 +64,20 @@ const TripleSchema = new Schema<ILedgerTriple>(
   { _id: false },
 );
 
+const LedgerCheckSchema = new Schema<IEximusLedgerCheck>(
+  {
+    closing: { type: Number, required: true },
+    knownDifference: { type: Number, required: true },
+    appClosing: { type: Number, required: true },
+    difference: { type: Number, required: true },
+    batchId: { type: Schema.Types.ObjectId, ref: "FinanceImportBatch", required: true },
+    fileName: { type: String, required: true },
+    recordedAt: { type: Date, required: true },
+    recordedByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+  },
+  { _id: false },
+);
+
 const ReconciliationEntrySchema = new Schema<IReconciliationEntry>(
   {
     date: { type: Date, required: true },
@@ -55,6 +87,10 @@ const ReconciliationEntrySchema = new Schema<IReconciliationEntry>(
     eximusClosing: { type: TripleSchema, default: null },
     appClosing: { type: TripleSchema, required: true },
     eximusDiff: { type: TripleSchema, default: null },
+    eximusCheck: {
+      type: new Schema({ CASH: { type: LedgerCheckSchema, default: null }, BANK: { type: LedgerCheckSchema, default: null }, ONLINE: { type: LedgerCheckSchema, default: null } }, { _id: false }),
+      default: null,
+    },
     note: { type: String, default: null, trim: true },
     enteredByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },
