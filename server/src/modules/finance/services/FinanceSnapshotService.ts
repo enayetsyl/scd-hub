@@ -239,6 +239,11 @@ export async function reversePosting(
     toLedger: original.toLedger ?? null,
     salaryBaseAmount: original.salaryBaseAmount ?? null,
     salaryAdjustments: original.salaryAdjustments,
+    // An imported posting's reversal keeps its provenance (system/ledger/branch/batch/student) but NOT the
+    // line key (voucherNo/lineNo/dateKey) — the unique key stays with the original row.
+    source: original.source && original.source.system !== "APP"
+      ? { system: original.source.system, ledger: original.source.ledger ?? null, branch: original.source.branch ?? null, batchId: original.source.batchId ?? null, student: original.source.student ?? null }
+      : undefined,
     reversesPostingId: original._id,
     enteredByUserId: actor.userId,
   });

@@ -440,6 +440,8 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   // --- Finance --------------------------------------------------------------
   FINANCE_OPENING_BALANCE_SET: { bn: "প্রারম্ভিক স্থিতি ঘোষণা করেছেন", en: "Set an opening balance", group: "FINANCE" },
   FINANCE_POSTING_RECORDED: { bn: "আর্থিক লেনদেন লিখেছেন", en: "Recorded a finance posting", group: "FINANCE" },
+  FINANCE_IMPORT_STUDENTS_LINKED: { bn: "আমদানি করা ফি শিক্ষার্থীর সাথে যুক্ত করেছেন", en: "Linked imported fee postings to students", group: "FINANCE" },
+  FINANCE_IMPORT_APPLIED: { bn: "ইক্সিমাস ফাইল থেকে আর্থিক লেনদেন আমদানি করেছেন", en: "Imported finance postings from an Eximus file", group: "FINANCE" },
   FINANCE_POSTING_REVERSED: { bn: "আর্থিক লেনদেন বিপরীত করেছেন", en: "Reversed a finance posting", group: "FINANCE" },
   FEE_SUPPORT_ALLOCATION_SET: { bn: "ফি সহায়তা বরাদ্দ করেছেন", en: "Set a fee-support allocation", group: "FINANCE" },
   PROVIDER_RECEIPT_RECORDED: { bn: "সহায়তাদাতার প্রাপ্তি লিখেছেন", en: "Recorded a provider receipt", group: "FINANCE" },
