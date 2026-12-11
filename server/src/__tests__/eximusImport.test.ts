@@ -8,7 +8,8 @@ import { LedgerOpeningBalance } from "../modules/finance/models/LedgerOpeningBal
 import { FinanceImportBatch } from "../modules/finance/models/FinanceImportBatch";
 import { Student } from "../modules/foundation/models/Student";
 import { ledgerBalanceAsOf } from "../modules/finance/services/FinanceLedgerService";
-import { reversePosting } from "../modules/finance/services/FinanceSnapshotService";
+import { reversePosting, dailySnapshot } from "../modules/finance/services/FinanceSnapshotService";
+import { recordReconciliation } from "../modules/finance/services/ReconciliationService";
 import { SYN_CSV } from "./eximusFixture";
 
 let mongo: MongoMemoryServer;
@@ -56,8 +57,8 @@ test("apply: fee keeps its fee head with source.student; links when on roster; t
   expect(await FinancePosting.findOne({ "source.voucherNo": "V-1007" }).lean()).toMatchObject({ kind: "TRANSFER", mode: "BANK", toLedger: "CASH", movementHead: "BANK_WITHDRAWAL" });
   expect(await FinancePosting.findOne({ "source.voucherNo": "V-1009" }).lean()).toMatchObject({ kind: "OTHER_INCOME", incomeHead: "EXAM_FEE" });
   // CASH: 10000 +2500 −3000 +500 −1000 +50 +400(withdrawn from bank) +30 = 9480; bank→cash row is a Cash IN, IOU/zakat/mystery not posted
-  expect(await ledgerBalanceAsOf("CASH", new Date("2026-01-31T00:00:00+06:00"))).toBe(9480);
-  expect(await ledgerBalanceAsOf("BANK", new Date("2026-01-31T00:00:00+06:00"))).toBe(1000 - 400);
+  expect(await ledgerBalanceAsOf("CASH", new Date("2026-01-31T00:00:00.000Z"))).toBe(9480);
+  expect(await ledgerBalanceAsOf("BANK", new Date("2026-01-31T00:00:00.000Z"))).toBe(1000 - 400);
 
   const again = await dryRun({ csvText: single, fileName: "syn.csv", ledger: "CASH", sidecarText: SIDECAR }, actor);
   expect(again.report).toMatchObject({ new: 0, duplicate: 7 });
@@ -67,6 +68,18 @@ test("apply: fee keeps its fee head with source.student; links when on roster; t
   expect(await FinancePosting.countDocuments()).toBe(7);
   expect(await LedgerOpeningBalance.countDocuments({ ledger: "CASH" })).toBe(1);
   await expect(apply(batch._id.toString(), actor)).rejects.toThrow();
+});
+
+test("dates: a row dated 02-01-2026 is stored at UTC midnight and lands on 2026-01-02 (snapshot + reconciliation), not 01-01", async () => {
+  const fee = await FinancePosting.findOne({ "source.voucherNo": "V-1001", "source.lineNo": 1 }).lean();
+  expect(fee?.date.toISOString()).toBe("2026-01-02T00:00:00.000Z");
+  const d2 = (await dailySnapshot("2026-01-02")).ledgers.find((l) => l.ledger === "CASH")!;
+  expect(d2).toMatchObject({ opening: 10000, in: 2500, out: 3000, closing: 9500 });
+  const d1 = (await dailySnapshot("2026-01-01")).ledgers.find((l) => l.ledger === "CASH")!;
+  expect(d1).toMatchObject({ in: 0, out: 0, closing: 10000 });
+  const rec = await recordReconciliation({ date: "2026-01-02", eximusClosing: { CASH: 9500, BANK: 1000, ONLINE: 0 } }, actor);
+  expect(rec.appClosing.CASH).toBe(9500); // includes the 02-01 rows (10000 + 2500 − 3000)
+  expect(rec.eximusDiff?.CASH).toBe(0);
 });
 
 test("same voucher number in another ledger is a different row (key includes ledger)", async () => {
@@ -163,7 +176,7 @@ describe("later files, locks, reversals (fix round)", () => {
     const r2 = await apply(d2.batch._id.toString(), actor);
     expect(r2.openingWritten).toBe(false);
     expect(await LedgerOpeningBalance.countDocuments({ ledger: "CASH" })).toBe(1);
-    expect(await ledgerBalanceAsOf("CASH", new Date("2026-02-28T00:00:00+06:00"))).toBe(1250);
+    expect(await ledgerBalanceAsOf("CASH", new Date("2026-02-28T00:00:00.000Z"))).toBe(1250);
   });
 
   test("a --from window cuts the file: the check uses the file's running balance the day before `from`", async () => {
@@ -178,7 +191,7 @@ describe("later files, locks, reversals (fix round)", () => {
   });
 
   test("no opening declaration but a posting before the file's first day → no opening either", async () => {
-    await FinancePosting.create({ date: new Date("2025-12-01T00:00:00+06:00"), kind: "OTHER_INCOME", mode: "ONLINE", amount: 5, incomeHead: "OTHER", enteredByUserId: actor.userId });
+    await FinancePosting.create({ date: new Date("2025-12-01T00:00:00.000Z"), kind: "OTHER_INCOME", mode: "ONLINE", amount: 5, incomeHead: "OTHER", enteredByUserId: actor.userId });
     const rep = await previewImport({ csvText: mini("0.00", '"02-01-2026","Tuition Fee","V-1","Sylhet Branch","1.00","","1.00"'), fileName: "o.csv", ledger: "ONLINE" });
     expect(rep.openingBalance).toMatchObject({ willWrite: false });
     expect(rep.openingBalance?.reason).toMatch(/before/);

@@ -162,7 +162,7 @@ async function plan(input: EximusImportInput): Promise<Planned> {
     // When `from` cuts the file, the file's balance on (from − 1 day) is the Eximus running balance of the
     // last row (any branch — one shared running balance) dated before `from`, or the opening row if none.
     const cut = input.from && input.from > parsed.opening.dateKey ? input.from : null;
-    const first = cut ? new Date(`${cut}T00:00:00+06:00`) : parsed.opening.date;
+    const first = cut ? new Date(`${cut}T00:00:00.000Z`) : parsed.opening.date;
     checkDateKey = cut ?? parsed.opening.dateKey;
     fileBalanceDayBefore = parsed.opening.balance;
     if (cut) {

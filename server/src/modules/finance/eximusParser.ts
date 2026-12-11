@@ -15,7 +15,7 @@ export interface EximusRow {
   /** 1-based line number in the file (for the report). */
   rowNo: number;
   date: Date;
-  /** YYYY-MM-DD (Dhaka day). */
+  /** YYYY-MM-DD (the Dhaka calendar day). */
   dateKey: string;
   particulars: string;
   voucherNo: string;
@@ -110,7 +110,7 @@ export function parseAmount(raw: string): number | null {
   return round2(neg ? -n : n);
 }
 
-/** "dd-mm-yyyy" (or / .) → Dhaka-midnight Date + day key; null when not a real date. */
+/** "dd-mm-yyyy" (or / .) → UTC-midnight Date (the app's date convention) + day key; null when not a real date. */
 export function parseEximusDate(raw: string): { date: Date; dateKey: string } | null {
   const m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(String(raw ?? "").trim());
   if (!m) return null;
@@ -118,10 +118,10 @@ export function parseEximusDate(raw: string): { date: Date; dateKey: string } | 
   const mm = Number(m[2]);
   const yyyy = Number(m[3]);
   const dateKey = `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
-  const date = new Date(`${dateKey}T00:00:00+06:00`);
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
   if (Number.isNaN(date.getTime())) return null;
   // reject 31-02 style rollovers
-  const back = new Date(date.getTime() + 6 * 3600 * 1000).toISOString().slice(0, 10);
+  const back = date.toISOString().slice(0, 10);
   if (back !== dateKey) return null;
   return { date, dateKey };
 }
