@@ -54,6 +54,8 @@ MonthlyReportRef.implement({
     totalIn: t.exposeFloat("totalIn"),
     totalOut: t.exposeFloat("totalOut"),
     net: t.exposeFloat("net"),
+    zakatReceived: t.float({ resolve: (r) => r.passThrough.received }),
+    zakatPassedOn: t.float({ resolve: (r) => r.passThrough.passedOn }),
     ledgerSnapshot: t.field({ type: [LedgerSnapshotRef], resolve: (r) => r.ledgerSnapshot }),
   }),
 });
