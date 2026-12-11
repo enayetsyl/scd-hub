@@ -15,6 +15,7 @@ import {
   LEDGER_KINDS,
   FINANCE_POSTING_KIND_LABELS_BN,
   type FinancePostingKind,
+  isPassThroughHead,
 } from "@scd/shared";
 import { FinancePosting, type IFinancePosting } from "../models/FinancePosting";
 import {
@@ -240,6 +241,11 @@ export async function reversePosting(
     toLedger: original.toLedger ?? null,
     salaryBaseAmount: original.salaryBaseAmount ?? null,
     salaryAdjustments: original.salaryAdjustments,
+    // An imported posting's reversal keeps its provenance (system/ledger/branch/batch/student) but NOT the
+    // line key (voucherNo/lineNo/dateKey) — the unique key stays with the original row.
+    source: original.source && original.source.system !== "APP"
+      ? { system: original.source.system, ledger: original.source.ledger ?? null, branch: original.source.branch ?? null, batchId: original.source.batchId ?? null, student: original.source.student ?? null }
+      : undefined,
     reversesPostingId: original._id,
     enteredByUserId: actor.userId,
   });
@@ -323,8 +329,11 @@ export interface MonthToDate {
   feeByHead: HeadTotal[];
   incomeByHead: HeadTotal[];
   expenseByHead: HeadTotal[];
+  /** Operating money in/out: EXCLUDES the Zakat pass-through heads. */
   totalIn: number;
   totalOut: number;
+  /** Zakat received / passed on in the month — its own section, outside income, expense and surplus. */
+  passThrough: { received: number; passedOn: number; held: number };
 }
 
 /** Month-to-date totals by head (the Daily-tab + month-report feed). YYYY-MM. */
@@ -347,6 +356,8 @@ export async function monthToDate(month: string): Promise<MonthToDate> {
   const expense = new Map<string, number>();
   let totalIn = 0;
   let totalOut = 0;
+  let zakatIn = 0;
+  let zakatOut = 0;
   const bump = (m: Map<string, number>, head: string, amt: number) => m.set(head, (m.get(head) ?? 0) + amt);
   const sign = (p: PostingLike) => (p.reversesPostingId != null ? -1 : 1);
 
@@ -356,11 +367,17 @@ export async function monthToDate(month: string): Promise<MonthToDate> {
       for (const l of p.feeLines ?? []) bump(fee, l.head, l.amount * s);
       totalIn += p.amount * s;
     } else if (p.kind === "OTHER_INCOME") {
-      if (p.incomeHead) bump(income, p.incomeHead, p.amount * s);
-      totalIn += p.amount * s;
+      if (isPassThroughHead(p.incomeHead)) zakatIn += p.amount * s;
+      else {
+        if (p.incomeHead) bump(income, p.incomeHead, p.amount * s);
+        totalIn += p.amount * s;
+      }
     } else if (p.kind === "EXPENSE") {
-      if (p.expenseHead) bump(expense, p.expenseHead, p.amount * s);
-      totalOut += p.amount * s;
+      if (isPassThroughHead(p.expenseHead)) zakatOut += p.amount * s;
+      else {
+        if (p.expenseHead) bump(expense, p.expenseHead, p.amount * s);
+        totalOut += p.amount * s;
+      }
     }
     // TRANSFER moves between ledgers — neither income nor expense (excluded, §3.A).
   }
@@ -375,6 +392,7 @@ export async function monthToDate(month: string): Promise<MonthToDate> {
     expenseByHead: toArr(expense),
     totalIn,
     totalOut,
+    passThrough: { received: zakatIn, passedOn: zakatOut, held: zakatIn - zakatOut },
   };
 }
 

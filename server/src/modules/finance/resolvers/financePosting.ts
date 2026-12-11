@@ -126,6 +126,8 @@ MonthToDateRef.implement({
     expenseByHead: t.field({ type: [HeadTotalRef], resolve: (m) => m.expenseByHead }),
     totalIn: t.exposeFloat("totalIn"),
     totalOut: t.exposeFloat("totalOut"),
+    zakatReceived: t.float({ resolve: (m) => m.passThrough.received, description: "Zakat received in the month (pass-through; NOT in totalIn)." }),
+    zakatPassedOn: t.float({ resolve: (m) => m.passThrough.passedOn, description: "Zakat passed on in the month (pass-through; NOT in totalOut)." }),
   }),
 });
 

@@ -17,6 +17,7 @@
  */
 import { Schema, model, Document, Types } from "mongoose";
 import { QARD_IOU_TYPES, QARD_IOU_DIRECTIONS, FINANCE_PAYMENT_MODES } from "@scd/shared";
+import { FinanceSourceSchema, EXIMUS_SOURCE_INDEX, EXIMUS_SOURCE_INDEX_OPTS, type IFinanceSource } from "./financeSource";
 
 export interface IScheduleItem {
   dueDate: Date;
@@ -37,6 +38,8 @@ export interface IQardIouEntry extends Document {
   schedule?: IScheduleItem[];
   note?: string | null;
   reversesEntryId?: Types.ObjectId | null;
+  /** Where the row came from (APP default; the Eximus Qard/IOU import is step S4). */
+  source?: IFinanceSource;
   enteredByUserId: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -62,11 +65,13 @@ const QardIouEntrySchema = new Schema<IQardIouEntry>(
     schedule: { type: [ScheduleItemSchema], default: undefined },
     note: { type: String, default: null, trim: true },
     reversesEntryId: { type: Schema.Types.ObjectId, ref: "QardIouEntry", default: null },
+    source: { type: FinanceSourceSchema, default: () => ({ system: "APP" }) },
     enteredByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },
   { timestamps: true },
 );
 
+QardIouEntrySchema.index(EXIMUS_SOURCE_INDEX, EXIMUS_SOURCE_INDEX_OPTS);
 QardIouEntrySchema.index({ partyId: 1, date: -1 });
 QardIouEntrySchema.index({ date: 1 });
 

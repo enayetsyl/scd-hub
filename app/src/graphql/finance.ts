@@ -675,6 +675,39 @@ export const BUDGET_SURPLUS_DEFICIT_QUERY = gql<
   }
 `;
 
+export interface BudgetSubsidyMonthT {
+  monthKey: string;
+  operatingIncome: number;
+  expense: number;
+  deficit: number;
+  subsidyReceived: number;
+  gap: number;
+}
+export interface BudgetSubsidyViewT {
+  academicYearId: string;
+  asOfMonth: string;
+  months: BudgetSubsidyMonthT[];
+  ytd: { operatingIncome: number; expense: number; surplusDeficit: number; deficit: number; subsidyReceived: number; gap: number };
+  zakatMonths: Array<{ monthKey: string; received: number; passedOn: number; held: number }>;
+  zakatYtd: { received: number; passedOn: number; held: number };
+}
+
+export const BUDGET_SUBSIDY_VIEW_QUERY = gql<
+  { budgetSubsidyView: BudgetSubsidyViewT },
+  { academicYearId: string; asOf?: string | null }
+>`
+  query BudgetSubsidyView($academicYearId: String!, $asOf: String) {
+    budgetSubsidyView(academicYearId: $academicYearId, asOf: $asOf) {
+      academicYearId
+      asOfMonth
+      months { monthKey operatingIncome expense deficit subsidyReceived gap }
+      ytd { operatingIncome expense surplusDeficit deficit subsidyReceived gap }
+      zakatMonths { monthKey received passedOn held }
+      zakatYtd { received passedOn held }
+    }
+  }
+`;
+
 // ---------------------------------------------------------------------------
 // FIN-6A — monthly report + year overview + YTD income statement + trends
 // ---------------------------------------------------------------------------

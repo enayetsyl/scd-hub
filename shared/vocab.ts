@@ -3716,7 +3716,10 @@ export const FINANCE_INCOME_HEADS = [
   "APPLICATION_FORM_PROSPECTUS",
   "SADAKA",
   "SUBSIDY",
+  "EXAM_FEE",
+  "ID_CARD_FEE",
   "OTHER_FEE",
+  "ZAKAT_RECEIVED",
   "OTHER",
 ] as const;
 export type FinanceIncomeHead = (typeof FINANCE_INCOME_HEADS)[number];
@@ -3730,7 +3733,10 @@ export const FINANCE_INCOME_HEAD_LABELS_BN: Record<FinanceIncomeHead, string> = 
   APPLICATION_FORM_PROSPECTUS: "আবেদন ফরম ও প্রসপেক্টাস",
   SADAKA: "সাদাকা",
   SUBSIDY: "ভর্তুকি",
+  EXAM_FEE: "পরীক্ষা ফি",
+  ID_CARD_FEE: "আইডি কার্ড ফি",
   OTHER_FEE: "অন্যান্য ফি",
+  ZAKAT_RECEIVED: "যাকাত প্রাপ্তি (পাস-থ্রু)",
   OTHER: "অন্যান্য",
 };
 export const FINANCE_INCOME_HEAD_LABELS_EN: Record<FinanceIncomeHead, string> = {
@@ -3743,7 +3749,10 @@ export const FINANCE_INCOME_HEAD_LABELS_EN: Record<FinanceIncomeHead, string> = 
   APPLICATION_FORM_PROSPECTUS: "Application Form & Prospectus",
   SADAKA: "Sadaka",
   SUBSIDY: "Subsidy",
+  EXAM_FEE: "Exam Fee",
+  ID_CARD_FEE: "ID Card Fee",
   OTHER_FEE: "Other Fee",
+  ZAKAT_RECEIVED: "Zakat received (pass-through)",
   OTHER: "Other",
 };
 
@@ -3756,6 +3765,7 @@ export const FINANCE_STUDENT_FEE_HEADS = [
   "BOOKS_STATIONERIES",
   "REVISION",
   "TRANSPORT",
+  "APPLICATION_FORM_PROSPECTUS",
   "OTHER",
 ] as const;
 export type FinanceStudentFeeHead = (typeof FINANCE_STUDENT_FEE_HEADS)[number];
@@ -3766,6 +3776,7 @@ export const FINANCE_STUDENT_FEE_HEAD_LABELS_BN: Record<FinanceStudentFeeHead, s
   BOOKS_STATIONERIES: "বই ও স্টেশনারি",
   REVISION: "রিভিশন",
   TRANSPORT: "পরিবহন",
+  APPLICATION_FORM_PROSPECTUS: "আবেদন ফরম ও প্রসপেক্টাস",
   OTHER: "অন্যান্য",
 };
 export const FINANCE_STUDENT_FEE_HEAD_LABELS_EN: Record<FinanceStudentFeeHead, string> = {
@@ -3775,21 +3786,24 @@ export const FINANCE_STUDENT_FEE_HEAD_LABELS_EN: Record<FinanceStudentFeeHead, s
   BOOKS_STATIONERIES: "Books & Stationeries",
   REVISION: "Revision",
   TRANSPORT: "Transport",
+  APPLICATION_FORM_PROSPECTUS: "Application Form & Prospectus",
   OTHER: "Other",
 };
 
 /** The 3 ledger-movement heads (FIN-1 §4; REQ §3). NOT income — kept a separate enum
  *  so FIN-5 budget/actual never counts a deposit/repayment as revenue. Disjoint from
  *  FINANCE_INCOME_HEADS (verifier-checked). */
-export const FINANCE_LEDGER_MOVEMENT_HEADS = ["BANK_DEPOSIT", "QARD_REPAYMENT", "IOU_REPAYMENT"] as const;
+export const FINANCE_LEDGER_MOVEMENT_HEADS = ["BANK_DEPOSIT", "BANK_WITHDRAWAL", "QARD_REPAYMENT", "IOU_REPAYMENT"] as const;
 export type FinanceLedgerMovementHead = (typeof FINANCE_LEDGER_MOVEMENT_HEADS)[number];
 export const FINANCE_LEDGER_MOVEMENT_HEAD_LABELS_BN: Record<FinanceLedgerMovementHead, string> = {
   BANK_DEPOSIT: "ব্যাংক জমা",
+  BANK_WITHDRAWAL: "ব্যাংক থেকে উত্তোলন",
   QARD_REPAYMENT: "কর্জ ফেরত",
   IOU_REPAYMENT: "আইওইউ ফেরত",
 };
 export const FINANCE_LEDGER_MOVEMENT_HEAD_LABELS_EN: Record<FinanceLedgerMovementHead, string> = {
   BANK_DEPOSIT: "Bank Deposit",
+  BANK_WITHDRAWAL: "Bank Withdrawal",
   QARD_REPAYMENT: "Qard Repayment",
   IOU_REPAYMENT: "IOU Repayment",
 };
@@ -3819,6 +3833,9 @@ export const FINANCE_EXPENSE_HEADS = [
   "PICNIC",
   "COMMUNITY",
   "TRAINING",
+  "ASSETS",
+  "ELECTRIC_EQUIPMENT",
+  "ZAKAT_PASSED_ON",
   "OTHER",
 ] as const;
 export type FinanceExpenseHead = (typeof FINANCE_EXPENSE_HEADS)[number];
@@ -3844,6 +3861,9 @@ export const FINANCE_EXPENSE_HEAD_LABELS_BN: Record<FinanceExpenseHead, string> 
   PICNIC: "পিকনিক",
   COMMUNITY: "কমিউনিটি",
   TRAINING: "প্রশিক্ষণ",
+  ASSETS: "সম্পদ (আসবাব, বিছানা ইত্যাদি)",
+  ELECTRIC_EQUIPMENT: "বৈদ্যুতিক সরঞ্জাম",
+  ZAKAT_PASSED_ON: "যাকাত হস্তান্তর (পাস-থ্রু)",
   OTHER: "অন্যান্য",
 };
 export const FINANCE_EXPENSE_HEAD_LABELS_EN: Record<FinanceExpenseHead, string> = {
@@ -3868,8 +3888,21 @@ export const FINANCE_EXPENSE_HEAD_LABELS_EN: Record<FinanceExpenseHead, string> 
   PICNIC: "Picnic",
   COMMUNITY: "Community",
   TRAINING: "Training",
+  ASSETS: "Assets (furniture, bedding…)",
+  ELECTRIC_EQUIPMENT: "Electric Equipment",
+  ZAKAT_PASSED_ON: "Zakat passed on (pass-through)",
   OTHER: "Other",
 };
+
+/** PASS-THROUGH heads (owner ruling 11 Dec 2026): money received as Zakat and handed on is NOT
+ *  the school's income or expense. The ledger balances still move (the cash is really there),
+ *  but every operating figure — income, expense, surplus, budget actuals, subsidy — leaves
+ *  these heads out and shows them in their own section. */
+export const FINANCE_PASS_THROUGH_HEADS = ["ZAKAT_RECEIVED", "ZAKAT_PASSED_ON"] as const;
+export type FinancePassThroughHead = (typeof FINANCE_PASS_THROUGH_HEADS)[number];
+export function isPassThroughHead(head: string | null | undefined): boolean {
+  return head === "ZAKAT_RECEIVED" || head === "ZAKAT_PASSED_ON";
+}
 
 /** Qard/IOU register directions (FIN-1 §4; REQ §3). ADJUSTMENT = opening balance.
  *  The register itself is FIN-3; FIN-1 only freezes the dir/type enums. */
