@@ -24,6 +24,7 @@ import {
   monthSettleBatches,
   undoOnlineMonthSettle,
   refreshOnlineAmbiguousLogged,
+  flushOnlineRefreshesForTest,
   unsettleOnline,
   claimForTest,
   onlineNotInBankTotal,
@@ -51,6 +52,7 @@ beforeAll(async () => {
   await FinancePosting.init();
   await OnlineManualSettlement.init();
 });
+afterEach(() => flushOnlineRefreshesForTest()); // fire-and-log refreshes must not outlive their test
 afterAll(async () => {
   await mongoose.disconnect();
   await mongo.stop();
@@ -456,6 +458,9 @@ describe("fix round — cut-off, month settle, ages", () => {
     expect((await onlineTotals()).beforeStatementsCount).toBe(3);
     await expect(undoOnlineMonthSettle(batches[0].batchId, ACTOR)).rejects.toThrow(/not found|already/i);
     expect(await Audit.countDocuments({ "meta.undoMonthSettle": true })).toBe(1);
+    // both audit rows (settle, undo) point at the batch with targetKind OnlineManualSettlement
+    const rows = await Audit.find({ targetKind: "OnlineManualSettlement", targetId: new Types.ObjectId(batches[0].batchId) }).lean();
+    expect(rows).toHaveLength(2);
   });
 
   test("age is counted in Dhaka calendar days", async () => {
@@ -622,6 +627,26 @@ describe("fix round 3", () => {
     expect((await BankStatementLine.findById(l1._id))!.onlineReceiptIds ?? []).toHaveLength(0);
   });
 
+  test("4 · hand settle / settle-to-line / unsettle do not wait for the undecided-list refresh", async () => {
+    const r1 = await receipt("2026-11-02", 500);
+    const r2 = await receipt("2026-11-02", 300);
+    const l = await credit("2026-11-03", 300);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((res) => { release = res; });
+    const up = jest.spyOn(OnlineSettleRun, "updateOne").mockImplementation((() => gate.then(() => ({}))) as never);
+    try {
+      // each call resolves while the refresh is still blocked on `gate`
+      await settleOnlineManual(id(r1), "paid", ACTOR);
+      await settleOnlineToLine(id(l), [id(r2)], ACTOR);
+      expect(await unsettleOnline(id(r1), null, ACTOR)).toBe(1);
+      expect(up).toHaveBeenCalled();
+    } finally {
+      release();
+      await flushOnlineRefreshesForTest();
+      up.mockRestore();
+    }
+  });
+
   test("5 · default fee tolerance is 0.5 % (cap 3.5), the default gateway pattern names no bank", async () => {
     const { feeTolerance } = await import("../modules/finance/services/OnlineSettlementService");
     expect(feeTolerance().pct).toBe(0.5);
@@ -651,6 +676,7 @@ describe("fix round 3", () => {
     // a hand settle refreshes the stored list at once
     const [first] = await FinancePosting.find({ mode: "ONLINE", kind: "FEE_COLLECTION" }).sort({ _id: 1 });
     await settleOnlineManual(id(first), "paid", ACTOR);
+    await flushOnlineRefreshesForTest(); // the refresh is fire-and-log: the settle does not wait for it
     const run = await OnlineSettleRun.findOne({ key: "last" }).lean();
     expect(run!.trigger).toBe("CHANGE");
     expect(run!.ambiguous.map((a) => String(a.lineId))).toEqual([]); // one receipt left → the line has ONE fit now, no longer undecided

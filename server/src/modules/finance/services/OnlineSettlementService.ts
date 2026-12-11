@@ -418,6 +418,17 @@ export async function refreshOnlineAmbiguousLogged(trigger: "UPLOAD" | "CHANGE" 
   }
 }
 
+const pendingRefreshes = new Set<Promise<void>>();
+/** Fire-and-log refresh after a change: the caller does not wait for the matcher run (it never throws). */
+function fireRefresh(): void {
+  const p: Promise<void> = refreshOnlineAmbiguousLogged().finally(() => pendingRefreshes.delete(p));
+  pendingRefreshes.add(p);
+}
+/** Tests only: wait for the refreshes fired so far. */
+export async function flushOnlineRefreshesForTest(): Promise<void> {
+  while (pendingRefreshes.size) await Promise.all([...pendingRefreshes]);
+}
+
 // --- claim / release --------------------------------------------------------------------------
 
 /**
@@ -544,7 +555,7 @@ export async function settleOnlineManual(postingId: string, note: string, actor:
     throw new FinanceError("এই রশিদ এইমাত্র ব্যাংক লাইনে মেলানো হয়েছে — just settled by a bank line");
   }
   await writeAudit({ eventKind: "BANK_STATEMENT_MATCHED", actorId: actor.userId, actorRole: actor.role, targetId: oid(postingId), targetKind: "FinancePosting", meta: { manual: true, settled: true } });
-  await refreshOnlineAmbiguousLogged();
+  fireRefresh();
 }
 
 /**
@@ -563,7 +574,7 @@ export async function unsettleOnline(postingId: string, note: string | null | un
   }
   if (released === 0) throw new FinanceError("এই রশিদ ব্যাংকে আসা হিসেবে চিহ্নিত নয় — it is not marked as settled");
   await writeAudit({ eventKind: "BANK_STATEMENT_MATCHED", actorId: actor.userId, actorRole: actor.role, targetId: oid(postingId), targetKind: "FinancePosting", meta: { settled: false, released, note: (note ?? "").trim().slice(0, 300) || null } });
-  await refreshOnlineAmbiguousLogged();
+  fireRefresh();
   return released;
 }
 
@@ -589,7 +600,7 @@ export async function settleOnlineToLine(lineId: string, postingIds: string[], a
   if (fee === null) throw new FinanceError("অঙ্ক মেলে না — রশিদের যোগফল ব্যাংক জমার সমান বা সামান্য (ফি পরিমাণ) বেশি হতে হবে — the receipts must add up to the credit plus at most the gateway fee");
   if (!(await claim(line, ids, fee, "MANUAL"))) throw new FinanceError("এইমাত্র অন্যভাবে মেলানো হয়েছে — just claimed elsewhere");
   await writeAudit({ eventKind: "BANK_STATEMENT_MATCHED", actorId: actor.userId, actorRole: actor.role, targetId: line._id, targetKind: "BankStatementLine", meta: { receipts: ids.length, fee: fee / 100, manual: true } });
-  await refreshOnlineAmbiguousLogged();
+  fireRefresh();
   return (await BankStatementLine.findById(lineId))!;
 }
 
@@ -608,7 +619,7 @@ export async function releaseOnlineForReversedReceipt(postingId: string): Promis
     await rematchLine(String(line._id));
   }
   // An online receipt leaving the pool (settled or not) changes what the matcher can decide.
-  if (n > 0 || (await FinancePosting.exists({ _id: oid(postingId), mode: "ONLINE" }))) await refreshOnlineAmbiguousLogged();
+  if (n > 0 || (await FinancePosting.exists({ _id: oid(postingId), mode: "ONLINE" }))) fireRefresh();
   return n;
 }
 
@@ -666,8 +677,8 @@ export async function settleOnlineMonthManual(month: string, note: string, actor
       marked -= lost.length;
     }
   }
-  await writeAudit({ eventKind: "BANK_STATEMENT_MATCHED", actorId: actor.userId, actorRole: actor.role, targetId: batchId, targetKind: "FinancePosting", meta: { manual: true, settled: true, month, receipts: marked, batchId: String(batchId), note: clean } });
-  await refreshOnlineAmbiguousLogged();
+  await writeAudit({ eventKind: "BANK_STATEMENT_MATCHED", actorId: actor.userId, actorRole: actor.role, targetId: batchId, targetKind: "OnlineManualSettlement", meta: { manual: true, settled: true, month, receipts: marked, batchId: String(batchId), note: clean } });
+  fireRefresh();
   return marked;
 }
 
@@ -699,7 +710,7 @@ export async function undoOnlineMonthSettle(batchId: string, actor: FinanceActor
   const res = await OnlineManualSettlement.deleteMany({ batchId: oid(batchId) });
   const n = res.deletedCount ?? 0;
   if (n === 0) throw new FinanceError("এই মাসিক নিষ্পত্তি পাওয়া যায়নি বা আগেই ফেরানো — that month settle was not found or is already undone");
-  await writeAudit({ eventKind: "BANK_STATEMENT_MATCHED", actorId: actor.userId, actorRole: actor.role, targetId: oid(batchId), targetKind: "FinancePosting", meta: { manual: true, settled: false, undoMonthSettle: true, batchId, receipts: n } });
-  await refreshOnlineAmbiguousLogged();
+  await writeAudit({ eventKind: "BANK_STATEMENT_MATCHED", actorId: actor.userId, actorRole: actor.role, targetId: oid(batchId), targetKind: "OnlineManualSettlement", meta: { manual: true, settled: false, undoMonthSettle: true, batchId, receipts: n } });
+  fireRefresh();
   return n;
 }
