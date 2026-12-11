@@ -203,13 +203,23 @@ export async function applyStatementImport(
   return { ...preview, batchId, inserted, autoMatched };
 }
 
-/** Auto-match every UNMATCHED line dated in [from, to]; returns how many were paired. */
+/**
+ * Auto-match the UNMATCHED lines dated in [from, to]; returns how many were paired.
+ * Unmatched lines up to 3 days either side are loaded too — as RIVALS only: a line just past the
+ * edge could take the same posting, so the ambiguity check must see it. Matches are written only
+ * for lines inside [from, to].
+ */
 export async function autoMatchRange(from: Date, to: Date): Promise<number> {
-  const lines = await BankStatementLine.find({ matchStatus: "UNMATCHED", txnDate: { $gte: from, $lte: to } }).sort({ txnDate: 1, rowNo: 1 });
-  if (lines.length === 0) return 0;
-  const cands = await openCandidates(from, to);
+  const pad = MATCH_WINDOW_DAYS * DAY_MS;
+  const all = await BankStatementLine.find({
+    matchStatus: "UNMATCHED",
+    txnDate: { $gte: new Date(from.getTime() - pad), $lte: new Date(to.getTime() + pad) },
+  }).sort({ txnDate: 1, rowNo: 1 });
+  const inRange = (l: { txnDate: Date }) => l.txnDate >= from && l.txnDate <= to;
+  if (!all.some(inRange)) return 0;
+  const cands = await openCandidates(new Date(from.getTime() - pad), new Date(to.getTime() + pad));
   const results = autoMatch(
-    lines.map((l) => ({
+    all.map((l) => ({
       id: String(l._id),
       txnDate: l.txnDate,
       debit: l.debit,
@@ -220,13 +230,53 @@ export async function autoMatchRange(from: Date, to: Date): Promise<number> {
     })),
     cands,
   );
+  const writable = new Set(all.filter(inRange).map((l) => String(l._id)));
+  let n = 0;
   for (const r of results) {
-    await BankStatementLine.updateOne(
-      { _id: r.lineId, matchStatus: "UNMATCHED" },
-      { $set: { matchedPostingIds: r.postingIds, matchStatus: "AUTO", statusRank: BANK_MATCH_STATUS_RANK.AUTO } },
-    );
+    if (!writable.has(r.lineId)) continue; // a rival outside the range: seen, never written
+    const res = await claimLine(r.lineId, r.postingIds, "AUTO", { matchStatus: "UNMATCHED" });
+    if (res) n++;
   }
-  return results.length;
+  return n;
+}
+
+/**
+ * A matched posting was reversed: the line(s) holding it go back to UNMATCHED (every posting is
+ * released — the line no longer adds up) with a note, so the accountant re-matches them.
+ * IGNORED lines hold no postings and are untouched. Returns how many lines were released.
+ */
+export async function releaseLinesForReversedPosting(postingId: string): Promise<number> {
+  const lines = await BankStatementLine.find({ matchedPostingIds: new Types.ObjectId(postingId), matchStatus: { $in: ["AUTO", "MANUAL"] } });
+  for (const l of lines) {
+    l.matchedPostingIds = [];
+    l.matchStatus = "UNMATCHED";
+    l.statusRank = BANK_MATCH_STATUS_RANK.UNMATCHED;
+    l.note = [l.note, REVERSED_NOTE].filter(Boolean).join(" · ");
+    await l.save();
+  }
+  return lines.length;
+}
+
+export const REVERSED_NOTE = "matched entry was reversed";
+
+const isDuplicateKey = (e: unknown) => (e as { code?: number } | null)?.code === 11000;
+
+/**
+ * Atomic claim: the unique partial index on `matchedPostingIds` means a posting can sit on one
+ * line only — the write fails (returns false) if another line got there first. `guard` makes the
+ * write conditional on the line's own state.
+ */
+async function claimLine(lineId: string, postingIds: string[], status: "AUTO" | "MANUAL", guard: Record<string, unknown>): Promise<boolean> {
+  try {
+    const res = await BankStatementLine.updateOne(
+      { _id: lineId, ...guard },
+      { $set: { matchedPostingIds: postingIds.map((id) => new Types.ObjectId(id)), matchStatus: status, statusRank: BANK_MATCH_STATUS_RANK[status] } },
+    );
+    return res.matchedCount === 1;
+  } catch (e) {
+    if (isDuplicateKey(e)) return false;
+    throw e;
+  }
 }
 
 /** Re-run the auto-match over a month (postings are entered after the upload, day by day). */
@@ -355,10 +405,20 @@ export async function setManualMatch(lineId: string, postingIds: string[], actor
       );
     }
   }
-  line.matchedPostingIds = ids.map((id) => new Types.ObjectId(id));
-  line.matchStatus = ids.length > 0 ? "MANUAL" : "UNMATCHED";
-  line.statusRank = BANK_MATCH_STATUS_RANK[line.matchStatus];
-  await line.save();
+  if (ids.length > 0) {
+    // Atomic: the unique index on matchedPostingIds rejects the write if another line already holds
+    // one of these postings (two accountants clicking at once, or an upload landing in between).
+    const won = await claimLine(lineId, ids, "MANUAL", {});
+    if (!won) throw new FinanceError("এই পোস্টিং এইমাত্র অন্য লাইনে মেলানো হয়েছে — a posting was just claimed by another line");
+    line.matchedPostingIds = ids.map((id) => new Types.ObjectId(id));
+    line.matchStatus = "MANUAL";
+    line.statusRank = BANK_MATCH_STATUS_RANK.MANUAL;
+  } else {
+    line.matchedPostingIds = [];
+    line.matchStatus = "UNMATCHED";
+    line.statusRank = BANK_MATCH_STATUS_RANK.UNMATCHED;
+    await line.save();
+  }
   await writeAudit({
     eventKind: "BANK_STATEMENT_MATCHED",
     actorId: actor.userId,

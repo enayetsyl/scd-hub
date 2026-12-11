@@ -81,6 +81,11 @@ BankStatementLineSchema.index(
   { txnDate: 1, instrumentNo: 1, debit: 1, credit: 1, balance: 1, occurrence: 1 },
   { unique: true },
 );
+// A posting can be claimed by ONE line only — enforced by the database, not by a read-then-write.
+BankStatementLineSchema.index(
+  { matchedPostingIds: 1 },
+  { unique: true, partialFilterExpression: { "matchedPostingIds.0": { $exists: true } } },
+);
 BankStatementLineSchema.index({ matchStatus: 1, txnDate: -1 });
 BankStatementLineSchema.index({ statusRank: 1, txnDate: -1, rowNo: -1 });
 

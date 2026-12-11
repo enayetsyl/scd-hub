@@ -20,7 +20,9 @@ import {
   candidatePostingsForLine,
   setManualMatch,
   statementBalanceForDate,
+  REVERSED_NOTE,
 } from "../modules/finance/services/BankStatementService";
+import { reversePosting } from "../modules/finance/services/FinanceSnapshotService";
 import type { FinanceActor } from "../modules/finance/services/FinanceLedgerService";
 
 let mongo: MongoMemoryServer;
@@ -148,6 +150,82 @@ describe("matching", () => {
     await applyStatementImport(csv("10/06/2026,10/06/2026,Deposit,,,300,1300", "10/06/2026,10/06/2026,Deposit,,,400,1700"), "a.csv", ACTOR);
     expect((await BankStatementLine.findOne({ credit: 300 }))!.matchStatus).toBe("AUTO");
     expect((await BankStatementLine.findOne({ credit: 400 }))!.matchStatus).toBe("UNMATCHED");
+  });
+});
+
+describe("range edges, atomic claim, reversal", () => {
+  test("a rival line just outside the range blocks an ambiguous auto-match (and is not written itself)", async () => {
+    // one 500 posting on 10 Jun; two 500 deposits: 10 Jun (in range) and 12 Jun (outside) — a coin toss
+    await bankPosting("2026-06-10", 500);
+    await applyStatementImport(csv("10/06/2026,,Dep A,,,500,1500", "12/06/2026,,Dep B,,,500,2000"), "a.csv", ACTOR);
+    await BankStatementLine.updateMany({}, { $set: { matchStatus: "UNMATCHED", statusRank: 0, matchedPostingIds: [] } });
+    expect(await autoMatchRange(d("2026-06-01"), d("2026-06-10"))).toBe(0);
+    expect(await BankStatementLine.countDocuments({ matchStatus: "UNMATCHED" })).toBe(2);
+    // whole month sees both lines inside → still ambiguous
+    expect(await autoMatchRange(d("2026-06-01"), d("2026-06-30"))).toBe(0);
+  });
+
+  test("a lone line at the edge still matches, and an outside line is never written", async () => {
+    await bankPosting("2026-06-10", 500);
+    await bankPosting("2026-06-13", 700);
+    await applyStatementImport(csv("10/06/2026,,Dep A,,,500,1500", "13/06/2026,,Dep B,,,700,2200"), "a.csv", ACTOR);
+    await BankStatementLine.updateMany({}, { $set: { matchStatus: "UNMATCHED", statusRank: 0, matchedPostingIds: [] } });
+    expect(await autoMatchRange(d("2026-06-01"), d("2026-06-10"))).toBe(1);
+    expect((await BankStatementLine.findOne({ credit: 500 }))!.matchStatus).toBe("AUTO");
+    expect((await BankStatementLine.findOne({ credit: 700 }))!.matchStatus).toBe("UNMATCHED"); // outside [from,to]
+  });
+
+  test("manual claim is atomic — a posting already held by another line cannot be taken, even from a stale read", async () => {
+    const p = await bankPosting("2026-06-10", 900);
+    await applyStatementImport(csv("10/06/2026,,Dep A,,,900,1900", "11/06/2026,,Dep B,,,900,2800"), "a.csv", ACTOR);
+    await BankStatementLine.updateMany({}, { $set: { matchStatus: "UNMATCHED", statusRank: 0, matchedPostingIds: [] } });
+    const [a, b] = await BankStatementLine.find().sort({ txnDate: 1 });
+    // both pass validation (open posting), then race: exactly one wins
+    const results = await Promise.allSettled([
+      setManualMatch(String(a._id), [String(p._id)], ACTOR),
+      setManualMatch(String(b._id), [String(p._id)], ACTOR),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+    expect(await BankStatementLine.countDocuments({ matchedPostingIds: p._id })).toBe(1);
+    // the loser stays UNMATCHED
+    expect(await BankStatementLine.countDocuments({ matchStatus: "UNMATCHED" })).toBe(1);
+  });
+
+  test("the database refuses a second line holding the same posting", async () => {
+    const p = await bankPosting("2026-06-10", 900);
+    await applyStatementImport(csv("10/06/2026,,Dep A,,,900,1900", "11/06/2026,,Dep B,,,900,2800"), "a.csv", ACTOR);
+    await BankStatementLine.updateMany({}, { $set: { matchStatus: "UNMATCHED", statusRank: 0, matchedPostingIds: [] } });
+    const [a, b] = await BankStatementLine.find().sort({ txnDate: 1 });
+    await BankStatementLine.updateOne({ _id: a._id }, { $set: { matchedPostingIds: [p._id], matchStatus: "MANUAL" } });
+    await expect(BankStatementLine.updateOne({ _id: b._id }, { $set: { matchedPostingIds: [p._id], matchStatus: "MANUAL" } })).rejects.toThrow(/duplicate key/);
+  });
+
+  test("reversing a matched posting sends its line back to UNMATCHED with a note", async () => {
+    const p = await bankPosting("2026-06-10", 1500);
+    await applyStatementImport(csv("10/06/2026,,Dep,,,1500,2500"), "a.csv", ACTOR);
+    expect((await BankStatementLine.findOne())!.matchStatus).toBe("AUTO");
+    await reversePosting(String(p._id), ACTOR);
+    const line = (await BankStatementLine.findOne())!;
+    expect(line.matchStatus).toBe("UNMATCHED");
+    expect(line.statusRank).toBe(0);
+    expect(line.matchedPostingIds).toHaveLength(0);
+    expect(line.note).toBe(REVERSED_NOTE);
+    // and the reversed posting is not offered again
+    expect(await candidatePostingsForLine(String(line._id))).toEqual([]);
+  });
+
+  test("a line matched to several postings is released whole when one of them is reversed; unrelated lines stay", async () => {
+    const p1 = await bankPosting("2026-06-10", 300);
+    await bankPosting("2026-06-10", 200);
+    await bankPosting("2026-06-10", 50);
+    await applyStatementImport(csv("10/06/2026,,Dep,,,500,1500", "10/06/2026,,Other,,,50,1550"), "a.csv", ACTOR);
+    const multi = (await BankStatementLine.findOne({ credit: 500 }))!;
+    expect(multi.matchedPostingIds).toHaveLength(2);
+    await reversePosting(String(p1._id), ACTOR);
+    expect((await BankStatementLine.findOne({ credit: 500 }))!.matchStatus).toBe("UNMATCHED");
+    expect((await BankStatementLine.findOne({ credit: 500 }))!.matchedPostingIds).toHaveLength(0);
+    expect((await BankStatementLine.findOne({ credit: 50 }))!.matchStatus).toBe("AUTO");
   });
 });
 
