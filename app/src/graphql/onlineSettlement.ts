@@ -4,7 +4,7 @@
  */
 import { gql } from "urql";
 
-export type OnlineStateT = "PENDING" | "SETTLED" | "SETTLED_MANUAL";
+export type OnlineStateT = "PENDING" | "SETTLED" | "SETTLED_MANUAL" | "BEFORE_STATEMENTS";
 
 export interface OnlineReceiptT {
   postingId: string;
@@ -31,6 +31,8 @@ export interface OnlineTotalsT {
   settledCount: number;
   settledTotal: number;
   manualCount: number;
+  beforeStatementsCount: number;
+  beforeStatementsTotal: number;
 }
 
 export interface OnlineAmbiguousT {
@@ -59,7 +61,7 @@ export const ONLINE_RECEIPTS_PAGE_QUERY = gql<
 export const ONLINE_SETTLEMENT_TOTALS_QUERY = gql<{ onlineSettlementTotals: OnlineTotalsT }, { month?: string | null }>`
   query OnlineSettlementTotals($month: String) {
     onlineSettlementTotals(month: $month) {
-      pendingCount pendingTotal oldestPendingDate oldestPendingAgeDays settledCount settledTotal manualCount
+      pendingCount pendingTotal oldestPendingDate oldestPendingAgeDays settledCount settledTotal manualCount beforeStatementsCount beforeStatementsTotal
     }
   }
 `;
@@ -94,5 +96,11 @@ export const UNSETTLE_ONLINE_RECEIPT = gql<{ unsettleOnlineReceipt: number }, { 
 export const SETTLE_ONLINE_RECEIPTS_TO_LINE = gql<{ settleOnlineReceiptsToLine: boolean }, { lineId: string; postingIds: string[] }>`
   mutation SettleOnlineReceiptsToLine($lineId: String!, $postingIds: [String!]!) {
     settleOnlineReceiptsToLine(lineId: $lineId, postingIds: $postingIds)
+  }
+`;
+
+export const SETTLE_ONLINE_MONTH_MANUAL = gql<{ settleOnlineMonthManual: number }, { month: string; note: string }>`
+  mutation SettleOnlineMonthManual($month: String!, $note: String!) {
+    settleOnlineMonthManual(month: $month, note: $note)
   }
 `;

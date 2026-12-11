@@ -16,6 +16,7 @@ import {
   SETTLE_ONLINE_RECEIPT_MANUAL,
   UNSETTLE_ONLINE_RECEIPT,
   SETTLE_ONLINE_RECEIPTS_TO_LINE,
+  SETTLE_ONLINE_MONTH_MANUAL,
   type OnlineReceiptT,
   type OnlineStateT,
 } from "../../graphql/onlineSettlement";
@@ -32,8 +33,9 @@ const STATE_LABEL: Record<OnlineStateT, () => string> = {
   PENDING: () => STR.finOnlPending,
   SETTLED: () => STR.finOnlSettled,
   SETTLED_MANUAL: () => STR.finOnlSettledManual,
+  BEFORE_STATEMENTS: () => STR.finOnlBeforeStatements,
 };
-const STATE_TONE: Record<OnlineStateT, "danger" | "ok" | "info"> = { PENDING: "danger", SETTLED: "ok", SETTLED_MANUAL: "info" };
+const STATE_TONE: Record<OnlineStateT, "danger" | "ok" | "info" | "muted"> = { PENDING: "danger", SETTLED: "ok", SETTLED_MANUAL: "info", BEFORE_STATEMENTS: "muted" };
 
 export default function OnlinePaymentsScreen(): React.ReactElement {
   const { can } = useAuth();
@@ -58,6 +60,8 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
 
   const [, runAuto] = useMutation(AUTO_SETTLE_ONLINE_PAYMENTS);
   const [, runToLine] = useMutation(SETTLE_ONLINE_RECEIPTS_TO_LINE);
+  const [, runMonth] = useMutation(SETTLE_ONLINE_MONTH_MANUAL);
+  const [monthNote, setMonthNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
@@ -78,6 +82,18 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
     if (res.error) return setError(friendlyError(res.error));
     const r = res.data?.autoSettleOnlinePayments;
     setOk(`${STR.finOnlAutoDone} ${r?.settled ?? 0} · ${STR.finOnlAmbiguousTitle}: ${r?.ambiguous ?? 0}`);
+    reload();
+  }
+
+  async function onSettleMonth(): Promise<void> {
+    if (!month || !monthOk || monthNote.trim() === "") return;
+    setBusy(true);
+    setError(null);
+    const res = await runMonth({ month, note: monthNote });
+    setBusy(false);
+    if (res.error) return setError(friendlyError(res.error));
+    setMonthNote("");
+    setOk(`${STR.finOnlMonthSettleDone} ${res.data?.settleOnlineMonthManual ?? 0}`);
     reload();
   }
 
@@ -114,6 +130,9 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
                 <Row label={STR.finOnlOldest} value={`${totals.oldestPendingDate?.slice(0, 10) ?? ""} · ${totals.oldestPendingAgeDays} ${STR.finOnlDays}`} />
               ) : null}
               <Row label={STR.finOnlSettled} value={`${totals.settledCount} · ${money(totals.settledTotal)}`} />
+              {totals.beforeStatementsCount > 0 ? (
+                <Row label={STR.finOnlBeforeStatementsRow} value={`${totals.beforeStatementsCount} · ${money(totals.beforeStatementsTotal)}`} />
+              ) : null}
             </View>
           ) : null}
           {canWrite ? <Button title={STR.finOnlAutoRun} variant="secondary" onPress={onAuto} loading={busy} disabled={busy} /> : null}
@@ -143,6 +162,15 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
             ))}
           </ChipRow>
         </Card>
+
+        {canWrite && month !== "" && monthOk ? (
+          <Card>
+            <Body style={{ fontWeight: "700" }}>{STR.finOnlMonthSettleTitle}</Body>
+            <Muted>{STR.finOnlMonthSettleHint}</Muted>
+            <Field label={STR.finNote} value={monthNote} onChangeText={setMonthNote} multiline />
+            <Button title={STR.finOnlMonthSettleBtn} variant="secondary" onPress={onSettleMonth} loading={busy} disabled={busy || monthNote.trim() === ""} />
+          </Card>
+        ) : null}
 
         {listQ.fetching && rows.length === 0 ? (
           <Loader label={STR.loading} />
@@ -208,7 +236,7 @@ function ReceiptCard({
   }
 
   return (
-    <Card onPress={() => (selectable ? onToggleSelect() : setOpen(!open))}>
+    <Card onPress={() => (selectable ? onToggleSelect() : setOpen(!open))} style={row.state === "BEFORE_STATEMENTS" ? { opacity: 0.55 } : undefined}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), alignItems: "center" }}>
         <Badge text={STATE_LABEL[row.state]()} tone={STATE_TONE[row.state]} />
         <Body style={{ fontWeight: "700" }}>{money(row.amount)}</Body>
@@ -226,7 +254,7 @@ function ReceiptCard({
       {open && canWrite ? (
         <View style={{ marginTop: space(2) }}>
           <Divider />
-          {row.state === "PENDING" ? (
+          {row.state === "PENDING" || row.state === "BEFORE_STATEMENTS" ? (
             <>
               <Field label={STR.finNote} value={note} onChangeText={setNote} multiline />
               <Button title={STR.finOnlSettleManual} disabled={busy || note.trim() === ""} onPress={() => run(settle({ postingId: row.postingId, note }))} />
