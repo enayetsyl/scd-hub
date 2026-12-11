@@ -16,6 +16,8 @@ export interface IImportCounts {
   skipped: number;
   studentNotFound: number; // = fee rows posted without a student link (studentNotLinked)
   invalid: number;
+  /** Rows deliberately never posted (owner ruling: e.g. the "Guardian Quran Study" ledger). */
+  excluded?: number;
 }
 
 export interface IFinanceImportBatch extends Document {
@@ -31,6 +33,9 @@ export interface IFinanceImportBatch extends Document {
   /** Uploaded CSV + optional voucher→school-id sidecar, kept so apply matches the dry run. */
   csvText?: string;
   sidecarText?: string | null;
+  /** Qard/IOU only: the lead's `alias,canonical` CSV and the optional `party,amount` opening split. */
+  aliasText?: string | null;
+  openingSplitText?: string | null;
   from?: string | null;
   to?: string | null;
   createdByUserId: Types.ObjectId;
@@ -38,7 +43,7 @@ export interface IFinanceImportBatch extends Document {
   applyingAt?: Date | null;
   appliedByUserId?: Types.ObjectId | null;
   appliedAt?: Date | null;
-  appliedCounts?: { postings: number; opening: boolean } | null;
+  appliedCounts?: { postings: number; opening: boolean; parties?: number } | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -52,6 +57,7 @@ const CountsSchema = new Schema<IImportCounts>(
     skipped: Number,
     studentNotFound: Number,
     invalid: Number,
+    excluded: Number,
   },
   { _id: false },
 );
@@ -67,13 +73,15 @@ const FinanceImportBatchSchema = new Schema<IFinanceImportBatch>(
     reportJson: { type: String, required: true },
     csvText: { type: String, select: false },
     sidecarText: { type: String, default: null, select: false },
+    aliasText: { type: String, default: null, select: false },
+    openingSplitText: { type: String, default: null, select: false },
     from: { type: String, default: null },
     to: { type: String, default: null },
     createdByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
     applyingAt: { type: Date, default: null },
     appliedByUserId: { type: Schema.Types.ObjectId, ref: "User", default: null },
     appliedAt: { type: Date, default: null },
-    appliedCounts: { type: new Schema({ postings: Number, opening: Boolean }, { _id: false }), default: null },
+    appliedCounts: { type: new Schema({ postings: Number, opening: Boolean, parties: Number }, { _id: false }), default: null },
   },
   { timestamps: true },
 );

@@ -120,11 +120,11 @@ describe("head map + planner", () => {
     const items = plan({ existingKeys: new Set([sourceKey("Sylhet Branch", "2026-01-02", "V-1002", 1)]), sidecar: new Map([["V-1001", { schoolId: "SYN-1", name: "Syn One" }]]), knownSchoolIds: new Set(["SYN-1"]) });
     expect(items).toHaveLength(9);
     const n = (a: string) => items.filter((i) => i.action === a).length;
-    // V-1001 x2 fee, V-1005 deposit, V-1007 withdrawal, V-1009 exam fee = 5 NEW; V-1002 duplicate;
-    // V-1003 + V-1008 (zakat) unmapped; V-1006 IOU skipped
-    expect([n("NEW"), n("DUPLICATE"), n("UNMAPPED"), n("SKIPPED")]).toEqual([5, 1, 2, 1]);
-    expect(by(items, "V-1008").action).toBe("UNMAPPED"); // zakat waits for the owner
-    expect(by(items, "V-1006").reason).toMatch(/S4/);
+    // V-1001 x2 fee, V-1005 deposit, V-1007 withdrawal, V-1008 zakat (pass-through), V-1009 exam fee = 6 NEW;
+    // V-1002 duplicate; V-1003 unmapped; V-1006 IOU skipped (the Qard/IOU export carries it)
+    expect([n("NEW"), n("DUPLICATE"), n("UNMAPPED"), n("SKIPPED")]).toEqual([6, 1, 1, 1]);
+    expect(by(items, "V-1008").posting).toMatchObject({ kind: "OTHER_INCOME", incomeHead: "ZAKAT_RECEIVED" });
+    expect(by(items, "V-1006").reason).toMatch(/Qard\/IOU/);
   });
   test("a fee keeps its fee head and links when the sidecar id is on the roster", () => {
     const items = plan({ sidecar: new Map([["V-1001", { schoolId: "SYN-1", name: "Syn One" }]]), knownSchoolIds: new Set(["SYN-1"]) });

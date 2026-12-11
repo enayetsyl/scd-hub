@@ -34,8 +34,9 @@ export interface EximusHeadRule {
   prefix: string;
   /** Which column the money is in: IN = deposit, OUT = withdrawal. */
   direction: EximusDirection;
-  /** SKIP = recognised but deliberately not imported in this step (see `reason`). */
-  kind: FinancePostingKind | "SKIP";
+  /** SKIP = recognised but deliberately not imported from THIS ledger (see `reason`).
+   *  EXCLUDE = owner ruling: never tracked in the app; reported with its net, never posted. */
+  kind: FinancePostingKind | "SKIP" | "EXCLUDE";
   feeHead?: FinanceStudentFeeHead;
   incomeHead?: FinanceIncomeHead;
   expenseHead?: FinanceExpenseHead;
@@ -47,14 +48,17 @@ export interface EximusHeadRule {
   reason?: string;
 }
 
-const QARD_IOU_ONCE = "Qard/IOU register movement — imported ONCE as a QardIouEntry in step S4 (it carries both sides, D-#233)";
+const QARD_IOU_ONCE = "Qard/IOU register movement — imported ONCE as a QardIouEntry from the Qard/IOU ledger export (it carries both sides, D-#233)";
+/** Why rows to/from the "Guardian Quran Study" ledger are never posted (owner ruling, 11 Dec 2026). */
+export const EXCLUDED_LEDGER_REASON = "owner ruling: not tracked in the app";
 const PAIRED = "mirror of a Cash-side transfer — imported once from the Cash export";
 
 /**
  * THE HEAD MAP — built from the real Eximus head list (S0 data map, 2026-12-11; head TEXT only,
  * no names/amounts). Longest prefix wins within a direction. Anything not matched is UNMAPPED in
- * the dry run and is not posted. Deliberately left unmapped until the owner decides:
- *   • Zakat received / paid out;  • transfers to/from the "Guardian Quran Study" ledger.
+ * the dry run and is not posted. Owner rulings (11 Dec 2026): Zakat in/out = PASS-THROUGH heads
+ * (own section, never income/expense); transfers to/from the "Guardian Quran Study" ledger are
+ * EXCLUDED (reported with their net, never posted).
  */
 export const EXIMUS_HEAD_RULES: readonly EximusHeadRule[] = [
   // --- money IN: student fees (FEE_COLLECTION; linked to a student through the id sidecar)
@@ -76,6 +80,7 @@ export const EXIMUS_HEAD_RULES: readonly EximusHeadRule[] = [
   { prefix: "education board reg", direction: "IN", kind: "OTHER_INCOME", incomeHead: "EXAM_FEE" },
   { prefix: "id card fee", direction: "IN", kind: "OTHER_INCOME", incomeHead: "ID_CARD_FEE" },
   { prefix: "others", direction: "IN", kind: "OTHER_INCOME", incomeHead: "OTHER" },
+  { prefix: "zakat", direction: "IN", kind: "OTHER_INCOME", incomeHead: "ZAKAT_RECEIVED" },
   // --- money OUT: expenses
   { prefix: "salary", direction: "OUT", kind: "EXPENSE", expenseHead: "SALARY" },
   { prefix: "rent", direction: "OUT", kind: "EXPENSE", expenseHead: "RENT" },
@@ -102,12 +107,16 @@ export const EXIMUS_HEAD_RULES: readonly EximusHeadRule[] = [
   { prefix: "assets", direction: "OUT", kind: "EXPENSE", expenseHead: "ASSETS" },
   { prefix: "electric equipment", direction: "OUT", kind: "EXPENSE", expenseHead: "ELECTRIC_EQUIPMENT" },
   { prefix: "others", direction: "OUT", kind: "EXPENSE", expenseHead: "OTHER" },
+  { prefix: "zakat", direction: "OUT", kind: "EXPENSE", expenseHead: "ZAKAT_PASSED_ON" },
   // --- Cash <-> Bank: one TRANSFER posting, from the Cash export; the Bank export's mirror rows are skipped
   { prefix: "transfer out to bank", direction: "OUT", kind: "TRANSFER", fromLedger: "CASH", toLedger: "BANK", movementHead: "BANK_DEPOSIT" },
   { prefix: "transfer in from bank", direction: "IN", kind: "TRANSFER", fromLedger: "BANK", toLedger: "CASH", movementHead: "BANK_WITHDRAWAL" },
   { prefix: "transfer in from cash", direction: "IN", kind: "SKIP", reason: PAIRED },
   { prefix: "transfer out to cash", direction: "OUT", kind: "SKIP", reason: PAIRED },
-  // --- Qard / IOU movements (step S4)
+  // --- the "Guardian Quran Study" ledger is not tracked in the app (owner ruling)
+  { prefix: "transfer in from guardian quran study", direction: "IN", kind: "EXCLUDE", reason: EXCLUDED_LEDGER_REASON },
+  { prefix: "transfer out to guardian quran study", direction: "OUT", kind: "EXCLUDE", reason: EXCLUDED_LEDGER_REASON },
+  // --- Qard / IOU movements (the cash side is imported with the Qard/IOU ledger export, step S4)
   { prefix: "transfer out to qard", direction: "OUT", kind: "SKIP", reason: QARD_IOU_ONCE },
   { prefix: "transfer in from qard", direction: "IN", kind: "SKIP", reason: QARD_IOU_ONCE },
   { prefix: "transfer out to iou", direction: "OUT", kind: "SKIP", reason: QARD_IOU_ONCE },
@@ -133,4 +142,102 @@ export function mapEximusHead(
     if (best === null || r.prefix.length > best.prefix.length) best = r;
   }
   return best;
+}
+
+// ---------------------------------------------------------------------------
+// Qard / IOU ledger exports (step S4)
+// ---------------------------------------------------------------------------
+
+/** A Qard/IOU ledger row is "Transfer In from <Cash|Bank|Online Payment> (Syl)<free text>" (money
+ *  lent out: deposit into the control ledger) or "Transfer Out to <…>" (money repaid: withdrawal). */
+export interface QardIouHead {
+  /** "IN" = the head says "Transfer In from …" (deposit); "OUT" = "Transfer Out to …". */
+  direction: EximusDirection;
+  /** The cash-side ledger the money moved through. */
+  mode: "CASH" | "BANK" | "ONLINE";
+  /** The text after the head: the party, voucher notes, … (original case). */
+  freeText: string;
+}
+
+const COUNTERPART_MODE: Record<string, "CASH" | "BANK" | "ONLINE"> = {
+  cash: "CASH",
+  bank: "BANK",
+  "online payment": "ONLINE",
+  online: "ONLINE",
+};
+
+/** Parse a Qard/IOU-ledger head; null when it is not a Cash/Bank/Online transfer. */
+export function parseQardIouHead(particulars: string): QardIouHead | null {
+  const text = String(particulars ?? "").replace(/\s+/g, " ").trim();
+  const m = /^transfer (in from|out to) (cash|bank|online payment|online)\b\s*(?:\([^)]*\))?\s*/i.exec(text);
+  if (!m) return null;
+  return {
+    direction: m[1].toLowerCase() === "in from" ? "IN" : "OUT",
+    mode: COUNTERPART_MODE[m[2].toLowerCase()],
+    freeText: text.slice(m[0].length).trim(),
+  };
+}
+
+/** Honorific / kinship words dropped when matching a party (generic; no names). */
+export const PARTY_HONORIFICS: readonly string[] = [
+  "bhai", "bhaiya", "bhaia", "apa", "apu", "ustaz", "ustad", "ustaza", "ustadh", "ustadha", "khala", "khalu", "mama", "mami", "chacha", "chachi",
+  "sir", "madam", "mr", "mrs", "ms", "dr", "janab", "hafez", "hafiz", "alhaj", "haji",
+];
+/** Leading words that say what the money was, not who it was with ("Returned from X", "To X"). */
+const PARTY_NOISE_PREFIXES: readonly string[] = [
+  "returned from", "return from", "refunded from", "refund from", "refunded to", "refund to", "received from", "paid to", "paid back by",
+  "bill returned by", "bill returned", "from", "to", "by", "on", "for",
+];
+
+/**
+ * CODE-CONTROLLED alias table for Qard/IOU parties: normalised spelling → the name to file it under.
+ * Kept GENERIC in the repo (no real names). The real list is loaded at import time from a CSV
+ * (`alias,canonical` per line) like the student sidecar — see `parseAliasCsv` in the server.
+ */
+export const EXIMUS_PARTY_ALIASES: Readonly<Record<string, string>> = {};
+
+const lettersOnly = (t: string): string =>
+  t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, " ").replace(/\s+/g, " ").trim();
+
+/** The text of a free-text field with its leading "from/to/returned from…" words removed. */
+export function stripPartyNoise(text: string): string {
+  let t = String(text ?? "").replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+  for (let guard = 0; guard < 4; guard++) {
+    const low = t.toLowerCase();
+    const hit = PARTY_NOISE_PREFIXES.find((p) => low === p || low.startsWith(p + " "));
+    if (!hit) break;
+    t = t.slice(hit.length).trim();
+  }
+  return t;
+}
+
+/** The matching key of a party text: case, spaces, punctuation and honorifics ignored. "" = no party. */
+export function normalisePartyKey(text: string): string {
+  const tokens = lettersOnly(stripPartyNoise(text)).split(" ").filter((w) => w && !PARTY_HONORIFICS.includes(w));
+  const key = tokens.join(" ");
+  // A bare voucher/reference ("V-1234") or digits only is not a person.
+  if (!key || /^(v|vch|voucher)?\s*\d+$/.test(key)) return "";
+  return key;
+}
+
+/** Key → the alias target's key (the alias table is normalised the same way; chains of one hop). */
+export function resolvePartyKey(text: string, aliases: ReadonlyMap<string, string>): string {
+  const key = normalisePartyKey(text);
+  return key && aliases.has(key) ? (aliases.get(key) as string) : key;
+}
+
+/** Build the alias lookup from `alias → canonical` pairs (both sides normalised; the canonical text is kept for display). */
+export function buildAliasMap(
+  pairs: ReadonlyArray<readonly [string, string]>,
+): { keys: Map<string, string>; display: Map<string, string> } {
+  const keys = new Map<string, string>();
+  const display = new Map<string, string>();
+  for (const [alias, canonical] of pairs) {
+    const a = normalisePartyKey(alias);
+    const c = normalisePartyKey(canonical);
+    if (!a || !c || a === c) continue;
+    keys.set(a, c);
+    if (!display.has(c)) display.set(c, String(canonical).trim());
+  }
+  return { keys, display };
 }

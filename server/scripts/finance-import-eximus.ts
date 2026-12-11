@@ -3,6 +3,8 @@
  * batch row); APPLY=1 writes, and only with CONFIRM_DB=<the databaseName printed above>.
  *
  *   npx tsx server/scripts/finance-import-eximus.ts <file.csv> --ledger CASH [--branch "Sylhet Branch"] [--ids vouchers.csv] [--from 2026-01-01] [--to 2026-11-30]
+ *   Qard/IOU ledgers: --ledger QARD_CONTROL|IOU_CONTROL [--aliases aliases.csv] [--opening-split split.csv]
+ *     aliases.csv = lines `alias,canonical` (the lead's real list — never committed); split.csv = lines `party,amount`.
  *   APPLY=1 CONFIRM_DB=<databaseName> ACTOR_USER_ID=<User _id> npx tsx server/scripts/finance-import-eximus.ts <file.csv> --ledger CASH
  *
  * Uses MONGODB_URI from env (never printed); prints databaseName first — check it before APPLY=1.
@@ -17,6 +19,7 @@ dotenv.config({ path: path.resolve(__dirname, "../../.env") });
 import mongoose from "mongoose";
 import { connectDb, disconnectDb } from "../src/db";
 import { FinancePosting } from "../src/modules/finance/models/FinancePosting";
+import { QardIouEntry } from "../src/modules/finance/models/QardIouEntry";
 import { FinanceImportBatch } from "../src/modules/finance/models/FinanceImportBatch";
 import { dryRun, apply, previewImport } from "../src/modules/finance/services/EximusImportService";
 
@@ -29,7 +32,7 @@ async function main(): Promise<void> {
   const file = process.argv[2];
   const ledger = arg("--ledger");
   if (!file || file.startsWith("--") || !ledger) {
-    console.error('usage: finance-import-eximus.ts <file.csv> --ledger CASH|BANK|ONLINE|QARD_CONTROL|IOU_CONTROL [--branch "Sylhet Branch"] [--ids vouchers.csv] [--from YYYY-MM-DD] [--to YYYY-MM-DD]');
+    console.error('usage: finance-import-eximus.ts <file.csv> --ledger CASH|BANK|ONLINE|QARD_CONTROL|IOU_CONTROL [--branch "Sylhet Branch"] [--ids vouchers.csv] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--aliases a.csv] [--opening-split s.csv]');
     process.exit(2);
   }
   const APPLY = process.env.APPLY === "1";
@@ -39,6 +42,8 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   const ids = arg("--ids");
+  const aliases = arg("--aliases");
+  const split = arg("--opening-split");
   await connectDb();
   const dbName = mongoose.connection.db?.databaseName ?? "(unknown)";
   console.log(`databaseName: ${dbName}`);
@@ -57,12 +62,15 @@ async function main(): Promise<void> {
     sidecarText: ids ? fs.readFileSync(ids, "utf8") : null,
     from: arg("--from") ?? null,
     to: arg("--to") ?? null,
+    aliasText: aliases ? fs.readFileSync(aliases, "utf8") : null,
+    openingSplitText: split ? fs.readFileSync(split, "utf8") : null,
   };
   if (!APPLY) {
     console.log(JSON.stringify(await previewImport(input), null, 2));
     console.log("(dry-run only — nothing was written. Re-run with APPLY=1 CONFIRM_DB=… ACTOR_USER_ID=… to write.)");
   } else {
     await FinancePosting.init();
+    await QardIouEntry.init();
     await FinanceImportBatch.init();
     const actor = { userId: actorId, role: "PRINCIPAL" };
     const { batch, report } = await dryRun(input, actor);
