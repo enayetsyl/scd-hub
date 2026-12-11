@@ -164,6 +164,7 @@ builder.mutationField("recordFinancePosting", (t) =>
       toLedger: t.arg.string({ required: false }),
       salaryBaseAmount: t.arg.float({ required: false }),
       salaryAdjustments: t.arg({ type: [SalaryAdjustmentInputRef], required: false }),
+      salaryRunId: t.arg.string({ required: false, description: "SALARY only: link the new posting to this approved_locked payroll run at once (D-#1726)." }),
     },
     resolve: (_root, args, ctx) =>
       recordPosting(
@@ -182,6 +183,7 @@ builder.mutationField("recordFinancePosting", (t) =>
           salaryAdjustments: args.salaryAdjustments ?? undefined,
         },
         actorOf(ctx),
+        { salaryRunId: args.salaryRunId ?? null },
       ),
   }),
 );

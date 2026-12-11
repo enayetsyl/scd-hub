@@ -240,6 +240,8 @@ export type AuditEventKind =
   | "FINANCE_POSTING_RECORDED"    // a finance money event (fee/income/expense/transfer) appended (Finance FIN-2A, §3.A/J-FIN2-1, D-#224)
   | "FINANCE_IMPORT_STUDENTS_LINKED" // imported Eximus fee postings linked to their Student after the fact (only studentId null→id; finance adoption S1)
   | "FINANCE_IMPORT_APPLIED"      // an Eximus export batch written into the finance ledgers (finance adoption S1; counts in meta)
+  | "SALARY_POSTING_LINKED"       // SALARY expense postings linked to an HR payroll run (finance adoption S5, D-#1726; ids in meta, no per-staff data)
+  | "SALARY_POSTING_UNLINKED"     // a SALARY posting's link to a payroll run removed (S5, D-#1726)
   | "FINANCE_POSTING_REVERSED"    // a reversing posting appended against an original (a correction, never an edit/delete — FIN-2A, J-FIN2-2, D-#224)
   | "FEE_SUPPORT_ALLOCATION_SET"  // a zakat/3rd-party fee-support allocation declared/re-declared (effective-dated, append-only — Finance FIN-2B, §3.B, D-#226)
   | "PROVIDER_RECEIPT_RECORDED"   // a fee-support provider's payment against its receivable recorded (Finance FIN-2B, §3.B/J-FIN2-6)
