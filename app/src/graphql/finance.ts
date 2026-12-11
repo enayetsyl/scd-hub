@@ -935,5 +935,59 @@ export const EXIMUS_DAY_CHECKS_PAGE_QUERY = gql<
 export const EXIMUS_LATEST_CHECKS_QUERY = gql<{ financeEximusLatestChecks: EximusDayCheckT[] }, Record<string, never>>`
   query FinanceEximusLatestChecks {
     financeEximusLatestChecks { ${EXIMUS_DAY_CHECK_FIELDS} }
+// ---------------------------------------------------------------------------
+// S5 (D-#1726) — SALARY postings ↔ HR payroll run (net total only; no per-staff amounts)
+// ---------------------------------------------------------------------------
+
+export interface SalaryPostingRowT {
+  id: string;
+  date: string;
+  mode: string;
+  amount: number;
+  note: string | null;
+  linkedRunId: string | null;
+}
+export interface SalaryMonthT {
+  monthKey: string;
+  run: { id: string; netTotal: number; payslipCount: number } | null;
+  postingTotal: number;
+  linkedTotal: number;
+  difference: number | null;
+  linked: SalaryPostingRowT[];
+  unlinked: SalaryPostingRowT[];
+}
+const SALARY_POSTING_FIELDS = `id date mode amount note linkedRunId`;
+export const FINANCE_SALARY_YEAR_QUERY = gql<{ financeSalaryYear: SalaryMonthT[] }, { year: number }>`
+  query FinanceSalaryYear($year: Int!) {
+    financeSalaryYear(year: $year) {
+      monthKey
+      run { id netTotal payslipCount }
+      postingTotal
+      linkedTotal
+      difference
+      linked { ${SALARY_POSTING_FIELDS} }
+      unlinked { ${SALARY_POSTING_FIELDS} }
+    }
+  }
+`;
+export const LINK_SALARY_POSTINGS = gql<
+  { linkSalaryPostings: number },
+  { runId: string; postingIds: string[]; note?: string | null }
+>`
+  mutation LinkSalaryPostings($runId: String!, $postingIds: [String!]!, $note: String) {
+    linkSalaryPostings(runId: $runId, postingIds: $postingIds, note: $note)
+  }
+`;
+export const UNLINK_SALARY_POSTING = gql<{ unlinkSalaryPosting: boolean }, { postingId: string }>`
+  mutation UnlinkSalaryPosting($postingId: String!) {
+    unlinkSalaryPosting(postingId: $postingId)
+  }
+`;
+export const POST_SALARY_FROM_RUN = gql<
+  { postSalaryFromRun: string },
+  { runId: string; mode: string; date: string; amount?: number | null; note?: string | null }
+>`
+  mutation PostSalaryFromRun($runId: String!, $mode: String!, $date: String!, $amount: Float, $note: String) {
+    postSalaryFromRun(runId: $runId, mode: $mode, date: $date, amount: $amount, note: $note)
   }
 `;
