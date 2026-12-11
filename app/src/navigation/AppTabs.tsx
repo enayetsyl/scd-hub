@@ -410,6 +410,7 @@ import DailySnapshotScreen from "../screens/finance/DailySnapshotScreen";
 import FeesZakatScreen from "../screens/finance/FeesZakatScreen";
 import QardIouScreen from "../screens/finance/QardIouScreen";
 import ReconciliationScreen from "../screens/finance/ReconciliationScreen";
+import SalaryLinkScreen from "../screens/finance/SalaryLinkScreen";
 import BankStatementScreen from "../screens/finance/BankStatementScreen";
 import OnlinePaymentsScreen from "../screens/finance/OnlinePaymentsScreen";
 import BudgetScreen from "../screens/finance/BudgetScreen";
@@ -1705,6 +1706,7 @@ function FinanceNavigator(): React.ReactElement {
       <FinanceStack.Screen name="FeesZakat" component={FeesZakatScreen} options={{ title: STR.finFeesZakatTitle }} />
       <FinanceStack.Screen name="QardIou" component={QardIouScreen} options={{ title: STR.finQardIouTitle }} />
       <FinanceStack.Screen name="Reconciliation" component={ReconciliationScreen} options={{ title: STR.finReconTitle }} />
+      <FinanceStack.Screen name="FinanceSalary" component={SalaryLinkScreen} options={{ title: STR.finSalTitle }} />
       <FinanceStack.Screen name="BankStatement" component={BankStatementScreen} options={{ title: STR.finBankStmtTitle }} />
       <FinanceStack.Screen name="OnlinePayments" component={OnlinePaymentsScreen} options={{ title: STR.finOnlTitle }} />
       <FinanceStack.Screen name="Budget" component={BudgetScreen} options={{ title: STR.finBudgetTitle }} />
