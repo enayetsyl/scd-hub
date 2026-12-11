@@ -411,6 +411,7 @@ import FeesZakatScreen from "../screens/finance/FeesZakatScreen";
 import QardIouScreen from "../screens/finance/QardIouScreen";
 import ReconciliationScreen from "../screens/finance/ReconciliationScreen";
 import SalaryLinkScreen from "../screens/finance/SalaryLinkScreen";
+import BankStatementScreen from "../screens/finance/BankStatementScreen";
 import BudgetScreen from "../screens/finance/BudgetScreen";
 import FinanceDashboardScreen from "../screens/finance/FinanceDashboardScreen";
 import HrHomeScreen from "../screens/hr/HrHomeScreen";
@@ -1705,6 +1706,7 @@ function FinanceNavigator(): React.ReactElement {
       <FinanceStack.Screen name="QardIou" component={QardIouScreen} options={{ title: STR.finQardIouTitle }} />
       <FinanceStack.Screen name="Reconciliation" component={ReconciliationScreen} options={{ title: STR.finReconTitle }} />
       <FinanceStack.Screen name="FinanceSalary" component={SalaryLinkScreen} options={{ title: STR.finSalTitle }} />
+      <FinanceStack.Screen name="BankStatement" component={BankStatementScreen} options={{ title: STR.finBankStmtTitle }} />
       <FinanceStack.Screen name="Budget" component={BudgetScreen} options={{ title: STR.finBudgetTitle }} />
       <FinanceStack.Screen name="FinanceDashboard" component={FinanceDashboardScreen} options={{ title: STR.finDashboardTitle }} />
     </FinanceStack.Navigator>

@@ -483,12 +483,15 @@ export const QARD_IOU_PARTY_ENTRIES_QUERY = gql<
 export interface ReconciliationEntryT {
   id: string;
   date: string;
-  bankStatementBalance: number;
+  bankStatementBalance: number | null;
+  /** STATEMENT (last line of that day) | STATEMENT_CARRIED (earlier day's last line) | MANUAL (typed). */
+  bankBalanceSource: string | null;
+  bankBalanceLineDate: string | null;
   appBankBalance: number;
-  bankDiff: number;
-  eximusClosing: FinanceLedgerVecT;
+  bankDiff: number | null;
+  eximusClosing: FinanceLedgerVecT | null;
   appClosing: FinanceLedgerVecT;
-  eximusDiff: FinanceLedgerVecT;
+  eximusDiff: FinanceLedgerVecT | null;
   note: string | null;
   createdAt: string;
 }
@@ -498,13 +501,13 @@ export interface EximusClosingInput {
   ONLINE: number;
 }
 
-const RECON_FIELDS = `id date bankStatementBalance appBankBalance bankDiff eximusClosing { ${LEDGER_VEC} } appClosing { ${LEDGER_VEC} } eximusDiff { ${LEDGER_VEC} } note createdAt`;
+const RECON_FIELDS = `id date bankStatementBalance bankBalanceSource bankBalanceLineDate appBankBalance bankDiff eximusClosing { ${LEDGER_VEC} } appClosing { ${LEDGER_VEC} } eximusDiff { ${LEDGER_VEC} } note createdAt`;
 
 export const RECORD_RECONCILIATION = gql<
   { recordReconciliation: ReconciliationEntryT },
-  { date: string; bankStatementBalance: number; eximusClosing: EximusClosingInput; note?: string | null }
+  { date: string; bankStatementBalance?: number | null; eximusClosing?: EximusClosingInput | null; note?: string | null }
 >`
-  mutation RecordReconciliation($date: String!, $bankStatementBalance: Float!, $eximusClosing: FinanceLedgerTripleInput!, $note: String) {
+  mutation RecordReconciliation($date: String!, $bankStatementBalance: Float, $eximusClosing: FinanceLedgerTripleInput, $note: String) {
     recordReconciliation(date: $date, bankStatementBalance: $bankStatementBalance, eximusClosing: $eximusClosing, note: $note) {
       ${RECON_FIELDS}
     }
@@ -742,8 +745,8 @@ export const FINANCE_MONTHLY_REPORT_QUERY = gql<
 
 export interface FinanceReconSummaryT {
   date: string;
-  bankDiff: number;
-  eximusDiff: FinanceLedgerVecT;
+  bankDiff: number | null;
+  eximusDiff: FinanceLedgerVecT | null;
 }
 export interface FinanceYearOverviewT {
   academicYearId: string;
