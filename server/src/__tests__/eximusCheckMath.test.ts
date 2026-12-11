@@ -33,17 +33,50 @@ test("identical rows are interchangeable: min(n, m) pair up, the rest stay unmat
 });
 
 test("not-interchangeable candidates are listed as ambiguous, never guessed", () => {
-  // e1 has no head rule (matches anything); e2 is tuition. a1 tuition, a2 sadaka → e2 can only take a1, e1 could take either.
-  const r = matchItems(
-    [ex(1, "2026-12-08", 500, null), ex(2, "2026-12-08", 500, "FEE:TUITION")],
-    [ap("a1", "2026-12-08", 500, "FEE:TUITION"), ap("a2", "2026-12-08", 500, "INC:SADAKA")],
-  );
+  // one Eximus row with no head rule could be either app posting (tuition or sadaka)
+  const r = matchItems([ex(1, "2026-12-08", 500, null)], [ap("a1", "2026-12-08", 500, "FEE:TUITION"), ap("a2", "2026-12-08", 500, "INC:SADAKA")]);
   expect(r.matched).toEqual([]);
   expect(r.ambiguous).toHaveLength(1);
-  expect(r.ambiguous[0].eximus).toHaveLength(2);
+  expect(r.ambiguous[0].eximus).toHaveLength(1);
   expect(r.ambiguous[0].app).toHaveLength(2);
   expect(r.eximusOnly).toEqual([]);
   expect(r.appOnly).toEqual([]);
+});
+
+test("1 Eximus row (no student id) vs 2 app postings with different student ids is ambiguous", () => {
+  const r = matchItems([ex(1, "2026-12-08", 500, "FEE:TUITION")], [ap("a1", "2026-12-08", 500, "FEE:TUITION", "S1"), ap("a2", "2026-12-08", 500, "FEE:TUITION", "S2")]);
+  expect(r.matched).toEqual([]);
+  expect(r.ambiguous).toHaveLength(1);
+  expect(r.appOnly).toEqual([]);
+  expect(r.eximusOnly).toEqual([]);
+});
+
+test("the bigger side interchangeable (same date, amount, head, student) pairs off; the rest is left over", () => {
+  const r = matchItems([ex(1, "2026-12-08", 500, "FEE:TUITION", "S1")], [ap("a1", "2026-12-08", 500, "FEE:TUITION", "S1"), ap("a2", "2026-12-08", 500, "FEE:TUITION", "S1")]);
+  expect(r.matched).toHaveLength(1);
+  expect(r.appOnly).toHaveLength(1);
+  expect(r.ambiguous).toEqual([]);
+});
+
+test("±1-day chain: E1(D)–A1(D+1), E2(D+1)–A2(D+2) pairs E1–A1 and E2–A2 (same-day-first would steal)", () => {
+  const r = matchItems(
+    [ex(1, "2026-12-08", 100, "FEE:TUITION"), ex(2, "2026-12-09", 100, "FEE:TUITION")],
+    [ap("A1", "2026-12-09", 100, "FEE:TUITION"), ap("A2", "2026-12-10", 100, "FEE:TUITION")],
+  );
+  expect(r.ambiguous).toEqual([]);
+  expect(r.eximusOnly).toEqual([]);
+  expect(r.appOnly).toEqual([]);
+  expect(r.matched.map((m) => `${m.eximus.rowNo}-${m.app.id}`).sort()).toEqual(["1-A1", "2-A2"]);
+});
+
+test("a group with no complete pairing is ambiguous as a whole", () => {
+  // E1(D) and E2(D) both link only to A1(D+1)… A2(D+2) links E3 only; E1/E2 compete for A1 → nothing is guessed
+  const r = matchItems(
+    [ex(1, "2026-12-08", 100, "FEE:TUITION", "S1"), ex(2, "2026-12-08", 100, "FEE:TUITION", "S2"), ex(3, "2026-12-10", 100, "FEE:TUITION", "S3")],
+    [ap("A1", "2026-12-09", 100, "FEE:TUITION"), ap("A2", "2026-12-09", 100, "FEE:TUITION", "S3"), ap("A3", "2026-12-11", 100, "FEE:TUITION", "S9")],
+  );
+  expect(r.ambiguous.length).toBeGreaterThan(0);
+  expect(r.matched).toEqual([]);
 });
 
 test("same day + head + student with another amount is a possible typo (listed, still unmatched)", () => {
