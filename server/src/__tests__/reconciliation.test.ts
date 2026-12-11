@@ -12,6 +12,8 @@ const mockQard: Row[] = [];
 const mockRecons: Row[] = [];
 let mockSeq = 0;
 const mockAudits: Array<Record<string, unknown>> = [];
+let mockStatementLine: { balance: number; txnDate: Date } | null = null;
+let mockLaterLine = false;
 
 const matchVal = (rv: unknown, cond: unknown): boolean => {
   if (cond && typeof cond === "object" && !(cond instanceof Date)) {
@@ -48,6 +50,9 @@ jest.mock("../modules/finance/models/LedgerOpeningBalance", () => ({ LedgerOpeni
 jest.mock("../modules/finance/models/FinancePosting", () => ({ FinancePosting: makeModel(mockPostings, "fp") }));
 jest.mock("../modules/finance/models/QardIouEntry", () => ({ QardIouEntry: makeModel(mockQard, "qe") }));
 jest.mock("../modules/finance/models/ReconciliationEntry", () => ({ ReconciliationEntry: makeModel(mockRecons, "rc") }));
+jest.mock("../modules/finance/models/BankStatementLine", () => ({
+  BankStatementLine: { findOne: () => ({ sort: () => Promise.resolve(mockStatementLine) }), exists: () => Promise.resolve(mockLaterLine ? { _id: 1 } : null) },
+}));
 jest.mock("../modules/platform/services/AuditService", () => ({
   writeAudit: (p: Record<string, unknown>) => { mockAudits.push(p); return Promise.resolve(); },
 }));
@@ -62,12 +67,60 @@ beforeEach(() => {
   [mockOpenings, mockPostings, mockQard, mockRecons].forEach((s) => (s.length = 0));
   mockAudits.length = 0;
   mockSeq = 0;
+  mockStatementLine = null;
+  mockLaterLine = false;
 });
 
 const seedOpening = (ledger: string, amount: number) =>
   mockOpenings.push({ _id: { toString: () => `ob-${++mockSeq}` }, ledger, amount, effectiveDate: d("2026-06-01"), createdAt: d("2026-06-01") } as Row);
 
 describe("ReconciliationService", () => {
+  test("S2 the bank balance comes from the uploaded statement when none is typed; a typed one wins", async () => {
+    seedOpening("BANK", 9000);
+    mockStatementLine = { balance: 8700, txnDate: d("2026-06-15") };
+    const auto = await RS.recordReconciliation({ date: "2026-06-15" }, ACTOR);
+    expect(auto.bankStatementBalance).toBe(8700);
+    expect(auto.bankDiff).toBe(300);
+    expect(auto.bankBalanceSource).toBe("STATEMENT");
+    const typed = await RS.recordReconciliation({ date: "2026-06-15", bankStatementBalance: 9000 }, ACTOR);
+    expect(typed.bankStatementBalance).toBe(9000);
+    expect(typed.bankBalanceSource).toBe("MANUAL");
+  });
+
+  test("S2 a day with no statement line carries the last earlier line forward and says so", async () => {
+    seedOpening("BANK", 9000);
+    mockStatementLine = { balance: 8800, txnDate: d("2026-06-12") };
+    mockLaterLine = true; // an upload runs past the day
+    const r = await RS.recordReconciliation({ date: "2026-06-15" }, ACTOR);
+    expect(r.bankStatementBalance).toBe(8800);
+    expect(r.bankBalanceSource).toBe("STATEMENT_CARRIED");
+    expect(r.bankBalanceLineDate).toBe("2026-06-12");
+    expect(r.bankDiff).toBe(200);
+  });
+
+  test("S2 a day past every uploaded line is NOT carried forward — the upload-the-statement message fires", async () => {
+    seedOpening("BANK", 9000);
+    mockStatementLine = { balance: 8800, txnDate: d("2026-06-12") };
+    mockLaterLine = false;
+    await expect(RS.recordReconciliation({ date: "2026-06-15" }, ACTOR)).rejects.toThrow(/upload the statement/);
+  });
+
+  test("S2 Eximus blank (null) with a statement figure → no Eximus diff stored", async () => {
+    seedOpening("BANK", 9000);
+    mockStatementLine = { balance: 9000, txnDate: d("2026-06-15") };
+    const r = await RS.recordReconciliation({ date: "2026-06-15", eximusClosing: null }, ACTOR);
+    expect(r.eximusClosing).toBeNull();
+    expect(r.eximusDiff).toBeNull();
+  });
+
+  test("S2 no statement line on or before the date, no typed figure, Eximus blank → readable error naming the statement", async () => {
+    await expect(RS.recordReconciliation({ date: "2026-06-15", eximusClosing: null }, ACTOR)).rejects.toThrow(/statement/);
+  });
+
+  test("S2 no statement and no figure → still rejected", async () => {
+    await expect(RS.recordReconciliation({ date: "2026-06-15" }, ACTOR)).rejects.toBeInstanceOf(FinanceError);
+  });
+
   test("J-FIN4-1/2 bank + Eximus diffs computed off the derived seam + audited", async () => {
     seedOpening("CASH", 5000);
     seedOpening("BANK", 9000);

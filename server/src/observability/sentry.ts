@@ -138,6 +138,7 @@ export const EXPECTED_ERROR_NAMES: ReadonlySet<string> = new Set([
   "ResultEntryTargetError",
   "DriveUnavailableError",
   "FinanceError",
+  "StatementParseError", // bank statement file unreadable (S2) — always re-thrown to the person as a FinanceError
   "LeaveError",
   // A staff-letter refusal (SH-1, D-#542): no designation to print in clause 6, a paid
   // letter with no salary set, an unknown kind, a void with no reason. Each is a

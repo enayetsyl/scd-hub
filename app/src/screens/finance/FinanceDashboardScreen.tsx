@@ -87,7 +87,7 @@ export default function FinanceDashboardScreen(): React.ReactElement {
                   <Divider />
                   <Row
                     label={STR.finLastRecon}
-                    value={`${overview.lastReconciliation.date} · ${STR.finBankDiff}: ${money(overview.lastReconciliation.bankDiff)}`}
+                    value={`${overview.lastReconciliation.date} · ${STR.finBankDiff}: ${overview.lastReconciliation.bankDiff != null ? money(overview.lastReconciliation.bankDiff) : "—"}`}
                   />
                 </>
               ) : null}

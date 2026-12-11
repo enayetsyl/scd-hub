@@ -484,6 +484,9 @@ export interface ReconciliationEntryT {
   id: string;
   date: string;
   bankStatementBalance: number | null;
+  /** STATEMENT (last line of that day) | STATEMENT_CARRIED (earlier day's last line) | MANUAL (typed). */
+  bankBalanceSource: string | null;
+  bankBalanceLineDate: string | null;
   appBankBalance: number;
   bankDiff: number | null;
   eximusClosing: FinanceLedgerVecT | null;
@@ -498,13 +501,13 @@ export interface EximusClosingInput {
   ONLINE: number;
 }
 
-const RECON_FIELDS = `id date bankStatementBalance appBankBalance bankDiff eximusClosing { ${LEDGER_VEC} } appClosing { ${LEDGER_VEC} } eximusDiff { ${LEDGER_VEC} } note createdAt`;
+const RECON_FIELDS = `id date bankStatementBalance bankBalanceSource bankBalanceLineDate appBankBalance bankDiff eximusClosing { ${LEDGER_VEC} } appClosing { ${LEDGER_VEC} } eximusDiff { ${LEDGER_VEC} } note createdAt`;
 
 export const RECORD_RECONCILIATION = gql<
   { recordReconciliation: ReconciliationEntryT },
-  { date: string; bankStatementBalance: number; eximusClosing: EximusClosingInput; note?: string | null }
+  { date: string; bankStatementBalance?: number | null; eximusClosing?: EximusClosingInput | null; note?: string | null }
 >`
-  mutation RecordReconciliation($date: String!, $bankStatementBalance: Float!, $eximusClosing: FinanceLedgerTripleInput!, $note: String) {
+  mutation RecordReconciliation($date: String!, $bankStatementBalance: Float, $eximusClosing: FinanceLedgerTripleInput, $note: String) {
     recordReconciliation(date: $date, bankStatementBalance: $bankStatementBalance, eximusClosing: $eximusClosing, note: $note) {
       ${RECON_FIELDS}
     }
