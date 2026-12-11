@@ -2,14 +2,15 @@
  * Eximus parallel-check resolvers (finance adoption S6). Upload an Eximus ledger CSV and read how it
  * compares with the app (writes nothing), or record each day's Eximus closing on the reconciliation
  * entries. RBAC reuses existing actions: the check = finance_ledger:view (+ qard:view for the Qard/IOU
- * ledgers); recording = reconciliation:create. No new action. Identity/operational plane (ADR-005).
+ * ledgers); recording = reconciliation:create; reading the recorded figures = reconciliation:view. No new action. Identity/operational plane (ADR-005).
  */
 import { builder } from "../../../schema";
 import type { AppContext } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
 import { callerHasPermission } from "@scd/shared";
 import type { FinanceActor } from "../services/FinanceLedgerService";
-import { checkEximus, recordEximusClosings, type EximusCheckInput, type EximusCheckResult, type RecordedSummary } from "../services/EximusCheckService";
+import { checkEximus, recordEximusClosings, eximusDayChecksPage, eximusLatestChecks, type EximusCheckInput, type EximusCheckResult, type RecordedSummary, type EximusDayCheckRow } from "../services/EximusCheckService";
+import { pageRef } from "../../../pageRef";
 
 const isControl = (ledger: string): boolean => ledger === "QARD_CONTROL" || ledger === "IOU_CONTROL";
 
@@ -92,8 +93,8 @@ builder.mutationField("financeEximusRecordClosings", (t) =>
   t.field({
     type: CheckRef,
     description:
-      "Run the same check, then write each active day's Eximus closing (Cash/Bank/Online only) onto that day's reconciliation " +
-      "entry with the source file batch id. Recording a day/ledger again replaces the figure (latest upload wins); an unchanged " +
+      "Run the same check, then write each active day's Eximus figures (Cash/Bank/Online only) to the Eximus day checks " +
+      "(one per day + ledger; NEVER a reconciliation entry) with the source file batch id. Recording a day/ledger again replaces the figure (latest upload wins); an unchanged " +
       "figure writes nothing. No posting is written. Requires finance_ledger:view and reconciliation:create. " +
       "Audited FINANCE_EXIMUS_CHECK_RECORDED.",
     authScopes: { hasPermission: "reconciliation:create" },
@@ -104,5 +105,44 @@ builder.mutationField("financeEximusRecordClosings", (t) =>
       const r = await recordEximusClosings(inputOf(args), actorOf(ctx));
       return { result: r.result, recorded: r.recorded };
     },
+  }),
+);
+
+// --- the recorded day figures (kept apart from the reconciliation history) ------
+
+const DayCheckRef = builder.objectRef<EximusDayCheckRow>("FinanceEximusDayCheck");
+DayCheckRef.implement({
+  description: "One ledger's Eximus end-of-day figure from an uploaded file (finance adoption S6). Not a reconciliation entry.",
+  fields: (t) => ({
+    id: t.exposeID("id"),
+    dateKey: t.exposeString("dateKey"),
+    ledger: t.exposeString("ledger"),
+    eximusClosing: t.exposeFloat("eximusClosing"),
+    knownDifference: t.exposeFloat("knownDifference"),
+    adjustedClosing: t.exposeFloat("adjustedClosing"),
+    appClosing: t.exposeFloat("appClosing"),
+    difference: t.exposeFloat("difference"),
+    fileName: t.exposeString("fileName"),
+    recordedAt: t.exposeString("recordedAt"),
+  }),
+});
+const DayCheckPageRef = pageRef("FinanceEximusDayCheckPage", DayCheckRef);
+
+builder.queryField("financeEximusDayChecksPage", (t) =>
+  t.field({
+    type: DayCheckPageRef,
+    description: "One page of the recorded Eximus day figures over [from, to], newest day first (D-#761). Requires reconciliation:view.",
+    authScopes: { hasPermission: "reconciliation:view" },
+    args: { from: t.arg.string({ required: true }), to: t.arg.string({ required: true }), page: t.arg.int({ required: false }), pageSize: t.arg.int({ required: false }) },
+    resolve: (_root, args) => eximusDayChecksPage(args.from, args.to, args),
+  }),
+);
+
+builder.queryField("financeEximusLatestChecks", (t) =>
+  t.field({
+    type: [DayCheckRef],
+    description: "The latest recorded Eximus figure per ledger (Cash/Bank/Online) — the dashboard strip. Requires reconciliation:view.",
+    authScopes: { hasPermission: "reconciliation:view" },
+    resolve: () => eximusLatestChecks(),
   }),
 );

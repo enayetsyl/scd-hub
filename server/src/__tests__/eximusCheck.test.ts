@@ -10,6 +10,8 @@ import { FinancePosting } from "../modules/finance/models/FinancePosting";
 import { QardIouEntry } from "../modules/finance/models/QardIouEntry";
 import { FinanceImportBatch } from "../modules/finance/models/FinanceImportBatch";
 import { ReconciliationEntry } from "../modules/finance/models/ReconciliationEntry";
+import { EximusDayCheck } from "../modules/finance/models/EximusDayCheck";
+import { unreconciledDays, mostRecentReconciliation } from "../modules/finance/services/ReconciliationService";
 import { Student } from "../modules/foundation/models/Student";
 import { Audit } from "../modules/platform/models/Audit";
 
@@ -80,38 +82,81 @@ test("check: exactly the lists and day differences the data has; writes nothing"
   expect(await FinanceImportBatch.countDocuments()).toBe(before.b);
 });
 
-test("record: Eximus closing lands on each day's entry; a second run writes nothing; a changed figure replaces it", async () => {
-  // a manual entry already exists for 10-12 (bank balance + a triple): its other figures must carry forward
-  await recordReconciliation({ date: "2026-12-10", bankStatementBalance: 5000, eximusClosing: { CASH: 1, BANK: 2, ONLINE: 3 } }, actor);
+test("record: figures go to their own collection, never to the reconciliation history; a re-run writes nothing; the figure changing is 'replaced'", async () => {
+  // a real manual entry exists for 10-12 (bank balance): it must stay exactly as it is
+  await recordReconciliation({ date: "2026-12-10", bankStatementBalance: 5000 }, actor);
+  const entriesBefore = await ReconciliationEntry.countDocuments();
+  const lastBefore = await mostRecentReconciliation();
 
   const first = await recordEximusClosings(input, actor);
   expect(first.recorded).toMatchObject({ written: 5, unchanged: 0, replaced: 0 });
-  const day12 = await ReconciliationEntry.findOne({ date: new Date("2026-12-12T23:59:59.999Z") });
-  expect(day12?.eximusCheck?.CASH).toMatchObject({ closing: 8500, knownDifference: 100, appClosing: 6780, difference: -1620, fileName: "cash-dec.csv" });
-  expect(String(day12?.eximusCheck?.CASH?.batchId)).toBe(first.recorded.batchId);
-  const day10 = await ReconciliationEntry.findOne({ date: new Date("2026-12-10T23:59:59.999Z") }).sort({ createdAt: -1 });
-  expect(day10?.bankStatementBalance).toBe(5000);
-  expect(day10?.eximusClosing).toMatchObject({ CASH: 8600 + 800, BANK: 2, ONLINE: 3 });
-  expect(await ReconciliationEntry.countDocuments()).toBe(6); // 5 days + the manual one
+  expect(await ReconciliationEntry.countDocuments()).toBe(entriesBefore); // nothing appended
+  expect(String((await mostRecentReconciliation())?._id)).toBe(String(lastBefore?._id));
+  expect(await unreconciledDays("2026-12-08", "2026-12-12")).toEqual(["2026-12-08", "2026-12-11", "2026-12-12"]); // still not "reconciled"
+  const day12 = await EximusDayCheck.findOne({ dateKey: "2026-12-12", ledger: "CASH" });
+  expect(day12).toMatchObject({ eximusClosing: 8500, knownDifference: 100, adjustedClosing: 8400, appClosing: 6780, difference: -1620, fileName: "cash-dec.csv" });
+  expect(String(day12?.batchId)).toBe(first.recorded.batchId);
+  expect(await EximusDayCheck.countDocuments()).toBe(5);
 
   const batches = await FinanceImportBatch.countDocuments({ kind: "CHECK" });
   const again = await recordEximusClosings(input, actor);
   expect(again.recorded).toMatchObject({ batchId: null, written: 0, unchanged: 5 });
-  expect(await ReconciliationEntry.countDocuments()).toBe(6);
+  expect(await EximusDayCheck.countDocuments()).toBe(5);
   expect(await FinanceImportBatch.countDocuments({ kind: "CHECK" })).toBe(batches);
 
-  // the accountant fixes the typo in the app (reversal + retype) → the 10-12 app closing moves → the figure is replaced
+  // the accountant fixes the typo in the app → the app closing moves, the Eximus figure does NOT → refreshed, not "replaced"
   const typo = await FinancePosting.findOne({ expenseHead: "UTILITIES" });
   const { reversePosting } = await import("../modules/finance/services/FinanceSnapshotService");
   await reversePosting(String(typo?._id), actor);
   await recordPosting({ date: d("2026-12-10"), kind: "EXPENSE", mode: "CASH", amount: 1200, expenseHead: "UTILITIES" }, actor);
   const r3 = await recordEximusClosings({ ...input, from: "2026-12-10", to: "2026-12-10" }, actor);
-  expect(r3.recorded).toMatchObject({ written: 1, replaced: 1 });
-  expect(r3.result.eximusOnly.map((e) => e.voucherNo)).toEqual([]); // typo fixed → V-5 now matched (the reversal pair is ignored)
-  const latest = await ReconciliationEntry.findOne({ date: new Date("2026-12-10T23:59:59.999Z") }).sort({ createdAt: -1 });
-  expect(latest?.eximusCheck?.CASH).toMatchObject({ closing: 9400, knownDifference: 100, appClosing: 7800, difference: -1500 });
+  expect(r3.recorded).toMatchObject({ written: 1, replaced: 0 });
+  expect(r3.result.eximusOnly.map((e) => e.voucherNo)).toEqual([]);
+  expect(await EximusDayCheck.countDocuments()).toBe(5); // latest wins: same row, not a new one
+  expect(await EximusDayCheck.findOne({ dateKey: "2026-12-10", ledger: "CASH" }).lean()).toMatchObject({ eximusClosing: 9400, knownDifference: 100, appClosing: 7800, adjustedClosing: 7800, difference: 0 }); // the −1,500 (V-3 missing in the app) is before this one-day window → "gap before this period"
+  expect(r3.result.openingDifference).toBe(-1500);
   expect(await Audit.countDocuments({ eventKind: "FINANCE_EXIMUS_CHECK_RECORDED" })).toBe(6);
+  expect(await Audit.countDocuments({ eventKind: "FINANCE_EXIMUS_CHECK_RECORDED", "meta.replaced": true })).toBe(0);
+
+  // Eximus itself now shows another closing for that day (a corrected export) → the figure is replaced + audited
+  const changed = CASH.replace('"9,400.00"', '"9,500.00"');
+  const r4 = await recordEximusClosings({ ...input, csvText: changed, from: "2026-12-10", to: "2026-12-10" }, actor);
+  expect(r4.recorded).toMatchObject({ written: 1, replaced: 1 });
   expect(await Audit.countDocuments({ eventKind: "FINANCE_EXIMUS_CHECK_RECORDED", "meta.replaced": true })).toBe(1);
+});
+
+test("known differences: an Online file with an excluded Quran row and an other-branch row records difference 0", async () => {
+  const csv = [
+    '"07-12-2026","Opening Balance","Voucher","Branch","Deposit","Withdrawal","0.00"',
+    '"13-12-2026","Exam Fee","K-1","Sylhet Branch","100.00","","100.00"',
+    '"13-12-2026","Transfer Out to Guardian Quran Study (Syl)","K-2","Sylhet Branch","","50.00","50.00"',
+    '"13-12-2026","Tuition Fee","K-3","Other Branch","70.00","","120.00"',
+  ].join("\n");
+  // the app holds only the Exam Fee; the Quran row (excluded) and the other branch's row are known differences
+  await recordPosting({ date: d("2026-12-13"), kind: "OTHER_INCOME", mode: "ONLINE", amount: 100, incomeHead: "EXAM_FEE" }, actor);
+  const args = { csvText: csv, fileName: "online.csv", ledger: "ONLINE", from: "2026-12-07", to: "2026-12-13" };
+  const cur = await checkEximus(args);
+  const day = cur.days.find((x) => x.dateKey === "2026-12-13");
+  expect(day).toMatchObject({ eximusClosing: 120, knownDifference: 20, adjustedClosing: 100, appClosing: 100, closingDifference: 0, netDifference: 0 });
+  expect(cur.openingDifference).toBe(0);
+  expect(cur.counts).toMatchObject({ excludedRows: 1, otherBranchRows: 1, eximusOnly: 0, appOnly: 0 });
+  await recordEximusClosings(args, actor);
+  expect(await EximusDayCheck.findOne({ dateKey: "2026-12-13", ledger: "ONLINE" })).toMatchObject({ difference: 0, knownDifference: 20, eximusClosing: 120, adjustedClosing: 100 });
+});
+
+test("the opening gap (other branches' share of the file's opening) is shown once and left out of the recorded difference", async () => {
+  // file opening 12,000 (all branches); the app held 100 on Online before → gap −11,900 before this period
+  const csv = [
+    '"01-03-2027","Opening Balance","Voucher","Branch","Deposit","Withdrawal","12,000.00"',
+    '"02-03-2027","Exam Fee","G-1","Sylhet Branch","40.00","","12,040.00"',
+  ].join("\n");
+  await recordPosting({ date: d("2027-03-02"), kind: "OTHER_INCOME", mode: "ONLINE", amount: 40, incomeHead: "EXAM_FEE" }, actor);
+  const args = { csvText: csv, fileName: "gap.csv", ledger: "ONLINE", from: "2027-03-02", to: "2027-03-02" };
+  const r = await checkEximus(args);
+  expect(r.openingDifference).toBe(-11900);
+  expect(r.days[0]).toMatchObject({ netDifference: 0, closingDifference: 0 });
+  await recordEximusClosings(args, actor);
+  expect(await EximusDayCheck.findOne({ dateKey: "2027-03-02", ledger: "ONLINE" })).toMatchObject({ difference: 0, eximusClosing: 12040, adjustedClosing: 140, appClosing: 140 });
 });
 
 test("Qard/IOU ledgers compare but cannot be recorded", async () => {

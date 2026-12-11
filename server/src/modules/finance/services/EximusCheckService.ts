@@ -6,11 +6,17 @@
  *       differences (excluded rows, other branches' rows) shown separately; item match (matched /
  *       in Eximus not in the app / in the app not in Eximus / ambiguous / possible typos).
  *       Reuses the S1 parser + head rules. Writes NOTHING.
- *   recordEximusClosings(...)  → the same check, then each active day's Eximus closing is written
- *       onto that day's ReconciliationEntry (CASH/BANK/ONLINE only). A re-upload for the same
- *       day/ledger REPLACES the figure (a new entry that carries the rest forward — the history stays
- *       append-only, the latest by createdAt is current); an unchanged figure writes nothing.
+ *   recordEximusClosings(...)  → the same check, then each active day's Eximus figures are written to the
+ *       EximusDayCheck collection (CASH/BANK/ONLINE only), one row per day + ledger, latest upload wins.
+ *       It NEVER creates or edits a ReconciliationEntry — that history is the manual/bank flow only.
  *
+ * Known differences: difference = app − (Eximus closing − known difference), where the known difference is the
+ * excluded rows (Guardian Quran Study) + the other branches' rows. A file's opening balance is one figure for
+ * all branches and cannot be split, so any gap between it and the app's opening is shown ONCE as
+ * `openingDifference` ("gap before this period") and left out of every day's recorded difference.
+ *
+ * "In the app, not in Eximus" is limited by the window: only app items within [from − 1, to + 1] days are
+ * compared with the file's rows, so an app item outside the file's period is never listed.
  * Postings are never written. Identity/operational plane; NO corpus path (ADR-005). RBAC is the resolver's.
  */
 import mongoose from "mongoose";
@@ -18,7 +24,7 @@ import { LEDGER_KINDS, EXIMUS_DEFAULT_BRANCH, mapEximusHead } from "@scd/shared"
 import { FinancePosting } from "../models/FinancePosting";
 import { QardIouEntry } from "../models/QardIouEntry";
 import { FinanceImportBatch } from "../models/FinanceImportBatch";
-import { ReconciliationEntry, type IReconciliationEntry, type IEximusLedgerCheck, type ILedgerTriple } from "../models/ReconciliationEntry";
+import { EximusDayCheck } from "../models/EximusDayCheck";
 import { Student } from "../../foundation/models/Student";
 import { FinanceError, loadDeclarations, openingFor, type FinanceActor } from "./FinanceLedgerService";
 import { parseEximusCsv, type EximusRow } from "../eximusParser";
@@ -27,6 +33,7 @@ import { postingEffects } from "../postingMath";
 import { qardEntryEffects } from "../qardIouMath";
 import { matchItems, eximusDays, dayFigure, round2, type AppItem, type EximusItem, type DayFigure, type MatchResult } from "../eximusCheckMath";
 import { writeAudit } from "../../platform/services/AuditService";
+import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
 
 const MAX_TEXT_BYTES = 10 * 1024 * 1024;
 const MAX_DAYS = 400;
@@ -72,7 +79,7 @@ export interface EximusCheckResult {
   from: string;
   to: string;
   file: { rows: number; openingDate: string; openingBalance: number; closing: number | null; chainOk: boolean; breakCount: number; branches: string[] };
-  /** The gap carried INTO the first day of the window (closingDifference − netDifference of that day). */
+  /** "Gap before this period": the gap carried INTO the first day of the window; shown once and excluded from every day's closingDifference / recorded difference. */
   openingDifference: number;
   days: DayFigure[];
   totals: { eximusNet: number; appNet: number; excludedNet: number; otherBranchesNet: number; netDifference: number; daysDiffering: number; activeDays: number };
@@ -187,19 +194,49 @@ async function loadApp(toEnd: Date): Promise<AppData> {
   return { postings, qard, declarations, schoolIdOf };
 }
 
-/** Closing of one ledger at the end of a day, in memory (same maths as the ledgerBalanceAsOf seam). */
+/** One ledger's movements as a time-sorted running sum (built once per ledger; same maths as the ledgerBalanceAsOf seam). */
+interface Series {
+  times: number[];
+  cum: number[];
+}
+const seriesCache = new WeakMap<AppData, Map<string, Series>>();
+
+function seriesOf(app: AppData, ledger: string): Series {
+  const cache = seriesCache.get(app) ?? new Map<string, Series>();
+  seriesCache.set(app, cache);
+  const hit = cache.get(ledger);
+  if (hit) return hit;
+  const moves: Array<[number, number]> = [];
+  for (const p of app.postings)
+    for (const e of postingEffects({ date: p.date, kind: p.kind, mode: p.mode, amount: p.amount, toLedger: p.toLedger ?? null, reversesPostingId: p.reversesPostingId ?? null })) if (e.ledger === ledger) moves.push([p.date.getTime(), e.delta]);
+  for (const q of app.qard)
+    for (const e of qardEntryEffects({ type: q.type, direction: q.direction, amount: q.amount, date: q.date, mode: q.mode, reversesEntryId: q.reversesEntryId ?? null })) if (e.ledger === ledger) moves.push([q.date.getTime(), e.delta]);
+  moves.sort((x, y) => x[0] - y[0]);
+  const times: number[] = [];
+  const cum: number[] = [];
+  let run = 0;
+  for (const [t, d] of moves) {
+    run += d;
+    times.push(t);
+    cum.push(run);
+  }
+  const out = { times, cum };
+  cache.set(ledger, out);
+  return out;
+}
+
+/** Closing of one ledger at the end of a day: the opening in force + the running sum up to then (binary search). */
 function balanceAt(app: AppData, ledger: string, asOf: Date): number {
-  let sum = openingFor(app.declarations, ledger, asOf);
+  const { times, cum } = seriesOf(app, ledger);
   const cut = asOf.getTime();
-  for (const p of app.postings) {
-    if (p.date.getTime() > cut) continue;
-    for (const e of postingEffects({ date: p.date, kind: p.kind, mode: p.mode, amount: p.amount, toLedger: p.toLedger ?? null, reversesPostingId: p.reversesPostingId ?? null })) if (e.ledger === ledger) sum += e.delta;
+  let lo = 0;
+  let hi = times.length; // first index with time > cut
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (times[mid] > cut) hi = mid;
+    else lo = mid + 1;
   }
-  for (const q of app.qard) {
-    if (q.date.getTime() > cut) continue;
-    for (const e of qardEntryEffects({ type: q.type, direction: q.direction, amount: q.amount, date: q.date, mode: q.mode, reversesEntryId: q.reversesEntryId ?? null })) if (e.ledger === ledger) sum += e.delta;
-  }
-  return sum;
+  return openingFor(app.declarations, ledger, asOf) + (lo > 0 ? cum[lo - 1] : 0);
 }
 
 /** The app's effects on `ledger` as comparable items + the per-day net. Opening ADJUSTMENTs (≤ openingKey) are the opening, not movements. */
@@ -313,14 +350,15 @@ async function compute(input: EximusCheckInput): Promise<Computed> {
   const typos = m.possibleTypos.filter((t) => inWin(t.eximus.dateKey) || inWin(t.app.dateKey));
   const matched = m.matched.filter((p) => inWin(p.eximus.dateKey));
 
+  const rawDays = exDays.map((e) => dayFigure(e, netByDay.get(e.dateKey) ?? 0, balanceAt(app, input.ledger, new Date(`${e.dateKey}T23:59:59.999Z`)), rowsByDay.get(e.dateKey) ?? 0));
+  // the gap carried INTO the window (e.g. the other branches' share of the file's opening): shown once, left out of every day's difference
+  const openingGap = rawDays.length ? round2(rawDays[0].closingDifference - rawDays[0].netDifference) : 0;
   const closingFigure = new Map<string, DayFigure>();
-  const days: DayFigure[] = exDays.map((e) => {
-    const closing = balanceAt(app, input.ledger, new Date(`${e.dateKey}T23:59:59.999Z`));
-    const f = dayFigure(e, netByDay.get(e.dateKey) ?? 0, closing, rowsByDay.get(e.dateKey) ?? 0);
-    closingFigure.set(f.dateKey, f);
-    return f;
+  const days: DayFigure[] = rawDays.map((f) => {
+    const adj: DayFigure = { ...f, adjustedClosing: round2(f.adjustedClosing + openingGap), closingDifference: round2(f.closingDifference - openingGap) };
+    closingFigure.set(adj.dateKey, adj);
+    return adj;
   });
-  const first = days[0];
   const sumOf = (f: (d: DayFigure) => number): number => round2(days.reduce((a, d) => a + f(d), 0));
   const cap = <T>(l: T[]): T[] => l.slice(0, LIST_CAP);
   const truncated = [eximusOnly, appOnly, ambiguous, typos].some((l) => l.length > LIST_CAP);
@@ -340,7 +378,7 @@ async function compute(input: EximusCheckInput): Promise<Computed> {
       breakCount: parsed.chainBreaks.length,
       branches: parsed.branchesInFile,
     },
-    openingDifference: first ? round2(first.closingDifference - first.netDifference) : 0,
+    openingDifference: openingGap,
     days: days.filter((d) => d.active),
     totals: {
       eximusNet: sumOf((d) => d.eximusNet),
@@ -381,33 +419,33 @@ export async function checkEximus(input: EximusCheckInput): Promise<EximusCheckR
 
 // --- recording --------------------------------------------------------------
 
-const sameFigure = (a: IEximusLedgerCheck | null | undefined, c: { closing: number; knownDifference: number; appClosing: number }): boolean =>
-  !!a && Math.abs(a.closing - c.closing) < 0.005 && Math.abs(a.knownDifference - c.knownDifference) < 0.005 && Math.abs(a.appClosing - c.appClosing) < 0.005;
+const near = (a: number, b: number): boolean => Math.abs(a - b) < 0.005;
 
 /**
- * Run the check and write each active day's Eximus closing onto its reconciliation entry. Only for
- * CASH / BANK / ONLINE. Re-recording a day/ledger replaces the figure (a new entry carrying the
- * rest forward; audited with the previous figure). A day whose figure is unchanged is left alone,
- * so running the same file twice writes nothing.
+ * Run the check and write each active day's Eximus figures to EximusDayCheck (one row per day + ledger, latest
+ * wins). Only for CASH / BANK / ONLINE. A day whose stored figures (closing, known difference, app closing,
+ * adjusted closing) are all unchanged is left alone, so running the same file twice writes nothing. Audited
+ * per row; `replaced` is true only when the Eximus figure itself (closing or known difference) changed.
  */
 export async function recordEximusClosings(
   input: EximusCheckInput,
   actor: FinanceActor,
 ): Promise<{ result: EximusCheckResult; recorded: RecordedSummary }> {
-  const { result, app, closingFigure } = await compute(input);
-  if (!result.canRecord) throw new FinanceError("Qard/IOU লেজারের জন্য শুধু তুলনা করা যায়, ব্যালেন্স মিলকরণে লেখা যায় না");
+  const { result, closingFigure } = await compute(input);
+  if (!result.canRecord) throw new FinanceError("Qard/IOU লেজারের জন্য শুধু তুলনা করা যায়, Eximus ব্যালেন্স সংরক্ষণ করা যায় না");
   const ledger = input.ledger as ReconLedger;
-  const plan: Array<{ day: DayFigure; latest: IReconciliationEntry | null }> = [];
+  const keys = result.days.map((d) => d.dateKey);
+  const existing = new Map((await EximusDayCheck.find({ ledger, dateKey: { $in: keys } }).lean()).map((r) => [r.dateKey, r]));
+  const plan: Array<{ day: DayFigure; previous: ReturnType<typeof existing.get> | null }> = [];
   let unchanged = 0;
   for (const d of result.days) {
     const f = closingFigure.get(d.dateKey) as DayFigure;
-    const latest = await ReconciliationEntry.findOne({ date: { $gte: new Date(`${d.dateKey}T00:00:00.000Z`), $lte: new Date(`${d.dateKey}T23:59:59.999Z`) } }).sort({ createdAt: -1 });
-    const fig = { closing: f.eximusClosing, knownDifference: f.knownDifference, appClosing: f.appClosing };
-    if (sameFigure(latest?.eximusCheck?.[ledger], fig)) {
+    const prev = existing.get(d.dateKey) ?? null;
+    if (prev && near(prev.eximusClosing, f.eximusClosing) && near(prev.knownDifference, f.knownDifference) && near(prev.appClosing, f.appClosing) && near(prev.adjustedClosing, f.adjustedClosing)) {
       unchanged++;
       continue;
     }
-    plan.push({ day: f, latest });
+    plan.push({ day: f, previous: prev });
   }
   if (!plan.length) return { result, recorded: { batchId: null, written: 0, unchanged, replaced: 0 } };
 
@@ -427,51 +465,77 @@ export async function recordEximusClosings(
 
   let replaced = 0;
   const now = new Date();
-  for (const { day, latest } of plan) {
-    const dayEnd = new Date(`${day.dateKey}T23:59:59.999Z`);
-    const [cash, bank, online] = [balanceAt(app, "CASH", dayEnd), balanceAt(app, "BANK", dayEnd), balanceAt(app, "ONLINE", dayEnd)];
-    const appClosing: ILedgerTriple = { CASH: cash, BANK: bank, ONLINE: online };
-    const check: IEximusLedgerCheck = {
-      closing: day.eximusClosing,
-      knownDifference: day.knownDifference,
-      appClosing: appClosing[ledger],
-      difference: day.closingDifference,
-      batchId: batch._id,
-      fileName: result.fileName,
-      recordedAt: now,
-      recordedByUserId: new mongoose.Types.ObjectId(actor.userId),
-    };
-    const prevCheck = latest?.eximusCheck ?? null;
-    const previous = prevCheck?.[ledger] ?? null;
-    if (previous) replaced++;
-    const merged = { CASH: prevCheck?.CASH ?? null, BANK: prevCheck?.BANK ?? null, ONLINE: prevCheck?.ONLINE ?? null, [ledger]: check };
-    // the Eximus balance triple: keep a manual one (this ledger's value replaced); else build it once all three ledgers are known
-    let eximusClosing: ILedgerTriple | null = null;
-    if (latest?.eximusClosing) eximusClosing = { CASH: latest.eximusClosing.CASH, BANK: latest.eximusClosing.BANK, ONLINE: latest.eximusClosing.ONLINE };
-    if (eximusClosing) eximusClosing[ledger] = day.eximusClosing;
-    else if (merged.CASH && merged.BANK && merged.ONLINE) eximusClosing = { CASH: merged.CASH.closing, BANK: merged.BANK.closing, ONLINE: merged.ONLINE.closing };
-    const eximusDiff: ILedgerTriple | null = eximusClosing ? { CASH: cash - eximusClosing.CASH, BANK: bank - eximusClosing.BANK, ONLINE: online - eximusClosing.ONLINE } : null;
-    const statement = latest?.bankStatementBalance ?? null;
-    const row = await ReconciliationEntry.create({
-      date: dayEnd,
-      bankStatementBalance: statement,
-      appBankBalance: bank,
-      bankDiff: statement != null ? bank - statement : null,
-      eximusClosing,
-      appClosing,
-      eximusDiff,
-      eximusCheck: merged,
-      note: latest?.note ?? null,
-      enteredByUserId: actor.userId,
-    });
+  for (const { day, previous } of plan) {
+    const figureChanged = !!previous && !(near(previous.eximusClosing, day.eximusClosing) && near(previous.knownDifference, day.knownDifference));
+    if (figureChanged) replaced++;
+    const row = await EximusDayCheck.findOneAndUpdate(
+      { dateKey: day.dateKey, ledger },
+      {
+        $set: {
+          eximusClosing: day.eximusClosing,
+          knownDifference: day.knownDifference,
+          adjustedClosing: day.adjustedClosing,
+          appClosing: day.appClosing,
+          difference: day.closingDifference,
+          batchId: batch._id,
+          fileName: result.fileName,
+          recordedByUserId: new mongoose.Types.ObjectId(actor.userId),
+          recordedAt: now,
+        },
+      },
+      { upsert: true, new: true },
+    );
     await writeAudit({
       eventKind: "FINANCE_EXIMUS_CHECK_RECORDED",
       actorId: actor.userId,
       actorRole: actor.role,
       targetId: row._id,
-      targetKind: "ReconciliationEntry",
-      meta: { date: day.dateKey, ledger, closing: day.eximusClosing, previousClosing: previous ? previous.closing : null, replaced: !!previous, batchId: String(batch._id) },
+      targetKind: "EximusDayCheck",
+      meta: { date: day.dateKey, ledger, closing: day.eximusClosing, previousClosing: previous ? previous.eximusClosing : null, replaced: figureChanged, batchId: String(batch._id) },
     });
   }
   return { result, recorded: { batchId: String(batch._id), written: plan.length, unchanged, replaced } };
+}
+
+// --- reads --------------------------------------------------------------------
+
+export interface EximusDayCheckRow {
+  id: string;
+  dateKey: string;
+  ledger: string;
+  eximusClosing: number;
+  knownDifference: number;
+  adjustedClosing: number;
+  appClosing: number;
+  difference: number;
+  fileName: string;
+  recordedAt: string;
+}
+const rowOut = (r: { _id: mongoose.Types.ObjectId; dateKey: string; ledger: string; eximusClosing: number; knownDifference: number; adjustedClosing: number; appClosing: number; difference: number; fileName: string; recordedAt: Date }): EximusDayCheckRow => ({
+  id: String(r._id),
+  dateKey: r.dateKey,
+  ledger: r.ledger,
+  eximusClosing: r.eximusClosing,
+  knownDifference: r.knownDifference,
+  adjustedClosing: r.adjustedClosing,
+  appClosing: r.appClosing,
+  difference: r.difference,
+  fileName: r.fileName,
+  recordedAt: r.recordedAt.toISOString(),
+});
+
+/** D-#761: one page of the recorded Eximus day figures over [from, to], newest day first. */
+export async function eximusDayChecksPage(fromKey: string, toKey: string, args: PageArgs): Promise<Page<EximusDayCheckRow>> {
+  if (!isDateKey(fromKey) || !isDateKey(toKey)) throw new FinanceError("তারিখ পরিসীমা বৈধ নয়");
+  return queryPage(EximusDayCheck, { dateKey: { $gte: fromKey, $lte: toKey } }, { dateKey: -1, ledger: 1 }, args, (docs) => docs.map((d) => rowOut(d as never)));
+}
+
+/** The latest recorded figure per ledger (dashboard): at most CASH / BANK / ONLINE. */
+export async function eximusLatestChecks(): Promise<EximusDayCheckRow[]> {
+  const out: EximusDayCheckRow[] = [];
+  for (const ledger of RECON_LEDGERS) {
+    const r = await EximusDayCheck.findOne({ ledger }).sort({ dateKey: -1 }).lean();
+    if (r) out.push(rowOut(r as never));
+  }
+  return out;
 }
