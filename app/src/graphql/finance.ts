@@ -758,6 +758,7 @@ export interface FinanceYearOverviewT {
   iouOutstanding: number;
   zakatApplied: number;
   providerReceivableOutstanding: number;
+  onlineNotInBank: number;
   feesDueOutstanding: number;
   lastReconciliation: FinanceReconSummaryT | null;
 }
@@ -769,7 +770,7 @@ export const FINANCE_YEAR_OVERVIEW_QUERY = gql<
   query FinanceYearOverview($academicYearId: String!, $asOf: String) {
     financeYearOverview(academicYearId: $academicYearId, asOf: $asOf) {
       academicYearId cashPosition ytdIncome ytdExpense ytdSurplus
-      qardOutstanding iouOutstanding zakatApplied providerReceivableOutstanding feesDueOutstanding
+      qardOutstanding iouOutstanding zakatApplied providerReceivableOutstanding onlineNotInBank feesDueOutstanding
       lastReconciliation { date bankDiff eximusDiff { ${LEDGER_VEC} } }
     }
   }
