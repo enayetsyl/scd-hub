@@ -10,10 +10,10 @@
  *       EximusDayCheck collection (CASH/BANK/ONLINE only), one row per day + ledger, latest upload wins.
  *       It NEVER creates or edits a ReconciliationEntry — that history is the manual/bank flow only.
  *
- * Known differences: difference = app − (Eximus closing − known difference), where the known difference is the
+ * Known differences: difference = app − (Eximus closing − known difference + the opening gap), where the known difference is the
  * excluded rows (Guardian Quran Study) + the other branches' rows. A file's opening balance is one figure for
  * all branches and cannot be split, so any gap between it and the app's opening is shown ONCE as
- * `openingDifference` ("gap before this period") and left out of every day's recorded difference.
+ * `openingDifference` (worked out at the file's own opening row, whatever the window) and stored on every day row as `openingGap`.
  *
  * "In the app, not in Eximus" is limited by the window: only app items within [from − 1, to + 1] days are
  * compared with the file's rows, so an app item outside the file's period is never listed.
@@ -79,7 +79,7 @@ export interface EximusCheckResult {
   from: string;
   to: string;
   file: { rows: number; openingDate: string; openingBalance: number; closing: number | null; chainOk: boolean; breakCount: number; branches: string[] };
-  /** "Gap before this period": the gap carried INTO the first day of the window; shown once and excluded from every day's closingDifference / recorded difference. */
+  /** The gap at the file's opening row (app balance then − the file's opening figure); shown once, already folded into every day's adjustedClosing / closingDifference. */
   openingDifference: number;
   days: DayFigure[];
   totals: { eximusNet: number; appNet: number; excludedNet: number; otherBranchesNet: number; netDifference: number; daysDiffering: number; activeDays: number };
@@ -351,8 +351,9 @@ async function compute(input: EximusCheckInput): Promise<Computed> {
   const matched = m.matched.filter((p) => inWin(p.eximus.dateKey));
 
   const rawDays = exDays.map((e) => dayFigure(e, netByDay.get(e.dateKey) ?? 0, balanceAt(app, input.ledger, new Date(`${e.dateKey}T23:59:59.999Z`)), rowsByDay.get(e.dateKey) ?? 0));
-  // the gap carried INTO the window (e.g. the other branches' share of the file's opening): shown once, left out of every day's difference
-  const openingGap = rawDays.length ? round2(rawDays[0].closingDifference - rawDays[0].netDifference) : 0;
+  // The gap at the file's OWN opening row (app balance then vs the file's opening figure; e.g. the other branches' share): worked out once,
+  // whatever `from` is, so a narrower re-upload never turns a real difference (a day missing in the app) into 0.
+  const openingGap = round2(balanceAt(app, input.ledger, new Date(`${parsed.opening.dateKey}T23:59:59.999Z`)) - parsed.opening.balance);
   const closingFigure = new Map<string, DayFigure>();
   const days: DayFigure[] = rawDays.map((f) => {
     const adj: DayFigure = { ...f, adjustedClosing: round2(f.adjustedClosing + openingGap), closingDifference: round2(f.closingDifference - openingGap) };
@@ -441,7 +442,7 @@ export async function recordEximusClosings(
   for (const d of result.days) {
     const f = closingFigure.get(d.dateKey) as DayFigure;
     const prev = existing.get(d.dateKey) ?? null;
-    if (prev && near(prev.eximusClosing, f.eximusClosing) && near(prev.knownDifference, f.knownDifference) && near(prev.appClosing, f.appClosing) && near(prev.adjustedClosing, f.adjustedClosing)) {
+    if (prev && near(prev.eximusClosing, f.eximusClosing) && near(prev.knownDifference, f.knownDifference) && near(prev.appClosing, f.appClosing) && near(prev.adjustedClosing, f.adjustedClosing) && near(prev.openingGap ?? 0, result.openingDifference)) {
       unchanged++;
       continue;
     }
@@ -475,6 +476,7 @@ export async function recordEximusClosings(
           eximusClosing: day.eximusClosing,
           knownDifference: day.knownDifference,
           adjustedClosing: day.adjustedClosing,
+          openingGap: result.openingDifference,
           appClosing: day.appClosing,
           difference: day.closingDifference,
           batchId: batch._id,

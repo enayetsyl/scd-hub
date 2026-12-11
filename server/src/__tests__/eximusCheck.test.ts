@@ -76,6 +76,9 @@ test("check: exactly the lists and day differences the data has; writes nothing"
   expect(byDay["2026-12-12"]).toMatchObject({ netDifference: -1000, eximusClosing: 8500, appClosing: 6780, knownDifference: 100, closingDifference: -1620 });
   expect(r.totals).toMatchObject({ netDifference: -1620, daysDiffering: 4, excludedNet: -700, otherBranchesNet: 800 });
   expect(r.openingDifference).toBe(0);
+  // a one-day window later in the period shows the SAME closing difference for that day as the full window
+  const narrow = await checkEximus({ ...input, from: "2026-12-12", to: "2026-12-12" });
+  expect(narrow.days[0]).toMatchObject({ dateKey: "2026-12-12", closingDifference: -1620 });
   expect(r.canRecord).toBe(true);
   expect(await FinancePosting.countDocuments()).toBe(before.p);
   expect(await ReconciliationEntry.countDocuments()).toBe(before.r);
@@ -113,8 +116,9 @@ test("record: figures go to their own collection, never to the reconciliation hi
   expect(r3.recorded).toMatchObject({ written: 1, replaced: 0 });
   expect(r3.result.eximusOnly.map((e) => e.voucherNo)).toEqual([]);
   expect(await EximusDayCheck.countDocuments()).toBe(5); // latest wins: same row, not a new one
-  expect(await EximusDayCheck.findOne({ dateKey: "2026-12-10", ledger: "CASH" }).lean()).toMatchObject({ eximusClosing: 9400, knownDifference: 100, appClosing: 7800, adjustedClosing: 7800, difference: 0 }); // the −1,500 (V-3 missing in the app) is before this one-day window → "gap before this period"
-  expect(r3.result.openingDifference).toBe(-1500);
+  expect(await EximusDayCheck.findOne({ dateKey: "2026-12-10", ledger: "CASH" }).lean()).toMatchObject({ eximusClosing: 9400, knownDifference: 100, appClosing: 7800, adjustedClosing: 9300, difference: -1500, openingGap: 0 }); // V-3 (1,500) is still missing in the app: a narrower re-upload must NOT turn it into 0
+  expect(r3.result.openingDifference).toBe(0);
+  expect(r3.result.days[0].closingDifference).toBe(-1500);
   expect(await Audit.countDocuments({ eventKind: "FINANCE_EXIMUS_CHECK_RECORDED" })).toBe(6);
   expect(await Audit.countDocuments({ eventKind: "FINANCE_EXIMUS_CHECK_RECORDED", "meta.replaced": true })).toBe(0);
 
@@ -156,7 +160,7 @@ test("the opening gap (other branches' share of the file's opening) is shown onc
   expect(r.openingDifference).toBe(-11900);
   expect(r.days[0]).toMatchObject({ netDifference: 0, closingDifference: 0 });
   await recordEximusClosings(args, actor);
-  expect(await EximusDayCheck.findOne({ dateKey: "2027-03-02", ledger: "ONLINE" })).toMatchObject({ difference: 0, eximusClosing: 12040, adjustedClosing: 140, appClosing: 140 });
+  expect(await EximusDayCheck.findOne({ dateKey: "2027-03-02", ledger: "ONLINE" })).toMatchObject({ difference: 0, eximusClosing: 12040, adjustedClosing: 140, appClosing: 140, openingGap: -11900 });
 });
 
 test("Qard/IOU ledgers compare but cannot be recorded", async () => {

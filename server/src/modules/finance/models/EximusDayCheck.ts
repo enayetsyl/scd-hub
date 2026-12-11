@@ -18,8 +18,10 @@ export interface IEximusDayCheck extends Document {
   eximusClosing: number;
   /** The part of eximusClosing the app never holds (excluded rows + other branches' rows), cumulative to the day. */
   knownDifference: number;
-  /** eximusClosing − knownDifference + the gap carried in before the period (the figure the app should equal). */
+  /** eximusClosing − knownDifference + openingGap (the figure the app should equal). */
   adjustedClosing: number;
+  /** The gap at the file's opening row (app balance then − the file's opening figure), carried into adjustedClosing. */
+  openingGap: number;
   /** The app's derived closing of the day when it was recorded. */
   appClosing: number;
   /** appClosing − adjustedClosing. */
@@ -37,6 +39,7 @@ const EximusDayCheckSchema = new Schema<IEximusDayCheck>(
     eximusClosing: { type: Number, required: true },
     knownDifference: { type: Number, required: true },
     adjustedClosing: { type: Number, required: true },
+    openingGap: { type: Number, default: 0 },
     appClosing: { type: Number, required: true },
     difference: { type: Number, required: true },
     batchId: { type: Schema.Types.ObjectId, ref: "FinanceImportBatch", required: true },
