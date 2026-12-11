@@ -21,7 +21,6 @@ import {
   aggregateActuals,
   headVariance,
   monthKeyOf,
-  DHAKA_OFFSET_MS,
   subsidyMonths,
   subsidyTotals,
   passThroughMonths,
@@ -116,10 +115,8 @@ async function loadYearBounds(academicYearId: string): Promise<{ start: Date; en
 }
 
 async function loadActualPostings(start: Date, end: Date): Promise<ActualPostingLike[]> {
-  // Dhaka days (imported rows sit at Dhaka-midnight): the year's first Dhaka day to its last.
-  const startOfRange = new Date(new Date(start.getTime() + DHAKA_OFFSET_MS).toISOString().slice(0, 10) + "T00:00:00.000+06:00");
-  const endOfRange = new Date(new Date(end.getTime() + DHAKA_OFFSET_MS).toISOString().slice(0, 10) + "T23:59:59.999+06:00");
-  const rows = await FinancePosting.find({ date: { $gte: startOfRange, $lte: endOfRange } }).lean<
+  const endOfRange = new Date(`${end.toISOString().slice(0, 10)}T23:59:59.999Z`);
+  const rows = await FinancePosting.find({ date: { $gte: start, $lte: endOfRange } }).lean<
     Array<{ kind: string; date: Date; amount: number; feeLines?: Array<{ head: string; amount: number }>; incomeHead?: string | null; expenseHead?: string | null; reversesPostingId?: unknown }>
   >();
   return rows.map((r) => ({

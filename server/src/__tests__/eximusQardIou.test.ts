@@ -9,12 +9,13 @@ import { parseQardIouHead, normalisePartyKey, buildAliasMap, isPassThroughHead }
 import { dryRun, apply, previewImport, parseAliasCsv } from "../modules/finance/services/EximusImportService";
 import { FinancePosting } from "../modules/finance/models/FinancePosting";
 import { QardIouEntry } from "../modules/finance/models/QardIouEntry";
+import { BudgetLine } from "../modules/finance/models/BudgetLine";
 import { FinanceParty } from "../modules/finance/models/FinanceParty";
 import { FinanceImportBatch } from "../modules/finance/models/FinanceImportBatch";
 import { LedgerOpeningBalance } from "../modules/finance/models/LedgerOpeningBalance";
 import { AcademicYear } from "../modules/foundation/models/AcademicYear";
 import { ledgerBalanceAsOf, setOpeningBalance } from "../modules/finance/services/FinanceLedgerService";
-import { subsidyView } from "../modules/finance/services/BudgetService";
+import { subsidyView, budgetVsActual } from "../modules/finance/services/BudgetService";
 import { monthToDate } from "../modules/finance/services/FinanceSnapshotService";
 import { partyOutstanding } from "../modules/finance/qardIouMath";
 import { monthKeyOf, aggregateActuals } from "../modules/finance/budgetMath";
@@ -115,10 +116,10 @@ describe("pure helpers", () => {
     expect(partyOfFreeText("To Al", "QARD_CONTROL", a.keys, a.display)).toEqual({ key: "alpha", name: "Alpha Bhai" });
     expect(partyOfFreeText("", "IOU_CONTROL", a.keys, a.display)).toMatchObject({ key: "(unassigned)", name: "(unassigned — IOU)" });
   });
-  test("pass-through heads and the Dhaka month key", () => {
+  test("pass-through heads and the month key", () => {
     expect(isPassThroughHead("ZAKAT_RECEIVED")).toBe(true);
     expect(isPassThroughHead("SUBSIDY")).toBe(false);
-    expect(monthKeyOf(new Date("2026-01-01T00:00:00+06:00"))).toBe("2026-01"); // 2025-12-31T18:00Z
+    expect(monthKeyOf(new Date("2026-01-01T00:00:00.000Z"))).toBe("2026-01"); // 2025-12-31T18:00Z
     expect(monthKeyOf(new Date("2026-01-31T00:00:00Z"))).toBe("2026-01");
     const a = aggregateActuals([
       { kind: "OTHER_INCOME", date: new Date("2026-01-02"), amount: 100, incomeHead: "ZAKAT_RECEIVED" },
@@ -171,7 +172,7 @@ describe("Qard / IOU import", () => {
     await importFile(CASH, "CASH");
     await importFile(BANK, "BANK");
     await importFile(ONLINE, "ONLINE");
-    const before = await ledgerBalanceAsOf("CASH", new Date("2026-01-31T00:00:00+06:00"));
+    const before = await ledgerBalanceAsOf("CASH", new Date("2026-01-31T00:00:00.000Z"));
     expect(before).toBe(10000 + 5000 - 4000 - 1000 + 900); // the Qard/IOU rows are SKIPPED in the cash export
 
     const { batch, report } = await dryRun({ csvText: QARD, fileName: "q.csv", ledger: "QARD_CONTROL" }, actor);
@@ -194,8 +195,8 @@ describe("Qard / IOU import", () => {
     const adj = await QardIouEntry.findOne({ direction: "ADJUSTMENT" }).lean();
     expect(adj).toMatchObject({ amount: 5000, type: "QARD_E_HASANA", source: { system: "EXIMUS", voucherNo: "OPENING" } });
     // CASH now carries the Qard cash side once (−2000)
-    expect(await ledgerBalanceAsOf("CASH", new Date("2026-01-31T00:00:00+06:00"))).toBe(before - 2000);
-    expect(await ledgerBalanceAsOf("QARD_CONTROL", new Date("2026-01-31T00:00:00+06:00"))).toBe(8300);
+    expect(await ledgerBalanceAsOf("CASH", new Date("2026-01-31T00:00:00.000Z"))).toBe(before - 2000);
+    expect(await ledgerBalanceAsOf("QARD_CONTROL", new Date("2026-01-31T00:00:00.000Z"))).toBe(8300);
 
     // re-import: nothing new, nothing doubled
     const again = await importFile(QARD, "QARD_CONTROL");
@@ -203,7 +204,7 @@ describe("Qard / IOU import", () => {
     expect(again.applied.written).toBe(0);
     expect(again.report.qard?.opening?.willWrite).toBe(false);
     expect(await QardIouEntry.countDocuments()).toBe(5);
-    expect(await ledgerBalanceAsOf("QARD_CONTROL", new Date("2026-01-31T00:00:00+06:00"))).toBe(8300);
+    expect(await ledgerBalanceAsOf("QARD_CONTROL", new Date("2026-01-31T00:00:00.000Z"))).toBe(8300);
   });
 
   test("party matching: spellings of one person share one party; an existing party is reused; the lead's alias CSV merges names", async () => {
@@ -234,11 +235,11 @@ describe("Qard / IOU import", () => {
   });
 
   test("a Qard file whose opening the ledger already has (declared) does not write another", async () => {
-    await setOpeningBalance({ ledger: "QARD_CONTROL", amount: 5000, effectiveDate: new Date("2026-01-01T00:00:00+06:00") }, actor);
+    await setOpeningBalance({ ledger: "QARD_CONTROL", amount: 5000, effectiveDate: new Date("2026-01-01T00:00:00.000Z") }, actor);
     const { report } = await importFile(QARD, "QARD_CONTROL");
     expect(report.openingBalance?.willWrite).toBe(false);
     expect(await QardIouEntry.countDocuments({ direction: "ADJUSTMENT" })).toBe(0);
-    expect(await ledgerBalanceAsOf("QARD_CONTROL", new Date("2026-01-31T00:00:00+06:00"))).toBe(8300);
+    expect(await ledgerBalanceAsOf("QARD_CONTROL", new Date("2026-01-31T00:00:00.000Z"))).toBe(8300);
   });
 });
 
@@ -254,7 +255,7 @@ describe("ACCEPTANCE — all five ledgers: app closing == file closing − exclu
     const fileClosing = { CASH: 8800, BANK: 28450, ONLINE: 1400, QARD_CONTROL: 8300, IOU_CONTROL: 600 };
     const excludedNet = { CASH: -300, BANK: 250, ONLINE: 0, QARD_CONTROL: 0, IOU_CONTROL: 0 };
     const otherBranches = { CASH: 0, BANK: 0, ONLINE: 700, QARD_CONTROL: 0, IOU_CONTROL: 0 };
-    const end = new Date("2026-01-31T23:59:59.999+06:00");
+    const end = new Date("2026-01-31T23:59:59.999Z");
     for (const ledger of Object.keys(fileClosing) as Array<keyof typeof fileClosing>) {
       const expected = fileClosing[ledger] - excludedNet[ledger] - otherBranches[ledger];
       expect(reports[ledger].closingCheck.fileClosing).toBe(fileClosing[ledger]);
@@ -289,5 +290,34 @@ describe("Subsidy view", () => {
     expect(v.ytd).toEqual({ operatingIncome: 8000, expense: 21000, deficit: 18000, subsidyReceived: 14000, gap: 4000 });
     expect(v.passThrough.ytd).toEqual({ received: 900, passedOn: 800, held: 100 });
     expect(v.passThrough.months.find((m) => m.monthKey === "2026-01")).toMatchObject({ received: 900, passedOn: 800, held: 100 });
+  });
+});
+
+describe("dates: imported rows are UTC midnight like every other row", () => {
+  test("a row on the 1st of a month lands in that month — budget actuals, month-to-date, subsidy view", async () => {
+    const csv = [
+      OPEN("0.00"),
+      row("01-02-2026", "Tuition FeeFees received", "D-1", "700.00", "", "700.00"),
+      row("28-02-2026", "RentOffice", "D-2", "", "100.00", "600.00"),
+      row("01-03-2026", "RentOffice", "D-3", "", "50.00", "550.00"),
+    ].join("\n");
+    await importFile(csv, "CASH");
+    const first = await FinancePosting.findOne({ "source.voucherNo": "D-1" }).lean();
+    expect(first!.date.toISOString()).toBe("2026-02-01T00:00:00.000Z");
+    const feb = await monthToDate("2026-02");
+    expect([feb.totalIn, feb.totalOut]).toEqual([700, 100]);
+    const mar = await monthToDate("2026-03");
+    expect([mar.totalIn, mar.totalOut]).toEqual([0, 50]);
+    const year = await AcademicYear.create({ label: "2026", startDate: new Date("2026-01-01T00:00:00Z"), endDate: new Date("2026-12-31T00:00:00Z") });
+    const v = await subsidyView(year._id.toString(), new Date("2026-03-15T00:00:00Z"));
+    expect(v.months.find((m) => m.monthKey === "2026-02")).toMatchObject({ operatingIncome: 700, expense: 100 });
+    expect(v.months.find((m) => m.monthKey === "2026-03")).toMatchObject({ operatingIncome: 0, expense: 50 });
+    expect(v.months.find((m) => m.monthKey === "2026-01")).toMatchObject({ operatingIncome: 0, expense: 0 });
+    await BudgetLine.create({ academicYearId: year._id, head: "RENT", kind: "EXPENSE", annualAmount: 1200, enteredByUserId: actor.userId });
+    const b = await budgetVsActual(year._id.toString(), new Date("2026-03-15T00:00:00Z"));
+    const rent = b.lines.find((l) => l.head === "RENT")!;
+    expect(rent.months.find((m) => m.monthKey === "2026-02")).toMatchObject({ actual: 100 });
+    expect(rent.months.find((m) => m.monthKey === "2026-03")).toMatchObject({ actual: 50 });
+    expect(rent.cumulativeActual).toBe(150);
   });
 });

@@ -335,8 +335,7 @@ export interface MonthToDate {
 
 /** Month-to-date totals by head (the Daily-tab + month-report feed). YYYY-MM. */
 export async function monthToDate(month: string): Promise<MonthToDate> {
-  // Dhaka month bounds: imported rows sit at Dhaka-midnight, hand-typed ones at UTC-midnight; both land in the right month.
-  const monthStart = new Date(`${month}-01T00:00:00.000+06:00`);
+  const monthStart = new Date(`${month}-01T00:00:00.000Z`);
   if (Number.isNaN(monthStart.getTime())) throw new FinanceError(`মাস বৈধ নয়: ${month}`);
   const monthEnd = new Date(monthStart);
   monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1);

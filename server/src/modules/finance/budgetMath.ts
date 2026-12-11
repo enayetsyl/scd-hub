@@ -23,10 +23,6 @@ export const FEE_HEAD_TO_INCOME_HEAD: Record<string, string> = {
 
 import { isPassThroughHead } from "@scd/shared";
 
-/** Dhaka is UTC+6 with no DST. Imported rows sit at Dhaka-midnight (18:00 UTC the day before) and
- *  hand-typed rows at UTC-midnight; shifting by +6 h puts BOTH on the right Dhaka day/month. */
-export const DHAKA_OFFSET_MS = 6 * 3600 * 1000;
-
 /** The ordered "YYYY-MM" month keys spanning [start, end] inclusive (by calendar month). */
 export function monthsBetween(start: Date, end: Date): string[] {
   const out: string[] = [];
@@ -65,11 +61,8 @@ export interface ActualPostingLike {
   reversesPostingId?: unknown;
 }
 
-/** The Dhaka calendar month ("YYYY-MM") of an instant. */
-export const monthKeyOf = (d: Date): string => {
-  const x = new Date(d.getTime() + DHAKA_OFFSET_MS);
-  return `${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, "0")}`;
-};
+/** The calendar month ("YYYY-MM") of a date. Every posting date — imported or typed — is stored at UTC midnight. */
+export const monthKeyOf = (d: Date): string => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 
 export interface ActualsByHead {
   /** income head → { monthKey → amount }. NEVER holds a pass-through (Zakat) head. */

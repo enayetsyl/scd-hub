@@ -630,7 +630,7 @@ async function applyLocked(
   // After the write: the app's balance on the file's last day (compare with expectedAppClosing once every ledger file is in).
   const last = p.parsed.rows.length ? p.parsed.rows[p.parsed.rows.length - 1].dateKey : p.parsed.opening?.dateKey;
   if (last) {
-    const appClosing = sum2(await ledgerBalanceAsOf(input.ledger, new Date(`${last}T23:59:59.999+06:00`)));
+    const appClosing = sum2(await ledgerBalanceAsOf(input.ledger, new Date(`${last}T23:59:59.999Z`)));
     report.closingCheck.appClosing = appClosing;
     report.closingCheck.appMatchesExpected = report.closingCheck.expectedAppClosing === null ? null : Math.abs(appClosing - report.closingCheck.expectedAppClosing) < 0.005;
   }
