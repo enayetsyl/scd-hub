@@ -166,6 +166,7 @@ export default function SalaryLinkScreen(): React.ReactElement {
 
               {canWrite && m.run && diff != null && diff > 0 ? (
                 <View style={{ marginTop: space(3), gap: space(2) }}>
+                  {m.unlinked.length > 0 ? <Notice tone="warn" message={STR.finSalLinkFirst} /> : null}
                   <View style={{ flexDirection: "row", gap: space(2) }}>
                     {MODES.map((x) => (
                       <Button key={x} title={x} variant={mode === x ? "primary" : "secondary"} onPress={() => setMode(x)} />
