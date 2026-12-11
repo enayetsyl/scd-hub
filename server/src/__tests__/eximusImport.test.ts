@@ -166,6 +166,17 @@ describe("later files, locks, reversals (fix round)", () => {
     expect(await ledgerBalanceAsOf("CASH", new Date("2026-02-28T00:00:00+06:00"))).toBe(1250);
   });
 
+  test("a --from window cuts the file: the check uses the file's running balance the day before `from`", async () => {
+    // app holds 1,200 on 2026-01-02 (from the previous test: opening 1,000 + 200 on 02-01)
+    const full = mini("1,000.00", '"02-01-2026","Tuition Fee","V-1","Sylhet Branch","200.00","","1,200.00"', '"05-01-2026","Tuition Fee","V-9","Sylhet Branch","50.00","","1,250.00"');
+    const rep = await previewImport({ csvText: full, fileName: "w.csv", ledger: "CASH", from: "2026-01-04" });
+    // file balance on 03-01 = 1,200 (last row before from), app balance on 03-01 = 1,200 → matches
+    expect(rep.openingCheck).toMatchObject({ date: "2026-01-04", fileOpening: 1200, appBalanceDayBefore: 1200, difference: 0, matches: true });
+    // no row before from → the opening row's balance
+    const rep2 = await previewImport({ csvText: full, fileName: "w.csv", ledger: "CASH", from: "2026-01-02" });
+    expect(rep2.openingCheck).toMatchObject({ fileOpening: 1000, appBalanceDayBefore: 1000, matches: true });
+  });
+
   test("no opening declaration but a posting before the file's first day → no opening either", async () => {
     await FinancePosting.create({ date: new Date("2025-12-01T00:00:00+06:00"), kind: "OTHER_INCOME", mode: "ONLINE", amount: 5, incomeHead: "OTHER", enteredByUserId: actor.userId });
     const rep = await previewImport({ csvText: mini("0.00", '"02-01-2026","Tuition Fee","V-1","Sylhet Branch","1.00","","1.00"'), fileName: "o.csv", ledger: "ONLINE" });

@@ -119,6 +119,10 @@ interface Planned {
   /** A posting on this ledger is dated before the file's first day. */
   postingBefore: boolean;
   appBalanceDayBefore: number | null;
+  /** The file's own balance on the same day (the day before the file's first imported day). */
+  fileBalanceDayBefore: number | null;
+  /** Last day the check covers: the file's opening day, or `from` when `from` cuts the file. */
+  checkDateKey: string | null;
 }
 
 async function plan(input: EximusImportInput): Promise<Planned> {
@@ -152,13 +156,24 @@ async function plan(input: EximusImportInput): Promise<Planned> {
   let hasDeclaration = false;
   let postingBefore = false;
   let appBalanceDayBefore: number | null = null;
+  let fileBalanceDayBefore: number | null = null;
+  let checkDateKey: string | null = null;
   if (parsed.opening && !parsed.fatal) {
-    const first = parsed.opening.date;
+    // When `from` cuts the file, the file's balance on (from − 1 day) is the Eximus running balance of the
+    // last row (any branch — one shared running balance) dated before `from`, or the opening row if none.
+    const cut = input.from && input.from > parsed.opening.dateKey ? input.from : null;
+    const first = cut ? new Date(`${cut}T00:00:00+06:00`) : parsed.opening.date;
+    checkDateKey = cut ?? parsed.opening.dateKey;
+    fileBalanceDayBefore = parsed.opening.balance;
+    if (cut) {
+      const before = parsed.rows.filter((r) => r.dateKey < cut);
+      if (before.length) fileBalanceDayBefore = before[before.length - 1].balance;
+    }
     hasDeclaration = !!(await LedgerOpeningBalance.exists({ ledger: input.ledger }));
     postingBefore = !!(await FinancePosting.exists({ date: { $lt: first }, $or: [{ mode: input.ledger }, { toLedger: input.ledger }] }));
     appBalanceDayBefore = await ledgerBalanceAsOf(input.ledger, new Date(first.getTime() - 1));
   }
-  return { parsed, items, studentBySchoolId, sidecarConflicts: conflicts, hasDeclaration, postingBefore, appBalanceDayBefore };
+  return { parsed, items, studentBySchoolId, sidecarConflicts: conflicts, hasDeclaration, postingBefore, appBalanceDayBefore, fileBalanceDayBefore, checkDateKey };
 }
 
 /**
@@ -220,13 +235,13 @@ function buildReport(input: EximusImportInput, p: Planned): EximusReport {
     fatalError: p.parsed.fatal,
     openingBalance: opening ? { date: opening.dateKey, amount: opening.balance, willWrite: od.write, reason: od.reason } : null,
     openingCheck:
-      opening && p.appBalanceDayBefore !== null
+      opening && p.appBalanceDayBefore !== null && p.fileBalanceDayBefore !== null && p.checkDateKey
         ? {
-            date: opening.dateKey,
-            fileOpening: opening.balance,
+            date: p.checkDateKey,
+            fileOpening: p.fileBalanceDayBefore,
             appBalanceDayBefore: sum2(p.appBalanceDayBefore),
-            difference: sum2(opening.balance - p.appBalanceDayBefore),
-            matches: Math.abs(opening.balance - p.appBalanceDayBefore) < 0.005,
+            difference: sum2(p.fileBalanceDayBefore - p.appBalanceDayBefore),
+            matches: Math.abs(p.fileBalanceDayBefore - p.appBalanceDayBefore) < 0.005,
           }
         : null,
     closingCheck: {
