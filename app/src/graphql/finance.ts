@@ -483,12 +483,12 @@ export const QARD_IOU_PARTY_ENTRIES_QUERY = gql<
 export interface ReconciliationEntryT {
   id: string;
   date: string;
-  bankStatementBalance: number;
+  bankStatementBalance: number | null;
   appBankBalance: number;
-  bankDiff: number;
-  eximusClosing: FinanceLedgerVecT;
+  bankDiff: number | null;
+  eximusClosing: FinanceLedgerVecT | null;
   appClosing: FinanceLedgerVecT;
-  eximusDiff: FinanceLedgerVecT;
+  eximusDiff: FinanceLedgerVecT | null;
   note: string | null;
   createdAt: string;
 }
@@ -742,8 +742,8 @@ export const FINANCE_MONTHLY_REPORT_QUERY = gql<
 
 export interface FinanceReconSummaryT {
   date: string;
-  bankDiff: number;
-  eximusDiff: FinanceLedgerVecT;
+  bankDiff: number | null;
+  eximusDiff: FinanceLedgerVecT | null;
 }
 export interface FinanceYearOverviewT {
   academicYearId: string;
@@ -897,5 +897,40 @@ export const EXIMUS_RECORD_CLOSINGS = gql<{ financeEximusRecordClosings: EximusC
     financeEximusRecordClosings(csv: $csv, fileName: $fileName, ledger: $ledger, sidecar: $sidecar, from: $from, to: $to) {
       ${EXIMUS_CHECK_FIELDS}
     }
+  }
+`;
+
+// Eximus day figures from an uploaded ledger file (S6) — kept apart from the reconciliation history.
+export interface EximusDayCheckT {
+  id: string;
+  dateKey: string;
+  ledger: string;
+  eximusClosing: number;
+  knownDifference: number;
+  adjustedClosing: number;
+  appClosing: number;
+  difference: number;
+  fileName: string;
+  recordedAt: string;
+}
+const EXIMUS_DAY_CHECK_FIELDS = "id dateKey ledger eximusClosing knownDifference adjustedClosing appClosing difference fileName recordedAt";
+
+export const EXIMUS_DAY_CHECKS_PAGE_QUERY = gql<
+  { financeEximusDayChecksPage: { rows: EximusDayCheckT[]; total: number; page: number; pageSize: number } },
+  { from: string; to: string; page: number; pageSize: number }
+>`
+  query FinanceEximusDayChecksPage($from: String!, $to: String!, $page: Int, $pageSize: Int) {
+    financeEximusDayChecksPage(from: $from, to: $to, page: $page, pageSize: $pageSize) {
+      rows { ${EXIMUS_DAY_CHECK_FIELDS} }
+      total
+      page
+      pageSize
+    }
+  }
+`;
+
+export const EXIMUS_LATEST_CHECKS_QUERY = gql<{ financeEximusLatestChecks: EximusDayCheckT[] }, Record<string, never>>`
+  query FinanceEximusLatestChecks {
+    financeEximusLatestChecks { ${EXIMUS_DAY_CHECK_FIELDS} }
   }
 `;

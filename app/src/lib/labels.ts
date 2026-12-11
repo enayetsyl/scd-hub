@@ -1369,7 +1369,7 @@ export const advanceStatusLabel = (v?: string | null): string =>
   (v && pick(ADVANCE_STATUS_LABELS_BN, ADVANCE_STATUS_LABELS_EN)[v as AdvanceStatus]) || v || DASH;
 
 /** Taka amount with localized digits (integers plain; fractions to 2dp). */
-export const money = (n: number): string => `৳ ${bnNum(Number.isInteger(n) ? n : n.toFixed(2))}`;
+export const money = (n: number | null | undefined): string => (n == null || Number.isNaN(n) ? DASH : `৳ ${bnNum(Number.isInteger(n) ? n : n.toFixed(2))}`);
 
 // HR — offboarding (HR-5; prd-hr §6)
 export const offboardingTriggerLabel = (v?: string | null): string =>
@@ -6922,9 +6922,12 @@ const STR_BN = {
   finEximusVoucher: "ভাউচার",
   finEximusStudentId: "শিক্ষার্থী আইডি",
   finEximusRowNo: "ফাইলের সারি",
-  finEximusRecordBtn: "এক্সিমাসের দিনশেষ ব্যালেন্স মিলকরণে লিখুন",
-  finEximusRecordHint: "প্রতিটি দিনের এক্সিমাস ব্যালেন্স সেই দিনের হিসাব মিলানোর এন্ট্রিতে লেখা হবে। একই দিন আবার লিখলে নতুন ফাইলের অঙ্ক আগেরটির জায়গা নেয়।",
-  finEximusRecordOnlyCash: "কর্জ/IOU লেজার শুধু তুলনার জন্য — মিলকরণে লেখা যায় না।",
+  finEximusRecordBtn: "এক্সিমাসের দিনশেষ অঙ্ক সংরক্ষণ করুন",
+  finEximusRecordHint: "প্রতিটি দিনের এক্সিমাস অঙ্ক আলাদা তালিকায় সংরক্ষিত হবে; হিসাব মিলানোর ইতিহাসে কিছু যোগ হবে না। একই দিন আবার দিলে নতুন ফাইলের অঙ্ক আগেরটির জায়গা নেয়।",
+  finEximusRecordOnlyCash: "কর্জ/IOU লেজার শুধু তুলনার জন্য — সংরক্ষণ করা যায় না।",
+  finEximusChecksTitle: "এক্সিমাসের দিনশেষ অঙ্ক (ফাইল থেকে)",
+  finEximusChecksAdjusted: "এক্সিমাস (জানা পার্থক্য বাদে)",
+  finEximusChecksLatest: "এক্সিমাসের সর্বশেষ মিল",
   finEximusRecorded: "লেখা হয়েছে",
   finEximusRecordedWritten: "নতুন লেখা",
   finEximusRecordedUnchanged: "অপরিবর্তিত (লেখা হয়নি)",
@@ -16948,9 +16951,12 @@ const STR_EN: StrTable = {
   finEximusVoucher: "Voucher",
   finEximusStudentId: "Student id",
   finEximusRowNo: "File row",
-  finEximusRecordBtn: "Record the Eximus closings on reconciliation",
-  finEximusRecordHint: "Each day's Eximus balance is written onto that day's reconciliation entry. Recording a day again replaces the earlier figure with the new file's.",
-  finEximusRecordOnlyCash: "The Qard/IOU ledgers are compare-only — they cannot be recorded on reconciliation.",
+  finEximusRecordBtn: "Save the Eximus day-end figures",
+  finEximusRecordHint: "Each day's Eximus figure is saved in its own list; nothing is added to the reconciliation history. Saving a day again replaces the earlier figure with the new file's.",
+  finEximusRecordOnlyCash: "The Qard/IOU ledgers are compare-only — they cannot be saved.",
+  finEximusChecksTitle: "Eximus day-end figures (from files)",
+  finEximusChecksAdjusted: "Eximus (minus known differences)",
+  finEximusChecksLatest: "Latest Eximus check",
   finEximusRecorded: "Recorded",
   finEximusRecordedWritten: "Newly written",
   finEximusRecordedUnchanged: "Unchanged (nothing written)",

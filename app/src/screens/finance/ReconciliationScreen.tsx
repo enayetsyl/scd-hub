@@ -7,7 +7,7 @@
 import React, { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useQuery, useMutation } from "urql";
-import { RECORD_RECONCILIATION, RECONCILIATION_HISTORY_PAGE_QUERY } from "../../graphql/finance";
+import { RECORD_RECONCILIATION, RECONCILIATION_HISTORY_PAGE_QUERY, EXIMUS_DAY_CHECKS_PAGE_QUERY } from "../../graphql/finance";
 import { Screen, Card, Body, Muted, Button, Field, Row, Notice, Divider, Loader, ErrorBanner } from "../../components/ui";
 import { DateField } from "../../components/DateField";
 import { Pager } from "../../components/Pager";
@@ -32,7 +32,7 @@ export default function ReconciliationScreen(): React.ReactElement {
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [last, setLast] = useState<{ bankDiff: number; cash: number; bank: number; online: number } | null>(null);
+  const [last, setLast] = useState<{ bankDiff?: number | null; cash?: number | null; bank?: number | null; online?: number | null } | null>(null);
 
   // D-#761: the history query REQUIRES from/to — it used to be sent `{}`, failed validation,
   // and the screen (no error shown) read "none". Default to the last 90 days and page it.
@@ -47,6 +47,15 @@ export default function ReconciliationScreen(): React.ReactElement {
   });
   const historyPage = historyQ.data?.reconciliationHistoryPage;
   const history = historyPage?.rows ?? [];
+
+  // The Eximus day figures read from uploaded files — a separate list shown beside the history for the same dates.
+  const [checksPage, setChecksPage] = usePageState(`${histFrom}|${histTo}|eximus`);
+  const [checksQ] = useQuery({
+    query: EXIMUS_DAY_CHECKS_PAGE_QUERY,
+    variables: { from: histFrom, to: histTo, page: checksPage, pageSize: PAGE_SIZE },
+    pause: !historyActive || !histFrom || !histTo || !can("reconciliation:view"),
+  });
+  const checks = checksQ.data?.financeEximusDayChecksPage?.rows ?? [];
 
   async function onRecord(): Promise<void> {
     setError(null);
@@ -68,7 +77,7 @@ export default function ReconciliationScreen(): React.ReactElement {
     if (res.data) {
       const r = res.data.recordReconciliation;
       setOk(STR.finReconRecorded);
-      setLast({ bankDiff: r.bankDiff, cash: r.eximusDiff.CASH, bank: r.eximusDiff.BANK, online: r.eximusDiff.ONLINE });
+      setLast({ bankDiff: r.bankDiff, cash: r.eximusDiff?.CASH, bank: r.eximusDiff?.BANK, online: r.eximusDiff?.ONLINE });
     }
   }
 
@@ -116,6 +125,20 @@ export default function ReconciliationScreen(): React.ReactElement {
           )}
           {historyActive ? (
             <Pager page={histPage} pageSize={PAGE_SIZE} total={historyPage?.total ?? 0} onPage={setHistPage} />
+          ) : null}
+          {historyActive && checks.length > 0 ? (
+            <View style={{ marginTop: space(3) }}>
+              <Divider />
+              <Body style={{ fontWeight: "700", marginTop: space(2) }}>{STR.finEximusChecksTitle}</Body>
+              {checks.map((c) => (
+                <Row
+                  key={c.id}
+                  label={`${c.dateKey} · ${c.ledger}`}
+                  value={`${STR.finEximusEximusClose}: ${money(c.eximusClosing)} · ${STR.finEximusKnownDiff}: ${money(c.knownDifference)} · ${STR.finEximusAppClose}: ${money(c.appClosing)} · ${STR.finEximusDiff}: ${money(c.difference)}`}
+                />
+              ))}
+              <Pager page={checksPage} pageSize={PAGE_SIZE} total={checksQ.data?.financeEximusDayChecksPage?.total ?? 0} onPage={setChecksPage} />
+            </View>
           ) : null}
         </Card>
       </ScrollView>
