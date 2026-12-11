@@ -21,6 +21,12 @@ export const FEE_HEAD_TO_INCOME_HEAD: Record<string, string> = {
   OTHER: "OTHER_FEE",
 };
 
+import { isPassThroughHead } from "@scd/shared";
+
+/** Dhaka is UTC+6 with no DST. Imported rows sit at Dhaka-midnight (18:00 UTC the day before) and
+ *  hand-typed rows at UTC-midnight; shifting by +6 h puts BOTH on the right Dhaka day/month. */
+export const DHAKA_OFFSET_MS = 6 * 3600 * 1000;
+
 /** The ordered "YYYY-MM" month keys spanning [start, end] inclusive (by calendar month). */
 export function monthsBetween(start: Date, end: Date): string[] {
   const out: string[] = [];
@@ -59,13 +65,19 @@ export interface ActualPostingLike {
   reversesPostingId?: unknown;
 }
 
-const monthKeyOf = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+/** The Dhaka calendar month ("YYYY-MM") of an instant. */
+export const monthKeyOf = (d: Date): string => {
+  const x = new Date(d.getTime() + DHAKA_OFFSET_MS);
+  return `${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, "0")}`;
+};
 
 export interface ActualsByHead {
-  /** income head → { monthKey → amount } */
+  /** income head → { monthKey → amount }. NEVER holds a pass-through (Zakat) head. */
   income: Map<string, Map<string, number>>;
-  /** expense head → { monthKey → amount } */
+  /** expense head → { monthKey → amount }. NEVER holds a pass-through (Zakat) head. */
   expense: Map<string, Map<string, number>>;
+  /** Zakat in / out by month — shown in its own section, outside every operating figure. */
+  passThrough: { received: Map<string, number>; passedOn: Map<string, number> };
 }
 
 /**
@@ -75,6 +87,7 @@ export interface ActualsByHead {
 export function aggregateActuals(postings: readonly ActualPostingLike[]): ActualsByHead {
   const income = new Map<string, Map<string, number>>();
   const expense = new Map<string, Map<string, number>>();
+  const passThrough = { received: new Map<string, number>(), passedOn: new Map<string, number>() };
   const bump = (m: Map<string, Map<string, number>>, head: string, month: string, amt: number) => {
     let byMonth = m.get(head);
     if (!byMonth) { byMonth = new Map(); m.set(head, byMonth); }
@@ -84,7 +97,11 @@ export function aggregateActuals(postings: readonly ActualPostingLike[]): Actual
   for (const p of postings) {
     const s = p.reversesPostingId != null ? -1 : 1;
     const month = monthKeyOf(p.date);
-    if (p.kind === "EXPENSE" && p.expenseHead) {
+    if (p.kind === "EXPENSE" && isPassThroughHead(p.expenseHead)) {
+      passThrough.passedOn.set(month, (passThrough.passedOn.get(month) ?? 0) + p.amount * s);
+    } else if (p.kind === "OTHER_INCOME" && isPassThroughHead(p.incomeHead)) {
+      passThrough.received.set(month, (passThrough.received.get(month) ?? 0) + p.amount * s);
+    } else if (p.kind === "EXPENSE" && p.expenseHead) {
       bump(expense, p.expenseHead, month, p.amount * s);
     } else if (p.kind === "OTHER_INCOME" && p.incomeHead) {
       bump(income, p.incomeHead, month, p.amount * s);
@@ -96,7 +113,75 @@ export function aggregateActuals(postings: readonly ActualPostingLike[]): Actual
     }
     // TRANSFER excluded (movement, D-#238).
   }
-  return { income, expense };
+  return { income, expense, passThrough };
+}
+
+// --- Subsidy view (finance adoption S4) -------------------------------------
+
+export interface SubsidyMonth {
+  monthKey: string;
+  /** Income excluding SUBSIDY and pass-through (Zakat). */
+  operatingIncome: number;
+  /** Expense excluding pass-through (Zakat). */
+  expense: number;
+  /** max(0, expense − operatingIncome): what the head office is asked to cover. */
+  deficit: number;
+  subsidyReceived: number;
+  /** deficit − subsidyReceived: > 0 still to receive, < 0 more received than the month's deficit. */
+  gap: number;
+}
+export interface SubsidyTotals {
+  operatingIncome: number;
+  expense: number;
+  deficit: number;
+  subsidyReceived: number;
+  gap: number;
+}
+export interface PassThroughMonth {
+  monthKey: string;
+  received: number;
+  passedOn: number;
+  /** received − passedOn: Zakat still held. */
+  held: number;
+}
+
+const r2 = (n: number): number => Math.round(n * 100) / 100;
+const monthSum = (m: Map<string, Map<string, number>>, mk: string, skip?: string): number => {
+  let t = 0;
+  for (const [head, byMonth] of m) if (head !== skip) t += byMonth.get(mk) ?? 0;
+  return t;
+};
+
+/** Per month: operating income, expense, deficit, subsidy received, gap (all derived). */
+export function subsidyMonths(actuals: ActualsByHead, monthKeys: readonly string[]): SubsidyMonth[] {
+  return monthKeys.map((mk) => {
+    const operatingIncome = r2(monthSum(actuals.income, mk, "SUBSIDY"));
+    const expense = r2(monthSum(actuals.expense, mk));
+    const subsidyReceived = r2(actuals.income.get("SUBSIDY")?.get(mk) ?? 0);
+    const deficit = r2(Math.max(0, expense - operatingIncome));
+    return { monthKey: mk, operatingIncome, expense, deficit, subsidyReceived, gap: r2(deficit - subsidyReceived) };
+  });
+}
+
+/** Year-to-date totals (months ≤ asOfMonth). */
+export function subsidyTotals(months: readonly SubsidyMonth[], asOfMonth: string): SubsidyTotals {
+  const t = { operatingIncome: 0, expense: 0, deficit: 0, subsidyReceived: 0, gap: 0 };
+  for (const m of months) {
+    if (m.monthKey > asOfMonth) continue;
+    t.operatingIncome += m.operatingIncome;
+    t.expense += m.expense;
+    t.deficit += m.deficit;
+    t.subsidyReceived += m.subsidyReceived;
+  }
+  return { operatingIncome: r2(t.operatingIncome), expense: r2(t.expense), deficit: r2(t.deficit), subsidyReceived: r2(t.subsidyReceived), gap: r2(t.deficit - t.subsidyReceived) };
+}
+
+export function passThroughMonths(actuals: ActualsByHead, monthKeys: readonly string[]): PassThroughMonth[] {
+  return monthKeys.map((mk) => {
+    const received = r2(actuals.passThrough.received.get(mk) ?? 0);
+    const passedOn = r2(actuals.passThrough.passedOn.get(mk) ?? 0);
+    return { monthKey: mk, received, passedOn, held: r2(received - passedOn) };
+  });
 }
 
 export interface MonthCell {

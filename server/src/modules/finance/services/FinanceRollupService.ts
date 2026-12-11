@@ -38,6 +38,8 @@ export interface MonthlyReport {
   totalIn: number;
   totalOut: number;
   net: number;
+  /** Zakat pass-through for the month — outside totalIn / totalOut / net. */
+  passThrough: { received: number; passedOn: number; held: number };
   ledgerSnapshot: LedgerSnapshotCell[];
 }
 
@@ -55,6 +57,7 @@ export async function monthlyReport(month: string): Promise<MonthlyReport> {
     totalIn: mtd.totalIn,
     totalOut: mtd.totalOut,
     net: mtd.totalIn - mtd.totalOut,
+    passThrough: mtd.passThrough,
     ledgerSnapshot: balances.map((b) => ({ ledger: b.ledger, balance: b.amount })),
   };
 }

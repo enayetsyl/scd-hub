@@ -7,11 +7,12 @@
 import React, { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useQuery, useMutation } from "urql";
-import { BUDGET_LINE_KINDS, FINANCE_EXPENSE_HEADS, FINANCE_INCOME_HEADS } from "@scd/shared";
+import { BUDGET_LINE_KINDS, FINANCE_EXPENSE_HEADS, FINANCE_INCOME_HEADS, isPassThroughHead } from "@scd/shared";
 import {
   SET_BUDGET_LINE,
   BUDGET_VS_ACTUAL_QUERY,
   BUDGET_SURPLUS_DEFICIT_QUERY,
+  BUDGET_SUBSIDY_VIEW_QUERY,
 } from "../../graphql/finance";
 import { Screen, Card, Body, Muted, Button, Field, Select, Row, Notice, Divider, Loader } from "../../components/ui";
 import {
@@ -55,10 +56,17 @@ export default function BudgetScreen(): React.ReactElement {
   });
   const surplus = surplusQ.data?.budgetSurplusDeficit ?? null;
 
+  const [subsidyQ] = useQuery({
+    query: BUDGET_SUBSIDY_VIEW_QUERY,
+    variables: { academicYearId: reportYearId },
+    pause: !reportYearId,
+  });
+  const subsidy = subsidyQ.data?.budgetSubsidyView ?? null;
+
   const headOptions =
     kind === "INCOME"
-      ? (FINANCE_INCOME_HEADS as readonly string[]).map((h) => ({ label: financeIncomeHeadLabel(h), value: h }))
-      : (FINANCE_EXPENSE_HEADS as readonly string[]).map((h) => ({ label: financeExpenseHeadLabel(h), value: h }));
+      ? (FINANCE_INCOME_HEADS as readonly string[]).filter((h) => !isPassThroughHead(h)).map((h) => ({ label: financeIncomeHeadLabel(h), value: h }))
+      : (FINANCE_EXPENSE_HEADS as readonly string[]).filter((h) => !isPassThroughHead(h)).map((h) => ({ label: financeExpenseHeadLabel(h), value: h }));
 
   function headLabel(k: string, h: string): string {
     return k === "INCOME" ? financeIncomeHeadLabel(h) : financeExpenseHeadLabel(h);
@@ -153,6 +161,40 @@ export default function BudgetScreen(): React.ReactElement {
               {surplus.months.map((m) => (
                 <Row key={m.monthKey} label={m.monthKey} value={`${STR.finSurplus}: ${money(m.surplus)}`} />
               ))}
+            </>
+          )}
+        </Card>
+
+        {/* Subsidy from the head office + Zakat pass-through */}
+        <Card>
+          <Body style={{ fontWeight: "700" }}>{STR.finSubsidyView}</Body>
+          {subsidyQ.fetching ? (
+            <Loader label={STR.loading} />
+          ) : !subsidy ? (
+            <Muted style={{ marginTop: space(2) }}>{STR.finNone}</Muted>
+          ) : (
+            <>
+              <Row label={STR.finOperatingIncome} value={money(subsidy.ytd.operatingIncome)} />
+              <Row label={STR.finYtdExpense} value={money(subsidy.ytd.expense)} />
+              <Row label={STR.finDeficit} value={money(subsidy.ytd.deficit)} />
+              <Row label={STR.finSubsidyReceived} value={money(subsidy.ytd.subsidyReceived)} />
+              <Row label={STR.finSubsidyGap} value={money(subsidy.ytd.gap)} />
+              <Divider />
+              {subsidy.months.map((m) => (
+                <View key={m.monthKey} style={{ marginTop: space(2) }}>
+                  <Body style={{ fontWeight: "700" }}>{m.monthKey}</Body>
+                  <Row label={STR.finOperatingIncome} value={money(m.operatingIncome)} />
+                  <Row label={STR.finYtdExpense} value={money(m.expense)} />
+                  <Row label={STR.finDeficit} value={money(m.deficit)} />
+                  <Row label={STR.finSubsidyReceived} value={money(m.subsidyReceived)} />
+                  <Row label={STR.finSubsidyGap} value={money(m.gap)} />
+                </View>
+              ))}
+              <Divider />
+              <Body style={{ fontWeight: "700", marginTop: space(2) }}>{STR.finZakatSection}</Body>
+              <Row label={STR.finZakatReceived} value={money(subsidy.zakatYtd.received)} />
+              <Row label={STR.finZakatPassedOn} value={money(subsidy.zakatYtd.passedOn)} />
+              <Row label={STR.finZakatHeld} value={money(subsidy.zakatYtd.held)} />
             </>
           )}
         </Card>
