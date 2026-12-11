@@ -14,6 +14,7 @@ import {
 } from "../models/ReconciliationEntry";
 import { FinancePosting } from "../models/FinancePosting";
 import { QardIouEntry } from "../models/QardIouEntry";
+import { statementBalanceForDate } from "./BankStatementService";
 import { FinanceError, type FinanceActor, ledgerBalanceAsOf } from "./FinanceLedgerService";
 import { writeAudit } from "../../platform/services/AuditService";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
@@ -49,7 +50,19 @@ export async function recordReconciliation(
   ]);
   const appClosing: ILedgerTriple = { CASH: cash, BANK: bank, ONLINE: online };
 
-  const bankStatementBalance = input.bankStatementBalance ?? null;
+  // S2: no typed bank balance → take the uploaded statement's closing balance for that day
+  // (when a statement covers it). A typed figure always wins.
+  let bankStatementBalance = input.bankStatementBalance ?? null;
+  let bankBalanceSource: "STATEMENT" | "STATEMENT_CARRIED" | "MANUAL" | null = bankStatementBalance != null ? "MANUAL" : null;
+  let bankBalanceLineDate: string | null = null;
+  if (bankStatementBalance == null) {
+    const fromStatement = await statementBalanceForDate(input.date);
+    if (fromStatement != null) {
+      bankStatementBalance = fromStatement.balance;
+      bankBalanceSource = fromStatement.source;
+      bankBalanceLineDate = fromStatement.lineDate;
+    }
+  }
   if (bankStatementBalance != null && !Number.isFinite(bankStatementBalance)) {
     throw new FinanceError("ব্যাংক ব্যালেন্স বৈধ নয়");
   }
@@ -71,12 +84,17 @@ export async function recordReconciliation(
   }
 
   if (bankStatementBalance == null && eximusClosing == null) {
-    throw new FinanceError("অন্তত একটি অঙ্ক (ব্যাংক বা এক্সিমাস) প্রয়োজন");
+    throw new FinanceError(
+      "অন্তত একটি অঙ্ক (ব্যাংক বা এক্সিমাস) প্রয়োজন — এই তারিখ বা এর আগে স্টেটমেন্টের কোনো লাইন নেই; স্টেটমেন্ট আপলোড করুন বা ব্যালেন্স লিখুন " +
+        "(at least one figure is needed: no statement line on or before this date — upload the statement or type the balance)",
+    );
   }
 
   const row = await ReconciliationEntry.create({
     date: dayEnd,
     bankStatementBalance,
+    bankBalanceSource,
+    bankBalanceLineDate,
     appBankBalance: bank,
     bankDiff,
     eximusClosing,

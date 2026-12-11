@@ -156,6 +156,7 @@ import "./modules/finance/resolvers/financePosting";
 import "./modules/finance/resolvers/feeSupport";
 import "./modules/finance/resolvers/qardIou";
 import "./modules/finance/resolvers/reconciliation";
+import "./modules/finance/resolvers/bankStatement";
 import "./modules/finance/resolvers/budget";
 import "./modules/finance/resolvers/financeDashboard";
 import "./modules/finance/resolvers/eximusImport";
