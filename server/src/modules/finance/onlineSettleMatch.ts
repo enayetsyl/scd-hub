@@ -13,7 +13,10 @@
  */
 
 export const SETTLE_WINDOW_DAYS = 5;
-export const MAX_SETTLE_POOL = 22;
+/** A line's window pool above this is never searched (TOO_MANY): 2^16 subsets is the most we will walk. */
+export const MAX_SETTLE_POOL = 16;
+/** Hard stop for one line's subset search; past it the line is TOO_MANY (never a guess). */
+export const SUBSET_STEP_BUDGET = 100_000;
 const DAY_MS = 86_400_000;
 
 export interface SettleReceipt {
@@ -58,17 +61,26 @@ export function settleFee(line: Pick<SettleLine, "cents">, receipts: readonly Pi
 
 export type LineVerdict = "NONE" | "UNIQUE" | "AMBIGUOUS" | "TOO_MANY";
 
-/** Up to two receipt sets (size ≥ 1) of `pool` whose sum is in [lo, hi]. */
-function solutions(pool: SettleReceipt[], lo: number, hi: number): SettleReceipt[][] {
+/** Up to two receipt sets (size ≥ 1) of `pool` whose sum is in [lo, hi]; `overBudget` when the step budget ran out first. */
+function solutions(pool: SettleReceipt[], lo: number, hi: number, budget: number): { sets: SettleReceipt[][]; overBudget: boolean } {
   const sorted = [...pool].sort((a, b) => b.cents - a.cents || a.id.localeCompare(b.id));
   const suffix: number[] = new Array(sorted.length + 1).fill(0);
   for (let i = sorted.length - 1; i >= 0; i--) suffix[i] = suffix[i + 1] + sorted[i].cents;
   const found: SettleReceipt[][] = [];
   const chosen: SettleReceipt[] = [];
+  const seen = new Set<string>();
+  let steps = 0;
+  let overBudget = false;
   const walk = (i: number, sum: number) => {
-    if (found.length > 1) return;
+    if (found.length > 1 || overBudget) return;
+    if (++steps > budget) { overBudget = true; return; }
     if (sum >= lo && sum <= hi && chosen.length >= 1) {
-      found.push([...chosen]);
+      // The "skip the rest" chain revisits the same chosen set at every deeper node — count a set once.
+      const key = chosen.map((c) => c.id).join("|");
+      if (!seen.has(key)) {
+        seen.add(key);
+        found.push([...chosen]);
+      }
     }
     if (i >= sorted.length || sum > hi) return;
     if (sum + suffix[i] < lo) return;
@@ -78,7 +90,7 @@ function solutions(pool: SettleReceipt[], lo: number, hi: number): SettleReceipt
     walk(i + 1, sum);
   };
   walk(0, 0);
-  return found;
+  return { sets: found, overBudget };
 }
 
 export interface SettleMatch {
@@ -100,6 +112,13 @@ interface Round {
   line: SettleLine;
   verdict: LineVerdict;
   sets: SettleReceipt[][];
+  /** Every receipt this line could take (its whole window pool) — what an undecided line "holds" against rivals. */
+  reach: Set<string>;
+}
+
+export interface PlanOptions {
+  /** Subset-search steps per line before TOO_MANY (default SUBSET_STEP_BUDGET). */
+  stepBudget?: number;
 }
 
 /**
@@ -109,7 +128,9 @@ export function planSettlement(
   lines: readonly SettleLine[],
   receipts: readonly SettleReceipt[],
   tol: FeeTolerance = DEFAULT_FEE_TOLERANCE,
+  opts: PlanOptions = {},
 ): SettlePlan {
+  const budget = opts.stepBudget ?? SUBSET_STEP_BUDGET;
   let freeReceipts = [...receipts].filter((r) => r.cents > 0);
   let todo = [...lines].filter((l) => l.cents > 0);
   const matches: SettleMatch[] = [];
@@ -118,10 +139,12 @@ export function planSettlement(
   for (;;) {
     const rounds: Round[] = todo.map((line) => {
       const pool = freeReceipts.filter((r) => withinSettleWindow(r.date, line.date));
-      if (pool.length === 0) return { line, verdict: "NONE" as const, sets: [] };
-      if (pool.length > MAX_SETTLE_POOL) return { line, verdict: "TOO_MANY" as const, sets: [] };
-      const sets = solutions(pool, line.cents, line.cents + feeLimitCents(line.cents, tol));
-      return { line, verdict: sets.length === 0 ? ("NONE" as const) : sets.length === 1 ? ("UNIQUE" as const) : ("AMBIGUOUS" as const), sets };
+      const reach = new Set(pool.map((r) => r.id));
+      if (pool.length === 0) return { line, verdict: "NONE" as const, sets: [], reach };
+      if (pool.length > MAX_SETTLE_POOL) return { line, verdict: "TOO_MANY" as const, sets: [], reach };
+      const { sets, overBudget } = solutions(pool, line.cents, line.cents + feeLimitCents(line.cents, tol), budget);
+      if (overBudget) return { line, verdict: "TOO_MANY" as const, sets: [], reach };
+      return { line, verdict: sets.length === 0 ? ("NONE" as const) : sets.length === 1 ? ("UNIQUE" as const) : ("AMBIGUOUS" as const), sets, reach };
     });
 
     const reasons = new Map<string, SettleAmbiguous["reason"]>();
@@ -129,11 +152,17 @@ export function planSettlement(
       if (r.verdict === "AMBIGUOUS") reasons.set(r.line.id, "SEVERAL_FIT");
       if (r.verdict === "TOO_MANY") reasons.set(r.line.id, "TOO_MANY_CANDIDATES");
     }
-    // A unique answer stands only if no OTHER line could equally take any of its receipts.
+    // A unique answer stands only if no OTHER line could equally take any of its receipts. An undecided
+    // line (AMBIGUOUS / TOO_MANY — it may well take any receipt in its window) is a rival for EVERY
+    // receipt in that window; a UNIQUE line only for the receipts of its own answer.
     const winners: Round[] = [];
     for (const r of rounds.filter((x) => x.verdict === "UNIQUE")) {
       const mine = new Set(r.sets[0].map((c) => c.id));
-      const rival = rounds.some((o) => o !== r && o.sets.some((s) => s.some((c) => mine.has(c.id))));
+      const rival = rounds.some((o) => {
+        if (o === r) return false;
+        if (o.verdict === "AMBIGUOUS" || o.verdict === "TOO_MANY") return [...mine].some((id) => o.reach.has(id));
+        return o.sets.some((s) => s.some((c) => mine.has(c.id)));
+      });
       if (rival) reasons.set(r.line.id, "RIVAL_LINE");
       else winners.push(r);
     }

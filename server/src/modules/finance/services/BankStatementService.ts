@@ -212,8 +212,10 @@ export async function applyStatementImport(
  */
 export async function autoMatchRange(from: Date, to: Date): Promise<number> {
   const pad = MATCH_WINDOW_DAYS * DAY_MS;
+  // S3: lines that settle online receipts (ONLINE) are loaded too — as rivals, and writable ONLY for the
+  // ONLINE→BANK bridge transfer (bridgeOnly); a plain deposit posting never takes them.
   const all = await BankStatementLine.find({
-    matchStatus: "UNMATCHED",
+    matchStatus: { $in: ["UNMATCHED", "ONLINE"] },
     txnDate: { $gte: new Date(from.getTime() - pad), $lte: new Date(to.getTime() + pad) },
   }).sort({ txnDate: 1, rowNo: 1 });
   const inRange = (l: { txnDate: Date }) => l.txnDate >= from && l.txnDate <= to;
@@ -228,14 +230,16 @@ export async function autoMatchRange(from: Date, to: Date): Promise<number> {
       particulars: l.particulars,
       instrumentNo: l.instrumentNo,
       eximusReceiptNo: l.eximusReceiptNo,
+      bridgeOnly: l.matchStatus === "ONLINE",
     })),
     cands,
   );
+  const statusOf = new Map(all.map((l) => [String(l._id), l.matchStatus]));
   const writable = new Set(all.filter(inRange).map((l) => String(l._id)));
   let n = 0;
   for (const r of results) {
     if (!writable.has(r.lineId)) continue; // a rival outside the range: seen, never written
-    const res = await claimLine(r.lineId, r.postingIds, "AUTO", { matchStatus: "UNMATCHED" });
+    const res = await claimLine(r.lineId, r.postingIds, "AUTO", { matchStatus: statusOf.get(r.lineId) ?? "UNMATCHED" }, statusOf.get(r.lineId) === "ONLINE");
     if (res) n++;
   }
   return n;
@@ -250,13 +254,10 @@ export async function releaseLinesForReversedPosting(postingId: string): Promise
   const lines = await BankStatementLine.find({ matchedPostingIds: new Types.ObjectId(postingId), matchStatus: { $in: ["AUTO", "MANUAL"] } });
   for (const l of lines) {
     l.matchedPostingIds = [];
-    // S3: the bridge transfer fell, so the online receipts this line settled go back to pending too.
-    l.onlineReceiptIds = [];
-    l.onlineFee = 0;
-    l.onlineMode = null;
-    l.onlineSettledAt = null;
-    l.matchStatus = "UNMATCHED";
-    l.statusRank = BANK_MATCH_STATUS_RANK.UNMATCHED;
+    // S3: the bridge transfer fell, but the money is still on the statement — a line that settles online
+    // receipts keeps them and goes back to ONLINE; any other line goes back to UNMATCHED.
+    l.matchStatus = (l.onlineReceiptIds?.length ?? 0) > 0 ? "ONLINE" : "UNMATCHED";
+    l.statusRank = BANK_MATCH_STATUS_RANK[l.matchStatus];
     l.note = [l.note, REVERSED_NOTE].filter(Boolean).join(" · ");
     await l.save();
   }
@@ -272,10 +273,18 @@ const isDuplicateKey = (e: unknown) => (e as { code?: number } | null)?.code ===
  * line only — the write fails (returns false) if another line got there first. `guard` makes the
  * write conditional on the line's own state.
  */
-async function claimLine(lineId: string, postingIds: string[], status: "AUTO" | "MANUAL", guard: Record<string, unknown>): Promise<boolean> {
+async function claimLine(
+  lineId: string,
+  postingIds: string[],
+  status: "AUTO" | "MANUAL",
+  guard: Record<string, unknown>,
+  /** Every posting is the ONLINE→BANK bridge: only then may a line that settles online receipts be claimed. */
+  bridgeOnly = false,
+): Promise<boolean> {
   try {
     const res = await BankStatementLine.updateOne(
-      { _id: lineId, ...guard },
+      // A plain (non-bridge) posting never lands on a line S3 holds — even if S3 claimed it after we read it.
+      { _id: lineId, ...guard, ...(bridgeOnly ? {} : { "onlineReceiptIds.0": { $exists: false } }) },
       { $set: { matchedPostingIds: postingIds.map((id) => new Types.ObjectId(id)), matchStatus: status, statusRank: BANK_MATCH_STATUS_RANK[status] } },
     );
     return res.matchedCount === 1;
@@ -401,6 +410,7 @@ export async function setManualMatch(lineId: string, postingIds: string[], actor
   const line = await loadLine(lineId);
   const ids = [...new Set(postingIds.filter((x) => x && x.trim()))];
   for (const id of ids) if (!isValidObjectId(id)) throw new FinanceError("পোস্টিং বৈধ নয় — invalid posting id");
+  let allBridge = false;
   if (ids.length > 0) {
     const cands = await openCandidates(line.txnDate, line.txnDate, [lineId]);
     const open = new Map(cands.map((c) => [c.id, c]));
@@ -408,10 +418,11 @@ export async function setManualMatch(lineId: string, postingIds: string[], actor
       throw new FinanceError("এই পোস্টিং ব্যাংক লেজারে নেই, অন্য লাইনে মেলানো বা বাতিল — a posting is not an open BANK posting");
     }
     // Direction (deposit ↔ money IN, withdrawal ↔ money OUT) and date (±3 days, same rule as the auto-match).
+    const rows = await FinancePosting.find({ _id: { $in: ids } }).select("kind mode toLedger").lean<Array<{ kind: string; mode: string; toLedger?: string | null }>>();
+    allBridge = rows.length === ids.length && rows.every(isOnlineBridge);
     if (line.matchStatus === "ONLINE" || (line.onlineReceiptIds?.length ?? 0) > 0) {
       // S3: the line settles online receipts — a BANK posting may join it only as the ONLINE→BANK bridge.
-      const rows = await FinancePosting.find({ _id: { $in: ids } }).select("kind mode toLedger").lean<Array<{ kind: string; mode: string; toLedger?: string | null }>>();
-      if (rows.length !== ids.length || !rows.every(isOnlineBridge)) {
+      if (!allBridge) {
         throw new FinanceError("এই লাইন অনলাইন পেমেন্ট মেলানো — শুধু অনলাইন→ব্যাংক ট্রান্সফার যোগ করা যায়; আগে অনলাইন মিল তুলে নিন — this line settles online receipts; only an ONLINE→BANK transfer can join it");
       }
     }
@@ -424,7 +435,7 @@ export async function setManualMatch(lineId: string, postingIds: string[], actor
   if (ids.length > 0) {
     // Atomic: the unique index on matchedPostingIds rejects the write if another line already holds
     // one of these postings (two accountants clicking at once, or an upload landing in between).
-    const won = await claimLine(lineId, ids, "MANUAL", {});
+    const won = await claimLine(lineId, ids, "MANUAL", {}, allBridge);
     if (!won) throw new FinanceError("এই পোস্টিং এইমাত্র অন্য লাইনে মেলানো হয়েছে — a posting was just claimed by another line");
     line.matchedPostingIds = ids.map((id) => new Types.ObjectId(id));
     line.matchStatus = "MANUAL";

@@ -26,6 +26,11 @@ export interface MatchLine {
   particulars: string;
   instrumentNo?: string;
   eximusReceiptNo?: string | null;
+  /**
+   * S3: the line already settles online receipts (status ONLINE). It is still a RIVAL for matching, but
+   * only the ONLINE→BANK bridge transfer may take it — never a plain deposit posting.
+   */
+  bridgeOnly?: boolean;
 }
 
 export interface MatchPosting extends PostingLike {
@@ -39,6 +44,8 @@ export interface BankCandidate {
   /** Signed effect on the BANK ledger, in paisa. */
   cents: number;
   voucherNo: string;
+  /** The posting is an ONLINE→BANK transfer (the S3 bridge). */
+  bridge?: boolean;
 }
 
 const toCents = (n: number) => Math.round(n * 100);
@@ -51,7 +58,7 @@ export function bankCandidates(postings: readonly MatchPosting[]): BankCandidate
       .filter((e) => e.ledger === "BANK")
       .reduce((s, e) => s + e.delta, 0);
     const cents = toCents(delta);
-    if (cents !== 0) out.push({ id: p.id, date: p.date, cents, voucherNo: (p.voucherNo ?? "").trim() });
+    if (cents !== 0) out.push({ id: p.id, date: p.date, cents, voucherNo: (p.voucherNo ?? "").trim(), bridge: p.kind === "TRANSFER" && p.mode === "ONLINE" && p.toLedger === "BANK" });
   }
   return out;
 }
@@ -65,8 +72,11 @@ export const dayDiff = (a: Date, b: Date) => Math.abs(Math.floor(a.getTime() / D
 export const withinMatchWindow = (postingDate: Date, lineDate: Date) => dayDiff(postingDate, lineDate) <= MATCH_WINDOW_DAYS;
 
 /** Same direction (money in ↔ deposit, money out ↔ withdrawal) AND within the window. */
-export const canMatchLine = (c: Pick<BankCandidate, "cents" | "date">, line: Pick<MatchLine, "txnDate" | "debit" | "credit">): boolean =>
-  Math.sign(c.cents) === Math.sign(lineCents(line)) && withinMatchWindow(c.date, line.txnDate);
+export const canMatchLine = (
+  c: Pick<BankCandidate, "cents" | "date"> & { bridge?: boolean },
+  line: Pick<MatchLine, "txnDate" | "debit" | "credit"> & { bridgeOnly?: boolean },
+): boolean =>
+  Math.sign(c.cents) === Math.sign(lineCents(line)) && withinMatchWindow(c.date, line.txnDate) && (!line.bridgeOnly || c.bridge === true);
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

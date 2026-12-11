@@ -8,6 +8,7 @@ import type { AppContext } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
 import type { FinanceActor } from "../services/FinanceLedgerService";
 import type { IBankStatementLine } from "../models/BankStatementLine";
+import { refreshOnlineAmbiguous } from "../services/OnlineSettlementService";
 import {
   previewStatementImport,
   applyStatementImport,
@@ -167,7 +168,12 @@ builder.mutationField("importBankStatement", (t) =>
     description: "Apply a bank statement upload: new lines inserted (a re-upload never duplicates), then auto-matched. Audited. Requires reconciliation:create.",
     authScopes: { hasPermission: "reconciliation:create" },
     args: { fileBase64: t.arg.string({ required: true }), filename: t.arg.string({ required: false }) },
-    resolve: (_root, args, ctx) => applyStatementImport(args.fileBase64, args.filename ?? "", actorOf(ctx)),
+    resolve: async (_root, args, ctx) => {
+      const res = await applyStatementImport(args.fileBase64, args.filename ?? "", actorOf(ctx));
+      // S3: refresh the "online receipts the matcher would not decide" list once per upload (writes no claim).
+      await refreshOnlineAmbiguous("UPLOAD").catch(() => undefined);
+      return res;
+    },
   }),
 );
 

@@ -16,6 +16,7 @@ import {
   settleOnlineManual,
   unsettleOnline,
   settleOnlineToLine,
+  settleOnlineMonthManual,
   type OnlineReceiptRow,
   type OnlineTotals,
   type AmbiguousLine,
@@ -39,7 +40,7 @@ ReceiptRef.implement({
     head: t.exposeString("head"),
     amount: t.exposeFloat("amount"),
     voucherNo: t.string({ nullable: true, resolve: (r) => r.voucherNo }),
-    state: t.exposeString("state", { description: "PENDING | SETTLED | SETTLED_MANUAL" }),
+    state: t.exposeString("state", { description: "PENDING | SETTLED | SETTLED_MANUAL | BEFORE_STATEMENTS" }),
     bankDate: t.string({ nullable: true, resolve: (r) => r.bankDate?.toISOString() ?? null }),
     bankLineId: t.string({ nullable: true, resolve: (r) => r.bankLineId }),
     batchFee: t.exposeFloat("batchFee"),
@@ -60,6 +61,8 @@ TotalsRef.implement({
     settledCount: t.exposeInt("settledCount"),
     settledTotal: t.exposeFloat("settledTotal"),
     manualCount: t.exposeInt("manualCount"),
+    beforeStatementsCount: t.exposeInt("beforeStatementsCount"),
+    beforeStatementsTotal: t.exposeFloat("beforeStatementsTotal"),
   }),
 });
 
@@ -141,6 +144,15 @@ builder.mutationField("unsettleOnlineReceipt", (t) =>
     authScopes: { hasPermission: "reconciliation:create" },
     args: { postingId: t.arg.string({ required: true }), note: t.arg.string({ required: false }) },
     resolve: (_root, args, ctx) => unsettleOnline(args.postingId, args.note, actorOf(ctx)),
+  }),
+);
+
+builder.mutationField("settleOnlineMonthManual", (t) =>
+  t.int({
+    description: "Mark every not-yet-settled online receipt of one month (YYYY-MM) as reached the bank, by hand, with ONE note; returns how many. Audited. Requires reconciliation:create.",
+    authScopes: { hasPermission: "reconciliation:create" },
+    args: { month: t.arg.string({ required: true }), note: t.arg.string({ required: true }) },
+    resolve: (_root, args, ctx) => settleOnlineMonthManual(args.month, args.note, actorOf(ctx)),
   }),
 );
 
