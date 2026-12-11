@@ -30,6 +30,8 @@ import { sumQardDelta, qardDayInOut } from "../qardIouMath";
 import { writeAudit } from "../../platform/services/AuditService";
 import { hasPlaceNote, recordPlaceMistake } from "../../staff-mistakes/services/StaffMistakeNoteService";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
+import { linkSalaryPostings, linkedPostingIdsOfRun, salaryRemainder } from "./SalaryLinkService";
+import { Types } from "mongoose";
 
 const MODE_SET = new Set<string>(FINANCE_PAYMENT_MODES);
 const FEE_HEAD_SET = new Set<string>(FINANCE_STUDENT_FEE_HEADS);
@@ -153,8 +155,16 @@ function buildPostingDoc(input: RecordPostingInput, actor: FinanceActor): Record
 export async function recordPosting(
   input: RecordPostingInput,
   actor: FinanceActor,
+  opts: { salaryRunId?: string | null } = {},
 ): Promise<IFinancePosting> {
   const doc = buildPostingDoc(input, actor);
+  const runId = opts.salaryRunId || null;
+  if (runId) {
+    // S5: a SALARY posting entered for a payroll run is linked to it at once (the sanctioned
+    // instalment path). Validate the run first so a bad run never leaves an orphan posting.
+    if (input.kind !== "EXPENSE" || input.expenseHead !== "SALARY") throw new FinanceError("পেরোল রানের সাথে শুধু বেতন-ব্যয় যুক্ত হয়");
+    await salaryRemainder(runId);
+  }
   const row = await FinancePosting.create(doc);
   await writeAudit({
     eventKind: "FINANCE_POSTING_RECORDED",
@@ -164,8 +174,43 @@ export async function recordPosting(
     targetKind: "FinancePosting",
     meta: { kind: row.kind, mode: row.mode, amount: row.amount, date: row.date.toISOString() },
   });
-  if (row.kind === "EXPENSE" && row.expenseHead === "SALARY") await flagSecondSalary(row, actor.userId);
+  if (runId) await linkSalaryPostings(runId, [String(row._id)], null, actor);
+  if (row.kind === "EXPENSE" && row.expenseHead === "SALARY") await flagSecondSalary(row, actor.userId, runId);
   return row;
+}
+
+export interface PostSalaryFromRunInput {
+  runId: string;
+  mode: string;
+  /** Default = the whole unpaid remainder; may be less (an instalment). */
+  amount?: number | null;
+  date: Date;
+  note?: string | null;
+}
+
+/**
+ * S5 (D-#1726) "Post salary to finance" from an approved_locked run: appends the SALARY expense
+ * for (part of) the unpaid remainder (run net − live linked total) and links it. Refuses when the
+ * remainder is 0 (idempotent) or the amount exceeds it. No per-staff figure is read.
+ */
+export async function postSalaryFromRun(input: PostSalaryFromRunInput, actor: FinanceActor): Promise<IFinancePosting> {
+  const { run, remainder } = await salaryRemainder(input.runId);
+  if (remainder <= 0) throw new FinanceError("এই রানের বেতন ইতিমধ্যে পুরো পোস্ট করা হয়েছে — বাকি নেই");
+  const amount = input.amount ?? remainder;
+  assertPositive(amount);
+  if (amount > remainder) throw new FinanceError(`বাকি আছে ৳${remainder}-এর বেশি পোস্ট করা যাবে না`);
+  return recordPosting(
+    {
+      date: input.date,
+      kind: "EXPENSE",
+      mode: input.mode,
+      expenseHead: "SALARY",
+      amount,
+      note: input.note ?? `${run.monthKey}-এর বেতন (পেরোল রান)`,
+    },
+    actor,
+    { salaryRunId: input.runId },
+  );
 }
 
 /**
@@ -173,7 +218,7 @@ export async function recordPosting(
  * entered twice — the entrant explains it (tier 2, caught by the app). Paying in two instalments
  * is a button that is accepted at once. The posting itself is never blocked. Never throws.
  */
-async function flagSecondSalary(row: IFinancePosting, actorId: string): Promise<void> {
+async function flagSecondSalary(row: IFinancePosting, actorId: string, runId: string | null = null): Promise<void> {
   try {
     const ym = dhakaDayKey(row.date).slice(0, 7);
     const from = new Date(`${ym}-01T00:00:00+06:00`);
@@ -192,7 +237,9 @@ async function flagSecondSalary(row: IFinancePosting, actorId: string): Promise<
         String(r.reversesPostingId),
       ),
     );
-    const live = others.filter((o) => !reversed.has(String(o._id)));
+    // S5 (D-#1726): postings linked to the SAME payroll run are the sanctioned instalment path.
+    const sameRun = runId ? await linkedPostingIdsOfRun(new Types.ObjectId(runId)) : new Set<string>();
+    const live = others.filter((o) => !reversed.has(String(o._id)) && !sameRun.has(String(o._id)));
     if (live.length === 0) return;
     await recordPlaceMistake({
       kind: "SALARY_ENTERED_TWICE",
