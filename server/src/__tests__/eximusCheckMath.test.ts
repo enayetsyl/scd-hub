@@ -58,17 +58,6 @@ test("the bigger side interchangeable (same date, amount, head, student) pairs o
   expect(r.ambiguous).toEqual([]);
 });
 
-test("±1-day chain: E1(D)–A1(D+1), E2(D+1)–A2(D+2) pairs E1–A1 and E2–A2 (same-day-first would steal)", () => {
-  const r = matchItems(
-    [ex(1, "2026-12-08", 100, "FEE:TUITION"), ex(2, "2026-12-09", 100, "FEE:TUITION")],
-    [ap("A1", "2026-12-09", 100, "FEE:TUITION"), ap("A2", "2026-12-10", 100, "FEE:TUITION")],
-  );
-  expect(r.ambiguous).toEqual([]);
-  expect(r.eximusOnly).toEqual([]);
-  expect(r.appOnly).toEqual([]);
-  expect(r.matched.map((m) => `${m.eximus.rowNo}-${m.app.id}`).sort()).toEqual(["1-A1", "2-A2"]);
-});
-
 test("a group with no complete pairing is ambiguous as a whole", () => {
   // E1(D) and E2(D) both link only to A1(D+1)… A2(D+2) links E3 only; E1/E2 compete for A1 → nothing is guessed
   const r = matchItems(
@@ -102,4 +91,37 @@ test("day figures: known differences are separate; closing carries over quiet da
   expect(quiet.active).toBe(false);
   const other = dayFigure(days[2], 0, 1100, 0);
   expect(other).toMatchObject({ otherBranchesNet: 40, knownDifference: 10, closingDifference: 0 });
+});
+
+test("pairing rule: same day first, ±1 day only among the rows left over (Eximus Sun+Mon vs app Mon+Tue, no student ids)", () => {
+  const r = matchItems(
+    [ex(1, "2026-12-06", 500, "FEE:TUITION"), ex(2, "2026-12-07", 500, "FEE:TUITION")],
+    [ap("a", "2026-12-07", 500, "FEE:TUITION"), ap("b", "2026-12-08", 500, "FEE:TUITION")],
+  );
+  expect(r.ambiguous).toEqual([]);
+  expect(r.matched.map((m) => [m.eximus.rowNo, m.app.id, m.how])).toEqual([[2, "a", "SAME_DAY"]]);
+  expect(r.eximusOnly.map((e) => e.rowNo)).toEqual([1]);
+  expect(r.appOnly.map((a) => a.id)).toEqual(["b"]);
+});
+
+test("a year of daily same-amount rows plus one extra app row: 900 same-day pairs, 1 appOnly, no giant group", () => {
+  const day = (i: number): string => new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString().slice(0, 10);
+  const es = Array.from({ length: 900 }, (_, i) => ex(i + 1, day(i), 500, "FEE:TUITION"));
+  const as = Array.from({ length: 901 }, (_, i) => ap(`a${i}`, day(i < 450 ? i : i - 1), 500, "FEE:TUITION"));
+  const r = matchItems(es, as);
+  expect(r.matched).toHaveLength(900);
+  expect(r.matched.every((m) => m.how === "SAME_DAY")).toBe(true);
+  expect(r.appOnly).toHaveLength(1);
+  expect(r.eximusOnly).toEqual([]);
+  expect(r.ambiguous).toEqual([]);
+});
+
+test("a listed ambiguous group is capped at 20 rows a side with a '+N more' count", () => {
+  const es = Array.from({ length: 30 }, (_, i) => ex(i + 1, "2026-12-08", 500, null));
+  const as = Array.from({ length: 31 }, (_, i) => ap(`a${i}`, "2026-12-08", 500, i % 2 ? "FEE:TUITION" : "INC:SADAKA"));
+  const r = matchItems(es, as);
+  expect(r.ambiguous).toHaveLength(1);
+  expect(r.ambiguous[0].eximus).toHaveLength(20);
+  expect(r.ambiguous[0].app).toHaveLength(20);
+  expect(r.ambiguous[0]).toMatchObject({ moreEximus: 10, moreApp: 11 });
 });

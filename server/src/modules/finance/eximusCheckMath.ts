@@ -49,9 +49,13 @@ export interface MatchedPair {
   how: "IMPORTED" | "SAME_DAY" | "NEXT_DAY";
 }
 
+/** A listed group is capped at GROUP_CAP rows a side; `moreEximus` / `moreApp` count the rows left out of the list. */
+export const GROUP_CAP = 20;
 export interface AmbiguousGroup {
   eximus: EximusItem[];
   app: AppItem[];
+  moreEximus: number;
+  moreApp: number;
 }
 
 export interface PossibleTypo {
@@ -67,7 +71,17 @@ export interface MatchResult {
   possibleTypos: PossibleTypo[];
 }
 
-const dayNo = (k: string): number => Math.round(new Date(`${k}T00:00:00Z`).getTime() / 86_400_000);
+const dayCache = new Map<string, number>();
+/** Day number of a YYYY-MM-DD key, worked out once per distinct key. */
+const dayNo = (k: string): number => {
+  let n = dayCache.get(k);
+  if (n === undefined) {
+    n = Math.round(new Date(`${k}T00:00:00Z`).getTime() / 86_400_000);
+    dayCache.set(k, n);
+  }
+  return n;
+};
+const cents = (n: number): number => Math.round(n * 100);
 
 function keyCompat(e: EximusItem, a: AppItem): boolean {
   return e.key === null || e.key === a.key;
@@ -165,55 +179,71 @@ export function matchItems(eximus: readonly EximusItem[], app: readonly AppItem[
     matched.push({ eximus: e, app: app[list[0]], how: "IMPORTED" });
   });
 
-  // 2) field match, ONE pass: every link is same ledger + amount, a compatible head + student id and a date
-  //    within ±1 day. Connected components of those links are the groups; each group is settled by
-  //    `settleGroup` (pair only when nothing is guessed, else the whole group is listed as ambiguous).
-  const eIdx = eximus.map((_, i) => i).filter((i) => !usedE.has(i));
-  const aIdx = app.map((_, i) => i).filter((i) => !usedA.has(i));
-  const n = eIdx.length;
-  const uf = new UnionFind(n + aIdx.length);
-  const adj: number[][] = Array.from({ length: n }, () => []);
-  for (let x = 0; x < n; x++) {
-    const e = eximus[eIdx[x]];
-    for (let y = 0; y < aIdx.length; y++) {
-      const a = app[aIdx[y]];
-      if (!sameAmount(e.delta, a.delta)) continue;
-      if (Math.abs(dayNo(e.dateKey) - dayNo(a.dateKey)) > 1) continue;
-      if (!keyCompat(e, a) || !studentCompat(e, a)) continue;
-      uf.union(x, n + y);
-      adj[x].push(y);
-    }
-  }
-  const groups = new Map<number, { es: number[]; as: number[] }>();
-  const grp = (r: number): { es: number[]; as: number[] } => {
-    const g = groups.get(r) ?? { es: [], as: [] };
-    groups.set(r, g);
-    return g;
-  };
-  for (let x = 0; x < n; x++) if (adj[x].length) grp(uf.find(x)).es.push(x);
-  const linkedA = new Set<number>();
-  adj.forEach((l) => l.forEach((y) => linkedA.add(y)));
-  for (const y of linkedA) grp(uf.find(n + y)).as.push(y);
-
-  for (const g of groups.values()) {
-    const gE = g.es.map((x) => eximus[eIdx[x]]);
-    const gA = g.as.map((y) => app[aIdx[y]]);
-    const pairs = settleGroup(g.es, g.as, adj, (x) => eximus[eIdx[x]], (y) => app[aIdx[y]]);
-    if (!pairs) {
-      // never guess; both sides leave the pool and are listed together
-      ambiguous.push({ eximus: gE, app: gA });
-      g.es.forEach((x) => usedE.add(eIdx[x]));
-      g.as.forEach((y) => usedA.add(aIdx[y]));
-      continue;
-    }
-    for (const [x, y] of pairs) {
+  // 2) field match, in two passes over the rows not yet paired. Every link is same ledger + amount, a compatible head +
+  //    student id and a date within the pass's reach. Connected components are the groups, settled by `settleGroup`.
+  //    Pass 1 (SAME DAY): a group is paired only when nothing is guessed; anything else is left for pass 2, untouched.
+  //    Pass 2 (±1 DAY, only the rows pass 1 left over): a group that cannot be settled is listed as ambiguous, never guessed.
+  //    Rows still without a partner are eximusOnly / appOnly.
+  const settle = (reach: 0 | 1, listAmbiguous: boolean): void => {
+    const eIdx = eximus.map((_, i) => i).filter((i) => !usedE.has(i));
+    const aIdx = app.map((_, i) => i).filter((i) => !usedA.has(i));
+    const n = eIdx.length;
+    // app rows bucketed by (amount in cents, day): each Eximus row looks at day−reach … day+reach only
+    const bucket = new Map<string, number[]>();
+    aIdx.forEach((ai, y) => {
+      const key = `${cents(app[ai].delta)}|${dayNo(app[ai].dateKey)}`;
+      const l = bucket.get(key);
+      if (l) l.push(y);
+      else bucket.set(key, [y]);
+    });
+    const uf = new UnionFind(n + aIdx.length);
+    const adj: number[][] = Array.from({ length: n }, () => []);
+    for (let x = 0; x < n; x++) {
       const e = eximus[eIdx[x]];
-      const a = app[aIdx[y]];
-      usedE.add(eIdx[x]);
-      usedA.add(aIdx[y]);
-      matched.push({ eximus: e, app: a, how: e.dateKey === a.dateKey ? "SAME_DAY" : "NEXT_DAY" });
+      const day = dayNo(e.dateKey);
+      for (let dd = -reach; dd <= reach; dd++) {
+        for (const y of bucket.get(`${cents(e.delta)}|${day + dd}`) ?? []) {
+          const a = app[aIdx[y]];
+          if (!keyCompat(e, a) || !studentCompat(e, a)) continue;
+          uf.union(x, n + y);
+          adj[x].push(y);
+        }
+      }
     }
-  }
+    const groups = new Map<number, { es: number[]; as: number[] }>();
+    const grp = (r: number): { es: number[]; as: number[] } => {
+      const g = groups.get(r) ?? { es: [], as: [] };
+      groups.set(r, g);
+      return g;
+    };
+    for (let x = 0; x < n; x++) if (adj[x].length) grp(uf.find(x)).es.push(x);
+    const linkedA = new Set<number>();
+    adj.forEach((l) => l.forEach((y) => linkedA.add(y)));
+    for (const y of linkedA) grp(uf.find(n + y)).as.push(y);
+
+    for (const g of groups.values()) {
+      const pairs = settleGroup(g.es, g.as, adj, (x) => eximus[eIdx[x]], (y) => app[aIdx[y]]);
+      if (!pairs) {
+        if (!listAmbiguous) continue; // pass 1: leave the group for pass 2
+        // never guess; both sides leave the pool and are listed together (capped)
+        const gE = g.es.map((x) => eximus[eIdx[x]]);
+        const gA = g.as.map((y) => app[aIdx[y]]);
+        ambiguous.push({ eximus: gE.slice(0, GROUP_CAP), app: gA.slice(0, GROUP_CAP), moreEximus: Math.max(0, gE.length - GROUP_CAP), moreApp: Math.max(0, gA.length - GROUP_CAP) });
+        g.es.forEach((x) => usedE.add(eIdx[x]));
+        g.as.forEach((y) => usedA.add(aIdx[y]));
+        continue;
+      }
+      for (const [x, y] of pairs) {
+        const e = eximus[eIdx[x]];
+        const a = app[aIdx[y]];
+        usedE.add(eIdx[x]);
+        usedA.add(aIdx[y]);
+        matched.push({ eximus: e, app: a, how: e.dateKey === a.dateKey ? "SAME_DAY" : "NEXT_DAY" });
+      }
+    }
+  };
+  settle(0, false);
+  settle(1, true);
 
   const eximusOnly = eximus.filter((_, i) => !usedE.has(i));
   const appOnly = app.filter((_, i) => !usedA.has(i));
