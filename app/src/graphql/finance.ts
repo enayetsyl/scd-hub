@@ -810,3 +810,92 @@ export const FINANCE_TRENDS_QUERY = gql<
     financeTrends(academicYearId: $academicYearId, asOf: $asOf) { monthKey income expense net }
   }
 `;
+
+// --- Eximus parallel check (finance adoption S6) -----------------------------
+
+export interface EximusCheckEximusItemT {
+  rowNo: number;
+  dateKey: string;
+  voucherNo: string;
+  particulars: string;
+  amount: number;
+  head: string | null;
+  schoolId: string | null;
+}
+export interface EximusCheckAppItemT {
+  refKind: "POSTING" | "QARD_IOU";
+  refId: string;
+  dateKey: string;
+  amount: number;
+  head: string;
+  schoolId: string | null;
+  label: string;
+}
+export interface EximusCheckDayT {
+  dateKey: string;
+  eximusNet: number;
+  excludedNet: number;
+  otherBranchesNet: number;
+  eximusClosing: number;
+  knownDifference: number;
+  appNet: number;
+  appClosing: number;
+  netDifference: number;
+  closingDifference: number;
+  eximusRows: number;
+  appRows: number;
+  differs: boolean;
+}
+/** The parsed `resultJson` of the check (server EximusCheckResult). */
+export interface EximusCheckResultT {
+  ledger: string;
+  branch: string;
+  fileName: string;
+  from: string;
+  to: string;
+  file: { rows: number; openingDate: string; openingBalance: number; closing: number | null; chainOk: boolean; breakCount: number; branches: string[] };
+  openingDifference: number;
+  days: EximusCheckDayT[];
+  totals: { eximusNet: number; appNet: number; excludedNet: number; otherBranchesNet: number; netDifference: number; daysDiffering: number; activeDays: number };
+  counts: { eximusItems: number; matched: number; matchedImported: number; matchedNextDay: number; eximusOnly: number; appOnly: number; ambiguous: number; possibleTypos: number; excludedRows: number; otherBranchRows: number; unmappedHeadRows: number };
+  eximusOnly: EximusCheckEximusItemT[];
+  appOnly: EximusCheckAppItemT[];
+  ambiguous: Array<{ eximus: EximusCheckEximusItemT[]; app: EximusCheckAppItemT[] }>;
+  possibleTypos: Array<{ eximus: EximusCheckEximusItemT; app: EximusCheckAppItemT }>;
+  truncated: boolean;
+  canRecord: boolean;
+}
+export interface EximusCheckPayloadT {
+  ledger: string;
+  from: string;
+  to: string;
+  canRecord: boolean;
+  resultJson: string;
+  recorded: { batchId: string | null; written: number; unchanged: number; replaced: number } | null;
+}
+export interface EximusCheckVars {
+  csv: string;
+  fileName: string;
+  ledger: string;
+  sidecar?: string | null;
+  from?: string | null;
+  to?: string | null;
+}
+
+const EXIMUS_CHECK_FIELDS = `ledger from to canRecord resultJson recorded { batchId written unchanged replaced }`;
+
+export const EXIMUS_CHECK = gql<{ financeEximusCheck: EximusCheckPayloadT }, EximusCheckVars>`
+  mutation FinanceEximusCheck($csv: String!, $fileName: String!, $ledger: String!, $sidecar: String, $from: String, $to: String) {
+    financeEximusCheck(csv: $csv, fileName: $fileName, ledger: $ledger, sidecar: $sidecar, from: $from, to: $to) {
+      ${EXIMUS_CHECK_FIELDS}
+    }
+  }
+`;
+
+export const EXIMUS_RECORD_CLOSINGS = gql<{ financeEximusRecordClosings: EximusCheckPayloadT }, EximusCheckVars>`
+  mutation FinanceEximusRecordClosings($csv: String!, $fileName: String!, $ledger: String!, $sidecar: String, $from: String, $to: String) {
+    financeEximusRecordClosings(csv: $csv, fileName: $fileName, ledger: $ledger, sidecar: $sidecar, from: $from, to: $to) {
+      ${EXIMUS_CHECK_FIELDS}
+    }
+  }
+`;
