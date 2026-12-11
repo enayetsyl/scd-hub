@@ -159,7 +159,7 @@ function settleGroup<E extends EximusItem, A extends AppItem>(
  * Match Eximus items to app items. `eximus` / `app` should already be limited to the comparison
  * universe (the window ±1 day); the caller filters the unmatched lists to the window afterwards.
  */
-export function matchItems(eximus: readonly EximusItem[], app: readonly AppItem[]): MatchResult {
+export function matchItems(eximus: readonly EximusItem[], app: readonly AppItem[], inWindow?: (dateKey: string) => boolean): MatchResult {
   const matched: MatchedPair[] = [];
   const ambiguous: AmbiguousGroup[] = [];
   const usedE = new Set<number>();
@@ -228,9 +228,16 @@ export function matchItems(eximus: readonly EximusItem[], app: readonly AppItem[
         // never guess; both sides leave the pool and are listed together (capped)
         const gE = g.es.map((x) => eximus[eIdx[x]]);
         const gA = g.as.map((y) => app[aIdx[y]]);
-        ambiguous.push({ eximus: gE.slice(0, GROUP_CAP), app: gA.slice(0, GROUP_CAP), moreEximus: Math.max(0, gE.length - GROUP_CAP), moreApp: Math.max(0, gA.length - GROUP_CAP) });
         g.es.forEach((x) => usedE.add(eIdx[x]));
         g.as.forEach((y) => usedA.add(aIdx[y]));
+        if (inWindow) {
+          // decide BEFORE the cap whether the group touches the window; list the in-window rows first so the cap never hides them
+          if (!gE.some((e) => inWindow(e.dateKey)) && !gA.some((a) => inWindow(a.dateKey))) continue;
+          const first = <T extends { dateKey: string }>(l: T[]): T[] => [...l.filter((t) => inWindow(t.dateKey)), ...l.filter((t) => !inWindow(t.dateKey))];
+          gE.splice(0, gE.length, ...first(gE));
+          gA.splice(0, gA.length, ...first(gA));
+        }
+        ambiguous.push({ eximus: gE.slice(0, GROUP_CAP), app: gA.slice(0, GROUP_CAP), moreEximus: Math.max(0, gE.length - GROUP_CAP), moreApp: Math.max(0, gA.length - GROUP_CAP) });
         continue;
       }
       for (const [x, y] of pairs) {

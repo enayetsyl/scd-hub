@@ -343,8 +343,8 @@ async function compute(input: EximusCheckInput): Promise<Computed> {
       srcKey: x.r.voucherNo ? sourceKey(x.r.branch, x.r.dateKey, x.r.voucherNo, x.r.lineNo) : null,
     }));
   const appInUniverse = allApp.filter((a) => a.dateKey >= lo && a.dateKey <= hi);
-  const m: MatchResult = matchItems(eximusItems, appInUniverse);
   const inWin = (k: string): boolean => k >= from && k <= to;
+  const m: MatchResult = matchItems(eximusItems, appInUniverse, inWin);
   const eximusOnly = m.eximusOnly.filter((e) => inWin(e.dateKey));
   const appOnly = m.appOnly.filter((a) => inWin(a.dateKey));
   const ambiguous = m.ambiguous.filter((g) => g.eximus.some((e) => inWin(e.dateKey)) || g.app.some((a) => inWin(a.dateKey)));
@@ -352,9 +352,17 @@ async function compute(input: EximusCheckInput): Promise<Computed> {
   const matched = m.matched.filter((p) => inWin(p.eximus.dateKey));
 
   const rawDays = exDays.map((e) => dayFigure(e, netByDay.get(e.dateKey) ?? 0, balanceAt(app, input.ledger, new Date(`${e.dateKey}T23:59:59.999Z`)), rowsByDay.get(e.dateKey) ?? 0));
-  // The gap at the file's OWN opening row (app balance then vs the file's opening figure; e.g. the other branches' share): worked out once,
-  // whatever `from` is, so a narrower re-upload never turns a real difference (a day missing in the app) into 0.
-  const openingGap = round2(balanceAt(app, input.ledger, new Date(`${parsed.opening.dateKey}T23:59:59.999Z`)) - parsed.opening.balance);
+  // The gap before the first day measured (the other branches' share, or what the app lacks before it started): worked out once, whatever `from`
+  // is, so a narrower re-upload never turns a real difference (a day missing in the app) into 0. It is taken at the START of the measuring day —
+  // the file's opening figure is the balance BEFORE that day's rows — as that day's closingDifference − netDifference, so the day's own rows are
+  // never absorbed. The day is the later of the file's opening date and the date the app's own opening takes effect (before that the app has no
+  // books to compare, so the gap is measured where both exist).
+  const declared = app.declarations.filter((x) => x.ledger === input.ledger).map((x) => dayKeyOf(x.effectiveDate));
+  const appStartKey = declared.length ? declared.reduce((m, k) => (k < m ? k : m)) : parsed.opening.dateKey;
+  const gapKey = appStartKey > parsed.opening.dateKey ? appStartKey : parsed.opening.dateKey;
+  const [gapDay] = eximusDays(dayRows, parsed.opening.balance, gapKey, gapKey);
+  const gapFig = dayFigure(gapDay, netByDay.get(gapKey) ?? 0, balanceAt(app, input.ledger, new Date(`${gapKey}T23:59:59.999Z`)), rowsByDay.get(gapKey) ?? 0);
+  const openingGap = round2(gapFig.closingDifference - gapFig.netDifference);
   const closingFigure = new Map<string, DayFigure>();
   const days: DayFigure[] = rawDays.map((f) => {
     const adj: DayFigure = { ...f, adjustedClosing: round2(f.adjustedClosing + openingGap), closingDifference: round2(f.closingDifference - openingGap) };
