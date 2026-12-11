@@ -1369,6 +1369,10 @@ export const advanceStatusLabel = (v?: string | null): string =>
   (v && pick(ADVANCE_STATUS_LABELS_BN, ADVANCE_STATUS_LABELS_EN)[v as AdvanceStatus]) || v || DASH;
 
 /** Taka amount with localized digits (integers plain; fractions to 2dp). */
+/** Where a reconciliation's bank balance came from (S2). */
+export const reconSourceLabel = (v?: string | null): string =>
+  v === "STATEMENT" ? STR.finBankSrcStatement : v === "STATEMENT_CARRIED" ? STR.finBankSrcCarried : v === "MANUAL" ? STR.finBankSrcTyped : v ?? "";
+
 export const money = (n: number): string => `৳ ${bnNum(Number.isInteger(n) ? n : n.toFixed(2))}`;
 
 // HR — offboarding (HR-5; prd-hr §6)
@@ -6915,6 +6919,12 @@ const STR_BN = {
   // Reconciliation
   finReconTitle: "ব্যাংক ও এক্সিমাস হিসাব মিলানো",
   finBankStatement: "ব্যাংক স্টেটমেন্ট ব্যালেন্স",
+  finBankBlankHint: "ঘর ফাঁকা রাখলে আপলোড করা ব্যাংক স্টেটমেন্ট থেকে ওই দিনের শেষ ব্যালেন্স নেওয়া হবে।",
+  finBankBalanceSource: "ব্যাংক ব্যালেন্সের উৎস",
+  finBankSrcStatement: "স্টেটমেন্ট থেকে",
+  finBankSrcCarried: "স্টেটমেন্ট থেকে (আগের দিনের শেষ লাইন)",
+  finBankSrcTyped: "হাতে লেখা",
+  finEximusAllThree: "এক্সিমাসের তিনটি অঙ্কই লিখুন, অথবা তিনটিই ফাঁকা রাখুন।",
   finEximusCash: "এক্সিমাস নগদ",
   finEximusBank: "এক্সিমাস ব্যাংক",
   finEximusOnline: "এক্সিমাস অনলাইন",
@@ -16908,6 +16918,12 @@ const STR_EN: StrTable = {
   // Reconciliation
   finReconTitle: "Bank & Eximus reconciliation",
   finBankStatement: "Bank statement balance",
+  finBankBlankHint: "Leave blank to take that day's last balance from the uploaded bank statement.",
+  finBankBalanceSource: "Bank balance source",
+  finBankSrcStatement: "from statement",
+  finBankSrcCarried: "from statement (last line of an earlier day)",
+  finBankSrcTyped: "typed",
+  finEximusAllThree: "Enter all three Eximus figures, or leave all three blank.",
   finEximusCash: "Eximus cash",
   finEximusBank: "Eximus bank",
   finEximusOnline: "Eximus online",

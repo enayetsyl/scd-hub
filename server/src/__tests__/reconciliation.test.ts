@@ -12,7 +12,7 @@ const mockQard: Row[] = [];
 const mockRecons: Row[] = [];
 let mockSeq = 0;
 const mockAudits: Array<Record<string, unknown>> = [];
-let mockStatementLine: { balance: number } | null = null;
+let mockStatementLine: { balance: number; txnDate: Date } | null = null;
 
 const matchVal = (rv: unknown, cond: unknown): boolean => {
   if (cond && typeof cond === "object" && !(cond instanceof Date)) {
@@ -75,7 +75,7 @@ const seedOpening = (ledger: string, amount: number) =>
 describe("ReconciliationService", () => {
   test("S2 the bank balance comes from the uploaded statement when none is typed; a typed one wins", async () => {
     seedOpening("BANK", 9000);
-    mockStatementLine = { balance: 8700 };
+    mockStatementLine = { balance: 8700, txnDate: d("2026-06-15") };
     const auto = await RS.recordReconciliation({ date: "2026-06-15" }, ACTOR);
     expect(auto.bankStatementBalance).toBe(8700);
     expect(auto.bankDiff).toBe(300);
@@ -83,6 +83,27 @@ describe("ReconciliationService", () => {
     const typed = await RS.recordReconciliation({ date: "2026-06-15", bankStatementBalance: 9000 }, ACTOR);
     expect(typed.bankStatementBalance).toBe(9000);
     expect(typed.bankBalanceSource).toBe("MANUAL");
+  });
+
+  test("S2 a day with no statement line carries the last earlier line forward and says so", async () => {
+    seedOpening("BANK", 9000);
+    mockStatementLine = { balance: 8800, txnDate: d("2026-06-12") };
+    const r = await RS.recordReconciliation({ date: "2026-06-15" }, ACTOR);
+    expect(r.bankStatementBalance).toBe(8800);
+    expect(r.bankBalanceSource).toBe("STATEMENT_CARRIED");
+    expect(r.bankDiff).toBe(200);
+  });
+
+  test("S2 Eximus blank (null) with a statement figure → no Eximus diff stored", async () => {
+    seedOpening("BANK", 9000);
+    mockStatementLine = { balance: 9000, txnDate: d("2026-06-15") };
+    const r = await RS.recordReconciliation({ date: "2026-06-15", eximusClosing: null }, ACTOR);
+    expect(r.eximusClosing).toBeNull();
+    expect(r.eximusDiff).toBeNull();
+  });
+
+  test("S2 no statement line on or before the date, no typed figure, Eximus blank → readable error naming the statement", async () => {
+    await expect(RS.recordReconciliation({ date: "2026-06-15", eximusClosing: null }, ACTOR)).rejects.toThrow(/statement/);
   });
 
   test("S2 no statement and no figure → still rejected", async () => {

@@ -16,12 +16,14 @@ import {
 } from "../models/BankStatementLine";
 import { FinancePosting } from "../models/FinancePosting";
 import { FinanceError, type FinanceActor } from "./FinanceLedgerService";
-import { parseStatementFile, StatementParseError, type ParsedStatementLine } from "../bankStatementParse";
+import { parseStatementFile, StatementParseError, statementLineKey, type ParsedStatementLine } from "../bankStatementParse";
 import {
   autoMatch,
   bankCandidates,
+  canMatchLine,
   lineCents,
   MATCH_WINDOW_DAYS,
+  type BankCandidate,
   type MatchPosting,
 } from "../bankStatementMatch";
 import { writeAudit } from "../../platform/services/AuditService";
@@ -29,9 +31,6 @@ import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
 
 const DAY_MS = 86_400_000;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
-
-const keyOf = (l: Pick<ParsedStatementLine, "txnDate" | "instrumentNo" | "debit" | "credit" | "balance">) =>
-  `${l.txnDate.toISOString().slice(0, 10)}|${l.instrumentNo}|${l.debit}|${l.credit}|${l.balance}`;
 
 const dateKeyOf = (d: Date) => d.toISOString().slice(0, 10);
 
@@ -81,11 +80,13 @@ async function splitNewAndDuplicate(lines: ParsedStatementLine[]) {
   const existing = await BankStatementLine.find({
     txnDate: { $gte: new Date(Math.min(...dates)), $lte: new Date(Math.max(...dates)) },
   })
-    .select("txnDate instrumentNo debit credit balance")
-    .lean<Array<Pick<IBankStatementLine, "txnDate" | "instrumentNo" | "debit" | "credit" | "balance">>>();
-  const have = new Set(existing.map(keyOf));
+    .select("txnDate instrumentNo debit credit balance occurrence")
+    .lean<Array<Pick<IBankStatementLine, "txnDate" | "instrumentNo" | "debit" | "credit" | "balance" | "occurrence">>>();
+  // Occurrence-based: the 2nd identical line of a day is a genuine repeat, not a duplicate;
+  // a re-upload of the same / an overlapping period maps every line onto its stored twin.
+  const have = new Set(existing.map((e) => statementLineKey({ ...e, occurrence: e.occurrence ?? 0 })));
   for (const l of lines) {
-    const k = keyOf(l);
+    const k = statementLineKey(l);
     if (have.has(k) || seen.has(k)) { dup++; continue; }
     seen.add(k);
     fresh.push(l);
@@ -95,27 +96,37 @@ async function splitNewAndDuplicate(lines: ParsedStatementLine[]) {
 
 type PostingRow = MatchPosting & { _id: Types.ObjectId };
 
-/** BANK-moving postings near [from, to] that no statement line has claimed yet. */
-async function openCandidates(from: Date, to: Date, excludeLineIds: string[] = []) {
+/**
+ * BANK-moving postings near [from, to] that are still free: not claimed by any statement line
+ * (looked up by posting id — NO date filter, a claim never expires), not a reversal, and not
+ * reversed by another posting.
+ */
+async function openCandidates(from: Date, to: Date, excludeLineIds: string[] = []): Promise<BankCandidate[]> {
   const lo = new Date(from.getTime() - (MATCH_WINDOW_DAYS + 1) * DAY_MS);
   const hi = new Date(to.getTime() + (MATCH_WINDOW_DAYS + 2) * DAY_MS);
-  const [rows, claimed] = await Promise.all([
-    FinancePosting.find({ date: { $gte: lo, $lte: hi } }).lean<Array<Record<string, unknown>>>(),
-    BankStatementLine.find({ matchedPostingIds: { $exists: true, $ne: [] }, txnDate: { $gte: lo, $lte: hi } })
+  const rows = await FinancePosting.find({ date: { $gte: lo, $lte: hi } }).lean<Array<Record<string, unknown>>>();
+  const postings: PostingRow[] = rows
+    .filter((r) => !r.reversesPostingId) // a reversal itself never matches a bank line
+    .map((r) => ({
+      ...(r as unknown as PostingRow),
+      id: String(r._id),
+      voucherNo: ((r.source as { voucherNo?: string } | undefined)?.voucherNo ?? null),
+    }));
+  const cands = bankCandidates(postings);
+  if (cands.length === 0) return [];
+  const ids = cands.map((c) => c.id);
+  const [reversers, claimed] = await Promise.all([
+    FinancePosting.find({ reversesPostingId: { $in: ids } }).select("reversesPostingId").lean<Array<{ reversesPostingId: Types.ObjectId }>>(),
+    BankStatementLine.find({ matchedPostingIds: { $in: ids } })
       .select("matchedPostingIds")
       .lean<Array<{ _id: Types.ObjectId; matchedPostingIds: Types.ObjectId[] }>>(),
   ]);
-  const taken = new Set<string>();
+  const gone = new Set<string>(reversers.map((r) => String(r.reversesPostingId)));
   for (const c of claimed) {
     if (excludeLineIds.includes(String(c._id))) continue;
-    c.matchedPostingIds.forEach((id) => taken.add(String(id)));
+    c.matchedPostingIds.forEach((id) => gone.add(String(id)));
   }
-  const postings: PostingRow[] = rows.map((r) => ({
-    ...(r as unknown as PostingRow),
-    id: String(r._id),
-    voucherNo: ((r.source as { voucherNo?: string } | undefined)?.voucherNo ?? null),
-  }));
-  return bankCandidates(postings).filter((c) => !taken.has(c.id));
+  return cands.filter((c) => !gone.has(c.id));
 }
 
 /** Dry run: what the upload would do. Writes nothing. */
@@ -302,9 +313,7 @@ export interface PostingCandidateRow {
 /** Open BANK postings near a line — what the accountant picks from for a manual match. */
 export async function candidatePostingsForLine(lineId: string): Promise<PostingCandidateRow[]> {
   const line = await loadLine(lineId);
-  const sign = Math.sign(lineCents(line));
-  const cands = (await openCandidates(line.txnDate, line.txnDate, [lineId]))
-    .filter((c) => Math.sign(c.cents) === sign && Math.abs(c.date.getTime() - line.txnDate.getTime()) <= MATCH_WINDOW_DAYS * DAY_MS);
+  const cands = (await openCandidates(line.txnDate, line.txnDate, [lineId])).filter((c) => canMatchLine(c, line));
   if (cands.length === 0) return [];
   const rows = await FinancePosting.find({ _id: { $in: cands.map((c) => c.id) } }).lean<Array<Record<string, unknown>>>();
   const byId = new Map(rows.map((r) => [String(r._id), r]));
@@ -335,10 +344,15 @@ export async function setManualMatch(lineId: string, postingIds: string[], actor
   for (const id of ids) if (!isValidObjectId(id)) throw new FinanceError("পোস্টিং বৈধ নয় — invalid posting id");
   if (ids.length > 0) {
     const cands = await openCandidates(line.txnDate, line.txnDate, [lineId]);
-    const ok = new Set(cands.map((c) => c.id));
-    const bad = ids.filter((id) => !ok.has(id));
-    if (bad.length > 0) {
-      throw new FinanceError("এই পোস্টিং ব্যাংক লেজারে নেই বা অন্য লাইনে মেলানো — a posting is not an open BANK posting");
+    const open = new Map(cands.map((c) => [c.id, c]));
+    if (ids.some((id) => !open.has(id))) {
+      throw new FinanceError("এই পোস্টিং ব্যাংক লেজারে নেই, অন্য লাইনে মেলানো বা বাতিল — a posting is not an open BANK posting");
+    }
+    // Direction (deposit ↔ money IN, withdrawal ↔ money OUT) and date (±3 days, same rule as the auto-match).
+    if (ids.some((id) => !canMatchLine(open.get(id)!, line))) {
+      throw new FinanceError(
+        "দিক বা তারিখ মেলে না (জমা ↔ ব্যাংকে ঢোকা, উত্তোলন ↔ বের হওয়া; তারিখ ±৩ দিন) — direction or date does not fit this line (±3 days)",
+      );
     }
   }
   line.matchedPostingIds = ids.map((id) => new Types.ObjectId(id));
@@ -403,14 +417,25 @@ export async function setLineIgnored(lineId: string, ignored: boolean, actor: Fi
   return line;
 }
 
+export interface StatementBalance {
+  balance: number;
+  /** STATEMENT = a line dated that very day; STATEMENT_CARRIED = last line of an EARLIER day. */
+  source: "STATEMENT" | "STATEMENT_CARRIED";
+  /** YYYY-MM-DD of the line the figure was read from. */
+  lineDate: string;
+}
+
 /**
- * The statement's closing balance for a day = the printed balance of the LAST line dated that
- * day (latest upload wins when two uploads overlap). null = no statement line that day.
+ * The statement's balance at the end of a day = the printed balance of the LAST line on or
+ * before that day (a day with no line carries the previous day's closing forward; the source
+ * says which). Within a day the latest upload / highest row wins. null = no line at all on
+ * or before the date.
  */
-export async function statementBalanceForDate(dateKey: string): Promise<number | null> {
-  const start = new Date(`${dateKey}T00:00:00.000Z`);
-  if (Number.isNaN(start.getTime())) throw new FinanceError(`তারিখ বৈধ নয়: ${dateKey}`);
+export async function statementBalanceForDate(dateKey: string): Promise<StatementBalance | null> {
   const end = new Date(`${dateKey}T23:59:59.999Z`);
-  const last = await BankStatementLine.findOne({ txnDate: { $gte: start, $lte: end } }).sort({ importedAt: -1, rowNo: -1 });
-  return last ? last.balance : null;
+  if (Number.isNaN(end.getTime())) throw new FinanceError(`তারিখ বৈধ নয়: ${dateKey}`);
+  const last = await BankStatementLine.findOne({ txnDate: { $lte: end } }).sort({ txnDate: -1, importedAt: -1, rowNo: -1 });
+  if (!last) return null;
+  const lineDate = dateKeyOf(last.txnDate);
+  return { balance: last.balance, source: lineDate === dateKey ? "STATEMENT" : "STATEMENT_CARRIED", lineDate };
 }

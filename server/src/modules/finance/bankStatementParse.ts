@@ -23,6 +23,8 @@ export interface ParsedStatementLine {
   balance: number;
   /** Chronological order inside the file (0 = oldest). */
   rowNo: number;
+  /** How many identical lines (same key) came before this one in the file — 0 for the first. */
+  occurrence: number;
 }
 
 export interface ParsedStatement {
@@ -100,7 +102,7 @@ export function parseStatementDate(v: Cell): Date | null {
 export function parseStatementAmount(v: Cell): number | null {
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   let s = String(v ?? "").trim();
-  if (!s) return 0;
+  if (!s || /^[-–—]+$/.test(s)) return 0; // blank or a lone dash = nothing printed
   let sign = 1;
   const tail = /\s*(dr|cr)\.?$/i.exec(s);
   if (tail) {
@@ -118,6 +120,58 @@ export function parseStatementAmount(v: Cell): number | null {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const text = (v: Cell): string => (v instanceof Date ? "" : String(v ?? "").replace(/\s+/g, " ").trim());
+
+/**
+ * Instrument no as ONE stable string, so an .xlsx and a .csv of the same file agree:
+ * trimmed; a numeric cell → plain digits (no float artefacts, no exponent); text keeps its
+ * leading zeros ("00123" stays "00123"); a csv "123.0" of a numeric cell → "123".
+ */
+export function normaliseInstrumentNo(v: Cell): string {
+  if (typeof v === "number") {
+    if (!Number.isFinite(v)) return "";
+    if (Number.isInteger(v)) return v.toFixed(0);
+    return String(Number(v.toPrecision(15)));
+  }
+  const s = text(v);
+  const m = /^(\d+)\.0+$/.exec(s);
+  return m ? m[1] : s;
+}
+
+const cents = (n: number) => Math.round(n * 100);
+
+/** The dedup key of a line WITHOUT its occurrence index. */
+export function statementLineBaseKey(l: Pick<ParsedStatementLine, "txnDate" | "instrumentNo" | "debit" | "credit" | "balance">): string {
+  return `${l.txnDate.toISOString().slice(0, 10)}|${l.instrumentNo}|${cents(l.debit)}|${cents(l.credit)}|${cents(l.balance)}`;
+}
+
+/** The full dedup key: base key + the occurrence index of that key inside its statement. */
+export const statementLineKey = (l: Pick<ParsedStatementLine, "txnDate" | "instrumentNo" | "debit" | "credit" | "balance" | "occurrence">): string =>
+  `${statementLineBaseKey(l)}|${l.occurrence}`;
+
+/**
+ * Is the file newest-first? Decided from the running-balance chain, not from the dates:
+ * oldest-first rows satisfy balance[i] = balance[i-1] + credit[i] − debit[i]; newest-first
+ * rows satisfy balance[i] = balance[i+1] + credit[i] − debit[i]. The B/F opening balance
+ * also votes (it sits before the oldest row). Falls back to the dates when the chain says
+ * nothing; a single-day file with no chain stays as read.
+ */
+function isNewestFirst(lines: ParsedStatementLine[], opening: number | null): boolean {
+  const net = (l: ParsedStatementLine) => cents(l.credit) - cents(l.debit);
+  let fwd = 0;
+  let back = 0;
+  for (let i = 1; i < lines.length; i++) {
+    if (cents(lines[i - 1].balance) + net(lines[i]) === cents(lines[i].balance)) fwd++;
+    if (cents(lines[i].balance) + net(lines[i - 1]) === cents(lines[i - 1].balance)) back++;
+  }
+  if (opening != null && lines.length > 0) {
+    const first = lines[0];
+    const last = lines[lines.length - 1];
+    if (cents(opening) + net(first) === cents(first.balance)) fwd++;
+    if (cents(opening) + net(last) === cents(last.balance)) back++;
+  }
+  if (back !== fwd) return back > fwd;
+  return lines.length > 1 && lines[0].txnDate.getTime() > lines[lines.length - 1].txnDate.getTime();
+}
 
 export function parseStatementGrid(grid: Cell[][]): ParsedStatement {
   const header = findHeader(grid);
@@ -163,20 +217,25 @@ export function parseStatementGrid(grid: Cell[][]): ParsedStatement {
       txnDate,
       postDate: cols.postDate != null ? parseStatementDate(row[cols.postDate]) : null,
       particulars: text(row[cols.particulars]),
-      instrumentNo: cols.instrumentNo != null ? text(row[cols.instrumentNo]) : "",
+      instrumentNo: cols.instrumentNo != null ? normaliseInstrumentNo(row[cols.instrumentNo]) : "",
       debit: round2(Math.abs(debit)),
       credit: round2(Math.abs(credit)),
       balance: round2(balance),
       rowNo: lines.length,
+      occurrence: 0,
     });
   }
 
   // Exports are often newest-first: normalise to chronological so "the last line of a day"
   // (→ the day's closing balance) is the highest rowNo.
-  if (lines.length > 1 && lines[0].txnDate.getTime() > lines[lines.length - 1].txnDate.getTime()) {
-    lines.reverse();
-  }
-  lines.forEach((l, i) => (l.rowNo = i));
+  if (isNewestFirst(lines, openingBalance)) lines.reverse();
+  const seen = new Map<string, number>();
+  lines.forEach((l, i) => {
+    l.rowNo = i;
+    const k = statementLineBaseKey(l);
+    l.occurrence = seen.get(k) ?? 0;
+    seen.set(k, l.occurrence + 1);
+  });
   return { lines, openingBalance, skipped };
 }
 

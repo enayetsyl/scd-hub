@@ -9,8 +9,10 @@ import {
   parseCsvText,
   parseStatementDate,
   parseStatementAmount,
+  normaliseInstrumentNo,
+  statementLineKey,
 } from "../modules/finance/bankStatementParse";
-import { autoMatch, bankCandidates, type MatchLine, type MatchPosting } from "../modules/finance/bankStatementMatch";
+import { autoMatch, bankCandidates, canMatchLine, type MatchLine, type MatchPosting } from "../modules/finance/bankStatementMatch";
 import { monthRange } from "../modules/finance/services/BankStatementService";
 
 const HEADER = ["Trans Date", "Post Date", "Particulars", "Instrument No", "Debit Amount", "Credit Amount", "Balance"];
@@ -169,4 +171,96 @@ describe("auto-match", () => {
 test("monthRange", () => {
   expect(monthRange("2026-02").to.toISOString()).toBe("2026-02-28T23:59:59.999Z");
   expect(() => monthRange("2026-13")).toThrow();
+});
+
+describe("parser — dedup key, order detection, amounts (fix round)", () => {
+  test("instrument no: numeric cell and csv text agree; leading zeros stay text; no float artefacts", () => {
+    expect(normaliseInstrumentNo(123456)).toBe("123456");
+    expect(normaliseInstrumentNo("123456")).toBe("123456");
+    expect(normaliseInstrumentNo("123456.0")).toBe("123456");
+    expect(normaliseInstrumentNo(" 00123 ")).toBe("00123");
+    expect(normaliseInstrumentNo(1234567890123)).toBe("1234567890123");
+    expect(normaliseInstrumentNo(0.1 + 0.2)).toBe("0.3");
+    expect(normaliseInstrumentNo(null)).toBe("");
+  });
+
+  test('amount cells "-" and "" are zero', () => {
+    expect(parseStatementAmount("-")).toBe(0);
+    expect(parseStatementAmount(" ")).toBe(0);
+    const { lines } = parseStatementGrid([HEADER, ["02/03/2026", "", "Dep", "", "-", "500", "1,500"]]);
+    expect(lines[0]).toMatchObject({ debit: 0, credit: 500 });
+  });
+
+  test("the same file as .xlsx (numeric instrument cell) and .csv gives the same keys", async () => {
+    const csv = [HEADER.join(","), "01/04/2026,01/04/2026,Chq,0555,100,,900", "01/04/2026,01/04/2026,Chq,777,,50,950"].join("\n");
+    const a = await parseStatementFile(Buffer.from(csv));
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("s");
+    ws.addRow(HEADER);
+    ws.addRow([d("2026-04-01"), d("2026-04-01"), "Chq", "0555", 100, "-", 900]);
+    ws.addRow([d("2026-04-01"), d("2026-04-01"), "Chq", 777, "", 50, 950]);
+    const b = await parseStatementFile(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(b.lines.map(statementLineKey)).toEqual(a.lines.map(statementLineKey));
+    expect(a.lines.map((l) => l.instrumentNo)).toEqual(["0555", "777"]);
+  });
+
+  test("charge / reversal / charge: same balance twice → the repeat gets occurrence 1", () => {
+    const { lines } = parseStatementGrid([
+      HEADER,
+      ["05/06/2026", "", "Charge", "", "20", "", "980"],
+      ["05/06/2026", "", "Reversal", "", "", "20", "1,000"],
+      ["05/06/2026", "", "Charge", "", "20", "", "980"],
+    ]);
+    expect(lines.map((l) => l.occurrence)).toEqual([0, 0, 1]);
+    expect(new Set(lines.map(statementLineKey)).size).toBe(3);
+  });
+
+  test("order from the balance chain: single-day file works oldest-first AND newest-first", () => {
+    const oldest = [
+      ["05/06/2026", "", "A", "", "", "100", "1,100"],
+      ["05/06/2026", "", "B", "", "30", "", "1,070"],
+      ["05/06/2026", "", "C", "", "", "10", "1,080"],
+    ];
+    const a = parseStatementGrid([HEADER, ...oldest]);
+    expect(a.lines.map((l) => l.particulars)).toEqual(["A", "B", "C"]);
+    const b = parseStatementGrid([HEADER, ...oldest.slice().reverse()]);
+    expect(b.lines.map((l) => l.particulars)).toEqual(["A", "B", "C"]);
+    expect(b.lines[2].balance).toBe(1080); // "last line of the day" is the true last
+  });
+
+  test("a single-line file with a B/F row is oriented by the opening balance; dates alone do not decide", () => {
+    const r = parseStatementGrid([HEADER, ["01/06/2026", "", "B/F", "", "", "", "1,000"], ["02/06/2026", "", "Dep", "", "", "5", "1,005"]]);
+    expect(r.lines).toHaveLength(1);
+    expect(r.openingBalance).toBe(1000);
+  });
+
+  test("a multi-day newest-first file whose chain is unreadable still falls back to the dates", () => {
+    const r = parseStatementGrid([HEADER, ["03/06/2026", "", "Late", "", "", "5", "999"], ["02/06/2026", "", "Early", "", "", "5", "111"]]);
+    expect(r.lines.map((l) => l.particulars)).toEqual(["Early", "Late"]);
+  });
+});
+
+describe("auto-match — rivals and reversal-free candidates (fix round)", () => {
+  test("multi-posting pick: two equal lines that could both take the same subset → both stay unmatched", () => {
+    const c = bankCandidates([posting("p1", "2026-05-10", 1000), posting("p2", "2026-05-10", 2500)]);
+    expect(autoMatch([line("l1", "2026-05-10", 3500), line("l2", "2026-05-11", 3500)], c)).toEqual([]);
+  });
+
+  test("multi-posting pick: a single lone line still matches its subset", () => {
+    const c = bankCandidates([posting("p1", "2026-05-10", 1000), posting("p2", "2026-05-10", 2500)]);
+    expect(autoMatch([line("l1", "2026-05-10", 3500)], c)).toEqual([{ lineId: "l1", postingIds: ["p1", "p2"] }]);
+  });
+
+  test("overlapping picks of different amounts cancel; unrelated lines elsewhere are untouched", () => {
+    const c = bankCandidates([posting("a", "2026-05-10", 100), posting("b", "2026-05-10", 200), posting("c", "2026-05-10", 50), posting("z", "2026-06-20", 900)]);
+    const r = autoMatch([line("l1", "2026-05-10", 300), line("l2", "2026-05-10", 250), line("l3", "2026-06-20", 900)], c);
+    expect(r).toEqual([{ lineId: "l3", postingIds: ["z"] }]);
+  });
+
+  test("canMatchLine: direction and whole-day window", () => {
+    const cand = { cents: 50000, date: new Date("2026-05-07T23:59:00.000Z") };
+    expect(canMatchLine(cand, line("l", "2026-05-10", 500))).toBe(true);
+    expect(canMatchLine(cand, line("l", "2026-05-11", 500))).toBe(false);
+    expect(canMatchLine(cand, { ...line("l", "2026-05-10", 0), debit: 500 })).toBe(false);
+  });
 });

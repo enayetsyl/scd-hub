@@ -53,12 +53,12 @@ export async function recordReconciliation(
   // S2: no typed bank balance → take the uploaded statement's closing balance for that day
   // (when a statement covers it). A typed figure always wins.
   let bankStatementBalance = input.bankStatementBalance ?? null;
-  let bankBalanceSource: "STATEMENT" | "MANUAL" | null = bankStatementBalance != null ? "MANUAL" : null;
+  let bankBalanceSource: "STATEMENT" | "STATEMENT_CARRIED" | "MANUAL" | null = bankStatementBalance != null ? "MANUAL" : null;
   if (bankStatementBalance == null) {
     const fromStatement = await statementBalanceForDate(input.date);
     if (fromStatement != null) {
-      bankStatementBalance = fromStatement;
-      bankBalanceSource = "STATEMENT";
+      bankStatementBalance = fromStatement.balance;
+      bankBalanceSource = fromStatement.source;
     }
   }
   if (bankStatementBalance != null && !Number.isFinite(bankStatementBalance)) {
@@ -82,7 +82,10 @@ export async function recordReconciliation(
   }
 
   if (bankStatementBalance == null && eximusClosing == null) {
-    throw new FinanceError("অন্তত একটি অঙ্ক (ব্যাংক বা এক্সিমাস) প্রয়োজন");
+    throw new FinanceError(
+      "অন্তত একটি অঙ্ক (ব্যাংক বা এক্সিমাস) প্রয়োজন — এই তারিখ বা এর আগে স্টেটমেন্টের কোনো লাইন নেই; স্টেটমেন্ট আপলোড করুন বা ব্যালেন্স লিখুন " +
+        "(at least one figure is needed: no statement line on or before this date — upload the statement or type the balance)",
+    );
   }
 
   const row = await ReconciliationEntry.create({

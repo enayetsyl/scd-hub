@@ -3,7 +3,9 @@
  * accountant uploads the bank's Excel export; every line is kept as the bank printed it
  * (amounts + running balance) and is then matched to the BANK-ledger postings.
  *
- * A re-upload never duplicates: unique on (txnDate, instrumentNo, debit, credit, balance).
+ * A re-upload never duplicates: unique on (txnDate, instrumentNo, debit, credit, balance,
+ * occurrence) — the occurrence index keeps a genuine same-day repeat (charge / reversal /
+ * charge → the same balance twice) as two lines.
  * The statement lines are never edited — only the MATCH fields (matchedPostingIds,
  * matchStatus, claimedBy, eximusReceiptNo, note) move.
  *
@@ -35,6 +37,8 @@ export interface IBankStatementLine extends Document {
   balance: number;
   /** Chronological position inside its file (so "last line of a day" is well defined). */
   rowNo: number;
+  /** 0 for the first line with this (date, instrument, debit, credit, balance), 1 for a genuine repeat… */
+  occurrence: number;
   matchedPostingIds: Types.ObjectId[];
   matchStatus: BankMatchStatus;
   statusRank: number;
@@ -59,6 +63,7 @@ const BankStatementLineSchema = new Schema<IBankStatementLine>(
     credit: { type: Number, default: 0 },
     balance: { type: Number, required: true },
     rowNo: { type: Number, default: 0 },
+    occurrence: { type: Number, default: 0 },
     matchedPostingIds: { type: [Schema.Types.ObjectId], ref: "FinancePosting", default: [] },
     matchStatus: { type: String, enum: BANK_MATCH_STATUSES as unknown as string[], default: "UNMATCHED" },
     statusRank: { type: Number, default: 0 },
@@ -73,7 +78,7 @@ const BankStatementLineSchema = new Schema<IBankStatementLine>(
 );
 
 BankStatementLineSchema.index(
-  { txnDate: 1, instrumentNo: 1, debit: 1, credit: 1, balance: 1 },
+  { txnDate: 1, instrumentNo: 1, debit: 1, credit: 1, balance: 1, occurrence: 1 },
   { unique: true },
 );
 BankStatementLineSchema.index({ matchStatus: 1, txnDate: -1 });

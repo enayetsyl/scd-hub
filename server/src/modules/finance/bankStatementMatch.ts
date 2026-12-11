@@ -58,7 +58,15 @@ export function bankCandidates(postings: readonly MatchPosting[]): BankCandidate
 
 export const lineCents = (l: Pick<MatchLine, "debit" | "credit">) => toCents(l.credit) - toCents(l.debit);
 
-const dayDiff = (a: Date, b: Date) => Math.abs(Math.round((a.getTime() - b.getTime()) / DAY_MS));
+/** Whole calendar days (UTC) between two instants — a posting at 15:00 and a line at 00:00 the same day are 0 apart. */
+export const dayDiff = (a: Date, b: Date) => Math.abs(Math.floor(a.getTime() / DAY_MS) - Math.floor(b.getTime() / DAY_MS));
+
+/** THE window rule, shared by the auto-matcher, the candidate list and manual-match validation. */
+export const withinMatchWindow = (postingDate: Date, lineDate: Date) => dayDiff(postingDate, lineDate) <= MATCH_WINDOW_DAYS;
+
+/** Same direction (money in ↔ deposit, money out ↔ withdrawal) AND within the window. */
+export const canMatchLine = (c: Pick<BankCandidate, "cents" | "date">, line: Pick<MatchLine, "txnDate" | "debit" | "credit">): boolean =>
+  Math.sign(c.cents) === Math.sign(lineCents(line)) && withinMatchWindow(c.date, line.txnDate);
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -101,43 +109,65 @@ export interface AutoMatchResult {
 
 /**
  * Match every line it safely can. `candidates` must NOT include postings already claimed by
- * a line outside `lines` (the caller filters those). Postings are used at most once.
+ * a line outside `lines`, nor reversed/reversing postings (the caller filters those).
+ * Postings are used at most once.
+ *
+ * Every line's answer is worked out on its own first; then a line is dropped when another
+ * line could equally take the same postings (same amount, postings inside its window — a
+ * single posting or a whole subset), or when two answers overlap. Both stay UNMATCHED.
+ * A voucher named in the line text is decisive and exempt from the rival check.
  */
 export function autoMatch(lines: readonly MatchLine[], candidates: readonly BankCandidate[]): AutoMatchResult[] {
-  const used = new Set<string>();
-  const results: AutoMatchResult[] = [];
   const todo = lines.filter((l) => lineCents(l) !== 0);
+  const byId = new Map(candidates.map((c) => [c.id, c]));
 
+  interface Tentative { line: MatchLine; target: number; pool: BankCandidate[]; pick: string[]; named: boolean }
+  const tentative: Tentative[] = [];
+  const pools = new Map<MatchLine, BankCandidate[]>();
+  for (const line of todo) {
+    pools.set(line, candidates.filter((c) => canMatchLine(c, line)));
+  }
   for (const line of todo) {
     const target = lineCents(line);
-    const sign = Math.sign(target);
-    const text = `${line.particulars} ${line.instrumentNo ?? ""} ${line.eximusReceiptNo ?? ""}`;
-    let pool = candidates.filter(
-      (c) => !used.has(c.id) && Math.sign(c.cents) === sign && dayDiff(c.date, line.txnDate) <= MATCH_WINDOW_DAYS,
-    );
+    const pool = pools.get(line)!;
     if (pool.length === 0) continue;
-
+    const text = `${line.particulars} ${line.instrumentNo ?? ""} ${line.eximusReceiptNo ?? ""}`;
     // Voucher first: if the line names vouchers, the postings carrying them are the answer.
     const named = pool.filter((c) => c.voucherNo && mentions(text, c.voucherNo));
     let pick: string[] | null = null;
-    if (named.length > 0) {
-      const sum = named.reduce((s, c) => s + c.cents, 0);
-      if (sum === target) pick = named.map((c) => c.id);
+    let isNamed = false;
+    if (named.length > 0 && named.reduce((s, c) => s + c.cents, 0) === target) {
+      pick = named.map((c) => c.id);
+      isNamed = true;
     }
     if (!pick) pick = resolveOne(line, pool, target);
     if (!pick) continue;
-
-    // Another still-open line of the same amount near the chosen posting(s) would make the
-    // pairing a coin toss (two deposits, two receipts, same amount) — leave both.
-    if (pick.length === 1 && !(named.length > 0)) {
-      const only = candidates.find((c) => c.id === pick![0])!;
-      const rivals = todo.filter(
-        (o) => o !== line && lineCents(o) === target && dayDiff(only.date, o.txnDate) <= MATCH_WINDOW_DAYS,
-      );
-      if (rivals.length > 0) continue;
-    }
-    pick.forEach((id) => used.add(id));
-    results.push({ lineId: line.id, postingIds: pick });
+    tentative.push({ line, target, pool, pick, named: isNamed });
   }
-  return results;
+
+  // Rival check (single posting AND multi-posting picks).
+  const survivors = tentative.filter((t) => {
+    if (t.named) return true;
+    return !tentative.some((o) => {
+      if (o === t) return false;
+      if (o.pick.some((id) => t.pick.includes(id))) return !o.named; // overlap: a named answer outranks, two plain ones cancel
+      if (o.target !== t.target) return false;
+      // same amount: o could take t's postings too → a coin toss
+      return t.pick.every((id) => {
+        const c = byId.get(id)!;
+        return canMatchLine(c, o.line);
+      });
+    });
+  });
+
+  // Postings are used once: named answers first, then the rest; an overlap loses.
+  const used = new Set<string>();
+  const results: AutoMatchResult[] = [];
+  for (const t of [...survivors.filter((x) => x.named), ...survivors.filter((x) => !x.named)]) {
+    if (t.pick.some((id) => used.has(id))) continue;
+    t.pick.forEach((id) => used.add(id));
+    results.push({ lineId: t.line.id, postingIds: t.pick });
+  }
+  const order = new Map(todo.map((l, i) => [l.id, i]));
+  return results.sort((a, b) => order.get(a.lineId)! - order.get(b.lineId)!);
 }

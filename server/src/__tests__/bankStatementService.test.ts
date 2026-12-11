@@ -1,0 +1,188 @@
+/**
+ * Bank statement service (finance adoption S2 fix round) — in-memory MongoDB, real services,
+ * SYNTHETIC data only (public repo).
+ *   re-upload adds 0 · genuine same-day repeat kept · a posting is claimed by one line only ·
+ *   reversed postings are never offered · manual-match validation (direction + ±3 days) ·
+ *   the day's balance = the LAST line of the day, carried forward over days with no line.
+ */
+import mongoose, { Types } from "mongoose";
+import { MongoMemoryServer } from "mongodb-memory-server";
+import { readFileSync, readdirSync } from "fs";
+import path from "path";
+import { roleHasPermission } from "@scd/shared";
+import { BankStatementLine } from "../modules/finance/models/BankStatementLine";
+import { FinancePosting } from "../modules/finance/models/FinancePosting";
+import {
+  applyStatementImport,
+  previewStatementImport,
+  autoMatchRange,
+  candidatePostingsForLine,
+  setManualMatch,
+  statementBalanceForDate,
+} from "../modules/finance/services/BankStatementService";
+import type { FinanceActor } from "../modules/finance/services/FinanceLedgerService";
+
+let mongo: MongoMemoryServer;
+const userId = new Types.ObjectId();
+const ACTOR: FinanceActor = { userId: userId.toString(), role: "OFFICE" };
+const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+
+beforeAll(async () => {
+  mongo = await MongoMemoryServer.create();
+  await mongoose.connect(mongo.getUri());
+  await BankStatementLine.init();
+  await FinancePosting.init();
+});
+afterAll(async () => {
+  await mongoose.disconnect();
+  await mongo.stop();
+});
+beforeEach(async () => {
+  await Promise.all([BankStatementLine.deleteMany({}), FinancePosting.deleteMany({})]);
+});
+
+const HEAD = "Trans Date,Post Date,Particulars,Instrument No,Debit Amount,Credit Amount,Balance";
+const csv = (...rows: string[]) => Buffer.from([HEAD, ...rows].join("\n")).toString("base64");
+
+const bankPosting = (date: string, amount: number, extra: Record<string, unknown> = {}) =>
+  FinancePosting.create({ date: d(date), kind: "OTHER_INCOME", mode: "BANK", amount, incomeHead: "TUITION_FEE", enteredByUserId: userId, ...extra });
+
+describe("import — dedup is occurrence-based", () => {
+  const f1 = csv("01/06/2026,01/06/2026,Deposit,,,1000,11000", "02/06/2026,02/06/2026,Fee,,50,,10950");
+
+  test("a re-upload of the same file adds 0; an overlapping period only adds the new lines", async () => {
+    const first = await applyStatementImport(f1, "a.csv", ACTOR);
+    expect(first.inserted).toBe(2);
+    const again = await applyStatementImport(f1, "a.csv", ACTOR);
+    expect(again.inserted).toBe(0);
+    expect(again.duplicateRows).toBe(2);
+    const overlap = csv("02/06/2026,02/06/2026,Fee,,50,,10950", "03/06/2026,03/06/2026,Deposit,,,200,11150");
+    const third = await applyStatementImport(overlap, "b.csv", ACTOR);
+    expect(third.inserted).toBe(1);
+    expect(await BankStatementLine.countDocuments()).toBe(3);
+  });
+
+  test("charge / reversal / charge on one day (same balance twice) keeps all three lines, and a re-upload still adds 0", async () => {
+    const f = csv(
+      "05/06/2026,05/06/2026,Bank charge,,20,,980",
+      "05/06/2026,05/06/2026,Charge reversal,,,20,1000",
+      "05/06/2026,05/06/2026,Bank charge,,20,,980",
+    );
+    expect((await applyStatementImport(f, "c.csv", ACTOR)).inserted).toBe(3);
+    expect((await applyStatementImport(f, "c.csv", ACTOR)).inserted).toBe(0);
+    expect(await BankStatementLine.countDocuments()).toBe(3);
+    expect((await previewStatementImport(f, "c.csv")).newRows).toBe(0);
+  });
+});
+
+describe("matching", () => {
+  test("a posting is claimed by one line only — a later upload cannot take it again, however far away", async () => {
+    const p = await bankPosting("2026-06-10", 1500);
+    await applyStatementImport(csv("10/06/2026,10/06/2026,Deposit,,,1500,2500"), "a.csv", ACTOR);
+    const first = await BankStatementLine.findOne();
+    expect(first!.matchStatus).toBe("AUTO");
+    expect(first!.matchedPostingIds.map(String)).toEqual([String(p._id)]);
+    // a second, identical-amount line a day later (new upload) — the posting is already taken
+    const res = await applyStatementImport(csv("11/06/2026,11/06/2026,Deposit,,,1500,4000"), "b.csv", ACTOR);
+    expect(res.autoMatched).toBe(0);
+    const second = await BankStatementLine.findOne({ txnDate: d("2026-06-11") });
+    expect(second!.matchStatus).toBe("UNMATCHED");
+    // …and it is not offered as a manual candidate either
+    expect(await candidatePostingsForLine(String(second!._id))).toEqual([]);
+    await expect(setManualMatch(String(second!._id), [String(p._id)], ACTOR)).rejects.toThrow(/open BANK posting/);
+  });
+
+  test("a reversed posting and its reversal are never matched or offered", async () => {
+    const orig = await bankPosting("2026-06-10", 700);
+    await bankPosting("2026-06-10", 700, { reversesPostingId: orig._id });
+    await applyStatementImport(csv("10/06/2026,10/06/2026,Deposit,,,700,1700"), "a.csv", ACTOR);
+    const line = await BankStatementLine.findOne();
+    expect(line!.matchStatus).toBe("UNMATCHED");
+    expect(await candidatePostingsForLine(String(line!._id))).toEqual([]);
+    await expect(setManualMatch(String(line!._id), [String(orig._id)], ACTOR)).rejects.toThrow(/open BANK posting/);
+  });
+
+  test("a reversal booked on a far later day still hides the original", async () => {
+    const orig = await bankPosting("2026-06-10", 700);
+    await bankPosting("2026-08-30", 700, { reversesPostingId: orig._id });
+    await applyStatementImport(csv("10/06/2026,10/06/2026,Deposit,,,700,1700"), "a.csv", ACTOR);
+    expect((await BankStatementLine.findOne())!.matchStatus).toBe("UNMATCHED");
+  });
+
+  test("manual match: direction and ±3 days are checked on the server", async () => {
+    const inNear = await bankPosting("2026-06-11", 900);
+    const inFar = await bankPosting("2026-06-20", 900);
+    const out = await FinancePosting.create({ date: d("2026-06-10"), kind: "EXPENSE", mode: "BANK", amount: 900, expenseHead: "RENT", enteredByUserId: userId });
+    await applyStatementImport(csv("10/06/2026,10/06/2026,Deposit,,,900,1900", "10/06/2026,10/06/2026,Other,,5,,1895"), "a.csv", ACTOR);
+    await BankStatementLine.updateMany({}, { $set: { matchStatus: "UNMATCHED", statusRank: 0, matchedPostingIds: [] } });
+    const dep = (await BankStatementLine.findOne({ credit: 900 }))!;
+    await expect(setManualMatch(String(dep._id), [String(out._id)], ACTOR)).rejects.toThrow(/direction or date/);
+    await expect(setManualMatch(String(dep._id), [String(inFar._id)], ACTOR)).rejects.toThrow(/open BANK posting|direction or date/);
+    const ok = await setManualMatch(String(dep._id), [String(inNear._id)], ACTOR);
+    expect(ok.matchStatus).toBe("MANUAL");
+    expect(await setManualMatch(String(dep._id), [], ACTOR).then((l) => l.matchStatus)).toBe("UNMATCHED");
+  });
+
+  test("a posting 3 whole days away matches (even late in the day), 4 does not — day arithmetic, not raw ms", async () => {
+    await FinancePosting.create({ date: new Date("2026-06-07T23:30:00.000Z"), kind: "OTHER_INCOME", mode: "BANK", amount: 300, incomeHead: "TUITION_FEE", enteredByUserId: userId });
+    await FinancePosting.create({ date: new Date("2026-06-06T23:30:00.000Z"), kind: "OTHER_INCOME", mode: "BANK", amount: 400, incomeHead: "TUITION_FEE", enteredByUserId: userId });
+    await applyStatementImport(csv("10/06/2026,10/06/2026,Deposit,,,300,1300", "10/06/2026,10/06/2026,Deposit,,,400,1700"), "a.csv", ACTOR);
+    expect((await BankStatementLine.findOne({ credit: 300 }))!.matchStatus).toBe("AUTO");
+    expect((await BankStatementLine.findOne({ credit: 400 }))!.matchStatus).toBe("UNMATCHED");
+  });
+});
+
+describe("statement balance for a date", () => {
+  beforeEach(async () => {
+    await applyStatementImport(
+      csv(
+        "10/06/2026,10/06/2026,Deposit,,,100,1100",
+        "10/06/2026,10/06/2026,Fee,,30,,1070",
+        "12/06/2026,12/06/2026,Deposit,,,50,1120",
+      ),
+      "a.csv",
+      ACTOR,
+    );
+  });
+  test("the LAST line of the day wins", async () => {
+    expect(await statementBalanceForDate("2026-06-10")).toMatchObject({ balance: 1070, source: "STATEMENT", lineDate: "2026-06-10" });
+  });
+  test("a day with no line carries the previous closing forward and says so", async () => {
+    expect(await statementBalanceForDate("2026-06-11")).toMatchObject({ balance: 1070, source: "STATEMENT_CARRIED", lineDate: "2026-06-10" });
+    expect(await statementBalanceForDate("2026-06-30")).toMatchObject({ balance: 1120, source: "STATEMENT_CARRIED" });
+  });
+  test("before the first line there is nothing", async () => {
+    expect(await statementBalanceForDate("2026-06-09")).toBeNull();
+  });
+});
+
+describe("permissions — every bank-statement resolver is gated", () => {
+  const src = readFileSync(path.join(__dirname, "..", "modules", "finance", "resolvers", "bankStatement.ts"), "utf8");
+  const re = /builder\.(query|mutation)Field\(\s*"([^"]+)"/g;
+  const hits: Array<{ kind: string; name: string; start: number }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(src)) !== null) hits.push({ kind: m[1], name: m[2], start: m.index });
+  const body = (i: number) => src.slice(hits[i].start, i + 1 < hits.length ? hits[i + 1].start : src.length);
+
+  test("reads the expected fields", () => {
+    expect(hits.map((h) => h.name).sort()).toEqual(
+      ["autoMatchBankStatement", "bankStatementCandidates", "bankStatementLinesPage", "bankStatementSummary", "ignoreBankStatementLine", "importBankStatement", "previewBankStatementImport", "setBankStatementMatch", "updateBankStatementLine"].sort(),
+    );
+  });
+  test.each([0, 1, 2, 3, 4, 5, 6, 7, 8])("field #%i names its permission (queries: view, mutations: create) and no role check", (i) => {
+    if (!hits[i]) return;
+    const want = hits[i].kind === "query" ? "reconciliation:view" : "reconciliation:create";
+    expect(body(i)).toContain(`authScopes: { hasPermission: "${want}" }`);
+    expect(body(i)).not.toMatch(/isAdminStaff|role\s*===/);
+  });
+  test("Office holds both, teachers and guardians neither", () => {
+    for (const p of ["reconciliation:view", "reconciliation:create"] as const) {
+      expect(roleHasPermission("OFFICE", p)).toBe(true);
+      expect(roleHasPermission("TEACHER", p)).toBe(false);
+      expect(roleHasPermission("GUARDIAN", p)).toBe(false);
+    }
+  });
+  test("the directory has the resolver file (guard reads something)", () => {
+    expect(readdirSync(path.join(__dirname, "..", "modules", "finance", "resolvers"))).toContain("bankStatement.ts");
+  });
+});
