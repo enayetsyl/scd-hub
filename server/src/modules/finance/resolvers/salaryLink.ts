@@ -118,8 +118,11 @@ builder.mutationField("postSalaryFromRun", (t) =>
       note: t.arg.string({ required: false }),
     },
     resolve: async (_r, a, ctx) => {
-      const date = new Date(a.date);
-      if (Number.isNaN(date.getTime())) throw new FinanceError(`তারিখ বৈধ নয়: ${a.date}`);
+      // YYYY-MM-DD only, stored as UTC midnight (D-#1724).
+      const date = new Date(`${a.date}T00:00:00Z`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(a.date) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== a.date) {
+        throw new FinanceError(`তারিখ বৈধ নয় (YYYY-MM-DD): ${a.date}`);
+      }
       const row = await postSalaryFromRun(
         { runId: a.runId, mode: a.mode, date, amount: a.amount ?? null, note: a.note ?? null },
         actorOf(ctx),

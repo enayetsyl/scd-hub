@@ -10,6 +10,8 @@
 import { Types } from "mongoose";
 import { FinancePosting, type IFinancePosting } from "../models/FinancePosting";
 import { SalaryPostingLink } from "../models/SalaryPostingLink";
+import { StaffMistake } from "../../staff-mistakes/models/StaffMistake";
+import { StaffMistakeNote } from "../../staff-mistakes/models/StaffMistakeNote";
 import { PayrollRun } from "../../hr/models/PayrollRun";
 import { Payslip } from "../../hr/models/Payslip";
 import { FinanceError, type FinanceActor } from "./FinanceLedgerService";
@@ -43,13 +45,13 @@ export interface SalaryMonthRow {
 }
 
 export function monthStart(monthKey: string): Date {
-  return new Date(`${monthKey}-01T00:00:00+06:00`);
+  return new Date(`${monthKey}-01T00:00:00Z`);
 }
 function nextMonthStart(monthKey: string): Date {
   const [y, m] = monthKey.split("-").map(Number);
   const ny = m === 12 ? y + 1 : y;
   const nm = m === 12 ? 1 : m + 1;
-  return new Date(`${ny}-${String(nm).padStart(2, "0")}-01T00:00:00+06:00`);
+  return new Date(`${ny}-${String(nm).padStart(2, "0")}-01T00:00:00Z`);
 }
 function assertMonth(monthKey: string): void {
   if (!MONTH_RE.test(monthKey)) throw new FinanceError("মাস বৈধ নয় (YYYY-MM)");
@@ -182,26 +184,85 @@ export async function linkSalaryPostings(
   for (const p of postings) {
     if (!(await isLive(p))) throw new FinanceError("শুধু চালু (রিভার্স না হওয়া) বেতন-ব্যয় যুক্ত করা যায়");
   }
+  const winFrom = monthStart(run.monthKey);
+  const winTo = new Date(nextMonthStart(run.monthKey).getTime() + SALARY_LINK_WINDOW_DAYS * 86_400_000);
+  if (postings.some((p) => p.date < winFrom || p.date >= winTo)) {
+    throw new FinanceError(`এন্ট্রির তারিখ ${run.monthKey} মাস ও পরের ${SALARY_LINK_WINDOW_DAYS} দিনের বাইরে — এই রানের সাথে যুক্ত করা যায় না`);
+  }
   const existing = await SalaryPostingLink.find({ postingId: { $in: ids } }).lean();
   if (existing.some((l) => String(l.payrollRunId) !== String(rid))) {
     throw new FinanceError("একটি পোস্টিং আগেই অন্য রানের সাথে যুক্ত — আগে বিচ্ছিন্ন করুন");
   }
   const already = new Set(existing.map((l) => String(l.postingId)));
   const fresh = ids.filter((i) => !already.has(String(i)));
+  const created: Types.ObjectId[] = [];
   for (const pid of fresh) {
-    await SalaryPostingLink.create({ payrollRunId: rid, postingId: pid, linkedBy: actor.userId, linkedAt: new Date(), note });
+    try {
+      await SalaryPostingLink.create({ payrollRunId: rid, postingId: pid, linkedBy: actor.userId, linkedAt: new Date(), note });
+      created.push(pid);
+    } catch (err) {
+      if ((err as { code?: number }).code !== 11000) throw err;
+      // Lost a race: someone linked this posting a moment ago.
+      const now = await SalaryPostingLink.findOne({ postingId: pid }).lean();
+      if (now && String(now.payrollRunId) === String(rid)) continue;
+      throw new FinanceError("একটি পোস্টিং এইমাত্র অন্য রানের সাথে যুক্ত হয়েছে — আবার দেখে চেষ্টা করুন");
+    }
   }
-  if (fresh.length > 0) {
+  if (created.length > 0) {
     await writeAudit({
       eventKind: "SALARY_POSTING_LINKED",
       actorId: actor.userId,
       actorRole: actor.role,
       targetId: rid,
       targetKind: "PayrollRun",
-      meta: { monthKey: run.monthKey, postingIds: fresh.map(String) },
+      meta: { monthKey: run.monthKey, postingIds: created.map(String) },
     });
+    await closeSecondSalaryMistakes(rid, created, actor);
   }
-  return fresh.length;
+  return created.length;
+}
+
+/**
+ * D-#1726 fix 4: a hand SALARY posting is flagged "entered twice" before it can be linked. Once it
+ * is linked to a run that already holds another live posting, it is a sanctioned instalment, so
+ * the still-open (unexplained) SALARY_ENTERED_TWICE mistake for it is closed (EXCUSED, by the
+ * system). Never throws. Returns the number of mistakes closed.
+ */
+async function closeSecondSalaryMistakes(runId: Types.ObjectId, linked: Types.ObjectId[], actor: FinanceActor): Promise<number> {
+  try {
+    const live = await livePostingsOfRun(runId);
+    const liveIds = new Set(live.map((p) => String(p._id)));
+    const eligible = linked.filter((id) => liveIds.has(String(id)) && live.length > 1);
+    if (eligible.length === 0) return 0;
+    const notes = await StaffMistakeNote.find({ kind: "SALARY_ENTERED_TWICE", refKey: { $in: eligible.map(String) } })
+      .select("_id")
+      .lean();
+    if (notes.length === 0) return 0;
+    const res = await StaffMistake.updateMany(
+      { kind: "SALARY_ENTERED_TWICE", sourceId: { $in: notes.map((n) => n._id) }, status: "EXPLANATION_DUE" },
+      {
+        $set: {
+          status: "EXCUSED",
+          decidedAt: new Date(),
+          decisionNote: "পেরোল রানের সাথে যুক্ত হয়েছে — কিস্তির বেতন, দুইবার এন্ট্রি নয় (অ্যাপ মিলিয়েছে)",
+        },
+      },
+    );
+    if (res.modifiedCount > 0) {
+      await writeAudit({
+        eventKind: "SALARY_POSTING_LINKED",
+        actorId: actor.userId,
+        actorRole: actor.role,
+        targetId: runId,
+        targetKind: "PayrollRun",
+        meta: { closedSecondSalaryMistakes: res.modifiedCount, postingIds: eligible.map(String) },
+      });
+    }
+    return res.modifiedCount;
+  } catch (err) {
+    console.error("[SalaryLinkService] closing the second-salary mistake failed (the link stands):", err);
+    return 0;
+  }
 }
 
 export async function unlinkSalaryPosting(postingId: string, actor: FinanceActor): Promise<boolean> {
@@ -217,24 +278,6 @@ export async function unlinkSalaryPosting(postingId: string, actor: FinanceActor
     meta: { postingId: String(pid) },
   });
   return true;
-}
-
-/** The posting ids linked to a run (any state) — used by the second-salary check. */
-export async function linkedPostingIdsOfRun(runId: Types.ObjectId): Promise<Set<string>> {
-  return new Set((await SalaryPostingLink.find({ payrollRunId: runId }).lean()).map((l) => String(l.postingId)));
-}
-export async function runIdOfPosting(postingId: Types.ObjectId): Promise<Types.ObjectId | null> {
-  const l = await SalaryPostingLink.findOne({ postingId }).lean();
-  return l ? l.payrollRunId : null;
-}
-
-export interface PostSalaryInput {
-  runId: string;
-  mode: string;
-  /** Default = the whole unpaid remainder; may be less (an instalment). */
-  amount?: number | null;
-  date: Date;
-  note?: string | null;
 }
 
 /** Remainder of a locked run still unlinked (net − live linked). */

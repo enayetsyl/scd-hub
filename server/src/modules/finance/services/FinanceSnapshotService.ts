@@ -30,7 +30,9 @@ import { sumQardDelta, qardDayInOut } from "../qardIouMath";
 import { writeAudit } from "../../platform/services/AuditService";
 import { hasPlaceNote, recordPlaceMistake } from "../../staff-mistakes/services/StaffMistakeNoteService";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
-import { linkSalaryPostings, linkedPostingIdsOfRun, salaryRemainder } from "./SalaryLinkService";
+import { linkSalaryPostings, salaryRemainder } from "./SalaryLinkService";
+import { SalaryRunLock } from "../models/SalaryRunLock";
+import { SalaryPostingLink } from "../models/SalaryPostingLink";
 import { Types } from "mongoose";
 
 const MODE_SET = new Set<string>(FINANCE_PAYMENT_MODES);
@@ -163,7 +165,10 @@ export async function recordPosting(
     // S5: a SALARY posting entered for a payroll run is linked to it at once (the sanctioned
     // instalment path). Validate the run first so a bad run never leaves an orphan posting.
     if (input.kind !== "EXPENSE" || input.expenseHead !== "SALARY") throw new FinanceError("পেরোল রানের সাথে শুধু বেতন-ব্যয় যুক্ত হয়");
-    await salaryRemainder(runId);
+    const { remainder } = await salaryRemainder(runId);
+    if (Number(doc.amount) > remainder) {
+      throw new FinanceError(`এই রানের বাকি ৳${remainder} — তার বেশি (৳${doc.amount}) পোস্ট করা যাবে না / exceeds the run's unpaid remainder`);
+    }
   }
   const row = await FinancePosting.create(doc);
   await writeAudit({
@@ -184,6 +189,7 @@ export interface PostSalaryFromRunInput {
   mode: string;
   /** Default = the whole unpaid remainder; may be less (an instalment). */
   amount?: number | null;
+  /** UTC midnight of the chosen YYYY-MM-DD day (D-#1724). */
   date: Date;
   note?: string | null;
 }
@@ -191,26 +197,41 @@ export interface PostSalaryFromRunInput {
 /**
  * S5 (D-#1726) "Post salary to finance" from an approved_locked run: appends the SALARY expense
  * for (part of) the unpaid remainder (run net − live linked total) and links it. Refuses when the
- * remainder is 0 (idempotent) or the amount exceeds it. No per-staff figure is read.
+ * remainder is 0 (idempotent) or the amount exceeds it. No per-staff figure is read. A per-run
+ * lock (SalaryRunLock) makes two concurrent calls post at most once.
  */
 export async function postSalaryFromRun(input: PostSalaryFromRunInput, actor: FinanceActor): Promise<IFinancePosting> {
-  const { run, remainder } = await salaryRemainder(input.runId);
-  if (remainder <= 0) throw new FinanceError("এই রানের বেতন ইতিমধ্যে পুরো পোস্ট করা হয়েছে — বাকি নেই");
-  const amount = input.amount ?? remainder;
-  assertPositive(amount);
-  if (amount > remainder) throw new FinanceError(`বাকি আছে ৳${remainder}-এর বেশি পোস্ট করা যাবে না`);
-  return recordPosting(
-    {
-      date: input.date,
-      kind: "EXPENSE",
-      mode: input.mode,
-      expenseHead: "SALARY",
-      amount,
-      note: input.note ?? `${run.monthKey}-এর বেতন (পেরোল রান)`,
-    },
-    actor,
-    { salaryRunId: input.runId },
-  );
+  if (!input.runId || !Types.ObjectId.isValid(input.runId)) throw new FinanceError("রান বৈধ নয়");
+  const lockKey = new Types.ObjectId(input.runId);
+  try {
+    await SalaryRunLock.create({ payrollRunId: lockKey });
+  } catch (err) {
+    if ((err as { code?: number }).code === 11000) {
+      throw new FinanceError("এই রানের বেতন এখন পোস্ট হচ্ছে — একটু অপেক্ষা করুন / already posting, wait");
+    }
+    throw err;
+  }
+  try {
+    const { run, remainder } = await salaryRemainder(input.runId);
+    if (remainder <= 0) throw new FinanceError("এই রানের বেতন ইতিমধ্যে পুরো পোস্ট করা হয়েছে — বাকি নেই");
+    const amount = input.amount ?? remainder;
+    assertPositive(amount);
+    if (amount > remainder) throw new FinanceError(`বাকি আছে ৳${remainder}-এর বেশি পোস্ট করা যাবে না`);
+    return await recordPosting(
+      {
+        date: input.date,
+        kind: "EXPENSE",
+        mode: input.mode,
+        expenseHead: "SALARY",
+        amount,
+        note: input.note ?? `${run.monthKey}-এর বেতন (পেরোল রান)`,
+      },
+      actor,
+      { salaryRunId: input.runId },
+    );
+  } finally {
+    await SalaryRunLock.deleteOne({ payrollRunId: lockKey }).catch(() => undefined);
+  }
 }
 
 /**
@@ -237,9 +258,12 @@ async function flagSecondSalary(row: IFinancePosting, actorId: string, runId: st
         String(r.reversesPostingId),
       ),
     );
-    // S5 (D-#1726): postings linked to the SAME payroll run are the sanctioned instalment path.
-    const sameRun = runId ? await linkedPostingIdsOfRun(new Types.ObjectId(runId)) : new Set<string>();
-    const live = others.filter((o) => !reversed.has(String(o._id)) && !sameRun.has(String(o._id)));
+    // S5 (D-#1726): when the new posting belongs to a payroll run, postings already linked to ANY
+    // run (this one = instalments; another one = e.g. last month's salary paid early) are not "others".
+    const taken = runId
+      ? new Set((await SalaryPostingLink.find({ postingId: { $in: others.map((o) => o._id) } }).lean()).map((l) => String(l.postingId)))
+      : new Set<string>();
+    const live = others.filter((o) => !reversed.has(String(o._id)) && !taken.has(String(o._id)));
     if (live.length === 0) return;
     await recordPlaceMistake({
       kind: "SALARY_ENTERED_TWICE",
