@@ -31,6 +31,10 @@ import { sumQardDelta, qardDayInOut } from "../qardIouMath";
 import { writeAudit } from "../../platform/services/AuditService";
 import { hasPlaceNote, recordPlaceMistake } from "../../staff-mistakes/services/StaffMistakeNoteService";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
+import { linkSalaryPostings, monthStart, salaryRemainder } from "./SalaryLinkService";
+import { SalaryRunLock } from "../models/SalaryRunLock";
+import { SalaryPostingLink } from "../models/SalaryPostingLink";
+import { Types } from "mongoose";
 
 const MODE_SET = new Set<string>(FINANCE_PAYMENT_MODES);
 const FEE_HEAD_SET = new Set<string>(FINANCE_STUDENT_FEE_HEADS);
@@ -150,12 +154,51 @@ function buildPostingDoc(input: RecordPostingInput, actor: FinanceActor): Record
   }
 }
 
+/** Per-run lock shared by every path that posts a SALARY for a run (D-#1726). */
+async function withRunLock<T>(runId: string, fn: () => Promise<T>): Promise<T> {
+  const lockKey = new Types.ObjectId(runId);
+  try {
+    await SalaryRunLock.create({ payrollRunId: lockKey });
+  } catch (err) {
+    if ((err as { code?: number }).code === 11000) {
+      throw new FinanceError("এই রানের বেতন এখন পোস্ট হচ্ছে — একটু অপেক্ষা করুন / already posting, wait");
+    }
+    throw err;
+  }
+  try {
+    return await fn();
+  } finally {
+    await SalaryRunLock.deleteOne({ payrollRunId: lockKey }).catch(() => undefined);
+  }
+}
+
 /** Append a money event (J-FIN2-1/3/4). Audited FINANCE_POSTING_RECORDED. */
 export async function recordPosting(
   input: RecordPostingInput,
   actor: FinanceActor,
+  opts: { salaryRunId?: string | null } = {},
 ): Promise<IFinancePosting> {
   const doc = buildPostingDoc(input, actor);
+  const runId = opts.salaryRunId || null;
+  if (!runId) return writePosting(doc, actor, null);
+  // S5: a SALARY posting entered for a payroll run is linked to it at once (the sanctioned
+  // instalment path). Every check runs BEFORE the create, under the run lock, so a refusal writes nothing.
+  if (!Types.ObjectId.isValid(runId)) throw new FinanceError("রান বৈধ নয়");
+  if (input.kind !== "EXPENSE" || input.expenseHead !== "SALARY") throw new FinanceError("পেরোল রানের সাথে শুধু বেতন-ব্যয় যুক্ত হয়");
+  return withRunLock(runId, async () => {
+    const { run, remainder } = await salaryRemainder(runId); // also requires approved_locked
+    if (Number(doc.amount) > remainder) {
+      throw new FinanceError(`এই রানের বাকি ৳${remainder} — তার বেশি (৳${doc.amount}) পোস্ট করা যাবে না / exceeds the run's unpaid remainder`);
+    }
+    // Catch-up is normal: any day from the run month's first day onward; earlier is refused.
+    if ((doc.date as Date) < monthStart(run.monthKey)) {
+      throw new FinanceError(`তারিখ ${run.monthKey} মাসের আগের হতে পারে না / date is before the run's month`);
+    }
+    return writePosting(doc, actor, runId);
+  });
+}
+
+async function writePosting(doc: ReturnType<typeof buildPostingDoc>, actor: FinanceActor, runId: string | null): Promise<IFinancePosting> {
   const row = await FinancePosting.create(doc);
   await writeAudit({
     eventKind: "FINANCE_POSTING_RECORDED",
@@ -165,8 +208,57 @@ export async function recordPosting(
     targetKind: "FinancePosting",
     meta: { kind: row.kind, mode: row.mode, amount: row.amount, date: row.date.toISOString() },
   });
-  if (row.kind === "EXPENSE" && row.expenseHead === "SALARY") await flagSecondSalary(row, actor.userId);
+  if (runId) {
+    // No multi-document transaction (standalone deployments): create, then link; if the link fails,
+    // compensate with an append-only reversal so no unlinked salary posting is left behind.
+    try {
+      await linkSalaryPostings(runId, [String(row._id)], null, actor, { skipWindowEnd: true });
+    } catch (err) {
+      await reversePosting(String(row._id), actor).catch((e) => console.error("[recordPosting] compensating reversal failed:", e));
+      throw err;
+    }
+  }
+  if (row.kind === "EXPENSE" && row.expenseHead === "SALARY") await flagSecondSalary(row, actor.userId, runId);
   return row;
+}
+
+export interface PostSalaryFromRunInput {
+  runId: string;
+  mode: string;
+  /** Default = the whole unpaid remainder; may be less (an instalment). */
+  amount?: number | null;
+  /** UTC midnight of the chosen YYYY-MM-DD day (D-#1724). */
+  date: Date;
+  note?: string | null;
+}
+
+/**
+ * S5 (D-#1726) "Post salary to finance" from an approved_locked run: appends the SALARY expense
+ * for (part of) the unpaid remainder (run net − live linked total) and links it. Refuses when the
+ * remainder is 0 (idempotent) or the amount exceeds it. No per-staff figure is read. A per-run
+ * lock (SalaryRunLock) makes two concurrent calls post at most once.
+ */
+export async function postSalaryFromRun(input: PostSalaryFromRunInput, actor: FinanceActor): Promise<IFinancePosting> {
+  if (!input.runId || !Types.ObjectId.isValid(input.runId)) throw new FinanceError("রান বৈধ নয়");
+  {
+    const { run, remainder } = await salaryRemainder(input.runId);
+    if (remainder <= 0) throw new FinanceError("এই রানের বেতন ইতিমধ্যে পুরো পোস্ট করা হয়েছে — বাকি নেই");
+    const amount = input.amount ?? remainder;
+    assertPositive(amount);
+    if (amount > remainder) throw new FinanceError(`বাকি আছে ৳${remainder}-এর বেশি পোস্ট করা যাবে না`);
+    return await recordPosting(
+      {
+        date: input.date,
+        kind: "EXPENSE",
+        mode: input.mode,
+        expenseHead: "SALARY",
+        amount,
+        note: input.note ?? `${run.monthKey}-এর বেতন (পেরোল রান)`,
+      },
+      actor,
+      { salaryRunId: input.runId },
+    );
+  }
 }
 
 /**
@@ -174,7 +266,7 @@ export async function recordPosting(
  * entered twice — the entrant explains it (tier 2, caught by the app). Paying in two instalments
  * is a button that is accepted at once. The posting itself is never blocked. Never throws.
  */
-async function flagSecondSalary(row: IFinancePosting, actorId: string): Promise<void> {
+async function flagSecondSalary(row: IFinancePosting, actorId: string, runId: string | null = null): Promise<void> {
   try {
     const ym = dhakaDayKey(row.date).slice(0, 7);
     const from = new Date(`${ym}-01T00:00:00+06:00`);
@@ -193,7 +285,12 @@ async function flagSecondSalary(row: IFinancePosting, actorId: string): Promise<
         String(r.reversesPostingId),
       ),
     );
-    const live = others.filter((o) => !reversed.has(String(o._id)));
+    // S5 (D-#1726): when the new posting belongs to a payroll run, postings already linked to ANY
+    // run (this one = instalments; another one = e.g. last month's salary paid early) are not "others".
+    const taken = runId
+      ? new Set((await SalaryPostingLink.find({ postingId: { $in: others.map((o) => o._id) } }).lean()).map((l) => String(l.postingId)))
+      : new Set<string>();
+    const live = others.filter((o) => !reversed.has(String(o._id)) && !taken.has(String(o._id)));
     if (live.length === 0) return;
     await recordPlaceMistake({
       kind: "SALARY_ENTERED_TWICE",
