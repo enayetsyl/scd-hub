@@ -174,11 +174,16 @@ test("monthRange", () => {
 });
 
 describe("parser — dedup key, order detection, amounts (fix round)", () => {
-  test("instrument no: numeric cell and csv text agree; leading zeros stay text; no float artefacts", () => {
+  test("instrument no: numeric cell and csv text agree; leading zeros stripped, dashes are blank; no float artefacts", () => {
     expect(normaliseInstrumentNo(123456)).toBe("123456");
     expect(normaliseInstrumentNo("123456")).toBe("123456");
     expect(normaliseInstrumentNo("123456.0")).toBe("123456");
-    expect(normaliseInstrumentNo(" 00123 ")).toBe("00123");
+    expect(normaliseInstrumentNo(" 00123 ")).toBe("123");
+    expect(normaliseInstrumentNo("0555")).toBe("555");
+    expect(normaliseInstrumentNo(555)).toBe("555");
+    expect(normaliseInstrumentNo("000")).toBe("0");
+    expect(normaliseInstrumentNo("CHQ0012")).toBe("CHQ0012"); // not purely numeric: untouched
+    for (const blank of ["-", "–", " - ", "", "   "]) expect(normaliseInstrumentNo(blank)).toBe("");
     expect(normaliseInstrumentNo(1234567890123)).toBe("1234567890123");
     expect(normaliseInstrumentNo(0.1 + 0.2)).toBe("0.3");
     expect(normaliseInstrumentNo(null)).toBe("");
@@ -197,11 +202,11 @@ describe("parser — dedup key, order detection, amounts (fix round)", () => {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet("s");
     ws.addRow(HEADER);
-    ws.addRow([d("2026-04-01"), d("2026-04-01"), "Chq", "0555", 100, "-", 900]);
+    ws.addRow([d("2026-04-01"), d("2026-04-01"), "Chq", 555, 100, "-", 900]); // a REAL numeric cell
     ws.addRow([d("2026-04-01"), d("2026-04-01"), "Chq", 777, "", 50, 950]);
     const b = await parseStatementFile(Buffer.from(await wb.xlsx.writeBuffer()));
     expect(b.lines.map(statementLineKey)).toEqual(a.lines.map(statementLineKey));
-    expect(a.lines.map((l) => l.instrumentNo)).toEqual(["0555", "777"]);
+    expect(a.lines.map((l) => l.instrumentNo)).toEqual(["555", "777"]);
   });
 
   test("charge / reversal / charge: same balance twice → the repeat gets occurrence 1", () => {

@@ -9,6 +9,7 @@ import mongoose, { Types } from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { readFileSync, readdirSync } from "fs";
 import path from "path";
+import ExcelJS from "exceljs";
 import { roleHasPermission } from "@scd/shared";
 import { BankStatementLine } from "../modules/finance/models/BankStatementLine";
 import { FinancePosting } from "../modules/finance/models/FinancePosting";
@@ -72,6 +73,24 @@ describe("import — dedup is occurrence-based", () => {
     expect((await applyStatementImport(f, "c.csv", ACTOR)).inserted).toBe(0);
     expect(await BankStatementLine.countDocuments()).toBe(3);
     expect((await previewStatementImport(f, "c.csv")).newRows).toBe(0);
+  });
+});
+
+describe("import — instrument no is one stable key across .xlsx and .csv", () => {
+  test("a REAL numeric xlsx cell (555) then a csv text cell (0555) of the same line adds 0", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("s");
+    ws.addRow(HEAD.split(","));
+    ws.addRow([d("2026-06-01"), d("2026-06-01"), "Cheque", 555, 100, "-", 900]);
+    const xlsx = Buffer.from(await wb.xlsx.writeBuffer()).toString("base64");
+    expect((await applyStatementImport(xlsx, "a.xlsx", ACTOR)).inserted).toBe(1);
+    const again = await applyStatementImport(csv("01/06/2026,01/06/2026,Cheque,0555,100,,900"), "a.csv", ACTOR);
+    expect(again.inserted).toBe(0);
+    expect(again.duplicateRows).toBe(1);
+    expect(await BankStatementLine.countDocuments()).toBe(1);
+    // a dash in the instrument column is the same as blank
+    expect((await applyStatementImport(csv("02/06/2026,,Fee,-,5,,895"), "b.csv", ACTOR)).inserted).toBe(1);
+    expect((await applyStatementImport(csv("02/06/2026,,Fee,,5,,895"), "c.csv", ACTOR)).inserted).toBe(0);
   });
 });
 

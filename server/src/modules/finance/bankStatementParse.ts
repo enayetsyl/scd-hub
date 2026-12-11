@@ -123,8 +123,9 @@ const text = (v: Cell): string => (v instanceof Date ? "" : String(v ?? "").repl
 
 /**
  * Instrument no as ONE stable string, so an .xlsx and a .csv of the same file agree:
- * trimmed; a numeric cell → plain digits (no float artefacts, no exponent); text keeps its
- * leading zeros ("00123" stays "00123"); a csv "123.0" of a numeric cell → "123".
+ * trimmed; a numeric cell → plain digits (no float artefacts, no exponent); a purely numeric
+ * instrument number loses its leading zeros ("0555" == 555 == "555", csv "123.0" → "123");
+ * "-", "–", "—" and blank all mean "no instrument number" → "".
  */
 export function normaliseInstrumentNo(v: Cell): string {
   if (typeof v === "number") {
@@ -133,8 +134,10 @@ export function normaliseInstrumentNo(v: Cell): string {
     return String(Number(v.toPrecision(15)));
   }
   const s = text(v);
-  const m = /^(\d+)\.0+$/.exec(s);
-  return m ? m[1] : s;
+  if (/^[-–—]+$/.test(s)) return "";
+  const m = /^(\d+)(?:\.0+)?$/.exec(s);
+  if (!m) return s;
+  return m[1].replace(/^0+(?=\d)/, "") === "0" ? "0" : m[1].replace(/^0+/, "");
 }
 
 const cents = (n: number) => Math.round(n * 100);
