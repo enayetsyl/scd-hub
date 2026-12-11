@@ -456,6 +456,7 @@ export async function settleOnlineToLine(lineId: string, postingIds: string[], a
  * adds up), or the hand settlement. Returns how many holds were removed.
  */
 export async function releaseOnlineForReversedReceipt(postingId: string): Promise<number> {
+  if (!isValidObjectId(postingId)) return 0;
   let n = (await OnlineManualSettlement.deleteOne({ postingId: oid(postingId) })).deletedCount ?? 0;
   const line = await BankStatementLine.findOne({ onlineReceiptIds: oid(postingId) }).select("_id");
   if (line && (await releaseLine(String(line._id)))) {
