@@ -196,6 +196,43 @@ describe("S5 fix round (D-#1726)", () => {
     expect(await SalaryRunLock.countDocuments({})).toBe(0); // released
   });
 
+  it("4. catch-up: the Aug run posted in December is posted and linked; dated before Aug is refused and writes nothing", async () => {
+    const p = await postSalaryFromRun({ runId: runIds["2026-08"], mode: "BANK", date: new Date("2026-12-11T00:00:00Z") }, actor);
+    expect(p.amount).toBe(3000);
+    expect(await SalaryPostingLink.countDocuments({ postingId: p._id, payrollRunId: runIds["2026-08"] })).toBe(1);
+    const before = await FinancePosting.countDocuments({});
+    await expect(
+      postSalaryFromRun({ runId: runIds["2026-09"], mode: "BANK", date: new Date("2026-08-31T00:00:00Z") }, actor),
+    ).rejects.toThrow(/আগের|before/);
+    await expect(
+      recordPosting({ date: new Date("2026-08-31T00:00:00Z"), kind: "EXPENSE", mode: "CASH", expenseHead: "SALARY", amount: 10 }, actor, { salaryRunId: runIds["2026-09"] }),
+    ).rejects.toThrow(/আগের|before/);
+    expect(await FinancePosting.countDocuments({})).toBe(before);
+    // the link mutation path still enforces the +10-day window for existing postings
+    const late = await salary("2026-12-20T00:00:00Z", 10);
+    await expect(linkSalaryPostings(runIds["2026-08"], [String(late._id)], null, actor)).rejects.toThrow();
+  });
+
+  it("5. a failure in the link step leaves no live unlinked posting (compensating reversal)", async () => {
+    const spy = jest.spyOn(SalaryPostingLink, "create").mockRejectedValueOnce(new Error("boom") as never);
+    await expect(postSalaryFromRun({ runId: runIds["2026-09"], mode: "BANK", date: new Date("2026-09-28T00:00:00Z") }, actor)).rejects.toThrow("boom");
+    spy.mockRestore();
+    const m = await salaryMonth("2026-09");
+    expect(m.postingTotal).toBe(0); // original + reversal net out; nothing live
+    expect(m.unlinked).toHaveLength(0);
+    expect(await SalaryRunLock.countDocuments({})).toBe(0);
+  });
+
+  it("6. recordPosting(salaryRunId) and postSalaryFromRun share the lock: together they would overpay → exactly one succeeds", async () => {
+    const res = await Promise.allSettled([
+      recordPosting({ date: new Date("2026-10-29T00:00:00Z"), kind: "EXPENSE", mode: "CASH", expenseHead: "SALARY", amount: 3000 }, actor, { salaryRunId: runIds["2026-10"] }),
+      postSalaryFromRun({ runId: runIds["2026-10"], mode: "BANK", amount: 3000, date: new Date("2026-10-29T00:00:00Z") }, actor),
+    ]);
+    expect(res.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(await FinancePosting.countDocuments({ expenseHead: "SALARY" })).toBe(1);
+    expect(await SalaryRunLock.countDocuments({})).toBe(0);
+  });
+
   it("3. a posting linked to another run is not an 'other' for the next run's 2b posting; an unlinked duplicate still flags", async () => {
     const sep = await salary("2026-10-03T00:00:00Z", 3000); // Sep salary paid early Oct
     await linkSalaryPostings(runIds["2026-09"], [String(sep._id)], null, actor);

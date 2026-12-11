@@ -31,7 +31,7 @@ import { sumQardDelta, qardDayInOut } from "../qardIouMath";
 import { writeAudit } from "../../platform/services/AuditService";
 import { hasPlaceNote, recordPlaceMistake } from "../../staff-mistakes/services/StaffMistakeNoteService";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
-import { linkSalaryPostings, salaryRemainder } from "./SalaryLinkService";
+import { linkSalaryPostings, monthStart, salaryRemainder } from "./SalaryLinkService";
 import { SalaryRunLock } from "../models/SalaryRunLock";
 import { SalaryPostingLink } from "../models/SalaryPostingLink";
 import { Types } from "mongoose";
@@ -154,6 +154,24 @@ function buildPostingDoc(input: RecordPostingInput, actor: FinanceActor): Record
   }
 }
 
+/** Per-run lock shared by every path that posts a SALARY for a run (D-#1726). */
+async function withRunLock<T>(runId: string, fn: () => Promise<T>): Promise<T> {
+  const lockKey = new Types.ObjectId(runId);
+  try {
+    await SalaryRunLock.create({ payrollRunId: lockKey });
+  } catch (err) {
+    if ((err as { code?: number }).code === 11000) {
+      throw new FinanceError("এই রানের বেতন এখন পোস্ট হচ্ছে — একটু অপেক্ষা করুন / already posting, wait");
+    }
+    throw err;
+  }
+  try {
+    return await fn();
+  } finally {
+    await SalaryRunLock.deleteOne({ payrollRunId: lockKey }).catch(() => undefined);
+  }
+}
+
 /** Append a money event (J-FIN2-1/3/4). Audited FINANCE_POSTING_RECORDED. */
 export async function recordPosting(
   input: RecordPostingInput,
@@ -162,15 +180,25 @@ export async function recordPosting(
 ): Promise<IFinancePosting> {
   const doc = buildPostingDoc(input, actor);
   const runId = opts.salaryRunId || null;
-  if (runId) {
-    // S5: a SALARY posting entered for a payroll run is linked to it at once (the sanctioned
-    // instalment path). Validate the run first so a bad run never leaves an orphan posting.
-    if (input.kind !== "EXPENSE" || input.expenseHead !== "SALARY") throw new FinanceError("পেরোল রানের সাথে শুধু বেতন-ব্যয় যুক্ত হয়");
-    const { remainder } = await salaryRemainder(runId);
+  if (!runId) return writePosting(doc, actor, null);
+  // S5: a SALARY posting entered for a payroll run is linked to it at once (the sanctioned
+  // instalment path). Every check runs BEFORE the create, under the run lock, so a refusal writes nothing.
+  if (!Types.ObjectId.isValid(runId)) throw new FinanceError("রান বৈধ নয়");
+  if (input.kind !== "EXPENSE" || input.expenseHead !== "SALARY") throw new FinanceError("পেরোল রানের সাথে শুধু বেতন-ব্যয় যুক্ত হয়");
+  return withRunLock(runId, async () => {
+    const { run, remainder } = await salaryRemainder(runId); // also requires approved_locked
     if (Number(doc.amount) > remainder) {
       throw new FinanceError(`এই রানের বাকি ৳${remainder} — তার বেশি (৳${doc.amount}) পোস্ট করা যাবে না / exceeds the run's unpaid remainder`);
     }
-  }
+    // Catch-up is normal: any day from the run month's first day onward; earlier is refused.
+    if ((doc.date as Date) < monthStart(run.monthKey)) {
+      throw new FinanceError(`তারিখ ${run.monthKey} মাসের আগের হতে পারে না / date is before the run's month`);
+    }
+    return writePosting(doc, actor, runId);
+  });
+}
+
+async function writePosting(doc: ReturnType<typeof buildPostingDoc>, actor: FinanceActor, runId: string | null): Promise<IFinancePosting> {
   const row = await FinancePosting.create(doc);
   await writeAudit({
     eventKind: "FINANCE_POSTING_RECORDED",
@@ -180,7 +208,16 @@ export async function recordPosting(
     targetKind: "FinancePosting",
     meta: { kind: row.kind, mode: row.mode, amount: row.amount, date: row.date.toISOString() },
   });
-  if (runId) await linkSalaryPostings(runId, [String(row._id)], null, actor);
+  if (runId) {
+    // No multi-document transaction (standalone deployments): create, then link; if the link fails,
+    // compensate with an append-only reversal so no unlinked salary posting is left behind.
+    try {
+      await linkSalaryPostings(runId, [String(row._id)], null, actor, { skipWindowEnd: true });
+    } catch (err) {
+      await reversePosting(String(row._id), actor).catch((e) => console.error("[recordPosting] compensating reversal failed:", e));
+      throw err;
+    }
+  }
   if (row.kind === "EXPENSE" && row.expenseHead === "SALARY") await flagSecondSalary(row, actor.userId, runId);
   return row;
 }
@@ -203,16 +240,7 @@ export interface PostSalaryFromRunInput {
  */
 export async function postSalaryFromRun(input: PostSalaryFromRunInput, actor: FinanceActor): Promise<IFinancePosting> {
   if (!input.runId || !Types.ObjectId.isValid(input.runId)) throw new FinanceError("রান বৈধ নয়");
-  const lockKey = new Types.ObjectId(input.runId);
-  try {
-    await SalaryRunLock.create({ payrollRunId: lockKey });
-  } catch (err) {
-    if ((err as { code?: number }).code === 11000) {
-      throw new FinanceError("এই রানের বেতন এখন পোস্ট হচ্ছে — একটু অপেক্ষা করুন / already posting, wait");
-    }
-    throw err;
-  }
-  try {
+  {
     const { run, remainder } = await salaryRemainder(input.runId);
     if (remainder <= 0) throw new FinanceError("এই রানের বেতন ইতিমধ্যে পুরো পোস্ট করা হয়েছে — বাকি নেই");
     const amount = input.amount ?? remainder;
@@ -230,8 +258,6 @@ export async function postSalaryFromRun(input: PostSalaryFromRunInput, actor: Fi
       actor,
       { salaryRunId: input.runId },
     );
-  } finally {
-    await SalaryRunLock.deleteOne({ payrollRunId: lockKey }).catch(() => undefined);
   }
 }
 

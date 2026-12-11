@@ -171,6 +171,9 @@ export async function linkSalaryPostings(
   postingIds: string[],
   note: string | null,
   actor: FinanceActor,
+  /** Internal only (never set by the GraphQL link mutation): a posting just created FOR this run skips the
+   *  +10-day window (catch-up is normal); its date >= run month start is checked before it is created. */
+  opts: { skipWindowEnd?: boolean } = {},
 ): Promise<number> {
   const rid = assertId(runId, "রান");
   const run = await PayrollRun.findById(rid).lean<{ _id: Types.ObjectId; monthKey: string; status: string }>();
@@ -186,7 +189,7 @@ export async function linkSalaryPostings(
   }
   const winFrom = monthStart(run.monthKey);
   const winTo = new Date(nextMonthStart(run.monthKey).getTime() + SALARY_LINK_WINDOW_DAYS * 86_400_000);
-  if (postings.some((p) => p.date < winFrom || p.date >= winTo)) {
+  if (postings.some((p) => p.date < winFrom || (!opts.skipWindowEnd && p.date >= winTo))) {
     throw new FinanceError(`এন্ট্রির তারিখ ${run.monthKey} মাস ও পরের ${SALARY_LINK_WINDOW_DAYS} দিনের বাইরে — এই রানের সাথে যুক্ত করা যায় না`);
   }
   const existing = await SalaryPostingLink.find({ postingId: { $in: ids } }).lean();
