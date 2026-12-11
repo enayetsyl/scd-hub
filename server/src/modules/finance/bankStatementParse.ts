@@ -27,6 +27,8 @@ export interface ParsedStatementLine {
 
 export interface ParsedStatement {
   lines: ParsedStatementLine[];
+  /** The "B/F" (brought forward) row's balance — the statement's opening balance, not a line. */
+  openingBalance: number | null;
   /** Rows that had a date but could not be read — reported, never silently dropped. */
   skipped: Array<{ row: number; reason: string }>;
 }
@@ -40,7 +42,7 @@ const HEADER_ALIASES: Record<string, string[]> = {
   postDate: ["postdate", "postingdate"],
   particulars: ["particulars", "description", "narration", "details"],
   instrumentNo: ["instrumentno", "instrumentnumber", "instrument", "chequeno", "chequenumber", "refno"],
-  debit: ["debitamount", "debit", "withdrawal", "dr"],
+  debit: ["debitamount", "debit", "withdrawal", "withdraw", "dr"],
   credit: ["creditamount", "credit", "deposit", "cr"],
   balance: ["balance", "runningbalance", "closingbalance"],
 };
@@ -127,9 +129,23 @@ export function parseStatementGrid(grid: Cell[][]): ParsedStatement {
   const { cols } = header;
   const lines: ParsedStatementLine[] = [];
   const skipped: Array<{ row: number; reason: string }> = [];
+  let openingBalance: number | null = null;
+  const marker = (row: Cell[]) => {
+    const tags = row.map((c) => (c instanceof Date ? "" : String(c ?? "").trim().toUpperCase()));
+    if (tags.includes("B/F") || tags.includes("B/F.")) return "BF";
+    if (tags.includes("TOTAL") || tags.includes("TOTAL:")) return "TOTAL";
+    return null;
+  };
 
   for (let r = header.row + 1; r < grid.length; r++) {
     const row = grid[r] ?? [];
+    const mk = marker(row);
+    if (mk === "BF") {
+      const ob = parseStatementAmount(row[cols.balance]);
+      if (ob != null && openingBalance == null) openingBalance = round2(ob);
+      continue;
+    }
+    if (mk === "TOTAL") continue;
     const txnDate = parseStatementDate(row[cols.txnDate]);
     if (!txnDate) continue; // title / total / blank rows carry no transaction date
     const debit = cols.debit != null ? parseStatementAmount(row[cols.debit]) : 0;
@@ -161,7 +177,7 @@ export function parseStatementGrid(grid: Cell[][]): ParsedStatement {
     lines.reverse();
   }
   lines.forEach((l, i) => (l.rowNo = i));
-  return { lines, skipped };
+  return { lines, openingBalance, skipped };
 }
 
 /** Minimal RFC-4180 CSV reader (quotes, doubled quotes, CRLF). */
@@ -213,7 +229,7 @@ export async function parseStatementFile(buf: Buffer): Promise<ParsedStatement> 
   const fmt = sniffStatementFormat(buf);
   if (fmt === "xls") {
     throw new StatementParseError(
-      "পুরনো .xls ফাইল পড়া যায় না — Excel-এ “Save as .xlsx” বা .csv করে আপলোড করুন (the old .xls format is not supported yet: save as .xlsx or .csv)",
+      "এটি পুরনো .xls ফাইল — Excel-এ খুলে “Save As” দিয়ে .xlsx করে আবার আপলোড করুন (This is an old .xls file: open it in Excel, choose Save As .xlsx, then upload that)",
     );
   }
   if (fmt === "csv") return parseStatementGrid(parseCsvText(buf.toString("utf8")));

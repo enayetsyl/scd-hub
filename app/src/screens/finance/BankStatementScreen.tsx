@@ -175,6 +175,7 @@ export default function BankStatementScreen(): React.ReactElement {
               <View style={{ marginTop: space(2) }}>
                 <Body style={{ fontWeight: "700" }}>{STR.finBankStmtPreviewTitle}</Body>
                 <Row label={`${STR.finDate}`} value={`${preview.fromDate ?? ""} → ${preview.toDate ?? ""}`} />
+                {preview.openingBalance != null ? <Row label={STR.finBankStmtOpening} value={money(preview.openingBalance)} /> : null}
                 <Row label={STR.finBankStmtNew} value={String(preview.newRows)} />
                 <Row label={STR.finBankStmtDup} value={String(preview.duplicateRows)} />
                 <Row label={STR.finBankStmtWouldMatch} value={String(preview.wouldAutoMatch)} />

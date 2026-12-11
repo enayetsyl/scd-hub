@@ -16,6 +16,42 @@ import { monthRange } from "../modules/finance/services/BankStatementService";
 const HEADER = ["Trans Date", "Post Date", "Particulars", "Instrument No", "Debit Amount", "Credit Amount", "Balance"];
 const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
+describe("parser — the bank's real layout (synthetic values)", () => {
+  const grid = [
+    ["", "Branch name", "", "", "", "", "", ""],
+    ["", "Account Statement for the period of 01/11/2026 to 13/12/2026", "", "", "", "", "", ""],
+    ["", "Account no 000", "", "", "", "", "", ""],
+    [], [], [],
+    ["", "Trans Date", "Post Date", "Particulars", "Instrument No", "Withdraw", "Deposit", "Balance"],
+    ["", "01/11/26", "01/11/26", "B/F", " ", "0.00", "0.00", "100,000.00"],
+    ["", "02/11/26", "02/11/26", "Inter bank transfer from X", "RRN:1", "0.00", "2,500.50", "102,500.50"],
+    ["", "05/11/26", "05/11/26", "Cash withdrawal", " ", "1,000.00", "0.00", "101,500.50"],
+    [],
+    ["", "", "", "TOTAL", "", "1,000.00", "2,500.50", "101,500.50"],
+    ["", "Page 1 of 1", "", "", "", "", "", ""],
+  ];
+  test("Withdraw/Deposit headers, dd/mm/yy text dates, comma amounts, B/F opening, TOTAL skipped", () => {
+    const r = parseStatementGrid(grid);
+    expect(r.openingBalance).toBe(100000);
+    expect(r.lines).toHaveLength(2);
+    expect(r.lines[0]).toMatchObject({ debit: 0, credit: 2500.5, balance: 102500.5, instrumentNo: "RRN:1" });
+    expect(r.lines[0].txnDate.toISOString()).toBe("2026-11-02T00:00:00.000Z");
+    expect(r.lines[1]).toMatchObject({ debit: 1000, credit: 0, balance: 101500.5, instrumentNo: "" });
+  });
+  test("a B/F row that carries a date is still not a line", () => {
+    const g = grid.map((r) => r.slice());
+    expect(parseStatementGrid(g).lines.map((l) => l.particulars)).not.toContain("B/F");
+  });
+  test("the same layout as an xlsx file", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("s");
+    grid.forEach((r) => ws.addRow(r));
+    const r = await parseStatementFile(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(r.openingBalance).toBe(100000);
+    expect(r.lines).toHaveLength(2);
+  });
+});
+
 describe("parser", () => {
   test("dates and amounts in the bank's styles", () => {
     expect(parseStatementDate("05/03/2026")?.toISOString()).toBe("2026-03-05T00:00:00.000Z");

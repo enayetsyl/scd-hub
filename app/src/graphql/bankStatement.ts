@@ -51,6 +51,7 @@ export interface BankStatementPreviewT {
   skippedRows: number;
   fromDate: string | null;
   toDate: string | null;
+  openingBalance: number | null;
   totalDebit: number;
   totalCredit: number;
   wouldAutoMatch: number;
@@ -93,7 +94,7 @@ export const PREVIEW_BANK_STATEMENT_IMPORT = gql<
 >`
   mutation PreviewBankStatementImport($fileBase64: String!, $filename: String) {
     previewBankStatementImport(fileBase64: $fileBase64, filename: $filename) {
-      filename totalRows newRows duplicateRows skippedRows fromDate toDate totalDebit totalCredit wouldAutoMatch
+      filename totalRows newRows duplicateRows skippedRows fromDate toDate openingBalance totalDebit totalCredit wouldAutoMatch
     }
   }
 `;

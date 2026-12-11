@@ -43,6 +43,8 @@ export interface StatementPreview {
   skippedRows: number;
   fromDate: string | null;
   toDate: string | null;
+  /** The statement's B/F opening balance (null if the file has none). */
+  openingBalance: number | null;
   totalDebit: number;
   totalCredit: number;
   /** How many of the NEW lines the auto-matcher would pair right now. */
@@ -55,14 +57,14 @@ export interface StatementImportResult extends StatementPreview {
   autoMatched: number;
 }
 
-async function readFile(fileBase64: string): Promise<ParsedStatementLine[] & { skipped?: number }> {
+async function readFile(fileBase64: string): Promise<ParsedStatementLine[] & { skipped?: number; openingBalance?: number | null }> {
   const buf = Buffer.from(fileBase64, "base64");
   if (buf.length === 0) throw new FinanceError("ফাইল খালি — the file is empty");
   if (buf.length > MAX_FILE_BYTES) throw new FinanceError("ফাইল অনেক বড় — the file is too large");
   try {
     const parsed = await parseStatementFile(buf);
     if (parsed.lines.length === 0) throw new FinanceError("ফাইলে কোনো লেনদেন পাওয়া যায়নি — no transactions found in the file");
-    return Object.assign(parsed.lines, { skipped: parsed.skipped.length });
+    return Object.assign(parsed.lines, { skipped: parsed.skipped.length, openingBalance: parsed.openingBalance });
   } catch (e) {
     if (e instanceof StatementParseError) throw new FinanceError(e.message);
     if (e instanceof FinanceError) throw e;
@@ -137,6 +139,7 @@ export async function previewStatementImport(fileBase64: string, filename: strin
     skippedRows: lines.skipped ?? 0,
     fromDate: dateKeyOf(new Date(Math.min(...times))),
     toDate: dateKeyOf(new Date(Math.max(...times))),
+    openingBalance: lines.openingBalance ?? null,
     totalDebit: Math.round(lines.reduce((s, l) => s + l.debit, 0) * 100) / 100,
     totalCredit: Math.round(lines.reduce((s, l) => s + l.credit, 0) * 100) / 100,
     wouldAutoMatch,

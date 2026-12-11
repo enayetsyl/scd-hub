@@ -62,6 +62,7 @@ PreviewRef.implement({
     skippedRows: t.exposeInt("skippedRows"),
     fromDate: t.string({ nullable: true, resolve: (r) => r.fromDate }),
     toDate: t.string({ nullable: true, resolve: (r) => r.toDate }),
+    openingBalance: t.float({ nullable: true, resolve: (r) => r.openingBalance }),
     totalDebit: t.exposeFloat("totalDebit"),
     totalCredit: t.exposeFloat("totalCredit"),
     wouldAutoMatch: t.exposeInt("wouldAutoMatch"),
