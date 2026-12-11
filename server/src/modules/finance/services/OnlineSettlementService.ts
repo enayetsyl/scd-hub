@@ -648,7 +648,7 @@ export async function settleOnlineMonthManual(month: string, note: string, actor
   const made: string[] = [];
   for (const r of sc.before) {
     try {
-      await OnlineManualSettlement.create({ postingId: oid(r.postingId), note: clean, settledAt, settledByUserId: oid(actor.userId), batchId });
+      await OnlineManualSettlement.create({ postingId: oid(r.postingId), note: clean, settledAt, settledByUserId: oid(actor.userId), batchId, month });
       made.push(r.postingId);
     } catch (e) {
       if (isDuplicateKey(e)) continue;
@@ -681,16 +681,16 @@ export interface MonthSettleBatch {
 
 /** Month settles that can still be undone (newest first). */
 export async function monthSettleBatches(month?: string | null): Promise<MonthSettleBatch[]> {
-  const rows = await OnlineManualSettlement.aggregate<{ _id: Types.ObjectId; note: string; settledAt: Date; count: number; first: Types.ObjectId }>([
-    { $match: { batchId: { $ne: null } } },
-    { $group: { _id: "$batchId", note: { $first: "$note" }, settledAt: { $first: "$settledAt" }, count: { $sum: 1 }, first: { $first: "$postingId" } } },
+  const rows = await OnlineManualSettlement.aggregate<{ _id: Types.ObjectId; note: string; settledAt: Date; count: number; first: Types.ObjectId; month?: string | null }>([
+    { $match: month ? { batchId: { $ne: null }, month } : { batchId: { $ne: null } } },
+    { $group: { _id: "$batchId", note: { $first: "$note" }, settledAt: { $first: "$settledAt" }, count: { $sum: 1 }, first: { $first: "$postingId" }, month: { $first: "$month" } } },
     { $sort: { settledAt: -1, _id: -1 } },
     { $limit: 100 },
   ]);
   const posts = await FinancePosting.find({ _id: { $in: rows.map((r) => r.first) } }).select("date").lean<Array<{ _id: Types.ObjectId; date: Date }>>();
   const dateOf = new Map(posts.map((p) => [String(p._id), p.date]));
-  const out = rows.map((r) => ({ batchId: String(r._id), month: (dateOf.get(String(r.first)) ? dhakaDayKey(dateOf.get(String(r.first))!).slice(0, 7) : ""), note: r.note, settledAt: r.settledAt, count: r.count }));
-  return month ? out.filter((b) => b.month === month) : out;
+  const out = rows.map((r) => ({ batchId: String(r._id), month: r.month ?? (dateOf.get(String(r.first)) ? dhakaDayKey(dateOf.get(String(r.first))!).slice(0, 7) : ""), note: r.note, settledAt: r.settledAt, count: r.count }));
+  return out;
 }
 
 /** Undo a month settle as a whole: its receipts go back to BEFORE_STATEMENTS / PENDING. Audited. Returns how many. */

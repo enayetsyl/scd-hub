@@ -585,6 +585,18 @@ describe("fix round 3", () => {
     expect((await BankStatementLine.findById(hassle._id))!.matchedPostingIds.map(String)).toEqual([id(plain)]);
   });
 
+  test("1c · the batch list filters by month BEFORE the 100-row limit (an old month is still found behind 100 newer batches)", async () => {
+    const mk = (i: number, month: string, at: string) => ({ postingId: new Types.ObjectId(), note: `n${i}`, settledAt: d(at), settledByUserId: userId, batchId: new Types.ObjectId(), month });
+    await OnlineManualSettlement.insertMany([
+      mk(0, "2026-01", "2026-01-20"),
+      ...Array.from({ length: 105 }, (_, i) => mk(i + 1, "2026-02", "2026-02-20")),
+    ]);
+    const jan = await monthSettleBatches("2026-01");
+    expect(jan).toHaveLength(1);
+    expect(jan[0]).toMatchObject({ month: "2026-01", note: "n0", count: 1 });
+    expect(await monthSettleBatches()).toHaveLength(100);
+  });
+
   test("2 · month settle: a pending receipt in the month refuses it (error names the count)", async () => {
     await receipt("2026-04-01", 10);
     await expect(settleOnlineMonthManual("2026-04", "x", ACTOR)).rejects.toThrow(/1 pending/);

@@ -15,6 +15,8 @@ export interface IOnlineManualSettlement extends Document {
   settledByUserId: Types.ObjectId;
   /** Set when the row came from "settle a month by hand": all rows of one such action share it (so it can be undone as a whole). */
   batchId?: Types.ObjectId | null;
+  /** YYYY-MM of the month that was settled (month-settle rows only), so the batch list can filter before it limits. */
+  month?: string | null;
 }
 
 const OnlineManualSettlementSchema = new Schema<IOnlineManualSettlement>(
@@ -24,6 +26,7 @@ const OnlineManualSettlementSchema = new Schema<IOnlineManualSettlement>(
     settledAt: { type: Date, required: true },
     settledByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
     batchId: { type: Schema.Types.ObjectId, default: null, index: true },
+    month: { type: String, default: null },
   },
   { timestamps: true },
 );
