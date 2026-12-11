@@ -14,6 +14,8 @@ import {
   budgetLines,
   budgetVsActual,
   surplusDeficit,
+  subsidyView,
+  type SubsidyView,
   type BudgetVsActual,
   type SurplusDeficit,
 } from "../services/BudgetService";
@@ -121,6 +123,53 @@ SurplusDeficitRef.implement({
   }),
 });
 
+const SubsidyMonthRef = builder.objectRef<SubsidyView["months"][number]>("BudgetSubsidyMonth");
+SubsidyMonthRef.implement({
+  fields: (t) => ({
+    monthKey: t.exposeString("monthKey"),
+    operatingIncome: t.exposeFloat("operatingIncome", { description: "Income excluding Subsidy and the Zakat pass-through." }),
+    expense: t.exposeFloat("expense", { description: "Expense excluding the Zakat pass-through." }),
+    deficit: t.exposeFloat("deficit"),
+    subsidyReceived: t.exposeFloat("subsidyReceived"),
+    gap: t.exposeFloat("gap", { description: "deficit − subsidyReceived (> 0 = still to receive)." }),
+  }),
+});
+const SubsidyTotalsRef = builder.objectRef<SubsidyView["ytd"]>("BudgetSubsidyTotals");
+SubsidyTotalsRef.implement({
+  fields: (t) => ({
+    operatingIncome: t.exposeFloat("operatingIncome"),
+    expense: t.exposeFloat("expense"),
+    surplusDeficit: t.exposeFloat("surplusDeficit", { description: "Σ operating income − Σ expense (negative = net deficit)." }),
+    deficit: t.exposeFloat("deficit", { description: "max(0, Σ expense − Σ operating income)." }),
+    subsidyReceived: t.exposeFloat("subsidyReceived"),
+    gap: t.exposeFloat("gap", { description: "YTD deficit − Σ subsidy received (< 0 = extra received)." }),
+  }),
+});
+const PassThroughMonthRef = builder.objectRef<SubsidyView["passThrough"]["months"][number]>("BudgetPassThroughMonth");
+PassThroughMonthRef.implement({
+  fields: (t) => ({
+    monthKey: t.exposeString("monthKey"),
+    received: t.exposeFloat("received"),
+    passedOn: t.exposeFloat("passedOn"),
+    held: t.exposeFloat("held"),
+  }),
+});
+const PassThroughYtdRef = builder.objectRef<SubsidyView["passThrough"]["ytd"]>("BudgetPassThroughYtd");
+PassThroughYtdRef.implement({
+  fields: (t) => ({ received: t.exposeFloat("received"), passedOn: t.exposeFloat("passedOn"), held: t.exposeFloat("held") }),
+});
+const SubsidyViewRef = builder.objectRef<SubsidyView>("BudgetSubsidyView");
+SubsidyViewRef.implement({
+  fields: (t) => ({
+    academicYearId: t.exposeString("academicYearId"),
+    asOfMonth: t.exposeString("asOfMonth"),
+    months: t.field({ type: [SubsidyMonthRef], resolve: (s) => s.months }),
+    ytd: t.field({ type: SubsidyTotalsRef, resolve: (s) => s.ytd }),
+    zakatMonths: t.field({ type: [PassThroughMonthRef], resolve: (s) => s.passThrough.months }),
+    zakatYtd: t.field({ type: PassThroughYtdRef, resolve: (s) => s.passThrough.ytd }),
+  }),
+});
+
 // --- Mutation (finance:manage) ----------------------------------------------
 
 builder.mutationField("setBudgetLine", (t) =>
@@ -175,6 +224,17 @@ builder.queryField("budgetVsActual", (t) =>
     authScopes: { hasPermission: "budget:view" },
     args: { academicYearId: t.arg.string({ required: true }), asOf: t.arg.string({ required: false }) },
     resolve: (_root, args) => budgetVsActual(args.academicYearId, args.asOf ? parseDate(args.asOf) : undefined),
+  }),
+);
+
+builder.queryField("budgetSubsidyView", (t) =>
+  t.field({
+    type: SubsidyViewRef,
+    description:
+      "Subsidy view: per month operating income (excl. Subsidy + Zakat), expense, deficit, subsidy received from the head office, gap; year-to-date; plus the Zakat pass-through section. Requires budget:view.",
+    authScopes: { hasPermission: "budget:view" },
+    args: { academicYearId: t.arg.string({ required: true }), asOf: t.arg.string({ required: false }) },
+    resolve: (_root, args) => subsidyView(args.academicYearId, args.asOf ? parseDate(args.asOf) : undefined),
   }),
 );
 

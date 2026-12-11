@@ -1,5 +1,6 @@
 # STATUS
 
+- 2026-12-11: **FIX ROUND — Finance S4 (D-#1723/#1724)**, stacked on #1718 (merge that first). Dates UTC midnight; Subsidy YTD is net; safer party matching (ambiguous parties are not posted); Qard/IOU import needs qard:create; Qard/IOU window must match the Cash/Bank `to`. Real-file check: all 5 ledgers PASS, 0 difference; mid-month daily snapshot = Eximus balance for CASH and BANK.
 - 2026-12-11: **BUILT — Finance S1: import Eximus ledger exports (D-#1722)**, branch `hub/20261211-184109-scd-hub-b43b` → PR to dev. Dry run writes nothing; APPLY needs CONFIRM_DB; one opening per ledger; idempotent by (branch, date, voucher, line). The opening check also works when `from` cuts the file. Not covered: Qard/IOU (S4), online→bank (S3).
 - 2026-12-09: **BUILT — English papers number questions 1(a), 1(b) in mark entry (D-#1721)**, branch `hub/20261209-183428-scd-hub-9fa9` → PR to dev. Display only; marks stay keyed by item key. Printed question paper labels unchanged.
 - 2026-11-28: **BUILT — exam flow EF-1..EF-5 (D-#1690–#1694)**, branch `feat/exam-flow`. Help guides for the new screens are drafts (pictures to capture); the exam scan screen uses the file picker (no camera helper yet).

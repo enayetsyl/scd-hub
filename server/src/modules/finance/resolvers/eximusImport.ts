@@ -4,13 +4,23 @@
  * same action that records a posting), reading batches = finance_ledger:view. No new action.
  * Identity/operational plane; no corpus path (ADR-005).
  */
+import mongoose from "mongoose";
 import { builder } from "../../../schema";
 import { pageRef } from "../../../pageRef";
 import type { AppContext } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
 import type { FinanceActor } from "../services/FinanceLedgerService";
 import { dryRun, apply, batchesPage, linkImportedStudents } from "../services/EximusImportService";
-import type { IFinanceImportBatch } from "../models/FinanceImportBatch";
+import { FinanceImportBatch, type IFinanceImportBatch } from "../models/FinanceImportBatch";
+import { callerHasPermission } from "@scd/shared";
+
+const isControl = (ledger: string): boolean => ledger === "QARD_CONTROL" || ledger === "IOU_CONTROL";
+
+/** Qard/IOU import (and the parties it creates) additionally needs qard:create (D-#799) on top of finance_ledger:create. */
+export function assertQardCreate(ctx: AppContext, ledger: string): void {
+  if (!isControl(ledger)) return;
+  if (!ctx.auth || !callerHasPermission(ctx.auth, "qard:create")) throw new ForbiddenError("Qard/IOU আমদানির জন্য qard:create অনুমতি লাগে");
+}
 
 function actorOf(ctx: AppContext): FinanceActor {
   if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
@@ -27,6 +37,7 @@ CountsRef.implement({
     skipped: t.exposeInt("skipped"),
     studentNotLinked: t.int({ resolve: (c) => c.studentNotFound }),
     invalid: t.exposeInt("invalid"),
+    excluded: t.int({ resolve: (c) => c.excluded ?? 0 }),
   }),
 });
 
@@ -55,6 +66,8 @@ builder.mutationField("financeImportEximusDryRun", (t) =>
     description:
       "Read an Eximus ledger CSV (text) and return a dry-run batch whose reportJson lists new / duplicate / " +
       "unmapped / student-not-found rows, the opening balance and the running-balance check. Writes NO posting. " +
+      "Qard/IOU ledgers (QARD_CONTROL / IOU_CONTROL) create QardIouEntry rows with parties resolved from the free text " +
+      "(new parties are listed in the report and created only on apply). " +
       "Optional sidecar = lines `voucherNo,schoolId[,name]`; from/to = YYYY-MM-DD window. Requires finance_ledger:create.",
     authScopes: { hasPermission: "finance_ledger:create" },
     args: {
@@ -63,11 +76,15 @@ builder.mutationField("financeImportEximusDryRun", (t) =>
       ledger: t.arg.string({ required: true }),
       branch: t.arg.string({ required: false }),
       sidecar: t.arg.string({ required: false }),
+      aliases: t.arg.string({ required: false, description: "Qard/IOU ledgers: `alias,canonical` lines (party spellings the lead maps to one name)." }),
+      openingSplit: t.arg.string({ required: false, description: "Qard/IOU ledgers: `party,amount` lines splitting the 1-Jan opening by person." }),
       from: t.arg.string({ required: false }),
       to: t.arg.string({ required: false }),
     },
-    resolve: async (_root, args, ctx) =>
-      (await dryRun({ csvText: args.csv, fileName: args.fileName, ledger: args.ledger, branch: args.branch ?? null, sidecarText: args.sidecar ?? null, from: args.from ?? null, to: args.to ?? null }, actorOf(ctx))).batch,
+    resolve: async (_root, args, ctx) => {
+      assertQardCreate(ctx, args.ledger);
+      return (await dryRun({ csvText: args.csv, fileName: args.fileName, ledger: args.ledger, branch: args.branch ?? null, sidecarText: args.sidecar ?? null, aliasText: args.aliases ?? null, openingSplitText: args.openingSplit ?? null, from: args.from ?? null, to: args.to ?? null }, actorOf(ctx))).batch;
+    },
   }),
 );
 
@@ -80,7 +97,13 @@ builder.mutationField("financeImportEximusApply", (t) =>
       "Audited FINANCE_IMPORT_APPLIED.",
     authScopes: { hasPermission: "finance_ledger:create" },
     args: { batchId: t.arg.string({ required: true }) },
-    resolve: async (_root, args, ctx) => (await apply(args.batchId, actorOf(ctx))).batch,
+    resolve: async (_root, args, ctx) => {
+      if (mongoose.isValidObjectId(args.batchId) && args.batchId) {
+        const b = await FinanceImportBatch.findById(args.batchId).select("ledger").lean<{ ledger: string } | null>();
+        if (b) assertQardCreate(ctx, b.ledger);
+      }
+      return (await apply(args.batchId, actorOf(ctx))).batch;
+    },
   }),
 );
 

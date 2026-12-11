@@ -14,13 +14,16 @@
  * Identity/operational plane; no corpus path (ADR-005). RBAC is the resolver's concern.
  */
 import mongoose from "mongoose";
-import { LEDGER_KINDS, EXIMUS_DEFAULT_BRANCH } from "@scd/shared";
+import { LEDGER_KINDS, EXIMUS_DEFAULT_BRANCH, EXIMUS_PARTY_ALIASES, buildAliasMap, normalisePartyKey } from "@scd/shared";
 import { FinancePosting } from "../models/FinancePosting";
 import { FinanceImportBatch, type IFinanceImportBatch, type IImportCounts } from "../models/FinanceImportBatch";
 import { LedgerOpeningBalance } from "../models/LedgerOpeningBalance";
+import { QardIouEntry } from "../models/QardIouEntry";
+import { FinanceParty } from "../models/FinanceParty";
 import { Student } from "../../foundation/models/Student";
 import { FinanceError, setOpeningBalance, ledgerBalanceAsOf, type FinanceActor } from "./FinanceLedgerService";
-import { parseEximusCsv, type ParsedEximus } from "../eximusParser";
+import { parseEximusCsv, parseAmount, splitCsv, type ParsedEximus } from "../eximusParser";
+import { planQardIouImport, partyOfFreeText, qardTypeFor, unassignedPartyName, openingPartyName, UNASSIGNED_PARTY_KEY, type QardPlanItem, type PlannedQardEntry } from "../qardIouImportPlan";
 import { planEximusImport, parseSidecar, headOf, sourceKey, type PlanItem } from "../eximusImportPlan";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
 import { writeAudit } from "../../platform/services/AuditService";
@@ -36,6 +39,10 @@ export interface EximusImportInput {
   branch?: string | null;
   /** Optional `voucherNo,schoolId[,name]` lines so fee rows link to a student. */
   sidecarText?: string | null;
+  /** Qard/IOU ledgers: the lead's `alias,canonical` CSV (merged over the shared code table). */
+  aliasText?: string | null;
+  /** Qard/IOU ledgers: optional `party,amount` CSV splitting the 1-Jan opening by person. */
+  openingSplitText?: string | null;
   /** Inclusive YYYY-MM-DD window (history cut, e.g. to 2026-11-30). */
   from?: string | null;
   to?: string | null;
@@ -60,6 +67,9 @@ export interface EximusReport {
   unmapped: number;
   skipped: number;
   invalid: number;
+  /** Rows never posted by owner ruling (e.g. the "Guardian Quran Study" ledger) — see excludedNet. */
+  excluded: number;
+  excludedReasons: Array<{ reason: string; count: number; net: number }>;
   studentNotLinked: number;
   outOfRange: number;
   unmappedHeads: UnmappedHead[];
@@ -84,8 +94,41 @@ export interface EximusReport {
     unmappedNet: number;
     skippedNet: number;
     invalidNet: number;
+    /** Σ(deposit − withdrawal) of the EXCLUDED rows — a KNOWN difference to the Eximus closing. */
+    excludedNet: number;
+    /** Net of the other branches' rows in a mixed file (Online). */
+    otherBranchesNet: number;
+    /** What the app's closing must equal once every ledger file is imported: fileClosing − excludedNet − otherBranchesNet. Null with a date window / no rows. */
+    expectedAppClosing: number | null;
+    /** The app's balance on the file's last day (filled after apply; compare after ALL ledger files are in). */
+    appClosing: number | null;
+    appMatchesExpected: boolean | null;
     note: string;
   };
+  /** Qard/IOU ledgers only. */
+  qard: QardReport | null;
+}
+
+export interface QardReport {
+  type: string;
+  newParties: Array<{ name: string; rows: number; net: number }>;
+  matchedParties: number;
+  unassignedRows: number;
+  disbursements: { count: number; total: number };
+  repayments: { count: number; total: number };
+  /** Cash-side effect of the NEW rows per ledger (CASH/BANK/ONLINE), + = in. */
+  cashSide: Array<{ mode: string; net: number }>;
+  opening: { amount: number; willWrite: boolean; parties: number; splitTotal: number; residual: number; reason: string } | null;
+  aliasRows: number;
+  aliasProblems: string[];
+  /** Existing parties that share one matching key (the rows for it are AMBIGUOUS_PARTY, not posted). */
+  collisions: Array<{ key: string; parties: string[] }>;
+  /** Rows not posted because their party key matches two existing parties. */
+  ambiguousRows: Array<{ rowNo: number; voucherNo: string; message: string }>;
+  /** Rows whose party text was only honorific words (the full text is the key) — check each one. */
+  honorificOnlyRows: Array<{ rowNo: number; voucherNo: string; text: string }>;
+  /** Blocking errors: dry run / apply refuse while any remain. */
+  errors: string[];
 }
 
 const sum2 = (n: number): number => Math.round(n * 100) / 100;
@@ -123,15 +166,166 @@ interface Planned {
   fileBalanceDayBefore: number | null;
   /** Last day the check covers: the file's opening day, or `from` when `from` cuts the file. */
   checkDateKey: string | null;
+  /** Qard/IOU ledgers only. */
+  qard: QardPlan | null;
+}
+
+interface QardPlan {
+  aliasRows: number;
+  aliasProblems: string[];
+  /** partyKey → existing FinanceParty id; pseudo parties by exact name. */
+  partyByKey: Map<string, mongoose.Types.ObjectId>;
+  partyByName: Map<string, mongoose.Types.ObjectId>;
+  /** Parties that apply would create (unknown to the app), with what they carry. */
+  newParties: Array<{ key: string; name: string; rows: number; net: number }>;
+  matchedParties: number;
+  /** Keys that two or more existing parties answer to (rows for them are AMBIGUOUS_PARTY). */
+  collisions: Array<{ key: string; parties: string[] }>;
+  /** Hard errors: the dry run refuses (and apply with it) while any remain. */
+  errors: string[];
+  /** The 1-Jan opening as ADJUSTMENT entries (empty when it will not be written). */
+  openingEntries: Array<{ partyKey: string; partyName: string; amount: number; lineNo: number }>;
+  opening: QardReport["opening"];
+}
+
+const isControlLedger = (ledger: string): boolean => ledger === "QARD_CONTROL" || ledger === "IOU_CONTROL";
+
+/** `alias,canonical` lines (a header line is ignored). Problems are listed, never thrown. */
+export function parseAliasCsv(text: string | null | undefined): { pairs: Array<[string, string]>; problems: string[] } {
+  const pairs: Array<[string, string]> = [];
+  const problems: string[] = [];
+  if (!text) return { pairs, problems };
+  splitCsv(text).forEach((r, i) => {
+    const a = (r[0] ?? "").trim();
+    const c = (r[1] ?? "").trim();
+    if (i === 0 && /^alias/i.test(a)) return;
+    if (!a || !c) { problems.push(`alias line ${i + 1}: needs "alias,canonical"`); return; }
+    if (!normalisePartyKey(a) || !normalisePartyKey(c)) { problems.push(`alias line ${i + 1}: no usable name`); return; }
+    pairs.push([a, c]);
+  });
+  return { pairs, problems };
+}
+
+interface PartyIndex {
+  partyByKey: Map<string, mongoose.Types.ObjectId>;
+  partyByName: Map<string, mongoose.Types.ObjectId>;
+  /** key → names of the DIFFERENT existing parties that share it. */
+  collisions: Map<string, string[]>;
+}
+
+async function loadPartyIndex(): Promise<PartyIndex> {
+  const parties = await FinanceParty.find().select("name nameBn").lean<Array<{ _id: mongoose.Types.ObjectId; name: string; nameBn?: string | null }>>();
+  const partyByKey = new Map<string, mongoose.Types.ObjectId>();
+  const partyByName = new Map<string, mongoose.Types.ObjectId>();
+  const owners = new Map<string, Map<string, string>>();
+  for (const pt of parties) {
+    partyByName.set(pt.name.trim(), pt._id);
+    for (const nm of [pt.name, pt.nameBn ?? ""]) {
+      const k = normalisePartyKey(nm);
+      if (!k) continue;
+      if (!partyByKey.has(k)) partyByKey.set(k, pt._id);
+      const o = owners.get(k) ?? new Map<string, string>();
+      o.set(String(pt._id), pt.name);
+      owners.set(k, o);
+    }
+  }
+  const collisions = new Map<string, string[]>();
+  for (const [k, o] of owners) if (o.size > 1) collisions.set(k, [...o.values()].sort());
+  return { partyByKey, partyByName, collisions };
+}
+
+async function planQardExtras(
+  input: EximusImportInput,
+  parsed: ParsedEximus,
+  items: QardPlanItem[],
+  aliasDisplay: ReadonlyMap<string, string>,
+  aliasKeys: ReadonlyMap<string, string>,
+  aliasRows: number,
+  aliasProblems: string[],
+  openingWrite: boolean,
+  index: PartyIndex,
+  windowError: string | null,
+): Promise<QardPlan> {
+  const errors: string[] = windowError ? [windowError] : [];
+  const { partyByKey, partyByName, collisions } = index;
+  const known = (key: string, name: string): boolean => (key === UNASSIGNED_PARTY_KEY || key === "(opening)" ? partyByName.has(name) : partyByKey.has(key));
+
+  const seen = new Map<string, { key: string; name: string; rows: number; net: number }>();
+  const matched = new Set<string>();
+  const touch = (key: string, name: string, net: number, isRow: boolean): void => {
+    if (known(key, name)) { matched.add(key); return; }
+    const k = key === UNASSIGNED_PARTY_KEY ? `${key}|${name}` : key;
+    const e = seen.get(k) ?? { key, name, rows: 0, net: 0 };
+    if (isRow) e.rows++;
+    e.net = sum2(e.net + net);
+    seen.set(k, e);
+  };
+  for (const it of items) {
+    const e = it.entry;
+    if (it.action !== "NEW" || !e) continue;
+    touch(e.partyKey, e.partyName, e.direction === "NEW_DISBURSEMENT" ? e.amount : -e.amount, true);
+    if (known(e.partyKey, e.partyName)) matched.add(e.partyKey);
+  }
+
+  // The 1-Jan opening of the control ledger = an ADJUSTMENT (no cash effect), optionally split by person.
+  let openingEntries: QardPlan["openingEntries"] = [];
+  let opening: QardReport["opening"] = null;
+  if (parsed.opening) {
+    const total = parsed.opening.balance;
+    const split = new Map<string, { name: string; amount: number }>();
+    for (const [i, r] of splitCsv(input.openingSplitText ?? "").entries()) {
+      const nm = (r[0] ?? "").trim();
+      const amt = parseAmount(r[1] ?? "");
+      if (i === 0 && /^(party|name)/i.test(nm)) continue;
+      if (!nm || amt === null || amt === 0) { aliasProblems.push(`opening split line ${i + 1}: needs "party,amount"`); continue; }
+      const party = partyOfFreeText(nm, input.ledger, aliasKeys, aliasDisplay);
+      if (collisions.has(party.key)) { errors.push(`opening split line ${i + 1}: "${nm}" matches two existing parties (${(collisions.get(party.key) ?? []).join(" / ")}) — merge or rename one first`); continue; }
+      const cur = split.get(party.key) ?? { name: party.name, amount: 0 };
+      cur.amount = sum2(cur.amount + amt);
+      split.set(party.key, cur);
+    }
+    const splitTotal = sum2([...split.values()].reduce((a, v) => a + v.amount, 0));
+    const residual = sum2(total - splitTotal);
+    if (splitTotal > total + 0.004) errors.push(`opening split totals ${splitTotal} but the file's opening is only ${total} — the split must not exceed the opening`);
+    const list: QardPlan["openingEntries"] = [];
+    if (residual !== 0) list.push({ partyKey: "(opening)", partyName: openingPartyName(input.ledger), amount: residual, lineNo: 1 });
+    [...split.entries()].sort((a, b) => a[0].localeCompare(b[0])).forEach(([key, v], i) => list.push({ partyKey: key, partyName: v.name, amount: v.amount, lineNo: i + 2 }));
+    opening = {
+      amount: total,
+      willWrite: openingWrite && list.length > 0,
+      parties: split.size,
+      splitTotal,
+      residual,
+      reason: openingWrite ? (list.length ? "written as ADJUSTMENT entries (no cash effect)" : "opening is zero — nothing to write") : "not written (see openingBalance.reason)",
+    };
+    if (openingWrite) {
+      openingEntries = list;
+      for (const o of list) touch(o.partyKey, o.partyName, o.amount, false);
+    }
+  }
+  return {
+    aliasRows,
+    aliasProblems,
+    partyByKey,
+    partyByName,
+    newParties: [...seen.values()].sort((a, b) => b.rows - a.rows),
+    matchedParties: matched.size,
+    openingEntries,
+    opening,
+    collisions: [...collisions].map(([key, parties]) => ({ key, parties })),
+    errors,
+  };
 }
 
 async function plan(input: EximusImportInput): Promise<Planned> {
   const parsed = parseEximusCsv(input.csvText, { branch: input.branch ?? EXIMUS_DEFAULT_BRANCH, from: input.from ?? null, to: input.to ?? null });
   const { map: sidecar, conflicts } = parseSidecar(input.sidecarText);
 
+  const control = isControlLedger(input.ledger);
   const vouchers = [...new Set(parsed.selected.map((r) => r.voucherNo).filter(Boolean))];
+  const existingModel = (control ? QardIouEntry : FinancePosting) as typeof FinancePosting;
   const existing = vouchers.length
-    ? await FinancePosting.find({ "source.system": "EXIMUS", "source.ledger": input.ledger, "source.voucherNo": { $in: vouchers } })
+    ? await existingModel.find({ "source.system": "EXIMUS", "source.ledger": input.ledger, "source.voucherNo": { $in: vouchers } })
         .select("source.voucherNo source.lineNo source.branch source.dateKey")
         .lean<Array<{ source: { voucherNo: string; lineNo: number; branch?: string | null; dateKey?: string | null } }>>()
     : [];
@@ -143,15 +337,20 @@ async function plan(input: EximusImportInput): Promise<Planned> {
     : [];
   const studentBySchoolId = new Map(students.map((s) => [s.schoolId, s._id]));
 
-  const items = parsed.fatal
+  const { pairs: aliasPairs, problems: aliasProblems } = parseAliasCsv(input.aliasText);
+  const alias = buildAliasMap([...Object.entries(EXIMUS_PARTY_ALIASES), ...aliasPairs]);
+  const partyIndex = control ? await loadPartyIndex() : null;
+  const items: PlanItem[] = parsed.fatal
     ? []
-    : planEximusImport({
-        parsed,
-        ledger: input.ledger,
-        existingKeys,
-        sidecar,
-        knownSchoolIds: new Set(studentBySchoolId.keys()),
-      });
+    : control
+      ? planQardIouImport({ parsed, ledger: input.ledger as "QARD_CONTROL" | "IOU_CONTROL", existingKeys, aliasKeys: alias.keys, aliasDisplay: alias.display, ambiguousKeys: new Set(partyIndex?.collisions.keys() ?? []) })
+      : planEximusImport({
+          parsed,
+          ledger: input.ledger,
+          existingKeys,
+          sidecar,
+          knownSchoolIds: new Set(studentBySchoolId.keys()),
+        });
 
   let hasDeclaration = false;
   let postingBefore = false;
@@ -170,10 +369,41 @@ async function plan(input: EximusImportInput): Promise<Planned> {
       if (before.length) fileBalanceDayBefore = before[before.length - 1].balance;
     }
     hasDeclaration = !!(await LedgerOpeningBalance.exists({ ledger: input.ledger }));
-    postingBefore = !!(await FinancePosting.exists({ date: { $lt: first }, $or: [{ mode: input.ledger }, { toLedger: input.ledger }] }));
+    if (control) {
+      const type = qardTypeFor(input.ledger);
+      // A control ledger's opening is an ADJUSTMENT entry: one on/before the file's first day (this importer's own, or typed by hand) is the opening.
+      hasDeclaration = hasDeclaration || !!(await QardIouEntry.exists({ type, direction: "ADJUSTMENT", reversesEntryId: null, date: { $lte: first } }));
+      postingBefore = !!(await QardIouEntry.exists({ type, date: { $lt: first } }));
+    } else {
+      postingBefore = !!(await FinancePosting.exists({ date: { $lt: first }, $or: [{ mode: input.ledger }, { toLedger: input.ledger }] }));
+    }
     appBalanceDayBefore = await ledgerBalanceAsOf(input.ledger, new Date(first.getTime() - 1));
   }
-  return { parsed, items, studentBySchoolId, sidecarConflicts: conflicts, hasDeclaration, postingBefore, appBalanceDayBefore, fileBalanceDayBefore, checkDateKey };
+  const base: Planned = { parsed, items, studentBySchoolId, sidecarConflicts: conflicts, hasDeclaration, postingBefore, appBalanceDayBefore, fileBalanceDayBefore, checkDateKey, qard: null };
+  if (control && !parsed.fatal && partyIndex) {
+    const od = openingDecision(base, parsed.branchFilter);
+    base.qard = await planQardExtras(input, parsed, items as QardPlanItem[], alias.display, alias.keys, aliasPairs.length, aliasProblems, od.write, partyIndex, await windowGuard(input));
+  }
+  return base;
+}
+
+/**
+ * Window guard: a Qard/IOU file must be cut at the SAME `to` day as the latest applied Cash/Bank import,
+ * otherwise the cash side of its rows and the Cash/Bank files describe different periods.
+ * Returns the refusal message, or null when it is fine (or no Cash/Bank import exists yet).
+ */
+async function windowGuard(input: EximusImportInput): Promise<string | null> {
+  const ref = await FinanceImportBatch.findOne({ system: "EXIMUS", status: "APPLIED", ledger: { $in: ["CASH", "BANK"] } })
+    .sort({ appliedAt: -1 })
+    .select("ledger to fileName")
+    .lean<{ ledger: string; to?: string | null; fileName: string } | null>();
+  if (!ref) return null;
+  const want = ref.to ?? null;
+  const got = input.to ?? null;
+  if (want === got) return null;
+  return want
+    ? `the latest applied ${ref.ledger} import ended on ${want}; run this Qard/IOU import with the same end day (--to ${want}), not ${got ?? "no end day"}`
+    : `the latest applied ${ref.ledger} import had no end day (whole file); run this Qard/IOU import without --to, not --to ${got}`;
 }
 
 /**
@@ -212,6 +442,18 @@ function buildReport(input: EximusImportInput, p: Planned): EximusReport {
   const od = openingDecision(p, branch);
   const opening = p.parsed.opening;
   const netOf = (a: string) => sum2(p.items.filter((i) => i.action === a).reduce((s, i) => s + net(i), 0));
+  const exMap = new Map<string, { count: number; net: number }>();
+  for (const it of p.items) {
+    if (it.action !== "EXCLUDED") continue;
+    const e = exMap.get(it.reason ?? "") ?? { count: 0, net: 0 };
+    e.count++;
+    e.net = sum2(e.net + net(it));
+    exMap.set(it.reason ?? "", e);
+  }
+  const excludedNet = netOf("EXCLUDED");
+  const otherBranchesNet = sum2(p.parsed.rows.filter((r) => r.branch.trim().toLowerCase() !== branch.trim().toLowerCase()).reduce((a, r) => a + (r.deposit - r.withdrawal), 0));
+  const windowed = !!(input.from || input.to);
+  const expectedAppClosing = p.parsed.closingBalance !== null && !windowed ? sum2(p.parsed.closingBalance - excludedNet - otherBranchesNet) : null;
 
   return {
     ledger: input.ledger,
@@ -224,6 +466,8 @@ function buildReport(input: EximusImportInput, p: Planned): EximusReport {
     unmapped: count("UNMAPPED"),
     skipped: count("SKIPPED"),
     invalid: count("INVALID"),
+    excluded: count("EXCLUDED"),
+    excludedReasons: [...exMap].map(([reason, v]) => ({ reason, count: v.count, net: v.net })),
     studentNotLinked: nf.length,
     outOfRange: p.parsed.outOfRange,
     unmappedHeads: [...unmappedMap.values()].sort((a, b) => b.total - a.total),
@@ -253,8 +497,39 @@ function buildReport(input: EximusImportInput, p: Planned): EximusReport {
       unmappedNet: netOf("UNMAPPED"),
       skippedNet: netOf("SKIPPED"),
       invalidNet: netOf("INVALID"),
-      note: "fileClosing = Eximus running balance on the last row (all branches). Unmapped/skipped/invalid nets are the part of this branch's movement NOT turned into postings.",
+      excludedNet,
+      otherBranchesNet,
+      expectedAppClosing,
+      appClosing: null,
+      appMatchesExpected: null,
+      note: "fileClosing = Eximus running balance on the last row (all branches). Unmapped/skipped/invalid nets are the part of this branch's movement NOT turned into postings. excludedNet is a KNOWN difference (owner ruling): once every ledger file (Cash, Bank, Online, Qard, IOU) is imported the app's closing must equal expectedAppClosing = fileClosing − excludedNet (− other branches' rows in a mixed file).",
     },
+    qard: p.qard ? qardReport(input, p) : null,
+  };
+}
+
+function qardReport(input: EximusImportInput, p: Planned): QardReport {
+  const q = p.qard as QardPlan;
+  const entries = p.items.filter((i) => i.action === "NEW").map((i) => (i as QardPlanItem).entry as PlannedQardEntry);
+  const dis = entries.filter((e) => e.direction === "NEW_DISBURSEMENT");
+  const rep = entries.filter((e) => e.direction === "REPAYMENT_RECEIVED");
+  const cash = new Map<string, number>();
+  for (const e of entries) cash.set(e.mode, sum2((cash.get(e.mode) ?? 0) + (e.direction === "NEW_DISBURSEMENT" ? -e.amount : e.amount)));
+  return {
+    type: qardTypeFor(input.ledger),
+    newParties: q.newParties.map((n) => ({ name: n.name, rows: n.rows, net: n.net })),
+    matchedParties: q.matchedParties,
+    unassignedRows: entries.filter((e) => e.partyKey === UNASSIGNED_PARTY_KEY).length,
+    disbursements: { count: dis.length, total: sum2(dis.reduce((a, e) => a + e.amount, 0)) },
+    repayments: { count: rep.length, total: sum2(rep.reduce((a, e) => a + e.amount, 0)) },
+    cashSide: [...cash].map(([mode, n]) => ({ mode, net: n })),
+    opening: q.opening,
+    aliasRows: q.aliasRows,
+    aliasProblems: q.aliasProblems.slice(0, LIST_CAP),
+    collisions: q.collisions,
+    ambiguousRows: p.items.filter((i) => i.action === "AMBIGUOUS_PARTY").slice(0, LIST_CAP).map((i) => ({ rowNo: i.row.rowNo, voucherNo: i.row.voucherNo, message: i.reason ?? "" })),
+    honorificOnlyRows: (p.items as QardPlanItem[]).filter((i) => i.action === "NEW" && i.entry?.honorificOnly).slice(0, LIST_CAP).map((i) => ({ rowNo: i.row.rowNo, voucherNo: i.row.voucherNo, text: (i.entry as PlannedQardEntry).partyName })),
+    errors: q.errors,
   };
 }
 
@@ -271,7 +546,7 @@ function footerCheck(p: Planned, input: EximusImportInput): EximusReport["closin
 }
 
 function countsOf(r: EximusReport): IImportCounts {
-  return { rows: r.rowsSelected, new: r.new, duplicate: r.duplicate, unmapped: r.unmapped, skipped: r.skipped, studentNotFound: r.studentNotLinked, invalid: r.invalid };
+  return { rows: r.rowsSelected, new: r.new, duplicate: r.duplicate, unmapped: r.unmapped, skipped: r.skipped, studentNotFound: r.studentNotLinked, invalid: r.invalid, excluded: r.excluded };
 }
 
 /** Parse + plan + report IN MEMORY: writes nothing at all (no batch, no stored CSV, no posting). */
@@ -287,6 +562,7 @@ export async function dryRun(
 ): Promise<{ batch: IFinanceImportBatch; report: EximusReport }> {
   const report = await previewImport(input);
   if (report.fatalError) throw new FinanceError(`ফাইল পড়া যায়নি: ${report.fatalError}`);
+  if (report.qard?.errors.length) throw new FinanceError(`Qard/IOU আমদানি বন্ধ: ${report.qard.errors.join("; ")}`);
   const p = { parsed: { branchFilter: report.branch } };
   const batch = await FinanceImportBatch.create({
     system: "EXIMUS",
@@ -298,6 +574,8 @@ export async function dryRun(
     reportJson: JSON.stringify(report),
     csvText: input.csvText,
     sidecarText: input.sidecarText ?? null,
+    aliasText: input.aliasText ?? null,
+    openingSplitText: input.openingSplitText ?? null,
     from: input.from ?? null,
     to: input.to ?? null,
     createdByUserId: actor.userId,
@@ -321,16 +599,13 @@ export async function apply(
   const probe = await FinanceImportBatch.findById(batchId).select("ledger status");
   if (!probe) throw new FinanceError("আমদানি ব্যাচ পাওয়া যায়নি");
   if (probe.status === "APPLIED") throw new FinanceError("এই ব্যাচ আগেই প্রয়োগ করা হয়েছে");
-  if (probe.ledger !== "CASH" && probe.ledger !== "BANK" && probe.ledger !== "ONLINE") {
-    throw new FinanceError("Qard/IOU আমদানি পরবর্তী ধাপে (S4) আসছে");
-  }
   let batch: (IFinanceImportBatch & { csvText?: string; sidecarText?: string | null }) | null;
   try {
     batch = await FinanceImportBatch.findOneAndUpdate(
       { _id: batchId, $or: [{ status: "DRY_RUN" }, { status: "APPLYING", applyingAt: { $lt: new Date(Date.now() - LOCK_STALE_MS) } }] },
       { $set: { status: "APPLYING", applyingAt: new Date() } },
       { new: true },
-    ).select("+csvText +sidecarText");
+    ).select("+csvText +sidecarText +aliasText +openingSplitText");
   } catch (e) {
     if (/E11000|duplicate key/i.test(String((e as Error)?.message))) throw new FinanceError("এই লেজারে আরেকটি আমদানি এখন চলছে — একটু পরে আবার চেষ্টা করুন");
     throw e;
@@ -354,6 +629,8 @@ async function applyLocked(
     ledger: batch.ledger,
     branch: batch.branch,
     sidecarText: batch.sidecarText ?? null,
+    aliasText: batch.aliasText ?? null,
+    openingSplitText: batch.openingSplitText ?? null,
     from: batch.from ?? null,
     to: batch.to ?? null,
   };
@@ -361,8 +638,10 @@ async function applyLocked(
   const p = await plan(input);
   if (p.parsed.fatal) throw new FinanceError(`ফাইল পড়া যায়নি: ${p.parsed.fatal}`);
   const report = buildReport(input, p);
+  if (report.qard?.errors.length) throw new FinanceError(`Qard/IOU আমদানি বন্ধ: ${report.qard.errors.join("; ")}`);
 
-  const docs = p.items
+  const control = isControlLedger(input.ledger);
+  const docs = (control ? [] : p.items)
     .filter((i) => i.action === "NEW" && i.posting)
     .map((i) => {
       const x = i.posting!;
@@ -395,7 +674,14 @@ async function applyLocked(
   // Opening first: if the postings then fail half-way the opening is already right and a re-run only adds the rest.
   const od = openingDecision(p, p.parsed.branchFilter);
   let openingWritten = false;
-  if (od.write && p.parsed.opening) {
+  let partiesCreated = 0;
+  let entriesWritten = 0;
+  if (control && p.qard) {
+    const w = await writeQardEntries(input, p, batch, actor, od.write);
+    partiesCreated = w.partiesCreated;
+    entriesWritten = w.entries;
+    openingWritten = w.openingWritten;
+  } else if (od.write && p.parsed.opening) {
     await setOpeningBalance(
       { ledger: input.ledger, amount: p.parsed.opening.balance, effectiveDate: p.parsed.opening.date, note: `Eximus opening (${input.fileName})` },
       actor,
@@ -403,12 +689,21 @@ async function applyLocked(
     openingWritten = true;
   }
   if (docs.length) await FinancePosting.insertMany(docs, { ordered: true });
+  const written = docs.length + entriesWritten;
+
+  // After the write: the app's balance on the file's last day (compare with expectedAppClosing once every ledger file is in).
+  const last = p.parsed.rows.length ? p.parsed.rows[p.parsed.rows.length - 1].dateKey : p.parsed.opening?.dateKey;
+  if (last) {
+    const appClosing = sum2(await ledgerBalanceAsOf(input.ledger, new Date(`${last}T23:59:59.999Z`)));
+    report.closingCheck.appClosing = appClosing;
+    report.closingCheck.appMatchesExpected = report.closingCheck.expectedAppClosing === null ? null : Math.abs(appClosing - report.closingCheck.expectedAppClosing) < 0.005;
+  }
 
   batch.status = "APPLIED";
   batch.applyingAt = null;
   batch.appliedByUserId = new mongoose.Types.ObjectId(actor.userId);
   batch.appliedAt = new Date();
-  batch.appliedCounts = { postings: docs.length, opening: openingWritten };
+  batch.appliedCounts = { postings: written, opening: openingWritten, parties: partiesCreated };
   batch.counts = countsOf(report);
   batch.reportJson = JSON.stringify(report);
   await batch.save();
@@ -419,9 +714,68 @@ async function applyLocked(
     actorRole: actor.role,
     targetId: batch._id,
     targetKind: "FinanceImportBatch",
-    meta: { ledger: input.ledger, branch: batch.branch, postings: docs.length, opening: openingWritten, duplicate: report.duplicate, unmapped: report.unmapped },
+    meta: { ledger: input.ledger, branch: batch.branch, postings: written, parties: partiesCreated, opening: openingWritten, duplicate: report.duplicate, unmapped: report.unmapped },
   });
-  return { batch, written: docs.length, openingWritten, report };
+  return { batch, written, openingWritten, report };
+}
+
+/**
+ * Qard/IOU apply: create the parties the dry run listed as new (ONLY here), then the entries —
+ * the 1-Jan opening ADJUSTMENT(s) first, then the movements, all stamped with source=EXIMUS so a
+ * re-run adds nothing. One entry carries BOTH the cash side and the control side (D-#233): no
+ * FinancePosting is written for it.
+ */
+async function writeQardEntries(
+  input: EximusImportInput,
+  p: Planned,
+  batch: IFinanceImportBatch,
+  actor: FinanceActor,
+  openingOk: boolean,
+): Promise<{ partiesCreated: number; entries: number; openingWritten: boolean }> {
+  const q = p.qard as QardPlan;
+  const type = qardTypeFor(input.ledger);
+  const byKey = new Map(q.partyByKey);
+  const byName = new Map(q.partyByName);
+  let partiesCreated = 0;
+  const idFor = (key: string, name: string): mongoose.Types.ObjectId | undefined =>
+    key === UNASSIGNED_PARTY_KEY || key === "(opening)" ? byName.get(name) : byKey.get(key);
+  for (const np of q.newParties) {
+    if (idFor(np.key, np.name)) continue;
+    const pseudo = np.key === UNASSIGNED_PARTY_KEY || np.key === "(opening)";
+    const created = await FinanceParty.create({ name: np.name, kind: pseudo ? "ORG" : "INDIVIDUAL", note: `Created by Eximus import (${input.fileName})`, enteredByUserId: actor.userId });
+    partiesCreated++;
+    byName.set(np.name, created._id);
+    if (!pseudo) byKey.set(np.key, created._id);
+  }
+  const source = (voucherNo: string, lineNo: number, dateKey: string, branch: string) => ({ system: "EXIMUS", ledger: input.ledger, voucherNo, lineNo, dateKey, branch, batchId: batch._id });
+  const docs: Array<Record<string, unknown>> = [];
+  let openingWritten = false;
+  if (openingOk && p.parsed.opening) {
+    for (const o of q.openingEntries) {
+      const partyId = idFor(o.partyKey, o.partyName);
+      if (!partyId) throw new FinanceError(`পার্টি তৈরি হয়নি: ${o.partyName}`);
+      docs.push({
+        partyId, type, direction: "ADJUSTMENT", amount: o.amount, date: p.parsed.opening.date, mode: "CASH",
+        note: `Eximus opening (${input.fileName})`,
+        source: source("OPENING", o.lineNo, p.parsed.opening.dateKey, p.parsed.branchFilter),
+        enteredByUserId: actor.userId,
+      });
+    }
+    openingWritten = docs.length > 0;
+  }
+  for (const it of p.items as QardPlanItem[]) {
+    if (it.action !== "NEW" || !it.entry) continue;
+    const e = it.entry;
+    const partyId = idFor(e.partyKey, e.partyName);
+    if (!partyId) throw new FinanceError(`পার্টি তৈরি হয়নি: ${e.partyName}`);
+    docs.push({
+      partyId, type: e.type, direction: e.direction, amount: e.amount, date: e.date, mode: e.mode, note: e.note,
+      source: source(it.row.voucherNo, it.row.lineNo, it.row.dateKey, it.row.branch),
+      enteredByUserId: actor.userId,
+    });
+  }
+  if (docs.length) await QardIouEntry.insertMany(docs, { ordered: true });
+  return { partiesCreated, entries: docs.length, openingWritten };
 }
 
 /** One page of import batches, newest first (D-#761). */
