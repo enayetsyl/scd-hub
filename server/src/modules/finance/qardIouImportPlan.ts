@@ -10,7 +10,7 @@
 import {
   mapEximusHead,
   parseQardIouHead,
-  normalisePartyKey,
+  partyKeyInfo,
   stripPartyNoise,
   type EximusHeadRule,
 } from "@scd/shared";
@@ -18,7 +18,10 @@ import type { ParsedEximus, EximusRow } from "./eximusParser";
 import { headOf, sourceKey, type PlanItem } from "./eximusImportPlan";
 
 export const UNASSIGNED_PARTY_KEY = "(unassigned)";
-export const OPENING_PARTY_NAME = "(opening — not split by person)";
+/** One opening pseudo-party PER LEDGER, so the Qard and IOU openings never share a party. */
+export function openingPartyName(ledger: string): string {
+  return ledger === "IOU_CONTROL" ? "(opening — not split by person — IOU)" : "(opening — not split by person — Qard)";
+}
 
 export function unassignedPartyName(ledger: string): string {
   return ledger === "IOU_CONTROL" ? "(unassigned — IOU)" : "(unassigned — Qard)";
@@ -35,6 +38,8 @@ export interface PlannedQardEntry {
   partyKey: string;
   /** How the party should be named if it has to be created. */
   partyName: string;
+  /** The free text was only honorific words — the full text is the key (listed in the dry run). */
+  honorificOnly: boolean;
 }
 
 export interface QardPlanItem extends PlanItem {
@@ -49,6 +54,8 @@ export interface QardPlanInput {
   aliasKeys: ReadonlyMap<string, string>;
   /** canonical key → display name from the alias CSV. */
   aliasDisplay: ReadonlyMap<string, string>;
+  /** Party keys that more than one EXISTING party answers to — rows for them are AMBIGUOUS_PARTY, not posted. */
+  ambiguousKeys?: ReadonlySet<string>;
   rules?: readonly EximusHeadRule[];
 }
 
@@ -62,16 +69,16 @@ export function partyOfFreeText(
   ledger: string,
   aliasKeys: ReadonlyMap<string, string>,
   aliasDisplay: ReadonlyMap<string, string>,
-): { key: string; name: string } {
-  const raw = normalisePartyKey(freeText);
-  if (!raw) return { key: UNASSIGNED_PARTY_KEY, name: unassignedPartyName(ledger) };
-  const key = aliasKeys.get(raw) ?? raw;
+): { key: string; name: string; honorificOnly: boolean } {
+  const info = partyKeyInfo(freeText);
+  if (!info.key) return { key: UNASSIGNED_PARTY_KEY, name: unassignedPartyName(ledger), honorificOnly: false };
+  const key = aliasKeys.get(info.key) ?? info.key;
   const name = aliasDisplay.get(key) ?? stripPartyNoise(freeText).replace(/\s+/g, " ").trim();
-  return { key, name: name.slice(0, 80) };
+  return { key, name: name.slice(0, 80), honorificOnly: info.honorificOnly && !aliasKeys.has(info.key) };
 }
 
 export function planQardIouImport(input: QardPlanInput): QardPlanItem[] {
-  const { parsed, ledger, existingKeys, aliasKeys, aliasDisplay, rules } = input;
+  const { parsed, ledger, existingKeys, aliasKeys, aliasDisplay, rules, ambiguousKeys } = input;
   const items: QardPlanItem[] = [];
   const bad = (row: EximusRow, action: QardPlanItem["action"], reason: string) => items.push({ row, action, reason });
 
@@ -100,6 +107,10 @@ export function planQardIouImport(input: QardPlanInput): QardPlanItem[] {
       continue;
     }
     const party = partyOfFreeText(head.freeText, ledger, aliasKeys, aliasDisplay);
+    if (ambiguousKeys?.has(party.key)) {
+      bad(row, "AMBIGUOUS_PARTY", `two existing parties answer to "${party.key}" — not posted; merge or rename one, or add an alias`);
+      continue;
+    }
     items.push({
       row,
       action: "NEW",
@@ -112,6 +123,7 @@ export function planQardIouImport(input: QardPlanInput): QardPlanItem[] {
         note: row.particulars,
         partyKey: party.key,
         partyName: party.name,
+        honorificOnly: party.honorificOnly,
       },
     });
   }

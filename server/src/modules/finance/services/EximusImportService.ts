@@ -23,7 +23,7 @@ import { FinanceParty } from "../models/FinanceParty";
 import { Student } from "../../foundation/models/Student";
 import { FinanceError, setOpeningBalance, ledgerBalanceAsOf, type FinanceActor } from "./FinanceLedgerService";
 import { parseEximusCsv, parseAmount, splitCsv, type ParsedEximus } from "../eximusParser";
-import { planQardIouImport, partyOfFreeText, qardTypeFor, unassignedPartyName, OPENING_PARTY_NAME, UNASSIGNED_PARTY_KEY, type QardPlanItem, type PlannedQardEntry } from "../qardIouImportPlan";
+import { planQardIouImport, partyOfFreeText, qardTypeFor, unassignedPartyName, openingPartyName, UNASSIGNED_PARTY_KEY, type QardPlanItem, type PlannedQardEntry } from "../qardIouImportPlan";
 import { planEximusImport, parseSidecar, headOf, sourceKey, type PlanItem } from "../eximusImportPlan";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
 import { writeAudit } from "../../platform/services/AuditService";
@@ -121,6 +121,14 @@ export interface QardReport {
   opening: { amount: number; willWrite: boolean; parties: number; splitTotal: number; residual: number; reason: string } | null;
   aliasRows: number;
   aliasProblems: string[];
+  /** Existing parties that share one matching key (the rows for it are AMBIGUOUS_PARTY, not posted). */
+  collisions: Array<{ key: string; parties: string[] }>;
+  /** Rows not posted because their party key matches two existing parties. */
+  ambiguousRows: Array<{ rowNo: number; voucherNo: string; message: string }>;
+  /** Rows whose party text was only honorific words (the full text is the key) — check each one. */
+  honorificOnlyRows: Array<{ rowNo: number; voucherNo: string; text: string }>;
+  /** Blocking errors: dry run / apply refuse while any remain. */
+  errors: string[];
 }
 
 const sum2 = (n: number): number => Math.round(n * 100) / 100;
@@ -171,6 +179,10 @@ interface QardPlan {
   /** Parties that apply would create (unknown to the app), with what they carry. */
   newParties: Array<{ key: string; name: string; rows: number; net: number }>;
   matchedParties: number;
+  /** Keys that two or more existing parties answer to (rows for them are AMBIGUOUS_PARTY). */
+  collisions: Array<{ key: string; parties: string[] }>;
+  /** Hard errors: the dry run refuses (and apply with it) while any remain. */
+  errors: string[];
   /** The 1-Jan opening as ADJUSTMENT entries (empty when it will not be written). */
   openingEntries: Array<{ partyKey: string; partyName: string; amount: number; lineNo: number }>;
   opening: QardReport["opening"];
@@ -194,6 +206,34 @@ export function parseAliasCsv(text: string | null | undefined): { pairs: Array<[
   return { pairs, problems };
 }
 
+interface PartyIndex {
+  partyByKey: Map<string, mongoose.Types.ObjectId>;
+  partyByName: Map<string, mongoose.Types.ObjectId>;
+  /** key → names of the DIFFERENT existing parties that share it. */
+  collisions: Map<string, string[]>;
+}
+
+async function loadPartyIndex(): Promise<PartyIndex> {
+  const parties = await FinanceParty.find().select("name nameBn").lean<Array<{ _id: mongoose.Types.ObjectId; name: string; nameBn?: string | null }>>();
+  const partyByKey = new Map<string, mongoose.Types.ObjectId>();
+  const partyByName = new Map<string, mongoose.Types.ObjectId>();
+  const owners = new Map<string, Map<string, string>>();
+  for (const pt of parties) {
+    partyByName.set(pt.name.trim(), pt._id);
+    for (const nm of [pt.name, pt.nameBn ?? ""]) {
+      const k = normalisePartyKey(nm);
+      if (!k) continue;
+      if (!partyByKey.has(k)) partyByKey.set(k, pt._id);
+      const o = owners.get(k) ?? new Map<string, string>();
+      o.set(String(pt._id), pt.name);
+      owners.set(k, o);
+    }
+  }
+  const collisions = new Map<string, string[]>();
+  for (const [k, o] of owners) if (o.size > 1) collisions.set(k, [...o.values()].sort());
+  return { partyByKey, partyByName, collisions };
+}
+
 async function planQardExtras(
   input: EximusImportInput,
   parsed: ParsedEximus,
@@ -203,17 +243,11 @@ async function planQardExtras(
   aliasRows: number,
   aliasProblems: string[],
   openingWrite: boolean,
+  index: PartyIndex,
+  windowError: string | null,
 ): Promise<QardPlan> {
-  const parties = await FinanceParty.find().select("name nameBn").lean<Array<{ _id: mongoose.Types.ObjectId; name: string; nameBn?: string | null }>>();
-  const partyByKey = new Map<string, mongoose.Types.ObjectId>();
-  const partyByName = new Map<string, mongoose.Types.ObjectId>();
-  for (const pt of parties) {
-    partyByName.set(pt.name.trim(), pt._id);
-    for (const nm of [pt.name, pt.nameBn ?? ""]) {
-      const k = normalisePartyKey(nm);
-      if (k && !partyByKey.has(k)) partyByKey.set(k, pt._id);
-    }
-  }
+  const errors: string[] = windowError ? [windowError] : [];
+  const { partyByKey, partyByName, collisions } = index;
   const known = (key: string, name: string): boolean => (key === UNASSIGNED_PARTY_KEY || key === "(opening)" ? partyByName.has(name) : partyByKey.has(key));
 
   const seen = new Map<string, { key: string; name: string; rows: number; net: number }>();
@@ -245,14 +279,16 @@ async function planQardExtras(
       if (i === 0 && /^(party|name)/i.test(nm)) continue;
       if (!nm || amt === null || amt === 0) { aliasProblems.push(`opening split line ${i + 1}: needs "party,amount"`); continue; }
       const party = partyOfFreeText(nm, input.ledger, aliasKeys, aliasDisplay);
+      if (collisions.has(party.key)) { errors.push(`opening split line ${i + 1}: "${nm}" matches two existing parties (${(collisions.get(party.key) ?? []).join(" / ")}) — merge or rename one first`); continue; }
       const cur = split.get(party.key) ?? { name: party.name, amount: 0 };
       cur.amount = sum2(cur.amount + amt);
       split.set(party.key, cur);
     }
     const splitTotal = sum2([...split.values()].reduce((a, v) => a + v.amount, 0));
     const residual = sum2(total - splitTotal);
+    if (splitTotal > total + 0.004) errors.push(`opening split totals ${splitTotal} but the file's opening is only ${total} — the split must not exceed the opening`);
     const list: QardPlan["openingEntries"] = [];
-    if (residual !== 0) list.push({ partyKey: "(opening)", partyName: OPENING_PARTY_NAME, amount: residual, lineNo: 1 });
+    if (residual !== 0) list.push({ partyKey: "(opening)", partyName: openingPartyName(input.ledger), amount: residual, lineNo: 1 });
     [...split.entries()].sort((a, b) => a[0].localeCompare(b[0])).forEach(([key, v], i) => list.push({ partyKey: key, partyName: v.name, amount: v.amount, lineNo: i + 2 }));
     opening = {
       amount: total,
@@ -276,6 +312,8 @@ async function planQardExtras(
     matchedParties: matched.size,
     openingEntries,
     opening,
+    collisions: [...collisions].map(([key, parties]) => ({ key, parties })),
+    errors,
   };
 }
 
@@ -301,10 +339,11 @@ async function plan(input: EximusImportInput): Promise<Planned> {
 
   const { pairs: aliasPairs, problems: aliasProblems } = parseAliasCsv(input.aliasText);
   const alias = buildAliasMap([...Object.entries(EXIMUS_PARTY_ALIASES), ...aliasPairs]);
+  const partyIndex = control ? await loadPartyIndex() : null;
   const items: PlanItem[] = parsed.fatal
     ? []
     : control
-      ? planQardIouImport({ parsed, ledger: input.ledger as "QARD_CONTROL" | "IOU_CONTROL", existingKeys, aliasKeys: alias.keys, aliasDisplay: alias.display })
+      ? planQardIouImport({ parsed, ledger: input.ledger as "QARD_CONTROL" | "IOU_CONTROL", existingKeys, aliasKeys: alias.keys, aliasDisplay: alias.display, ambiguousKeys: new Set(partyIndex?.collisions.keys() ?? []) })
       : planEximusImport({
           parsed,
           ledger: input.ledger,
@@ -341,11 +380,30 @@ async function plan(input: EximusImportInput): Promise<Planned> {
     appBalanceDayBefore = await ledgerBalanceAsOf(input.ledger, new Date(first.getTime() - 1));
   }
   const base: Planned = { parsed, items, studentBySchoolId, sidecarConflicts: conflicts, hasDeclaration, postingBefore, appBalanceDayBefore, fileBalanceDayBefore, checkDateKey, qard: null };
-  if (control && !parsed.fatal) {
+  if (control && !parsed.fatal && partyIndex) {
     const od = openingDecision(base, parsed.branchFilter);
-    base.qard = await planQardExtras(input, parsed, items as QardPlanItem[], alias.display, alias.keys, aliasPairs.length, aliasProblems, od.write);
+    base.qard = await planQardExtras(input, parsed, items as QardPlanItem[], alias.display, alias.keys, aliasPairs.length, aliasProblems, od.write, partyIndex, await windowGuard(input));
   }
   return base;
+}
+
+/**
+ * Window guard: a Qard/IOU file must be cut at the SAME `to` day as the latest applied Cash/Bank import,
+ * otherwise the cash side of its rows and the Cash/Bank files describe different periods.
+ * Returns the refusal message, or null when it is fine (or no Cash/Bank import exists yet).
+ */
+async function windowGuard(input: EximusImportInput): Promise<string | null> {
+  const ref = await FinanceImportBatch.findOne({ system: "EXIMUS", status: "APPLIED", ledger: { $in: ["CASH", "BANK"] } })
+    .sort({ appliedAt: -1 })
+    .select("ledger to fileName")
+    .lean<{ ledger: string; to?: string | null; fileName: string } | null>();
+  if (!ref) return null;
+  const want = ref.to ?? null;
+  const got = input.to ?? null;
+  if (want === got) return null;
+  return want
+    ? `the latest applied ${ref.ledger} import ended on ${want}; run this Qard/IOU import with the same end day (--to ${want}), not ${got ?? "no end day"}`
+    : `the latest applied ${ref.ledger} import had no end day (whole file); run this Qard/IOU import without --to, not --to ${got}`;
 }
 
 /**
@@ -468,6 +526,10 @@ function qardReport(input: EximusImportInput, p: Planned): QardReport {
     opening: q.opening,
     aliasRows: q.aliasRows,
     aliasProblems: q.aliasProblems.slice(0, LIST_CAP),
+    collisions: q.collisions,
+    ambiguousRows: p.items.filter((i) => i.action === "AMBIGUOUS_PARTY").slice(0, LIST_CAP).map((i) => ({ rowNo: i.row.rowNo, voucherNo: i.row.voucherNo, message: i.reason ?? "" })),
+    honorificOnlyRows: (p.items as QardPlanItem[]).filter((i) => i.action === "NEW" && i.entry?.honorificOnly).slice(0, LIST_CAP).map((i) => ({ rowNo: i.row.rowNo, voucherNo: i.row.voucherNo, text: (i.entry as PlannedQardEntry).partyName })),
+    errors: q.errors,
   };
 }
 
@@ -500,6 +562,7 @@ export async function dryRun(
 ): Promise<{ batch: IFinanceImportBatch; report: EximusReport }> {
   const report = await previewImport(input);
   if (report.fatalError) throw new FinanceError(`ফাইল পড়া যায়নি: ${report.fatalError}`);
+  if (report.qard?.errors.length) throw new FinanceError(`Qard/IOU আমদানি বন্ধ: ${report.qard.errors.join("; ")}`);
   const p = { parsed: { branchFilter: report.branch } };
   const batch = await FinanceImportBatch.create({
     system: "EXIMUS",
@@ -575,6 +638,7 @@ async function applyLocked(
   const p = await plan(input);
   if (p.parsed.fatal) throw new FinanceError(`ফাইল পড়া যায়নি: ${p.parsed.fatal}`);
   const report = buildReport(input, p);
+  if (report.qard?.errors.length) throw new FinanceError(`Qard/IOU আমদানি বন্ধ: ${report.qard.errors.join("; ")}`);
 
   const control = isControlLedger(input.ledger);
   const docs = (control ? [] : p.items)

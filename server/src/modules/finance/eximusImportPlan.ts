@@ -8,7 +8,7 @@
 import { mapEximusHead, type EximusHeadRule } from "@scd/shared";
 import { splitCsv, type EximusRow, type ParsedEximus } from "./eximusParser";
 
-export type PlanAction = "NEW" | "DUPLICATE" | "UNMAPPED" | "SKIPPED" | "INVALID" | "EXCLUDED";
+export type PlanAction = "NEW" | "DUPLICATE" | "UNMAPPED" | "SKIPPED" | "INVALID" | "EXCLUDED" | "AMBIGUOUS_PARTY";
 
 /** The posting a NEW row becomes (the service adds enteredBy + batch). */
 export interface PlannedPosting {

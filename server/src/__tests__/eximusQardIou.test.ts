@@ -5,7 +5,7 @@
  */
 import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
-import { parseQardIouHead, normalisePartyKey, buildAliasMap, isPassThroughHead } from "@scd/shared";
+import { parseQardIouHead, normalisePartyKey, partyKeyInfo, buildAliasMap, isPassThroughHead } from "@scd/shared";
 import { dryRun, apply, previewImport, parseAliasCsv } from "../modules/finance/services/EximusImportService";
 import { FinancePosting } from "../modules/finance/models/FinancePosting";
 import { QardIouEntry } from "../modules/finance/models/QardIouEntry";
@@ -103,17 +103,32 @@ describe("pure helpers", () => {
   test("party keys ignore case, spaces, punctuation, honorifics and 'from/to/returned from'", () => {
     const k = normalisePartyKey("To  ALPHA  Bhai.");
     expect(k).toBe("alpha");
-    for (const t of ["From alpha", "Returned from Alpha Ustaz", "refund from  alpha-bhai", "alpha (Dhaka)"]) expect(normalisePartyKey(t)).toBe(k);
+    for (const t of ["From alpha", "Returned from Alpha Ustaz", "refund from  alpha-bhai", "Hafez Alpha Bhai"]) expect(normalisePartyKey(t)).toBe(k);
     expect(normalisePartyKey("V-1234")).toBe("");
     expect(normalisePartyKey("")).toBe("");
     expect(normalisePartyKey("To Alpha Beta")).toBe("alpha beta");
+  });
+  test("honorifics: only a leading/trailing title with a name left; honorific-only keeps its full text; place names stay; apu is a name part", () => {
+    for (const t of ["Mama", "Hafez", "Hafez Mama", "Bhai"]) {
+      const info = partyKeyInfo(t);
+      expect(info.key).not.toBe("");
+      expect(info.key).toBe(t.toLowerCase());
+      expect(info.honorificOnly).toBe(true);
+    }
+    expect(normalisePartyKey("Alpha (Dhaka)")).not.toBe(normalisePartyKey("Alpha (Sylhet)"));
+    expect(normalisePartyKey("Alpha (Dhaka)")).toBe("alpha dhaka");
+    expect(normalisePartyKey("Apu Rahman")).toBe("apu rahman"); // "apu" is no longer a title
+    expect(partyKeyInfo("Apu")).toEqual({ key: "apu", honorificOnly: false });
+    expect(normalisePartyKey("Rahman Apa")).toBe("rahman");
+    expect(normalisePartyKey("Alpha Bhai Beta")).toBe("alpha bhai beta"); // a title in the middle is part of the name
+    expect(partyKeyInfo("Alpha Bhai").honorificOnly).toBe(false);
   });
   test("alias csv: alias → canonical, header ignored, problems listed", () => {
     const { pairs, problems } = parseAliasCsv("alias,canonical\nAl,Alpha Bhai\nbroken\n");
     expect(pairs).toEqual([["Al", "Alpha Bhai"]]);
     expect(problems).toHaveLength(1);
     const a = buildAliasMap(pairs);
-    expect(partyOfFreeText("To Al", "QARD_CONTROL", a.keys, a.display)).toEqual({ key: "alpha", name: "Alpha Bhai" });
+    expect(partyOfFreeText("To Al", "QARD_CONTROL", a.keys, a.display)).toMatchObject({ key: "alpha", name: "Alpha Bhai" });
     expect(partyOfFreeText("", "IOU_CONTROL", a.keys, a.display)).toMatchObject({ key: "(unassigned)", name: "(unassigned — IOU)" });
   });
   test("pass-through heads and the month key", () => {
@@ -181,7 +196,7 @@ describe("Qard / IOU import", () => {
     expect(report).toMatchObject({ new: 4, unmapped: 0, excluded: 0 });
     expect(report.qard?.newParties).toEqual([
       { name: "Alpha Bhai", rows: 4, net: 3300 },
-      { name: "(opening — not split by person)", rows: 0, net: 5000 },
+      { name: "(opening — not split by person — Qard)", rows: 0, net: 5000 },
     ]);
     expect(report.qard?.disbursements).toEqual({ count: 3, total: 3800 });
     expect(report.qard?.repayments).toEqual({ count: 1, total: 500 });
@@ -221,7 +236,7 @@ describe("Qard / IOU import", () => {
   test("rows with no party text → ONE '(unassigned)' party per ledger; opening split CSV splits the opening", async () => {
     await importFile(IOU, "IOU_CONTROL", { openingSplitText: "party,amount\nBeta Apa,300\nDelta,200\n" });
     const names = (await FinanceParty.find().lean()).map((p) => p.name).sort();
-    expect(names).toEqual(expect.arrayContaining(["(unassigned — IOU)", "(opening — not split by person)"]));
+    expect(names).toEqual(expect.arrayContaining(["(unassigned — IOU)", "(opening — not split by person — IOU)"]));
     const unassigned = await FinanceParty.findOne({ name: "(unassigned — IOU)" }).lean();
     expect(await QardIouEntry.countDocuments({ partyId: unassigned!._id })).toBe(1);
     const opening = await QardIouEntry.find({ direction: "ADJUSTMENT" }).lean();
@@ -330,5 +345,66 @@ describe("BudgetScreen subsidy rows", () => {
     const months = src.slice(src.indexOf("subsidy.months.map"), src.indexOf("finZakatSection"));
     expect(months).toContain("finMonthExpense");
     expect(months).not.toContain("finYtdExpense");
+  });
+});
+
+describe("party collisions, honorific-only rows, openings, window guard", () => {
+  const CSV = (text: string) => [OPEN("0.00"), row("03-01-2026", `Transfer In from Cash (Syl)${text}`, "H-1", "100.00", "", "100.00")].join("\n");
+
+  test("two existing parties sharing a key → AMBIGUOUS_PARTY, not posted, listed; the rest still imports", async () => {
+    await FinanceParty.create({ name: "Alpha Ustaz", kind: "INDIVIDUAL", enteredByUserId: actor.userId });
+    await FinanceParty.create({ name: "Alpha Bhai", kind: "INDIVIDUAL", enteredByUserId: actor.userId });
+    const csv = [OPEN("0.00"), row("03-01-2026", "Transfer In from Cash (Syl)To Alpha", "A-1", "100.00", "", "100.00"), row("04-01-2026", "Transfer In from Cash (Syl)To Beta", "A-2", "50.00", "", "150.00")].join("\n");
+    const { batch, report } = await dryRun({ csvText: csv, fileName: "q.csv", ledger: "QARD_CONTROL" }, actor);
+    expect(report).toMatchObject({ new: 1 });
+    expect(report.qard?.collisions).toEqual([{ key: "alpha", parties: ["Alpha Bhai", "Alpha Ustaz"] }]);
+    expect(report.qard?.ambiguousRows).toHaveLength(1);
+    expect(report.qard?.ambiguousRows[0]).toMatchObject({ voucherNo: "A-1" });
+    const r = await apply(batch._id.toString(), actor);
+    expect(r.written).toBe(1);
+    expect(await QardIouEntry.countDocuments({ "source.voucherNo": "A-1" })).toBe(0);
+  });
+
+  test("honorific-only party text keeps its text as the key and is listed; never an empty key", async () => {
+    const { report } = await dryRun({ csvText: CSV("To Mama"), fileName: "q.csv", ledger: "QARD_CONTROL" }, actor);
+    expect(report.qard?.honorificOnlyRows).toEqual([{ rowNo: expect.any(Number), voucherNo: "H-1", text: "Mama" }]);
+    expect(report.qard?.newParties.map((p) => p.name)).toEqual(["Mama"]);
+    expect(report.qard?.unassignedRows).toBe(0);
+  });
+
+  test("Qard and IOU get separate opening pseudo-parties", async () => {
+    await importFile(QARD, "QARD_CONTROL");
+    await importFile(IOU, "IOU_CONTROL");
+    const names = (await FinanceParty.find({ name: /^\(opening/ }).lean()).map((p) => p.name).sort();
+    expect(names).toEqual(["(opening — not split by person — IOU)", "(opening — not split by person — Qard)"]);
+  });
+
+  test("a split CSV that totals more than the opening is an error in the dry run", async () => {
+    await expect(dryRun({ csvText: QARD, fileName: "q.csv", ledger: "QARD_CONTROL", openingSplitText: "party,amount\nAlpha,3000\nBeta,3000\n" }, actor)).rejects.toThrow(/split must not exceed/);
+    expect((await previewImport({ csvText: QARD, fileName: "q.csv", ledger: "QARD_CONTROL", openingSplitText: "party,amount\nAlpha,6000\n" })).qard?.errors[0]).toMatch(/6000/);
+    expect(await FinanceImportBatch.countDocuments()).toBe(0);
+  });
+
+  test("window guard: Qard/IOU must end on the same day as the latest applied Cash/Bank import", async () => {
+    await importFile(CASH, "CASH", { to: "2026-01-09" });
+    await expect(dryRun({ csvText: QARD, fileName: "q.csv", ledger: "QARD_CONTROL" }, actor)).rejects.toThrow(/--to 2026-01-09/);
+    await expect(dryRun({ csvText: QARD, fileName: "q.csv", ledger: "QARD_CONTROL", to: "2026-01-05" }, actor)).rejects.toThrow(/--to 2026-01-09/);
+    const ok = await dryRun({ csvText: QARD, fileName: "q.csv", ledger: "QARD_CONTROL", to: "2026-01-09" }, actor);
+    expect(ok.report.qard?.errors).toEqual([]);
+  });
+});
+
+describe("permissions: the Qard/IOU import needs qard:create as well", () => {
+  test("a caller without qard:create is refused for QARD/IOU ledgers; CASH is unaffected", () => {
+    const { assertQardCreate } = require("../modules/finance/resolvers/eximusImport");
+    const { callerHasPermission } = require("@scd/shared");
+    const noQard = { auth: { userId: "u1", role: "TEACHER", additionalTemplates: [], grants: [], revokes: [] } };
+    expect(callerHasPermission(noQard.auth, "qard:create")).toBe(false);
+    expect(() => assertQardCreate(noQard, "QARD_CONTROL")).toThrow(/qard:create/);
+    expect(() => assertQardCreate(noQard, "IOU_CONTROL")).toThrow(/qard:create/);
+    expect(() => assertQardCreate({ auth: null }, "IOU_CONTROL")).toThrow();
+    expect(() => assertQardCreate(noQard, "CASH")).not.toThrow();
+    const principal = { auth: { userId: "u2", role: "PRINCIPAL" } };
+    expect(() => assertQardCreate(principal, "QARD_CONTROL")).not.toThrow();
   });
 });

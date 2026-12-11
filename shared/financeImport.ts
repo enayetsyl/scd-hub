@@ -180,7 +180,7 @@ export function parseQardIouHead(particulars: string): QardIouHead | null {
 
 /** Honorific / kinship words dropped when matching a party (generic; no names). */
 export const PARTY_HONORIFICS: readonly string[] = [
-  "bhai", "bhaiya", "bhaia", "apa", "apu", "ustaz", "ustad", "ustaza", "ustadh", "ustadha", "khala", "khalu", "mama", "mami", "chacha", "chachi",
+  "bhai", "bhaiya", "bhaia", "apa", "ustaz", "ustad", "ustaza", "ustadh", "ustadha", "khala", "khalu", "mama", "mami", "chacha", "chachi",
   "sir", "madam", "mr", "mrs", "ms", "dr", "janab", "hafez", "hafiz", "alhaj", "haji",
 ];
 /** Leading words that say what the money was, not who it was with ("Returned from X", "To X"). */
@@ -201,7 +201,8 @@ const lettersOnly = (t: string): string =>
 
 /** The text of a free-text field with its leading "from/to/returned from…" words removed. */
 export function stripPartyNoise(text: string): string {
-  let t = String(text ?? "").replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+  // Parenthesised text is KEPT: "X (Dhaka)" and "X (Sylhet)" are different people.
+  let t = String(text ?? "").replace(/\s+/g, " ").trim();
   for (let guard = 0; guard < 4; guard++) {
     const low = t.toLowerCase();
     const hit = PARTY_NOISE_PREFIXES.find((p) => low === p || low.startsWith(p + " "));
@@ -211,13 +212,33 @@ export function stripPartyNoise(text: string): string {
   return t;
 }
 
-/** The matching key of a party text: case, spaces, punctuation and honorifics ignored. "" = no party. */
-export function normalisePartyKey(text: string): string {
-  const tokens = lettersOnly(stripPartyNoise(text)).split(" ").filter((w) => w && !PARTY_HONORIFICS.includes(w));
-  const key = tokens.join(" ");
+export interface PartyKeyInfo {
+  /** Matching key; "" = no party text at all. */
+  key: string;
+  /** The text was only honorific words ("Apu", "Hafez Mama"): the full text is the key, never "". */
+  honorificOnly: boolean;
+}
+
+/**
+ * The matching key of a party text: case, spaces and punctuation ignored; an honorific is stripped only as a
+ * leading/trailing title and only when a name remains. Honorific-only text keeps its full text as the key.
+ * Parenthesised words stay part of the key.
+ */
+export function partyKeyInfo(text: string): PartyKeyInfo {
+  const tokens = lettersOnly(stripPartyNoise(text)).split(" ").filter(Boolean);
+  const full = tokens.join(" ");
   // A bare voucher/reference ("V-1234") or digits only is not a person.
-  if (!key || /^(v|vch|voucher)?\s*\d+$/.test(key)) return "";
-  return key;
+  if (!full || /^(v|vch|voucher)?\s*\d+$/.test(full)) return { key: "", honorificOnly: false };
+  let l = 0;
+  let r = tokens.length;
+  while (l < r && PARTY_HONORIFICS.includes(tokens[l])) l++;
+  while (r > l && PARTY_HONORIFICS.includes(tokens[r - 1])) r--;
+  if (l === r) return { key: full, honorificOnly: true };
+  return { key: tokens.slice(l, r).join(" "), honorificOnly: false };
+}
+
+export function normalisePartyKey(text: string): string {
+  return partyKeyInfo(text).key;
 }
 
 /** Key → the alias target's key (the alias table is normalised the same way; chains of one hop). */

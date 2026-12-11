@@ -4,13 +4,23 @@
  * same action that records a posting), reading batches = finance_ledger:view. No new action.
  * Identity/operational plane; no corpus path (ADR-005).
  */
+import mongoose from "mongoose";
 import { builder } from "../../../schema";
 import { pageRef } from "../../../pageRef";
 import type { AppContext } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
 import type { FinanceActor } from "../services/FinanceLedgerService";
 import { dryRun, apply, batchesPage, linkImportedStudents } from "../services/EximusImportService";
-import type { IFinanceImportBatch } from "../models/FinanceImportBatch";
+import { FinanceImportBatch, type IFinanceImportBatch } from "../models/FinanceImportBatch";
+import { callerHasPermission } from "@scd/shared";
+
+const isControl = (ledger: string): boolean => ledger === "QARD_CONTROL" || ledger === "IOU_CONTROL";
+
+/** Qard/IOU import (and the parties it creates) additionally needs qard:create (D-#799) on top of finance_ledger:create. */
+export function assertQardCreate(ctx: AppContext, ledger: string): void {
+  if (!isControl(ledger)) return;
+  if (!ctx.auth || !callerHasPermission(ctx.auth, "qard:create")) throw new ForbiddenError("Qard/IOU আমদানির জন্য qard:create অনুমতি লাগে");
+}
 
 function actorOf(ctx: AppContext): FinanceActor {
   if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
@@ -71,8 +81,10 @@ builder.mutationField("financeImportEximusDryRun", (t) =>
       from: t.arg.string({ required: false }),
       to: t.arg.string({ required: false }),
     },
-    resolve: async (_root, args, ctx) =>
-      (await dryRun({ csvText: args.csv, fileName: args.fileName, ledger: args.ledger, branch: args.branch ?? null, sidecarText: args.sidecar ?? null, aliasText: args.aliases ?? null, openingSplitText: args.openingSplit ?? null, from: args.from ?? null, to: args.to ?? null }, actorOf(ctx))).batch,
+    resolve: async (_root, args, ctx) => {
+      assertQardCreate(ctx, args.ledger);
+      return (await dryRun({ csvText: args.csv, fileName: args.fileName, ledger: args.ledger, branch: args.branch ?? null, sidecarText: args.sidecar ?? null, aliasText: args.aliases ?? null, openingSplitText: args.openingSplit ?? null, from: args.from ?? null, to: args.to ?? null }, actorOf(ctx))).batch;
+    },
   }),
 );
 
@@ -85,7 +97,13 @@ builder.mutationField("financeImportEximusApply", (t) =>
       "Audited FINANCE_IMPORT_APPLIED.",
     authScopes: { hasPermission: "finance_ledger:create" },
     args: { batchId: t.arg.string({ required: true }) },
-    resolve: async (_root, args, ctx) => (await apply(args.batchId, actorOf(ctx))).batch,
+    resolve: async (_root, args, ctx) => {
+      if (mongoose.isValidObjectId(args.batchId) && args.batchId) {
+        const b = await FinanceImportBatch.findById(args.batchId).select("ledger").lean<{ ledger: string } | null>();
+        if (b) assertQardCreate(ctx, b.ledger);
+      }
+      return (await apply(args.batchId, actorOf(ctx))).batch;
+    },
   }),
 );
 
