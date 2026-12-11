@@ -7,6 +7,7 @@
  * Identity/operational plane; NO corpus path (ADR-005).
  */
 import { releaseLinesForReversedPosting } from "./BankStatementService";
+import { releaseOnlineForReversedReceipt } from "./OnlineSettlementService";
 import {
   FINANCE_PAYMENT_MODES,
   FINANCE_STUDENT_FEE_HEADS,
@@ -251,6 +252,8 @@ export async function reversePosting(
   });
   // S2: a bank-statement line that was matched to this posting goes back to UNMATCHED (with a note).
   await releaseLinesForReversedPosting(original._id.toString());
+  // S3: an online receipt that was settled (bank line or by hand) is released too.
+  await releaseOnlineForReversedReceipt(original._id.toString());
 
   await writeAudit({
     eventKind: "FINANCE_POSTING_REVERSED",
