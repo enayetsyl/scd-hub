@@ -29,6 +29,7 @@ import {
   FINANCE_LEDGER_MOVEMENT_HEADS,
   LEDGER_KINDS,
 } from "@scd/shared";
+import { FinanceSourceSchema, EXIMUS_SOURCE_INDEX, EXIMUS_SOURCE_INDEX_OPTS, type IFinanceSource } from "./financeSource";
 
 export interface IFeeLine {
   head: string;
@@ -60,6 +61,8 @@ export interface IFinancePosting extends Document {
   salaryAdjustments?: ISalaryAdjustment[];
   // --- reversal ---------------------------------------------------------------
   reversesPostingId?: Types.ObjectId | null;
+  /** Where the row came from (APP default; EXIMUS imports carry voucherNo/lineNo/batchId). */
+  source?: IFinanceSource;
   enteredByUserId: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -97,11 +100,14 @@ const FinancePostingSchema = new Schema<IFinancePosting>(
     salaryBaseAmount: { type: Number, default: null },
     salaryAdjustments: { type: [SalaryAdjustmentSchema], default: undefined },
     reversesPostingId: { type: Schema.Types.ObjectId, ref: "FinancePosting", default: null },
+    source: { type: FinanceSourceSchema, default: () => ({ system: "APP" }) },
     enteredByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },
   { timestamps: true },
 );
 
+// An Eximus voucher line can land only once (idempotent re-import).
+FinancePostingSchema.index(EXIMUS_SOURCE_INDEX, EXIMUS_SOURCE_INDEX_OPTS);
 // The snapshot/month reads scan by date; the per-child history keys off studentId.
 FinancePostingSchema.index({ date: 1 });
 FinancePostingSchema.index({ studentId: 1, date: -1 });

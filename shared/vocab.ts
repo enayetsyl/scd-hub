@@ -3716,6 +3716,8 @@ export const FINANCE_INCOME_HEADS = [
   "APPLICATION_FORM_PROSPECTUS",
   "SADAKA",
   "SUBSIDY",
+  "EXAM_FEE",
+  "ID_CARD_FEE",
   "OTHER_FEE",
   "OTHER",
 ] as const;
@@ -3730,6 +3732,8 @@ export const FINANCE_INCOME_HEAD_LABELS_BN: Record<FinanceIncomeHead, string> = 
   APPLICATION_FORM_PROSPECTUS: "আবেদন ফরম ও প্রসপেক্টাস",
   SADAKA: "সাদাকা",
   SUBSIDY: "ভর্তুকি",
+  EXAM_FEE: "পরীক্ষা ফি",
+  ID_CARD_FEE: "আইডি কার্ড ফি",
   OTHER_FEE: "অন্যান্য ফি",
   OTHER: "অন্যান্য",
 };
@@ -3743,6 +3747,8 @@ export const FINANCE_INCOME_HEAD_LABELS_EN: Record<FinanceIncomeHead, string> = 
   APPLICATION_FORM_PROSPECTUS: "Application Form & Prospectus",
   SADAKA: "Sadaka",
   SUBSIDY: "Subsidy",
+  EXAM_FEE: "Exam Fee",
+  ID_CARD_FEE: "ID Card Fee",
   OTHER_FEE: "Other Fee",
   OTHER: "Other",
 };
@@ -3756,6 +3762,7 @@ export const FINANCE_STUDENT_FEE_HEADS = [
   "BOOKS_STATIONERIES",
   "REVISION",
   "TRANSPORT",
+  "APPLICATION_FORM_PROSPECTUS",
   "OTHER",
 ] as const;
 export type FinanceStudentFeeHead = (typeof FINANCE_STUDENT_FEE_HEADS)[number];
@@ -3766,6 +3773,7 @@ export const FINANCE_STUDENT_FEE_HEAD_LABELS_BN: Record<FinanceStudentFeeHead, s
   BOOKS_STATIONERIES: "বই ও স্টেশনারি",
   REVISION: "রিভিশন",
   TRANSPORT: "পরিবহন",
+  APPLICATION_FORM_PROSPECTUS: "আবেদন ফরম ও প্রসপেক্টাস",
   OTHER: "অন্যান্য",
 };
 export const FINANCE_STUDENT_FEE_HEAD_LABELS_EN: Record<FinanceStudentFeeHead, string> = {
@@ -3775,21 +3783,24 @@ export const FINANCE_STUDENT_FEE_HEAD_LABELS_EN: Record<FinanceStudentFeeHead, s
   BOOKS_STATIONERIES: "Books & Stationeries",
   REVISION: "Revision",
   TRANSPORT: "Transport",
+  APPLICATION_FORM_PROSPECTUS: "Application Form & Prospectus",
   OTHER: "Other",
 };
 
 /** The 3 ledger-movement heads (FIN-1 §4; REQ §3). NOT income — kept a separate enum
  *  so FIN-5 budget/actual never counts a deposit/repayment as revenue. Disjoint from
  *  FINANCE_INCOME_HEADS (verifier-checked). */
-export const FINANCE_LEDGER_MOVEMENT_HEADS = ["BANK_DEPOSIT", "QARD_REPAYMENT", "IOU_REPAYMENT"] as const;
+export const FINANCE_LEDGER_MOVEMENT_HEADS = ["BANK_DEPOSIT", "BANK_WITHDRAWAL", "QARD_REPAYMENT", "IOU_REPAYMENT"] as const;
 export type FinanceLedgerMovementHead = (typeof FINANCE_LEDGER_MOVEMENT_HEADS)[number];
 export const FINANCE_LEDGER_MOVEMENT_HEAD_LABELS_BN: Record<FinanceLedgerMovementHead, string> = {
   BANK_DEPOSIT: "ব্যাংক জমা",
+  BANK_WITHDRAWAL: "ব্যাংক থেকে উত্তোলন",
   QARD_REPAYMENT: "কর্জ ফেরত",
   IOU_REPAYMENT: "আইওইউ ফেরত",
 };
 export const FINANCE_LEDGER_MOVEMENT_HEAD_LABELS_EN: Record<FinanceLedgerMovementHead, string> = {
   BANK_DEPOSIT: "Bank Deposit",
+  BANK_WITHDRAWAL: "Bank Withdrawal",
   QARD_REPAYMENT: "Qard Repayment",
   IOU_REPAYMENT: "IOU Repayment",
 };
@@ -3819,6 +3830,8 @@ export const FINANCE_EXPENSE_HEADS = [
   "PICNIC",
   "COMMUNITY",
   "TRAINING",
+  "ASSETS",
+  "ELECTRIC_EQUIPMENT",
   "OTHER",
 ] as const;
 export type FinanceExpenseHead = (typeof FINANCE_EXPENSE_HEADS)[number];
@@ -3844,6 +3857,8 @@ export const FINANCE_EXPENSE_HEAD_LABELS_BN: Record<FinanceExpenseHead, string> 
   PICNIC: "পিকনিক",
   COMMUNITY: "কমিউনিটি",
   TRAINING: "প্রশিক্ষণ",
+  ASSETS: "সম্পদ (আসবাব, বিছানা ইত্যাদি)",
+  ELECTRIC_EQUIPMENT: "বৈদ্যুতিক সরঞ্জাম",
   OTHER: "অন্যান্য",
 };
 export const FINANCE_EXPENSE_HEAD_LABELS_EN: Record<FinanceExpenseHead, string> = {
@@ -3868,6 +3883,8 @@ export const FINANCE_EXPENSE_HEAD_LABELS_EN: Record<FinanceExpenseHead, string> 
   PICNIC: "Picnic",
   COMMUNITY: "Community",
   TRAINING: "Training",
+  ASSETS: "Assets (furniture, bedding…)",
+  ELECTRIC_EQUIPMENT: "Electric Equipment",
   OTHER: "Other",
 };
 
