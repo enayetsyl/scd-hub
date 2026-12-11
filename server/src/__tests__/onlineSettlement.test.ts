@@ -11,7 +11,8 @@ import { BankStatementLine } from "../modules/finance/models/BankStatementLine";
 import { FinancePosting } from "../modules/finance/models/FinancePosting";
 import { OnlineManualSettlement } from "../modules/finance/models/OnlineManualSettlement";
 import { OnlineSettleRun } from "../modules/finance/models/OnlineSettleRun";
-import { planSettlement, withinSettleWindow } from "../modules/finance/onlineSettleMatch";
+import { Audit } from "../modules/platform/models/Audit";
+import { planSettlement, withinSettleWindow, isBeforeCutoff } from "../modules/finance/onlineSettleMatch";
 import {
   autoSettleOnline,
   ambiguousOnlineLines,
@@ -20,6 +21,9 @@ import {
   settleOnlineManual,
   settleOnlineToLine,
   settleOnlineMonthManual,
+  monthSettleBatches,
+  undoOnlineMonthSettle,
+  refreshOnlineAmbiguousLogged,
   unsettleOnline,
   claimForTest,
   onlineNotInBankTotal,
@@ -28,6 +32,11 @@ import {
 import { autoMatchRange, setManualMatch, setLineIgnored } from "../modules/finance/services/BankStatementService";
 import { reversePosting } from "../modules/finance/services/FinanceSnapshotService";
 import { ledgerBalanceAsOf, type FinanceActor } from "../modules/finance/services/FinanceLedgerService";
+
+jest.mock("../modules/finance/onlineSettleMatch", () => {
+  const actual = jest.requireActual("../modules/finance/onlineSettleMatch");
+  return { ...actual, planSettlement: jest.fn(actual.planSettlement) };
+});
 
 let mongo: MongoMemoryServer;
 const userId = new Types.ObjectId();
@@ -63,7 +72,7 @@ let row = 0;
 const credit = (date: string, amount: number) => {
   row += 1;
   return BankStatementLine.create({
-    txnDate: d(date), particulars: "GATEWAY CREDIT", instrumentNo: "", debit: 0, credit: amount, balance: 100000 + row, rowNo: row,
+    txnDate: d(date), particulars: "ACME PAYMENT GATEWAY CREDIT", instrumentNo: "", debit: 0, credit: amount, balance: 100000 + row, rowNo: row,
     importBatch: "b1", importedAt: new Date(), enteredByUserId: userId,
   });
 };
@@ -78,8 +87,8 @@ describe("pure matcher", () => {
     expect(withinSettleWindow(d("2026-11-02"), d("2026-11-01"))).toBe(false);
   });
   test("fee tolerance: credit below the sum by ≤ the limit settles, a bigger gap does not", () => {
-    const ok = planSettlement([{ id: "L", date: d("2026-11-03"), cents: 98_500 }], [R("a", "2026-11-01", 100_000)]);
-    expect(ok.matches).toEqual([{ lineId: "L", receiptIds: ["a"], feeCents: 1_500 }]);
+    const ok = planSettlement([{ id: "L", date: d("2026-11-03"), cents: 99_700 }], [R("a", "2026-11-01", 100_000)]);
+    expect(ok.matches).toEqual([{ lineId: "L", receiptIds: ["a"], feeCents: 300, round: 1 }]);
     const tooBig = planSettlement([{ id: "L", date: d("2026-11-03"), cents: 90_000 }], [R("a", "2026-11-01", 100_000)]);
     expect(tooBig.matches).toEqual([]);
     const over = planSettlement([{ id: "L", date: d("2026-11-03"), cents: 100_100 }], [R("a", "2026-11-01", 100_000)]);
@@ -111,9 +120,9 @@ describe("acceptance scenario", () => {
     const reversedR = await receipt("2026-11-22", 250);
     await reversePosting(id(reversedR), ACTOR);
     // another branch's online money never appears
-    await FinancePosting.create({ date: d("2026-11-02"), kind: "FEE_COLLECTION", mode: "ONLINE", amount: 999, feeLines: [{ head: "TUITION", amount: 999 }], enteredByUserId: userId, source: { system: "EXIMUS", ledger: "ONLINE", branch: "Mohammadpur Branch", voucherNo: "X1", lineNo: 1, dateKey: "2026-11-02" } });
-    const lBatch = await credit("2026-11-05", 4925); // 5000 − 75 fee (1.5 %)
-    const lSingle = await credit("2026-11-07", 3290); // 3333 − 43
+    await FinancePosting.create({ date: d("2026-11-02"), kind: "FEE_COLLECTION", mode: "ONLINE", amount: 999, feeLines: [{ head: "TUITION", amount: 999 }], enteredByUserId: userId, source: { system: "EXIMUS", ledger: "ONLINE", branch: "Other Branch", voucherNo: "X1", lineNo: 1, dateKey: "2026-11-02" } });
+    const lBatch = await credit("2026-11-05", 4990); // 5000 − 10 fee (0.2 %)
+    const lSingle = await credit("2026-11-07", 3320); // 3333 − 13 (0.4 %)
     const lTwin = await credit("2026-11-12", 800);
     return { batch, single, twinA, twinB, never, manual, lBatch, lSingle, lTwin };
   }
@@ -134,12 +143,12 @@ describe("acceptance scenario", () => {
       const row = by.get(id(r))!;
       expect(row.state).toBe("SETTLED");
       expect(row.bankDate).toEqual(d("2026-11-05"));
-      expect(row.batchFee).toBe(75);
+      expect(row.batchFee).toBe(10);
       expect(row.batchSize).toBe(4);
       expect(row.schoolId).toMatch(/^S1/);
     }
     expect(by.get(id(s.single))!.state).toBe("SETTLED");
-    expect(by.get(id(s.single))!.batchFee).toBe(43);
+    expect(by.get(id(s.single))!.batchFee).toBe(13);
     expect(by.get(id(s.manual))!.state).toBe("SETTLED_MANUAL");
     expect(by.get(id(s.manual))!.note).toBe("paid at the bank counter");
     for (const r of [s.twinA, s.twinB, s.never]) expect(by.get(id(r))!.state).toBe("PENDING");
@@ -204,23 +213,23 @@ describe("acceptance scenario", () => {
 describe("one claim model with the bank statement (S2)", () => {
   test("a line S2 matched to a plain BANK posting is not free for S3; a line S3 holds is skipped by S2 and refuses a plain BANK match", async () => {
     const r = await receipt("2026-11-02", 1000);
-    const l = await credit("2026-11-03", 1000);
+    const l = await ledgerLine("2026-11-03", 1000, "SOME CREDIT"); // not gateway money: S2 may take it with a plain posting
     const bankPost = await FinancePosting.create({ date: d("2026-11-03"), kind: "OTHER_INCOME", mode: "BANK", amount: 1000, incomeHead: "TUITION_FEE", enteredByUserId: userId });
     expect(await autoMatchRange(d("2026-11-01"), d("2026-11-30"))).toBe(1); // S2 takes it
     expect((await BankStatementLine.findById(l._id))!.matchStatus).toBe("AUTO");
     expect(await autoSettleOnline(ACTOR)).toMatchObject({ settled: 0 });
     await expect(settleOnlineToLine(id(l), [id(r)], ACTOR)).rejects.toThrow(/not free/i);
 
-    // release S2, let S3 take the line
+    // release S2, let S3 take the line (by hand: it is not a gateway line)
     await setManualMatch(id(l), [], ACTOR);
-    expect(await autoSettleOnline(ACTOR)).toMatchObject({ settled: 1 });
+    await settleOnlineToLine(id(l), [id(r)], ACTOR);
     const held = (await BankStatementLine.findById(l._id))!;
     expect(held.matchStatus).toBe("ONLINE");
     expect(await autoMatchRange(d("2026-11-01"), d("2026-11-30"))).toBe(0); // S2 skips it
     await expect(setManualMatch(id(l), [id(bankPost)], ACTOR)).rejects.toThrow();
     await expect(setLineIgnored(id(l), true, ACTOR)).rejects.toThrow();
     // a receipt can only be held by one line: a second line cannot take it
-    const l2 = await credit("2026-11-04", 1000);
+    const l2 = await ledgerLine("2026-11-04", 1000, "SOME CREDIT");
     await expect(settleOnlineToLine(id(l2), [id(r)], ACTOR)).rejects.toThrow();
   });
 
@@ -269,8 +278,8 @@ describe("fix round — rivals and cost (pure)", () => {
     expect(p.ambiguous).toEqual([{ lineId: "L1", reason: "TOO_MANY_CANDIDATES" }, { lineId: "L2", reason: "RIVAL_LINE" }]);
   });
   test("one fitting set stays ONE set when smaller receipts are left over (no duplicate counted as a second fit)", () => {
-    const p = planSettlement([{ id: "L", date: d("2026-11-05"), cents: 33_000 }], [R("big", "2026-11-04", 33_300), R("s1", "2026-11-04", 5_000), R("s2", "2026-11-04", 4_000)]);
-    expect(p.matches).toEqual([{ lineId: "L", receiptIds: ["big"], feeCents: 300 }]);
+    const p = planSettlement([{ id: "L", date: d("2026-11-05"), cents: 33_200 }], [R("big", "2026-11-04", 33_300), R("s1", "2026-11-04", 5_000), R("s2", "2026-11-04", 4_000)]);
+    expect(p.matches).toEqual([{ lineId: "L", receiptIds: ["big"], feeCents: 100, round: 1 }]);
   });
   test("an AMBIGUOUS line is a rival for a receipt in its window that is not even in its two sets", () => {
     const p = planSettlement(
@@ -292,20 +301,22 @@ describe("fix round — rivals and cost (pure)", () => {
 describe("fix round — only gateway lines (S3) and the bridge (S2)", () => {
   test("default pattern selects gateway names, not a cash deposit / personal transfer; env overrides (invalid → default)", () => {
     const re = gatewayPattern();
-    expect(re.test("TRANSFER(EBLSSL TCSA|Inward EFT Instr. Receive")).toBe(true);
-    expect(re.test("transfer(software shop li|inward eft")).toBe(true);
-    expect(re.test("REMOTE DEPOSIT(. From Remote Br.267")).toBe(false);
-    expect(re.test("CBS:Inter Bank Fund Transfer, From:CITYTOUCH")).toBe(false);
+    expect(re.test("INCOMING TRANSFER FROM ACME SSL PAY BATCH")).toBe(true);
+    expect(re.test("incoming from acme software shop ltd")).toBe(true);
+    expect(re.test("PAYMENT GATEWAY SETTLEMENT 0042")).toBe(true);
+    expect(re.test("CASH DEPOSIT AT BRANCH ZED")).toBe(false);
+    expect(re.test("FUND TRANSFER FROM SOME PERSON")).toBe(false);
+    expect(re.test("MERCHANT PAYOUT")).toBe(false); // bank / mobile-money / bare words are the env pattern's job
     process.env.ONLINE_GATEWAY_PATTERN = "mycustomgw";
     expect(gatewayPattern().test("MYCUSTOMGW batch")).toBe(true);
     process.env.ONLINE_GATEWAY_PATTERN = "([";
-    expect(gatewayPattern().test("SSLCOMMERZ")).toBe(true);
+    expect(gatewayPattern().test("ACME SSL PAY")).toBe(true);
     delete process.env.ONLINE_GATEWAY_PATTERN;
   });
 
   test("a cash deposit line is not taken by S3 (auto); the accountant can still settle it by hand", async () => {
     const r = await receipt("2026-11-02", 1000);
-    const cash = await ledgerLine("2026-11-03", 1000, "REMOTE DEPOSIT(. From Remote Br.267 Mohammadpur");
+    const cash = await ledgerLine("2026-11-03", 1000, "CASH DEPOSIT AT BRANCH ZED");
     expect(await autoSettleOnline(ACTOR)).toMatchObject({ settled: 0 });
     expect((await BankStatementLine.findById(cash._id))!.matchStatus).toBe("UNMATCHED");
     await settleOnlineToLine(id(cash), [id(r)], ACTOR);
@@ -390,25 +401,60 @@ describe("fix round — cut-off, month settle, ages", () => {
     }
   });
 
-  test("settle a month by hand: one note, audited once, only that month's open receipts; a held one is skipped", async () => {
+  test("settle a month by hand: only BEFORE_STATEMENTS receipts, one note, one batch; refused with pending receipts or statement lines", async () => {
     const a = await receipt("2026-01-10", 700);
     await receipt("2026-01-20", 200);
-    const other = await receipt("2026-02-03", 300);
-    const held = await receipt("2026-01-25", 1000);
-    await credit("2026-01-27", 1000);
-    await credit("2026-03-01", 99999); // statement starts Jan 27 → Jan 10/20 are BEFORE, Feb 3 is pending
-    await autoSettleOnline(ACTOR);
+    const other = await receipt("2026-03-03", 300);
+    await credit("2026-03-05", 99999); // statement starts Mar 5 → Jan receipts are BEFORE, Mar 3 is inside the window (pending)
     await expect(settleOnlineMonthManual("2026-01", "  ", ACTOR)).rejects.toThrow(/note/i);
     expect(await settleOnlineMonthManual("2026-01", "statement lost, checked by the principal", ACTOR)).toBe(2);
     const by = new Map((await onlineReceiptsPage({ pageSize: 100 })).rows.map((r) => [r.postingId, r]));
     expect(by.get(id(a))).toMatchObject({ state: "SETTLED_MANUAL", note: "statement lost, checked by the principal" });
-    expect(by.get(id(held))!.state).toBe("SETTLED");
     expect(by.get(id(other))!.state).toBe("PENDING");
     expect(await settleOnlineMonthManual("2026-01", "again", ACTOR)).toBe(0);
     await expect(settleOnlineMonthManual("nope", "x", ACTOR)).rejects.toThrow();
-    // settledAt is a Dhaka date stored at UTC midnight
-    const m = await OnlineManualSettlement.findOne({ postingId: a._id }).lean();
-    expect(m!.settledAt.getTime() % 86_400_000).toBe(0);
+    const m = await OnlineManualSettlement.find({ postingId: a._id }).lean();
+    expect(m[0].settledAt.getTime() % 86_400_000).toBe(0); // a Dhaka date stored at UTC midnight
+    expect(m[0].batchId).toBeTruthy();
+    // a month that has a PENDING receipt, or statement lines, is refused (the money can be matched)
+    await expect(settleOnlineMonthManual("2026-03", "x", ACTOR)).rejects.toThrow(/statement lines/i);
+  });
+
+  test("settle a month by hand is refused when the month still has a pending receipt", async () => {
+    await receipt("2026-01-10", 700);
+    await receipt("2026-01-12", 200);
+    // statement begins 2026-01-14: the first receipt is BEFORE (cut-off 01-09 → 01-10 is NOT before!) — use a later start
+    await credit("2026-02-20", 5000);
+    await receipt("2026-02-17", 100); // inside the window of the Feb 20 line, pending
+    await receipt("2026-02-01", 50);
+    await expect(settleOnlineMonthManual("2026-02", "x", ACTOR)).rejects.toThrow(/statement lines|pending/i);
+    // January: both before statements, no lines, no pending → ok
+    expect(await settleOnlineMonthManual("2026-01", "no statements for January", ACTOR)).toBe(2);
+    // a pending receipt in a statement-less month blocks it
+    await receipt("2026-04-01", 10); // after the statement: pending, month has no lines
+    await expect(settleOnlineMonthManual("2026-04", "x", ACTOR)).rejects.toThrow(/pending/i);
+  });
+
+  test("month settle checks held lines with ONE query, and can be undone as a whole (audited)", async () => {
+    await receipt("2026-01-10", 700);
+    await receipt("2026-01-11", 200);
+    await receipt("2026-01-12", 100);
+    await credit("2026-06-01", 99999);
+    const spy = jest.spyOn(BankStatementLine, "find");
+    expect(await settleOnlineMonthManual("2026-01", "hand", ACTOR)).toBe(3);
+    const heldQueries = (spy.mock.calls as unknown[][]).filter((c) => JSON.stringify(c[0] ?? {}).includes('"onlineReceiptIds":{"$in"'));
+    spy.mockRestore();
+    expect(heldQueries.length).toBe(1);
+    const batches = await monthSettleBatches("2026-01");
+    expect(batches).toHaveLength(1);
+    expect(batches[0]).toMatchObject({ count: 3, note: "hand", month: "2026-01" });
+    expect((await onlineTotals()).beforeStatementsCount).toBe(0);
+    await expect(undoOnlineMonthSettle("nope", ACTOR)).rejects.toThrow();
+    expect(await undoOnlineMonthSettle(batches[0].batchId, ACTOR)).toBe(3);
+    expect(await OnlineManualSettlement.countDocuments({})).toBe(0);
+    expect((await onlineTotals()).beforeStatementsCount).toBe(3);
+    await expect(undoOnlineMonthSettle(batches[0].batchId, ACTOR)).rejects.toThrow(/not found|already/i);
+    expect(await Audit.countDocuments({ "meta.undoMonthSettle": true })).toBe(1);
   });
 
   test("age is counted in Dhaka calendar days", async () => {
@@ -422,11 +468,11 @@ describe("fix round — cut-off, month settle, ages", () => {
 
 describe("fix round — races", () => {
   test("(a) S2 manual match with a plain posting cannot land on a line S3 claimed after it was read", async () => {
-    await receipt("2026-11-02", 1000);
-    const l = await credit("2026-11-03", 1000);
+    const r = await receipt("2026-11-02", 1000);
+    const l = await ledgerLine("2026-11-03", 1000, "SOME CREDIT");
     const plain = await FinancePosting.create({ date: d("2026-11-03"), kind: "OTHER_INCOME", mode: "BANK", amount: 1000, incomeHead: "TUITION_FEE", enteredByUserId: userId });
     const stale = await BankStatementLine.findById(l._id); // S2 has read the line: still UNMATCHED
-    await autoSettleOnline(ACTOR); // S3 claims it in between
+    await settleOnlineToLine(id(l), [id(r)], ACTOR); // S3 claims it in between
     const spy = jest.spyOn(BankStatementLine, "findById").mockResolvedValueOnce(stale as never);
     await expect(setManualMatch(id(l), [id(plain)], ACTOR)).rejects.toThrow(/just claimed/i);
     spy.mockRestore();
@@ -500,5 +546,131 @@ describe("fix round — cost and reversal re-match", () => {
     expect((line.onlineReceiptIds ?? []).map(String)).toEqual([id(r2)]); // re-matched at once, no button
     expect(line.matchStatus).toBe("ONLINE");
     expect((await onlineTotals(null, d("2026-12-11"))).pendingTotal).toBe(0);
+  });
+});
+
+describe("fix round 3", () => {
+  const planMock = planSettlement as unknown as jest.Mock;
+
+  test("1 · a gateway line is bridge-only for S2: a cash-deposit posting of the same amount leaves it UNMATCHED, S3 settles the receipts", async () => {
+    const r = await receipt("2026-11-02", 1000);
+    const gw = await ledgerLine("2026-11-03", 1000, "ACME PAYMENT GATEWAY CREDIT");
+    const cash = await FinancePosting.create({ date: d("2026-11-04"), kind: "OTHER_INCOME", mode: "BANK", amount: 1000, incomeHead: "TUITION_FEE", enteredByUserId: userId });
+    expect(await autoMatchRange(d("2026-11-01"), d("2026-11-30"))).toBe(0);
+    expect((await BankStatementLine.findById(gw._id))!.matchStatus).toBe("UNMATCHED");
+    // the manual S2 claim with a plain posting is refused too
+    await expect(setManualMatch(id(gw), [id(cash)], ACTOR)).rejects.toThrow(/ONLINE→BANK/);
+    expect((await BankStatementLine.findById(gw._id))!.matchedPostingIds).toHaveLength(0);
+    expect(await autoSettleOnline(ACTOR)).toMatchObject({ settled: 1, receiptsSettled: 1 });
+    expect(((await BankStatementLine.findById(gw._id))!.onlineReceiptIds ?? []).map(String)).toEqual([id(r)]);
+  });
+
+  test("2 · month settle: a pending receipt in the month refuses it (error names the count)", async () => {
+    await receipt("2026-04-01", 10);
+    await expect(settleOnlineMonthManual("2026-04", "x", ACTOR)).rejects.toThrow(/1 pending/);
+  });
+
+  test("3 · a failed round-1 claim stops the later rounds (nothing is claimed on it)", async () => {
+    const r1 = await receipt("2026-11-02", 1000);
+    const r2 = await receipt("2026-11-10", 500);
+    const l1 = await credit("2026-11-03", 1000);
+    const l2 = await credit("2026-11-11", 500);
+    planMock.mockReturnValueOnce({
+      matches: [
+        { lineId: id(l1), receiptIds: [id(r1)], feeCents: 0, round: 1 },
+        { lineId: id(l2), receiptIds: [id(r2)], feeCents: 0, round: 2 },
+      ],
+      ambiguous: [],
+    });
+    const spy = jest.spyOn(BankStatementLine, "updateOne").mockResolvedValueOnce({ matchedCount: 0 } as never); // round-1 claim loses a race
+    const res = await autoSettleOnline(ACTOR);
+    spy.mockRestore();
+    expect(res).toMatchObject({ settled: 0, receiptsSettled: 0 });
+    expect((await BankStatementLine.findById(l2._id))!.onlineReceiptIds ?? []).toHaveLength(0);
+    expect((await BankStatementLine.findById(l1._id))!.onlineReceiptIds ?? []).toHaveLength(0);
+  });
+
+  test("5 · default fee tolerance is 0.5 % (cap 3.5), the default gateway pattern names no bank", async () => {
+    const { feeTolerance } = await import("../modules/finance/services/OnlineSettlementService");
+    expect(feeTolerance().pct).toBe(0.5);
+    process.env.ONLINE_FEE_PCT = "9";
+    expect(feeTolerance().pct).toBe(3.5);
+    delete process.env.ONLINE_FEE_PCT;
+    const { DEFAULT_GATEWAY_PATTERN } = await import("../modules/finance/onlineSettleMatch");
+    expect(DEFAULT_GATEWAY_PATTERN).toBe("SSL|SOFTWARE ?SHOP|SHURJO|AAMAR ?PAY|PORT ?WALLET|PAYSTATION|PAYMENT ?GATEWAY");
+    // 0.6 % over is outside the default tolerance, 0.4 % is inside
+    expect(planSettlement([{ id: "L", date: d("2026-11-03"), cents: 99_400 }], [{ id: "a", date: d("2026-11-01"), cents: 100_000 }]).matches).toEqual([]);
+    expect(planSettlement([{ id: "L", date: d("2026-11-03"), cents: 99_600 }], [{ id: "a", date: d("2026-11-01"), cents: 100_000 }]).matches).toHaveLength(1);
+  });
+
+  test("7 · the stored undecided list drops lines no longer free, and is refreshed after a hand settle; a refresh error is logged, not thrown", async () => {
+    await receipt("2026-11-02", 500);
+    await receipt("2026-11-02", 500);
+    const amb = await credit("2026-11-03", 500); // two equal receipts fit → undecided
+    const other = await credit("2026-11-30", 777);
+    await autoSettleOnline(ACTOR);
+    expect((await ambiguousOnlineLines()).map((a) => a.lineId)).toEqual([id(amb)]);
+    // the line gets matched to a plain (non-bridge) posting behind the list's back → no longer free
+    const plain = await FinancePosting.create({ date: d("2026-11-03"), kind: "OTHER_INCOME", mode: "BANK", amount: 500, incomeHead: "TUITION_FEE", enteredByUserId: userId });
+    await BankStatementLine.updateOne({ _id: amb._id }, { $set: { matchStatus: "MANUAL", matchedPostingIds: [plain._id] } });
+    expect(await ambiguousOnlineLines()).toEqual([]);
+    await BankStatementLine.updateOne({ _id: amb._id }, { $set: { matchStatus: "UNMATCHED", matchedPostingIds: [] } });
+    expect((await ambiguousOnlineLines()).map((a) => a.lineId)).toEqual([id(amb)]);
+    // a hand settle refreshes the stored list at once
+    const [first] = await FinancePosting.find({ mode: "ONLINE", kind: "FEE_COLLECTION" }).sort({ _id: 1 });
+    await settleOnlineManual(id(first), "paid", ACTOR);
+    const run = await OnlineSettleRun.findOne({ key: "last" }).lean();
+    expect(run!.trigger).toBe("CHANGE");
+    expect(run!.ambiguous.map((a) => String(a.lineId))).toEqual([]); // one receipt left → the line has ONE fit now, no longer undecided
+    void other;
+    // a failure in the refresh is logged and swallowed
+    const err = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const up = jest.spyOn(OnlineSettleRun, "updateOne").mockRejectedValueOnce(new Error("boom"));
+    await expect(refreshOnlineAmbiguousLogged("UPLOAD")).resolves.toBeUndefined();
+    expect(err).toHaveBeenCalled();
+    up.mockRestore();
+    err.mockRestore();
+  });
+
+  test("8 · cut-off boundary: a receipt on the cut-off day is NOT before the statements AND is inside the first line's window", async () => {
+    expect(isBeforeCutoff(d("2026-11-05"), d("2026-11-05"))).toBe(false);
+    expect(isBeforeCutoff(d("2026-11-04"), d("2026-11-05"))).toBe(true);
+    const onCutoff = await receipt("2026-11-05", 1000); // first line 2026-11-10 → cut-off 2026-11-05
+    const before = await receipt("2026-11-04", 300);
+    await credit("2026-11-10", 1000);
+    const by = new Map((await onlineReceiptsPage({ pageSize: 50 })).rows.map((r) => [r.postingId, r.state]));
+    expect(by.get(id(onCutoff))).toBe("PENDING");
+    expect(by.get(id(before))).toBe("BEFORE_STATEMENTS");
+    expect(withinSettleWindow(d("2026-11-05"), d("2026-11-10"))).toBe(true); // same rule: day 5 is in, day 4 is out
+    expect(withinSettleWindow(d("2026-11-04"), d("2026-11-10"))).toBe(false);
+    expect(await autoSettleOnline(ACTOR)).toMatchObject({ settled: 1 }); // the cut-off-day receipt IS matchable
+  });
+
+  describe("9 · settledAt is the Dhaka calendar date at UTC midnight", () => {
+    const FAKE = ["nextTick", "setImmediate", "setTimeout", "setInterval", "clearTimeout", "clearInterval", "clearImmediate", "queueMicrotask", "performance", "hrtime"] as never;
+    afterEach(() => jest.useRealTimers());
+    test("23:30 Dhaka on the 5th (17:30 UTC) → the 5th, not the 6th; 00:30 Dhaka on the 6th → the 6th", async () => {
+      const r = await receipt("2026-03-01", 100);
+      const r2 = await receipt("2026-03-02", 100);
+      jest.useFakeTimers({ now: new Date("2026-03-05T17:30:00.000Z"), doNotFake: FAKE });
+      await settleOnlineManual(id(r), "late evening", ACTOR);
+      jest.setSystemTime(new Date("2026-03-05T18:30:00.000Z")); // 00:30 on the 6th in Dhaka
+      await settleOnlineManual(id(r2), "after midnight", ACTOR);
+      jest.useRealTimers();
+      expect((await OnlineManualSettlement.findOne({ postingId: r._id }).lean())!.settledAt.toISOString()).toBe("2026-03-05T00:00:00.000Z");
+      expect((await OnlineManualSettlement.findOne({ postingId: r2._id }).lean())!.settledAt.toISOString()).toBe("2026-03-06T00:00:00.000Z");
+    });
+  });
+
+  test("10 · planning cost: thousands of receipts × hundreds of lines finish fast and agree with a small hand-check", () => {
+    const receipts = Array.from({ length: 3000 }, (_, i) => ({ id: `r${i}`, date: new Date(Date.UTC(2026, 0, 1) + (i % 300) * 86_400_000), cents: 10_000 + i * 7 }));
+    const lines = Array.from({ length: 300 }, (_, i) => ({ id: `l${i}`, date: new Date(Date.UTC(2026, 0, 3) + i * 86_400_000), cents: 99_999_999 }));
+    const t0 = Date.now();
+    const p = planSettlement(lines, receipts);
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(p.matches).toEqual([]);
+    // a window slice is exact: receipt on day 0, line on day 5 → inside; line on day 6 → outside
+    const one = (lineDay: number) => planSettlement([{ id: "L", date: new Date(Date.UTC(2026, 0, 1 + lineDay)), cents: 5_000 }], [{ id: "a", date: d("2026-01-01"), cents: 5_000 }]).matches.length;
+    expect([one(0), one(5), one(6)]).toEqual([1, 1, 0]);
   });
 });

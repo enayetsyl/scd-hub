@@ -104,3 +104,29 @@ export const SETTLE_ONLINE_MONTH_MANUAL = gql<{ settleOnlineMonthManual: number 
     settleOnlineMonthManual(month: $month, note: $note)
   }
 `;
+
+export interface OnlineMonthBatchT {
+  batchId: string;
+  month: string;
+  note: string;
+  settledAt: string;
+  count: number;
+}
+
+export const ONLINE_MONTH_SETTLE_BATCHES_QUERY = gql<{ onlineMonthSettleBatches: OnlineMonthBatchT[] }, { month: string | null }>`
+  query OnlineMonthSettleBatches($month: String) {
+    onlineMonthSettleBatches(month: $month) {
+      batchId
+      month
+      note
+      settledAt
+      count
+    }
+  }
+`;
+
+export const UNDO_ONLINE_MONTH_SETTLE = gql<{ undoOnlineMonthSettle: number }, { batchId: string }>`
+  mutation UndoOnlineMonthSettle($batchId: String!) {
+    undoOnlineMonthSettle(batchId: $batchId)
+  }
+`;

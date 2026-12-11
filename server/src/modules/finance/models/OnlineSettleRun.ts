@@ -19,7 +19,7 @@ export interface IOnlineSettleRunLine {
 export interface IOnlineSettleRun extends Document {
   key: string;
   ranAt: Date;
-  trigger: "UPLOAD" | "ON_DEMAND";
+  trigger: "UPLOAD" | "ON_DEMAND" | "CHANGE";
   ambiguous: IOnlineSettleRunLine[];
 }
 
@@ -27,7 +27,7 @@ const OnlineSettleRunSchema = new Schema<IOnlineSettleRun>(
   {
     key: { type: String, required: true, unique: true, default: "last" },
     ranAt: { type: Date, required: true },
-    trigger: { type: String, enum: ["UPLOAD", "ON_DEMAND"], required: true },
+    trigger: { type: String, enum: ["UPLOAD", "ON_DEMAND", "CHANGE"], required: true },
     ambiguous: {
       type: [
         new Schema(

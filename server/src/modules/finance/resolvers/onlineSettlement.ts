@@ -17,6 +17,9 @@ import {
   unsettleOnline,
   settleOnlineToLine,
   settleOnlineMonthManual,
+  monthSettleBatches,
+  undoOnlineMonthSettle,
+  type MonthSettleBatch,
   type OnlineReceiptRow,
   type OnlineTotals,
   type AmbiguousLine,
@@ -79,6 +82,18 @@ AmbiguousRef.implement({
   }),
 });
 
+const MonthBatchRef = builder.objectRef<MonthSettleBatch>("OnlineMonthSettleBatch");
+MonthBatchRef.implement({
+  description: "One \"settle a month by hand\" action that can still be undone as a whole.",
+  fields: (t) => ({
+    batchId: t.exposeID("batchId"),
+    month: t.exposeString("month"),
+    note: t.exposeString("note"),
+    settledAt: t.string({ resolve: (r) => r.settledAt.toISOString() }),
+    count: t.exposeInt("count"),
+  }),
+});
+
 const AutoRef = builder.objectRef<AutoSettleResult>("OnlineAutoSettleResult");
 AutoRef.implement({
   fields: (t) => ({
@@ -117,6 +132,16 @@ builder.queryField("onlineSettlementAmbiguous", (t) =>
   }),
 );
 
+builder.queryField("onlineMonthSettleBatches", (t) =>
+  t.field({
+    type: [MonthBatchRef],
+    description: "Month settles done by hand that can still be undone (newest first; optional month YYYY-MM). Requires reconciliation:view.",
+    authScopes: { hasPermission: "reconciliation:view" },
+    args: { month: t.arg.string({ required: false }) },
+    resolve: (_root, args) => monthSettleBatches(args.month),
+  }),
+);
+
 builder.mutationField("autoSettleOnlinePayments", (t) =>
   t.field({
     type: AutoRef,
@@ -149,10 +174,19 @@ builder.mutationField("unsettleOnlineReceipt", (t) =>
 
 builder.mutationField("settleOnlineMonthManual", (t) =>
   t.int({
-    description: "Mark every not-yet-settled online receipt of one month (YYYY-MM) as reached the bank, by hand, with ONE note; returns how many. Audited. Requires reconciliation:create.",
+    description: "Mark the month's before-statements online receipts (YYYY-MM) as reached the bank, by hand, with ONE note; refused when the month has pending receipts or statement lines; returns how many. Audited. Requires reconciliation:create.",
     authScopes: { hasPermission: "reconciliation:create" },
     args: { month: t.arg.string({ required: true }), note: t.arg.string({ required: true }) },
     resolve: (_root, args, ctx) => settleOnlineMonthManual(args.month, args.note, actorOf(ctx)),
+  }),
+);
+
+builder.mutationField("undoOnlineMonthSettle", (t) =>
+  t.int({
+    description: "Undo a hand month settle as a whole (by its batch id): its receipts go back to before-statements / pending; returns how many. Audited. Requires reconciliation:create.",
+    authScopes: { hasPermission: "reconciliation:create" },
+    args: { batchId: t.arg.string({ required: true }) },
+    resolve: (_root, args, ctx) => undoOnlineMonthSettle(args.batchId, actorOf(ctx)),
   }),
 );
 

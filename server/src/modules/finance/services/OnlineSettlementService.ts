@@ -15,10 +15,10 @@
  * Reversal of a receipt, or of the bridge transfer, releases the claim.
  *
  * Environment (all optional):
- *   ONLINE_FEE_PCT          gateway-fee tolerance, percent of the bank credit (default 2; the real files showed 0 %)
+ *   ONLINE_FEE_PCT          gateway-fee tolerance, percent of the bank credit (default 0.5, capped at 3.5; the real files showed 0 %)
  *   ONLINE_FEE_ABS          fixed extra fee tolerance in taka (default 0)
  *   ONLINE_GATEWAY_PATTERN  case-insensitive regex; S3 auto-claims only credit lines whose particulars match
- *                           (default DEFAULT_GATEWAY_PATTERN below; an invalid regex falls back to it)
+ *                           (default DEFAULT_GATEWAY_PATTERN: payment-gateway names, no bank names; an invalid regex falls back to it)
  *   ONLINE_SETTLE_FROM      YYYY-MM-DD; receipts dated before it (or before the first uploaded statement line − 5 days,
  *                           whichever is later) are BEFORE_STATEMENTS — not pending
  * Identity/operational plane; no corpus path (ADR-005).
@@ -37,12 +37,19 @@ import {
   settleFee,
   withinSettleWindow,
   isOnlineBridge,
+  isBeforeCutoff,
+  isGatewayLine,
+  gatewayPattern,
+  DEFAULT_GATEWAY_PATTERN,
+  MAX_FEE_PCT,
   DEFAULT_FEE_TOLERANCE,
   SETTLE_WINDOW_DAYS,
   type FeeTolerance,
   type SettlePlan,
 } from "../onlineSettleMatch";
 import { monthRange } from "./BankStatementService";
+
+export { gatewayPattern, DEFAULT_GATEWAY_PATTERN };
 import { writeAudit } from "../../platform/services/AuditService";
 import { pageOf, type Page, type PageArgs } from "../../../lib/paging";
 
@@ -60,20 +67,6 @@ const dhakaDateAtUtcMidnight = (d: Date) => new Date(`${dhakaDayKey(d)}T00:00:00
 const dayNumber = (d: Date) => Math.floor(dhakaDateAtUtcMidnight(d).getTime() / DAY_MS);
 /** Whole Dhaka calendar days from `from` to `now`. */
 const ageInDays = (from: Date, now: Date) => Math.max(0, dayNumber(now) - dayNumber(from));
-
-/**
- * Which bank credit lines S3 may claim on its own: those whose particulars match ONLINE_GATEWAY_PATTERN
- * (case-insensitive regex). The default names the payment gateways / mobile-money services the school's
- * online money arrives through. An invalid env value falls back to the default.
- */
-export const DEFAULT_GATEWAY_PATTERN = "EBLSSL|SSL ?COMMERZ|SSL ?WIRELESS|SOFTWARE SHOP|SHURJO|AAMAR ?PAY|PORT ?WALLET|PAYSTATION|UPAY|B-?KASH|NAGAD|ROCKET|PAYMENT GATEWAY|GATEWAY|MERCHANT";
-export function gatewayPattern(): RegExp {
-  const raw = process.env.ONLINE_GATEWAY_PATTERN;
-  if (raw && raw.trim()) {
-    try { return new RegExp(raw.trim(), "i"); } catch { /* fall through to the default */ }
-  }
-  return new RegExp(DEFAULT_GATEWAY_PATTERN, "i");
-}
 
 /** ONLINE_SETTLE_FROM (YYYY-MM-DD) — receipts dated before it are out of scope. */
 function settleFromEnv(): Date | null {
@@ -95,11 +88,11 @@ async function settleCutoff(): Promise<Date | null> {
   return fromStatement ?? fromEnv;
 }
 
-/** Gateway-fee tolerance: ONLINE_FEE_PCT (default 2) + ONLINE_FEE_ABS in taka (default 0). */
+/** Gateway-fee tolerance: ONLINE_FEE_PCT (default 0.5, capped at 3.5) + ONLINE_FEE_ABS in taka (default 0). */
 export function feeTolerance(): FeeTolerance {
   const num = (v: string | undefined, dflt: number) => (v != null && v.trim() !== "" && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : dflt);
   return {
-    pct: num(process.env.ONLINE_FEE_PCT, DEFAULT_FEE_TOLERANCE.pct),
+    pct: Math.min(MAX_FEE_PCT, num(process.env.ONLINE_FEE_PCT, DEFAULT_FEE_TOLERANCE.pct)),
     absCents: Math.round(num(process.env.ONLINE_FEE_ABS, DEFAULT_FEE_TOLERANCE.absCents / 100) * 100),
   };
 }
@@ -207,7 +200,7 @@ async function allRows(now: Date = new Date()): Promise<OnlineReceiptRow[]> {
     const id = String(r._id);
     const hold = holds.get(id);
     const man = manualBy.get(id);
-    const state: OnlineState = hold ? "SETTLED" : man ? "SETTLED_MANUAL" : cutoff && r.date < cutoff ? "BEFORE_STATEMENTS" : "PENDING";
+    const state: OnlineState = hold ? "SETTLED" : man ? "SETTLED_MANUAL" : isBeforeCutoff(r.date, cutoff) ? "BEFORE_STATEMENTS" : "PENDING";
     const head = r.kind === "FEE_COLLECTION" ? (r.feeLines ?? []).map((f) => f.head).join(", ") : (r.incomeHead ?? "");
     return {
       postingId: id,
@@ -308,7 +301,7 @@ async function bridgeIdsOf(lines: readonly LineDoc[]): Promise<Set<string>> {
 function lineIsFree(line: LineDoc, bridges: Set<string>, opts: { gatewayOnly: boolean }): boolean {
   if (!(line.credit > 0) || line.debit > 0) return false;
   if ((line.onlineReceiptIds?.length ?? 0) > 0) return false;
-  if (line.matchStatus === "UNMATCHED") return !opts.gatewayOnly || gatewayPattern().test(line.particulars ?? "");
+  if (line.matchStatus === "UNMATCHED") return !opts.gatewayOnly || isGatewayLine(line.particulars);
   if (line.matchStatus !== "AUTO" && line.matchStatus !== "MANUAL") return false;
   const ids = (line.matchedPostingIds ?? []).map(String);
   return ids.length > 0 && ids.every((id) => bridges.has(id));
@@ -329,7 +322,7 @@ async function freeReceipts() {
   const manualIds = new Set(manual.map((m) => String(m.postingId)));
   const cutoff = await settleCutoff();
   // Receipts older than the statements can never be matched to a line: out of the pool.
-  return receipts.filter((r) => !holds.has(String(r._id)) && !manualIds.has(String(r._id)) && !(cutoff && r.date < cutoff));
+  return receipts.filter((r) => !holds.has(String(r._id)) && !manualIds.has(String(r._id)) && !isBeforeCutoff(r.date, cutoff));
 }
 
 export interface AmbiguousLine {
@@ -379,7 +372,7 @@ function describeAmbiguous(plan: OnlinePlan, receipts: Array<{ date: Date; amoun
   });
 }
 
-async function storeAmbiguous(list: AmbiguousLine[], trigger: "UPLOAD" | "ON_DEMAND"): Promise<void> {
+async function storeAmbiguous(list: AmbiguousLine[], trigger: "UPLOAD" | "ON_DEMAND" | "CHANGE"): Promise<void> {
   await OnlineSettleRun.updateOne(
     { key: "last" },
     { $set: { ranAt: new Date(), trigger, ambiguous: list.map((a) => ({ ...a, lineId: oid(a.lineId) })) } },
@@ -391,7 +384,7 @@ async function storeAmbiguous(list: AmbiguousLine[], trigger: "UPLOAD" | "ON_DEM
  * Re-run the matcher over everything free and store the undecided lines — called after a statement upload
  * (writes NO claim; only refreshes the list) and by the on-demand auto-settle.
  */
-export async function refreshOnlineAmbiguous(trigger: "UPLOAD" | "ON_DEMAND" = "UPLOAD"): Promise<AmbiguousLine[]> {
+export async function refreshOnlineAmbiguous(trigger: "UPLOAD" | "ON_DEMAND" | "CHANGE" = "UPLOAD"): Promise<AmbiguousLine[]> {
   const list = await computeAmbiguous();
   await storeAmbiguous(list, trigger);
   return list;
@@ -406,10 +399,23 @@ export async function ambiguousOnlineLines(): Promise<AmbiguousLine[]> {
   const run = await OnlineSettleRun.findOne({ key: "last" }).lean<{ ambiguous: Array<AmbiguousLine & { lineId: Types.ObjectId }> }>();
   if (!run) return refreshOnlineAmbiguous("ON_DEMAND");
   if (run.ambiguous.length === 0) return [];
-  const still = new Set(
-    (await BankStatementLine.find({ _id: { $in: run.ambiguous.map((a) => a.lineId) }, "onlineReceiptIds.0": { $exists: false }, matchStatus: { $in: ["UNMATCHED", "AUTO", "MANUAL"] } }).select("_id").lean<Array<{ _id: Types.ObjectId }>>()).map((l) => String(l._id)),
-  );
+  // Keep only lines that are STILL free for the matcher (one bridge lookup for all of them).
+  const lines = (await BankStatementLine.find({ _id: { $in: run.ambiguous.map((a) => a.lineId) } })) as LineDoc[];
+  const bridges = await bridgeIdsOf(lines);
+  const still = new Set(lines.filter((l) => lineIsFree(l, bridges, { gatewayOnly: true })).map((l) => String(l._id)));
   return run.ambiguous.filter((a) => still.has(String(a.lineId))).map((a) => ({ ...a, lineId: String(a.lineId) }));
+}
+
+/**
+ * Refresh the stored undecided list after something changed (receipt import, reversal, hand settle, month
+ * settle). A failure is logged, never thrown — the change itself already stands.
+ */
+export async function refreshOnlineAmbiguousLogged(trigger: "UPLOAD" | "CHANGE" = "CHANGE"): Promise<void> {
+  try {
+    await refreshOnlineAmbiguous(trigger);
+  } catch (err) {
+    console.error("[OnlineSettlementService] refreshing the undecided online-payment list failed (the change stands):", err);
+  }
 }
 
 // --- claim / release --------------------------------------------------------------------------
@@ -489,9 +495,15 @@ export async function autoSettleOnline(actor: FinanceActor): Promise<AutoSettleR
   const byId = new Map(plan.lines.map((l) => [String(l._id), l]));
   let settled = 0;
   let receiptsSettled = 0;
+  // Matches come in planning rounds; a later round's answer was reached only because the earlier rounds'
+  // receipts left the pool. When a claim fails (guard, reversal rollback, race) the later rounds are NOT
+  // claimed on that basis — they stay undecided and the list below is re-planned from fresh data.
+  let failedRound = Infinity;
   for (const m of plan.matches) {
+    if (m.round > failedRound) break;
     const ok = await claim(byId.get(m.lineId)!, m.receiptIds, m.feeCents, "AUTO");
     if (ok) { settled++; receiptsSettled += m.receiptIds.length; }
+    else failedRound = Math.min(failedRound, m.round);
   }
   // The undecided list is what the screen shows: store this run's (minus the lines just settled).
   const receipts = await freeReceipts();
@@ -532,6 +544,7 @@ export async function settleOnlineManual(postingId: string, note: string, actor:
     throw new FinanceError("এই রশিদ এইমাত্র ব্যাংক লাইনে মেলানো হয়েছে — just settled by a bank line");
   }
   await writeAudit({ eventKind: "BANK_STATEMENT_MATCHED", actorId: actor.userId, actorRole: actor.role, targetId: oid(postingId), targetKind: "FinancePosting", meta: { manual: true, settled: true } });
+  await refreshOnlineAmbiguousLogged();
 }
 
 /**
@@ -550,6 +563,7 @@ export async function unsettleOnline(postingId: string, note: string | null | un
   }
   if (released === 0) throw new FinanceError("এই রশিদ ব্যাংকে আসা হিসেবে চিহ্নিত নয় — it is not marked as settled");
   await writeAudit({ eventKind: "BANK_STATEMENT_MATCHED", actorId: actor.userId, actorRole: actor.role, targetId: oid(postingId), targetKind: "FinancePosting", meta: { settled: false, released, note: (note ?? "").trim().slice(0, 300) || null } });
+  await refreshOnlineAmbiguousLogged();
   return released;
 }
 
@@ -575,6 +589,7 @@ export async function settleOnlineToLine(lineId: string, postingIds: string[], a
   if (fee === null) throw new FinanceError("অঙ্ক মেলে না — রশিদের যোগফল ব্যাংক জমার সমান বা সামান্য (ফি পরিমাণ) বেশি হতে হবে — the receipts must add up to the credit plus at most the gateway fee");
   if (!(await claim(line, ids, fee, "MANUAL"))) throw new FinanceError("এইমাত্র অন্যভাবে মেলানো হয়েছে — just claimed elsewhere");
   await writeAudit({ eventKind: "BANK_STATEMENT_MATCHED", actorId: actor.userId, actorRole: actor.role, targetId: line._id, targetKind: "BankStatementLine", meta: { receipts: ids.length, fee: fee / 100, manual: true } });
+  await refreshOnlineAmbiguousLogged();
   return (await BankStatementLine.findById(lineId))!;
 }
 
@@ -592,6 +607,8 @@ export async function releaseOnlineForReversedReceipt(postingId: string): Promis
     await BankStatementLine.updateOne({ _id: line._id }, [{ $set: { note: { $concat: [{ $ifNull: ["$note", ""] }, { $cond: [{ $gt: [{ $strLenCP: { $ifNull: ["$note", ""] } }, 0] }, " · ", ""] }, "settled receipt was reversed"] } } }]);
     await rematchLine(String(line._id));
   }
+  // An online receipt leaving the pool (settled or not) changes what the matcher can decide.
+  if (n > 0 || (await FinancePosting.exists({ _id: oid(postingId), mode: "ONLINE" }))) await refreshOnlineAmbiguousLogged();
   return n;
 }
 
@@ -604,32 +621,85 @@ async function rematchLine(lineId: string): Promise<boolean> {
   return claim(l, m.receiptIds, m.feeCents, "AUTO");
 }
 
+async function monthSettleScope(month: string) {
+  const { from, to } = monthRange(month);
+  const rows = (await allRows()).filter((r) => r.date >= from && r.date <= to);
+  const before = rows.filter((r) => r.state === "BEFORE_STATEMENTS");
+  return {
+    before,
+    pendingCount: rows.filter((r) => r.state === "PENDING").length,
+    hasStatementLines: !!(await BankStatementLine.exists({ txnDate: { $gte: from, $lte: to } })),
+  };
+}
 /**
- * "Settle a month by hand": every receipt of the month that is not yet settled (pending, or older than the
- * statements) is marked reached-the-bank with ONE note — for months whose statement was never uploaded.
- * One audit row for the whole action. Returns how many receipts were marked.
+ * "Settle a month by hand": the month's BEFORE_STATEMENTS receipts (those older than any uploaded statement
+ * — nothing to match against) are marked reached-the-bank with ONE note and ONE batch id. REFUSED when the
+ * month has a PENDING receipt or has statement lines: that money can be matched, so it must not be waved
+ * through. One audit row. The batch can be undone as a whole (undoOnlineMonthSettle). Returns the count.
  */
 export async function settleOnlineMonthManual(month: string, note: string, actor: FinanceActor): Promise<number> {
   const clean = (note ?? "").trim().slice(0, 300);
   if (!clean) throw new FinanceError("টীকা লিখুন — a note is required");
-  const { from, to } = monthRange(month);
-  const rows = (await allRows()).filter((r) => r.date >= from && r.date <= to && (r.state === "PENDING" || r.state === "BEFORE_STATEMENTS"));
+  const sc = await monthSettleScope(month);
+  if (sc.hasStatementLines) throw new FinanceError("এই মাসের ব্যাংক স্টেটমেন্ট আছে — মিলিয়ে নিন, হাতে একসাথে নয় — this month has statement lines; match them instead");
+  if (sc.pendingCount > 0) throw new FinanceError(`এই মাসে ${sc.pendingCount}টি অপেক্ষমাণ রশিদ আছে — আগে সেগুলো মেলান — this month still has ${sc.pendingCount} pending receipt(s)`);
+  const batchId = new Types.ObjectId();
   const settledAt = dhakaDateAtUtcMidnight(new Date());
-  let marked = 0;
-  for (const r of rows) {
+  const made: string[] = [];
+  for (const r of sc.before) {
     try {
-      await OnlineManualSettlement.create({ postingId: oid(r.postingId), note: clean, settledAt, settledByUserId: oid(actor.userId) });
+      await OnlineManualSettlement.create({ postingId: oid(r.postingId), note: clean, settledAt, settledByUserId: oid(actor.userId), batchId });
+      made.push(r.postingId);
     } catch (e) {
       if (isDuplicateKey(e)) continue;
       throw e;
     }
-    // a bank-line claim that landed in between wins (same rule as the single hand settle)
-    if ((await holdsByReceipt()).has(r.postingId)) {
-      await OnlineManualSettlement.deleteOne({ postingId: oid(r.postingId) });
-      continue;
-    }
-    marked++;
   }
-  await writeAudit({ eventKind: "BANK_STATEMENT_MATCHED", actorId: actor.userId, actorRole: actor.role, targetKind: "FinancePosting", meta: { manual: true, settled: true, month, receipts: marked, note: clean } });
+  // a bank-line claim that landed in between wins (same rule as the single hand settle) — ONE query for the month
+  let marked = made.length;
+  if (made.length) {
+    const held = await BankStatementLine.find({ onlineReceiptIds: { $in: made.map(oid) } }).select("onlineReceiptIds").lean<Array<{ onlineReceiptIds: Types.ObjectId[] }>>();
+    const heldIds = new Set(held.flatMap((l) => l.onlineReceiptIds.map(String)));
+    const lost = made.filter((id) => heldIds.has(id));
+    if (lost.length) {
+      await OnlineManualSettlement.deleteMany({ postingId: { $in: lost.map(oid) }, batchId });
+      marked -= lost.length;
+    }
+  }
+  await writeAudit({ eventKind: "BANK_STATEMENT_MATCHED", actorId: actor.userId, actorRole: actor.role, targetId: batchId, targetKind: "FinancePosting", meta: { manual: true, settled: true, month, receipts: marked, batchId: String(batchId), note: clean } });
+  await refreshOnlineAmbiguousLogged();
   return marked;
+}
+
+export interface MonthSettleBatch {
+  batchId: string;
+  month: string;
+  note: string;
+  settledAt: Date;
+  count: number;
+}
+
+/** Month settles that can still be undone (newest first). */
+export async function monthSettleBatches(month?: string | null): Promise<MonthSettleBatch[]> {
+  const rows = await OnlineManualSettlement.aggregate<{ _id: Types.ObjectId; note: string; settledAt: Date; count: number; first: Types.ObjectId }>([
+    { $match: { batchId: { $ne: null } } },
+    { $group: { _id: "$batchId", note: { $first: "$note" }, settledAt: { $first: "$settledAt" }, count: { $sum: 1 }, first: { $first: "$postingId" } } },
+    { $sort: { settledAt: -1, _id: -1 } },
+    { $limit: 100 },
+  ]);
+  const posts = await FinancePosting.find({ _id: { $in: rows.map((r) => r.first) } }).select("date").lean<Array<{ _id: Types.ObjectId; date: Date }>>();
+  const dateOf = new Map(posts.map((p) => [String(p._id), p.date]));
+  const out = rows.map((r) => ({ batchId: String(r._id), month: (dateOf.get(String(r.first)) ? dhakaDayKey(dateOf.get(String(r.first))!).slice(0, 7) : ""), note: r.note, settledAt: r.settledAt, count: r.count }));
+  return month ? out.filter((b) => b.month === month) : out;
+}
+
+/** Undo a month settle as a whole: its receipts go back to BEFORE_STATEMENTS / PENDING. Audited. Returns how many. */
+export async function undoOnlineMonthSettle(batchId: string, actor: FinanceActor): Promise<number> {
+  if (!batchId || !isValidObjectId(batchId)) throw new FinanceError("ব্যাচ বৈধ নয় — invalid batch id");
+  const res = await OnlineManualSettlement.deleteMany({ batchId: oid(batchId) });
+  const n = res.deletedCount ?? 0;
+  if (n === 0) throw new FinanceError("এই মাসিক নিষ্পত্তি পাওয়া যায়নি বা আগেই ফেরানো — that month settle was not found or is already undone");
+  await writeAudit({ eventKind: "BANK_STATEMENT_MATCHED", actorId: actor.userId, actorRole: actor.role, targetId: oid(batchId), targetKind: "FinancePosting", meta: { manual: true, settled: false, undoMonthSettle: true, batchId, receipts: n } });
+  await refreshOnlineAmbiguousLogged();
+  return n;
 }

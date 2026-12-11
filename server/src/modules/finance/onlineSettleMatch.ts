@@ -4,7 +4,7 @@
  *
  * The gateway pays the school's bank account in batches: one credit line = ONE or SEVERAL online
  * receipts, minus a small gateway fee. A line settles a set of receipts when
- *   • every receipt is dated 0–5 days BEFORE the line (the money reaches the bank after the payment),
+ *   • every receipt is dated 0–5 days BEFORE the line, both days inclusive (the money reaches the bank after the payment),
  *   • Σ receipts ≥ credit and Σ receipts − credit ≤ the fee tolerance (the difference is shown as "fee").
  * NEVER guess: when more than one set fits a line (or two lines fit the same receipts) the line is
  * AMBIGUOUS — it stays unsettled for the accountant. Answers are taken in rounds; a settled line's
@@ -38,15 +38,26 @@ export interface FeeTolerance {
   absCents: number;
 }
 
-/** Defaults: up to 2 % of the credit (gateway fees are ~1–2 %), no fixed extra. Env-overridable by the service. */
-export const DEFAULT_FEE_TOLERANCE: FeeTolerance = { pct: 2, absCents: 0 };
+/** Defaults: up to 0.5 % of the credit (the real statements showed no fee at all), no fixed extra. Env-overridable by the service. */
+export const DEFAULT_FEE_TOLERANCE: FeeTolerance = { pct: 0.5, absCents: 0 };
+/** The most the fee tolerance may be set to by env — a bigger value is capped to this. */
+export const MAX_FEE_PCT = 3.5;
 
 export const feeLimitCents = (creditCents: number, tol: FeeTolerance) =>
   Math.round((creditCents * Math.max(0, tol.pct)) / 100) + Math.max(0, Math.round(tol.absCents));
 
 const utcDay = (d: Date) => Math.floor(d.getTime() / DAY_MS);
 
-/** THE window rule: bank date 0–5 whole days after the receipt date. Shared by auto and manual. */
+export const settleDay = utcDay;
+
+/**
+ * THE cut-off rule (one inclusive choice, shared with the window): a receipt is BEFORE the statements only
+ * when its day is strictly before the cut-off day. The cut-off day itself (= first statement line − 5 days)
+ * is the first day a receipt can still be inside that line's 0–5 day window, so it is NOT before.
+ */
+export const isBeforeCutoff = (receiptDate: Date, cutoff: Date | null) => cutoff != null && utcDay(receiptDate) < utcDay(cutoff);
+
+/** THE window rule: bank date 0–5 whole days after the receipt date (both ends inclusive). Shared by auto and manual. */
 export const withinSettleWindow = (receiptDate: Date, lineDate: Date) => {
   const diff = utcDay(lineDate) - utcDay(receiptDate);
   return diff >= 0 && diff <= SETTLE_WINDOW_DAYS;
@@ -98,6 +109,8 @@ export interface SettleMatch {
   receiptIds: string[];
   /** Σ receipts − credit, paisa (≥ 0). */
   feeCents: number;
+  /** 1-based planning round: a later round's answer was reached only after the earlier rounds' receipts left the pool. */
+  round: number;
 }
 export interface SettleAmbiguous {
   lineId: string;
@@ -131,20 +144,41 @@ export function planSettlement(
   opts: PlanOptions = {},
 ): SettlePlan {
   const budget = opts.stepBudget ?? SUBSET_STEP_BUDGET;
-  let freeReceipts = [...receipts].filter((r) => r.cents > 0);
+  // Receipts are sorted by day ONCE; a line's window is then a binary-searched slice of this array.
+  const sorted = [...receipts].filter((r) => r.cents > 0).sort((a, b) => utcDay(a.date) - utcDay(b.date) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const days = sorted.map((r) => utcDay(r.date));
+  const lowerBound = (day: number) => {
+    let lo = 0, hi = days.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (days[mid] < day) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
+  const taken = new Set<string>();
   let todo = [...lines].filter((l) => l.cents > 0);
   const matches: SettleMatch[] = [];
   let ambiguous = new Map<string, SettleAmbiguous["reason"]>();
+  // A line whose pool is unchanged since the last round keeps its last verdict (no second search).
+  const memo = new Map<string, { key: string; round: Round }>();
 
-  for (;;) {
+  for (let roundNo = 1; ; roundNo++) {
     const rounds: Round[] = todo.map((line) => {
-      const pool = freeReceipts.filter((r) => withinSettleWindow(r.date, line.date));
+      const day = utcDay(line.date);
+      const pool: SettleReceipt[] = [];
+      for (let i = lowerBound(day - SETTLE_WINDOW_DAYS); i < sorted.length && days[i] <= day; i++) if (!taken.has(sorted[i].id)) pool.push(sorted[i]);
+      const key = pool.map((r) => r.id).join("|");
+      const seen = memo.get(line.id);
+      if (seen && seen.key === key) return seen.round;
       const reach = new Set(pool.map((r) => r.id));
-      if (pool.length === 0) return { line, verdict: "NONE" as const, sets: [], reach };
-      if (pool.length > MAX_SETTLE_POOL) return { line, verdict: "TOO_MANY" as const, sets: [], reach };
-      const { sets, overBudget } = solutions(pool, line.cents, line.cents + feeLimitCents(line.cents, tol), budget);
-      if (overBudget) return { line, verdict: "TOO_MANY" as const, sets: [], reach };
-      return { line, verdict: sets.length === 0 ? ("NONE" as const) : sets.length === 1 ? ("UNIQUE" as const) : ("AMBIGUOUS" as const), sets, reach };
+      let round: Round;
+      if (pool.length === 0) round = { line, verdict: "NONE", sets: [], reach };
+      else if (pool.length > MAX_SETTLE_POOL) round = { line, verdict: "TOO_MANY", sets: [], reach };
+      else {
+        const { sets, overBudget } = solutions(pool, line.cents, line.cents + feeLimitCents(line.cents, tol), budget);
+        round = overBudget
+          ? { line, verdict: "TOO_MANY", sets: [], reach }
+          : { line, verdict: sets.length === 0 ? "NONE" : sets.length === 1 ? "UNIQUE" : "AMBIGUOUS", sets, reach };
+      }
+      memo.set(line.id, { key, round });
+      return round;
     });
 
     const reasons = new Map<string, SettleAmbiguous["reason"]>();
@@ -168,14 +202,12 @@ export function planSettlement(
     }
     ambiguous = reasons;
     if (winners.length === 0) break;
-    const taken = new Set<string>();
     for (const w of winners) {
       const set = w.sets[0];
-      matches.push({ lineId: w.line.id, receiptIds: set.map((c) => c.id), feeCents: settleFee(w.line, set, tol) ?? 0 });
+      matches.push({ lineId: w.line.id, receiptIds: set.map((c) => c.id), feeCents: settleFee(w.line, set, tol) ?? 0, round: roundNo });
       set.forEach((c) => taken.add(c.id));
     }
     const done = new Set(winners.map((w) => w.line.id));
-    freeReceipts = freeReceipts.filter((r) => !taken.has(r.id));
     todo = todo.filter((l) => !done.has(l.id));
   }
 
@@ -191,3 +223,19 @@ export function planSettlement(
 /** The bridge: a transfer of online money into the bank ledger (ONLINE → BANK). */
 export const isOnlineBridge = (p: { kind: string; mode: string; toLedger?: string | null }) =>
   p.kind === "TRANSFER" && p.mode === "ONLINE" && p.toLedger === "BANK";
+
+/**
+ * Which bank credit lines are gateway money: particulars matching ONLINE_GATEWAY_PATTERN (case-insensitive
+ * regex). The default names payment gateways only (no bank names); mobile money and bare MERCHANT / GATEWAY
+ * words are left to the env pattern. An invalid env value falls back to the default.
+ * S3 auto-claims such lines; S2 treats them like ONLINE lines (only the ONLINE→BANK bridge may take them).
+ */
+export const DEFAULT_GATEWAY_PATTERN = "SSL|SOFTWARE ?SHOP|SHURJO|AAMAR ?PAY|PORT ?WALLET|PAYSTATION|PAYMENT ?GATEWAY";
+export function gatewayPattern(): RegExp {
+  const raw = process.env.ONLINE_GATEWAY_PATTERN;
+  if (raw && raw.trim()) {
+    try { return new RegExp(raw.trim(), "i"); } catch { /* fall through to the default */ }
+  }
+  return new RegExp(DEFAULT_GATEWAY_PATTERN, "i");
+}
+export const isGatewayLine = (particulars: string | null | undefined) => gatewayPattern().test(particulars ?? "");

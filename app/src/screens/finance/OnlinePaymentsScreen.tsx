@@ -17,6 +17,8 @@ import {
   UNSETTLE_ONLINE_RECEIPT,
   SETTLE_ONLINE_RECEIPTS_TO_LINE,
   SETTLE_ONLINE_MONTH_MANUAL,
+  ONLINE_MONTH_SETTLE_BATCHES_QUERY,
+  UNDO_ONLINE_MONTH_SETTLE,
   type OnlineReceiptT,
   type OnlineStateT,
 } from "../../graphql/onlineSettlement";
@@ -28,6 +30,7 @@ import { STR, money } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
+import { useConfirm } from "../../state/ConfirmContext";
 
 const STATE_LABEL: Record<OnlineStateT, () => string> = {
   PENDING: () => STR.finOnlPending,
@@ -53,6 +56,9 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
     requestPolicy: "cache-and-network",
   });
   const [totalsQ, refetchTotals] = useQuery({ query: ONLINE_SETTLEMENT_TOTALS_QUERY, variables: { month: null }, requestPolicy: "cache-and-network" });
+  // The month's before-statements receipts (what "settle a month by hand" would mark) — count + total shown before the confirm.
+  const [monthTotQ, refetchMonthTot] = useQuery({ query: ONLINE_SETTLEMENT_TOTALS_QUERY, variables: { month: month || null }, pause: !month || !monthOk, requestPolicy: "cache-and-network" });
+  const [batchQ, refetchBatches] = useQuery({ query: ONLINE_MONTH_SETTLE_BATCHES_QUERY, variables: { month: month || null }, pause: !month || !monthOk, requestPolicy: "cache-and-network" });
   const [ambQ, refetchAmb] = useQuery({ query: ONLINE_SETTLEMENT_AMBIGUOUS_QUERY, variables: {}, requestPolicy: "cache-and-network" });
   const rows = listQ.data?.onlineReceiptsPage?.rows ?? [];
   const totals = totalsQ.data?.onlineSettlementTotals;
@@ -61,6 +67,8 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
   const [, runAuto] = useMutation(AUTO_SETTLE_ONLINE_PAYMENTS);
   const [, runToLine] = useMutation(SETTLE_ONLINE_RECEIPTS_TO_LINE);
   const [, runMonth] = useMutation(SETTLE_ONLINE_MONTH_MANUAL);
+  const [, runUndoMonth] = useMutation(UNDO_ONLINE_MONTH_SETTLE);
+  const { confirmAction } = useConfirm();
   const [monthNote, setMonthNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +80,10 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
     refetchList({ requestPolicy: "network-only" });
     refetchTotals({ requestPolicy: "network-only" });
     refetchAmb({ requestPolicy: "network-only" });
+    if (month && monthOk) {
+      refetchMonthTot({ requestPolicy: "network-only" });
+      refetchBatches({ requestPolicy: "network-only" });
+    }
   }
 
   async function onAuto(): Promise<void> {
@@ -87,6 +99,9 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
 
   async function onSettleMonth(): Promise<void> {
     if (!month || !monthOk || monthNote.trim() === "") return;
+    const mt = monthTotQ.data?.onlineSettlementTotals;
+    if (!mt || mt.beforeStatementsCount === 0) return;
+    if (!(await confirmAction({ title: STR.finOnlMonthSettleTitle, message: `${STR.finOnlMonthSettleConfirm} ${mt.beforeStatementsCount} · ${money(mt.beforeStatementsTotal)}`, confirmLabel: STR.finOnlMonthSettleBtn }))) return;
     setBusy(true);
     setError(null);
     const res = await runMonth({ month, note: monthNote });
@@ -94,6 +109,17 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
     if (res.error) return setError(friendlyError(res.error));
     setMonthNote("");
     setOk(`${STR.finOnlMonthSettleDone} ${res.data?.settleOnlineMonthManual ?? 0}`);
+    reload();
+  }
+
+  async function onUndoMonth(batchId: string, count: number): Promise<void> {
+    if (!(await confirmAction({ title: STR.finOnlMonthUndoBtn, message: `${STR.finOnlMonthUndoConfirm} ${count}`, confirmLabel: STR.finOnlMonthUndoBtn }))) return;
+    setBusy(true);
+    setError(null);
+    const res = await runUndoMonth({ batchId });
+    setBusy(false);
+    if (res.error) return setError(friendlyError(res.error));
+    setOk(`${STR.finOnlMonthUndoDone} ${res.data?.undoOnlineMonthSettle ?? 0}`);
     reload();
   }
 
@@ -168,7 +194,20 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
             <Body style={{ fontWeight: "700" }}>{STR.finOnlMonthSettleTitle}</Body>
             <Muted>{STR.finOnlMonthSettleHint}</Muted>
             <Field label={STR.finNote} value={monthNote} onChangeText={setMonthNote} multiline />
-            <Button title={STR.finOnlMonthSettleBtn} variant="secondary" onPress={onSettleMonth} loading={busy} disabled={busy || monthNote.trim() === ""} />
+            <Muted>{`${STR.finOnlMonthSettleWould} ${monthTotQ.data?.onlineSettlementTotals?.beforeStatementsCount ?? 0} · ${money(monthTotQ.data?.onlineSettlementTotals?.beforeStatementsTotal ?? 0)}`}</Muted>
+            <Button
+              title={STR.finOnlMonthSettleBtn}
+              variant="secondary"
+              onPress={onSettleMonth}
+              loading={busy}
+              disabled={busy || monthNote.trim() === "" || (monthTotQ.data?.onlineSettlementTotals?.beforeStatementsCount ?? 0) === 0}
+            />
+            {(batchQ.data?.onlineMonthSettleBatches ?? []).map((b) => (
+              <View key={b.batchId} style={{ marginTop: space(2) }}>
+                <Muted>{`${b.count} · ${b.note}`}</Muted>
+                <Button title={STR.finOnlMonthUndoBtn} variant="danger" onPress={() => onUndoMonth(b.batchId, b.count)} disabled={busy} />
+              </View>
+            ))}
           </Card>
         ) : null}
 

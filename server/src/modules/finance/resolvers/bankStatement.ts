@@ -8,7 +8,7 @@ import type { AppContext } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
 import type { FinanceActor } from "../services/FinanceLedgerService";
 import type { IBankStatementLine } from "../models/BankStatementLine";
-import { refreshOnlineAmbiguous } from "../services/OnlineSettlementService";
+import { refreshOnlineAmbiguousLogged } from "../services/OnlineSettlementService";
 import {
   previewStatementImport,
   applyStatementImport,
@@ -171,7 +171,8 @@ builder.mutationField("importBankStatement", (t) =>
     resolve: async (_root, args, ctx) => {
       const res = await applyStatementImport(args.fileBase64, args.filename ?? "", actorOf(ctx));
       // S3: refresh the "online receipts the matcher would not decide" list once per upload (writes no claim).
-      await refreshOnlineAmbiguous("UPLOAD").catch(() => undefined);
+      // After the response is built — the upload does not wait for the full matcher; a failure is logged.
+      void refreshOnlineAmbiguousLogged("UPLOAD");
       return res;
     },
   }),

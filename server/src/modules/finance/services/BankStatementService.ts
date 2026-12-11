@@ -26,7 +26,7 @@ import {
   type BankCandidate,
   type MatchPosting,
 } from "../bankStatementMatch";
-import { isOnlineBridge } from "../onlineSettleMatch";
+import { isOnlineBridge, isGatewayLine } from "../onlineSettleMatch";
 import { writeAudit } from "../../platform/services/AuditService";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
 
@@ -204,6 +204,10 @@ export async function applyStatementImport(
   return { ...preview, batchId, inserted, autoMatched };
 }
 
+/** S3's lines: already settling online receipts, or gateway money by their particulars — only the bridge transfer may take them. */
+const isBridgeOnlyLine = (l: { matchStatus: string; particulars?: string | null; onlineReceiptIds?: unknown[] | null }) =>
+  l.matchStatus === "ONLINE" || (l.onlineReceiptIds?.length ?? 0) > 0 || isGatewayLine(l.particulars);
+
 /**
  * Auto-match the UNMATCHED lines dated in [from, to]; returns how many were paired.
  * Unmatched lines up to 3 days either side are loaded too — as RIVALS only: a line just past the
@@ -212,8 +216,9 @@ export async function applyStatementImport(
  */
 export async function autoMatchRange(from: Date, to: Date): Promise<number> {
   const pad = MATCH_WINDOW_DAYS * DAY_MS;
-  // S3: lines that settle online receipts (ONLINE) are loaded too — as rivals, and writable ONLY for the
-  // ONLINE→BANK bridge transfer (bridgeOnly); a plain deposit posting never takes them.
+  // S3: lines that settle online receipts (ONLINE) and gateway-money lines (particulars match the gateway
+  // pattern) are loaded/treated as bridge-only — as rivals, and writable ONLY for the ONLINE→BANK bridge
+  // transfer; a plain deposit posting never takes them (S3 settles those receipts).
   const all = await BankStatementLine.find({
     matchStatus: { $in: ["UNMATCHED", "ONLINE"] },
     txnDate: { $gte: new Date(from.getTime() - pad), $lte: new Date(to.getTime() + pad) },
@@ -230,16 +235,17 @@ export async function autoMatchRange(from: Date, to: Date): Promise<number> {
       particulars: l.particulars,
       instrumentNo: l.instrumentNo,
       eximusReceiptNo: l.eximusReceiptNo,
-      bridgeOnly: l.matchStatus === "ONLINE",
+      bridgeOnly: isBridgeOnlyLine(l),
     })),
     cands,
   );
   const statusOf = new Map(all.map((l) => [String(l._id), l.matchStatus]));
+  const bridgeOnlyIds = new Set(all.filter(isBridgeOnlyLine).map((l) => String(l._id)));
   const writable = new Set(all.filter(inRange).map((l) => String(l._id)));
   let n = 0;
   for (const r of results) {
     if (!writable.has(r.lineId)) continue; // a rival outside the range: seen, never written
-    const res = await claimLine(r.lineId, r.postingIds, "AUTO", { matchStatus: statusOf.get(r.lineId) ?? "UNMATCHED" }, statusOf.get(r.lineId) === "ONLINE");
+    const res = await claimLine(r.lineId, r.postingIds, "AUTO", { matchStatus: statusOf.get(r.lineId) ?? "UNMATCHED" }, bridgeOnlyIds.has(r.lineId));
     if (res) n++;
   }
   return n;
@@ -420,10 +426,10 @@ export async function setManualMatch(lineId: string, postingIds: string[], actor
     // Direction (deposit ↔ money IN, withdrawal ↔ money OUT) and date (±3 days, same rule as the auto-match).
     const rows = await FinancePosting.find({ _id: { $in: ids } }).select("kind mode toLedger").lean<Array<{ kind: string; mode: string; toLedger?: string | null }>>();
     allBridge = rows.length === ids.length && rows.every(isOnlineBridge);
-    if (line.matchStatus === "ONLINE" || (line.onlineReceiptIds?.length ?? 0) > 0) {
-      // S3: the line settles online receipts — a BANK posting may join it only as the ONLINE→BANK bridge.
+    if (isBridgeOnlyLine(line)) {
+      // S3: the line settles online receipts (or is gateway money) — a BANK posting may take it only as the ONLINE→BANK bridge.
       if (!allBridge) {
-        throw new FinanceError("এই লাইন অনলাইন পেমেন্ট মেলানো — শুধু অনলাইন→ব্যাংক ট্রান্সফার যোগ করা যায়; আগে অনলাইন মিল তুলে নিন — this line settles online receipts; only an ONLINE→BANK transfer can join it");
+        throw new FinanceError("এই লাইন অনলাইন পেমেন্টের (গেটওয়ে) টাকা — শুধু অনলাইন→ব্যাংক ট্রান্সফার মেলানো যায়; রশিদ মেলাতে ‘অনলাইন পেমেন্ট’ পর্দা ব্যবহার করুন — this line is online-gateway money (or settles online receipts); only an ONLINE→BANK transfer can be matched to it");
       }
     }
     if (ids.some((id) => !canMatchLine(open.get(id)!, line))) {
