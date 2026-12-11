@@ -29,6 +29,7 @@ import {
   onlineNotInBankTotal,
   gatewayPattern,
 } from "../modules/finance/services/OnlineSettlementService";
+import { isGatewayLine } from "../modules/finance/onlineSettleMatch";
 import { autoMatchRange, setManualMatch, setLineIgnored } from "../modules/finance/services/BankStatementService";
 import { reversePosting } from "../modules/finance/services/FinanceSnapshotService";
 import { ledgerBalanceAsOf, type FinanceActor } from "../modules/finance/services/FinanceLedgerService";
@@ -565,6 +566,25 @@ describe("fix round 3", () => {
     expect(((await BankStatementLine.findById(gw._id))!.onlineReceiptIds ?? []).map(String)).toEqual([id(r)]);
   });
 
+  test("1b · the gateway test counts for CREDIT lines only: a debit 'SSL …' bill is matched by S2 to an expense; a credit 'HASSLE TRADERS' is no gateway line", async () => {
+    expect(isGatewayLine("HASSLE TRADERS")).toBe(false);
+    expect(isGatewayLine("TUSSLE LTD")).toBe(false);
+    expect(isGatewayLine("SSL WIRELESS SMS BILL")).toBe(true);
+    const exp = await FinancePosting.create({ date: d("2026-11-03"), kind: "EXPENSE", mode: "BANK", amount: 700, expenseHead: "RENT", enteredByUserId: userId });
+    row += 1;
+    const debitLine = await BankStatementLine.create({
+      txnDate: d("2026-11-03"), particulars: "SSL WIRELESS SMS BILL", instrumentNo: "", debit: 700, credit: 0, balance: 100000 + row, rowNo: row,
+      importBatch: "b1", importedAt: new Date(), enteredByUserId: userId,
+    });
+    const hassle = await ledgerLine("2026-11-04", 400, "HASSLE TRADERS");
+    const plain = await FinancePosting.create({ date: d("2026-11-04"), kind: "OTHER_INCOME", mode: "BANK", amount: 400, incomeHead: "TUITION_FEE", enteredByUserId: userId });
+    expect(await autoMatchRange(d("2026-11-01"), d("2026-11-30"))).toBe(2);
+    const dl = (await BankStatementLine.findById(debitLine._id))!;
+    expect(dl.matchStatus).toBe("AUTO");
+    expect(dl.matchedPostingIds.map(String)).toEqual([id(exp)]);
+    expect((await BankStatementLine.findById(hassle._id))!.matchedPostingIds.map(String)).toEqual([id(plain)]);
+  });
+
   test("2 · month settle: a pending receipt in the month refuses it (error names the count)", async () => {
     await receipt("2026-04-01", 10);
     await expect(settleOnlineMonthManual("2026-04", "x", ACTOR)).rejects.toThrow(/1 pending/);
@@ -597,7 +617,7 @@ describe("fix round 3", () => {
     expect(feeTolerance().pct).toBe(3.5);
     delete process.env.ONLINE_FEE_PCT;
     const { DEFAULT_GATEWAY_PATTERN } = await import("../modules/finance/onlineSettleMatch");
-    expect(DEFAULT_GATEWAY_PATTERN).toBe("SSL|SOFTWARE ?SHOP|SHURJO|AAMAR ?PAY|PORT ?WALLET|PAYSTATION|PAYMENT ?GATEWAY");
+    expect(DEFAULT_GATEWAY_PATTERN).toBe("(^|[^A-Z])SSL|SOFTWARE ?SHOP|SHURJO|AAMAR ?PAY|PORT ?WALLET|PAYSTATION|PAYMENT ?GATEWAY");
     // 0.6 % over is outside the default tolerance, 0.4 % is inside
     expect(planSettlement([{ id: "L", date: d("2026-11-03"), cents: 99_400 }], [{ id: "a", date: d("2026-11-01"), cents: 100_000 }]).matches).toEqual([]);
     expect(planSettlement([{ id: "L", date: d("2026-11-03"), cents: 99_600 }], [{ id: "a", date: d("2026-11-01"), cents: 100_000 }]).matches).toHaveLength(1);

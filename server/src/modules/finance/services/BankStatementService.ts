@@ -205,8 +205,11 @@ export async function applyStatementImport(
 }
 
 /** S3's lines: already settling online receipts, or gateway money by their particulars — only the bridge transfer may take them. */
-const isBridgeOnlyLine = (l: { matchStatus: string; particulars?: string | null; onlineReceiptIds?: unknown[] | null }) =>
-  l.matchStatus === "ONLINE" || (l.onlineReceiptIds?.length ?? 0) > 0 || isGatewayLine(l.particulars);
+const isBridgeOnlyLine = (l: { matchStatus: string; particulars?: string | null; onlineReceiptIds?: unknown[] | null; credit?: number; debit?: number }) =>
+  l.matchStatus === "ONLINE" ||
+  (l.onlineReceiptIds?.length ?? 0) > 0 ||
+  // the gateway pattern marks CREDIT lines only — a debit (e.g. paying a gateway's SMS bill) is ordinary S2 business
+  ((l.credit ?? 0) > 0 && !((l.debit ?? 0) > 0) && isGatewayLine(l.particulars));
 
 /**
  * Auto-match the UNMATCHED lines dated in [from, to]; returns how many were paired.
