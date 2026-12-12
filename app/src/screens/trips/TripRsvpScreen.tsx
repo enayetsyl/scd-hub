@@ -92,7 +92,7 @@ export default function TripRsvpScreen({ route }: Props): React.ReactElement {
     const n = { count: 0 };
     const ok = await run(async () => {
       const res = await addStudents({ tripId, choiceIds: picked });
-      n.count = res.data?.addTripStudentsFromRsvp.length ?? 0;
+      n.count = res.data?.addTripStudentsFromRsvp?.length ?? 0;
       return res;
     }, STR.tripEAddedDone);
     if (ok) {
