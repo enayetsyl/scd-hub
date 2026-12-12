@@ -1,7 +1,6 @@
 /**
- * Trip day mode (picnic planner, phase "day") — D-#1680
- * The plan is loaded by a server script; the app shows the plan and enables
- * care-group leaders to count heads at each checkpoint.
+ * Trip day mode (picnic planner) — the plan is loaded by a server script; the app
+ * shows the plan and enables care-group leaders to count heads at each checkpoint.
  */
 import { gql } from "urql";
 

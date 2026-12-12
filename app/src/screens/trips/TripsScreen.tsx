@@ -1,5 +1,5 @@
 /**
- * TripsScreen (D-#1680) — list of trips, newest dateKey first.
+ * TripsScreen (trip day mode, picnic planner) — list of trips, newest dateKey first.
  * Every teacher/staff with `trip:view` sees the whole plan and "my part".
  */
 import React from "react";
