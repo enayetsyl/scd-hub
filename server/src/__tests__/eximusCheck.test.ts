@@ -11,6 +11,7 @@ import { QardIouEntry } from "../modules/finance/models/QardIouEntry";
 import { FinanceImportBatch } from "../modules/finance/models/FinanceImportBatch";
 import { ReconciliationEntry } from "../modules/finance/models/ReconciliationEntry";
 import { EximusDayCheck } from "../modules/finance/models/EximusDayCheck";
+import { LedgerOpeningBalance } from "../modules/finance/models/LedgerOpeningBalance";
 import { unreconciledDays, mostRecentReconciliation } from "../modules/finance/services/ReconciliationService";
 import { Student } from "../modules/foundation/models/Student";
 import { Audit } from "../modules/platform/models/Audit";
@@ -176,13 +177,19 @@ test("a file without an opening row is refused", async () => {
 });
 
 test("opening day: the file's opening figure is the balance BEFORE that day's rows (the day's own rows are not absorbed into the gap)", async () => {
+  // Clear BANK ledger data to make this test independent
+  await FinancePosting.deleteMany({ $or: [{ mode: "BANK" }, { toLedger: "BANK" }] });
+  await LedgerOpeningBalance.deleteMany({ ledger: "BANK" });
+  await EximusDayCheck.deleteMany({ ledger: "BANK" });
+  await FinanceImportBatch.deleteMany({ ledger: "BANK", kind: "CHECK" });
+
   const csv = [
     '"01-05-2027","Opening Balance","Voucher","Branch","Deposit","Withdrawal","50,000.00"',
     '"01-05-2027","Exam Fee","O-1","Sylhet Branch","2,000.00","","52,000.00"',
   ].join("\n");
   // the app's own opening is declared so that its balance at the start of 01-05 is 50,000, and it holds the Exam Fee
   const { setOpeningBalance: declare } = await import("../modules/finance/services/FinanceLedgerService");
-  await declare({ ledger: "BANK", amount: 49000, effectiveDate: d("2027-05-01") }, actor); // + the 1,000 transferred in earlier = 50,000
+  await declare({ ledger: "BANK", amount: 50000, effectiveDate: d("2027-05-01") }, actor);
   await recordPosting({ date: d("2027-05-01"), kind: "OTHER_INCOME", mode: "BANK", amount: 2000, incomeHead: "EXAM_FEE" }, actor);
   const args = { csvText: csv, fileName: "open.csv", ledger: "BANK", from: "2027-05-01", to: "2027-05-01" };
   const ok = await checkEximus(args);
@@ -196,15 +203,69 @@ test("opening day: the file's opening figure is the balance BEFORE that day's ro
 });
 
 test("the app's own opening takes effect later than the file's opening date: the gap is measured from the later day", async () => {
+  // Clear ONLINE ledger data to make this test independent
+  await FinancePosting.deleteMany({ mode: "ONLINE" });
+  await LedgerOpeningBalance.deleteMany({ ledger: "ONLINE" });
+  await EximusDayCheck.deleteMany({ ledger: "ONLINE" });
+  await FinanceImportBatch.deleteMany({ ledger: "ONLINE", kind: "CHECK" });
+
   const csv = [
     '"01-07-2027","Opening Balance","Voucher","Branch","Deposit","Withdrawal","10,000.00"',
     '"03-07-2027","Exam Fee","L-1","Sylhet Branch","100.00","","10,100.00"',
   ].join("\n");
   const { setOpeningBalance: declare } = await import("../modules/finance/services/FinanceLedgerService");
-  await declare({ ledger: "ONLINE", amount: 10500, effectiveDate: d("2027-07-03") }, actor); // the app starts its own books on 03-07
+  // App declares opening of 10,500 on 03-07, plus a prior posting of 140 on 01-07 (before the declaration)
+  // The app's balance at start of 03-07 = 10,500 + 140 = 10,640 vs file's 10,000 → gap 640
+  await declare({ ledger: "ONLINE", amount: 10500, effectiveDate: d("2027-07-03") }, actor);
+  await recordPosting({ date: d("2027-07-01"), kind: "OTHER_INCOME", mode: "ONLINE", amount: 140, incomeHead: "OTHER" }, actor);
   await recordPosting({ date: d("2027-07-03"), kind: "OTHER_INCOME", mode: "ONLINE", amount: 100, incomeHead: "EXAM_FEE" }, actor);
   const r = await checkEximus({ csvText: csv, fileName: "later.csv", ledger: "ONLINE", from: "2027-07-03", to: "2027-07-03" });
-  // app start of 03-07 = 10,500 + the 140 posted earlier = 10,640 vs the file's 10,000 → gap 640; the day itself matches
   expect(r.openingDifference).toBe(640);
   expect(r.days[0]).toMatchObject({ netDifference: 0, closingDifference: 0 });
+});
+
+test("days before the app's opening declaration (gapKey) produce no closing row in recording; later days record 0 difference", async () => {
+  // Clear CASH ledger data for the date range this test uses (2027-07-01 to 2027-07-05)
+  // to make this test independent of beforeAll and other tests
+  await FinancePosting.deleteMany({ mode: "CASH", date: { $gte: d("2027-07-01"), $lte: d("2027-07-05") } });
+  // beforeAll declared a CASH opening on 2026-12-07; the gap uses the EARLIEST declaration, so remove them all here
+  // (this is the last test in the file) and declare only 05-07 below.
+  await LedgerOpeningBalance.deleteMany({ ledger: "CASH" });
+  await EximusDayCheck.deleteMany({ ledger: "CASH", dateKey: { $gte: "2027-07-01", $lte: "2027-07-05" } });
+  await FinanceImportBatch.deleteMany({ ledger: "CASH", kind: "CHECK", from: { $gte: "2027-07-01" }, to: { $lte: "2027-07-05" } });
+
+  // Eximus file opens 01-07, app declares opening on 05-07 → gapKey = 05-07
+  // App has postings on 01-07, 03-07, 04-07 (before gapKey) and 05-07 (on gapKey)
+  // The days before gapKey should not get EximusDayCheck rows recorded
+  const csv = [
+    '"01-07-2027","Opening Balance","Voucher","Branch","Deposit","Withdrawal","10,000.00"',
+    '"01-07-2027","Tuition Fee","G-1","Sylhet Branch","500.00","","10,500.00"',
+    '"03-07-2027","Exam Fee","G-2","Sylhet Branch","200.00","","10,700.00"',
+    '"04-07-2027","Transport","G-3","Sylhet Branch","","300.00","10,400.00"',
+    '"05-07-2027","Exam Fee","G-4","Sylhet Branch","100.00","","10,500.00"',
+  ].join("\n");
+  const { setOpeningBalance: declare } = await import("../modules/finance/services/FinanceLedgerService");
+  await declare({ ledger: "CASH", amount: 10000, effectiveDate: d("2027-07-05") }, actor);
+  // Postings before gapKey (01, 03, 04 July) — these should not produce closing rows
+  // Use OTHER_INCOME/EXPENSE instead of FEE_COLLECTION (which requires studentId)
+  await recordPosting({ date: d("2027-07-01"), kind: "OTHER_INCOME", mode: "CASH", amount: 500, incomeHead: "OTHER" }, actor);
+  await recordPosting({ date: d("2027-07-03"), kind: "OTHER_INCOME", mode: "CASH", amount: 200, incomeHead: "EXAM_FEE" }, actor);
+  await recordPosting({ date: d("2027-07-04"), kind: "EXPENSE", mode: "CASH", amount: 300, expenseHead: "TRANSPORT" }, actor);
+  // Posting on gapKey (05 July) — this should produce a closing row with 0 difference
+  await recordPosting({ date: d("2027-07-05"), kind: "OTHER_INCOME", mode: "CASH", amount: 100, incomeHead: "EXAM_FEE" }, actor);
+  const args = { csvText: csv, fileName: "gapkey.csv", ledger: "CASH", from: "2027-07-01", to: "2027-07-05" };
+  const recorded = await recordEximusClosings(args, actor);
+  // Only days from gapKey (05-07) onwards should be recorded
+  const checks = await EximusDayCheck.find({ ledger: "CASH", dateKey: { $gte: "2027-07-01", $lte: "2027-07-05" } }).lean();
+  expect(checks.length).toBe(1);
+  expect(checks[0].dateKey).toBe("2027-07-05");
+  expect(checks[0].difference).toBe(0);
+  // The check result still shows all active days with netDifference
+  const checkResult = recorded.result;
+  const dayKeys = checkResult.days.map((d) => d.dateKey).sort();
+  expect(dayKeys).toEqual(["2027-07-01", "2027-07-03", "2027-07-04", "2027-07-05"]);
+  // Days before gapKey have netDifference but closingDifference is not adjusted (raw)
+  // Day on gapKey has closingDifference = 0 after adjustment
+  const day05 = checkResult.days.find((d) => d.dateKey === "2027-07-05");
+  expect(day05?.closingDifference).toBe(0);
 });
