@@ -49,6 +49,9 @@ export interface TripPersonT {
   withPersonId: string | null;
   noteBn: string | null;
   absent: boolean;
+  staffId: string | null;
+  leftAt: string | null;
+  leftWithBn: string | null;
 }
 
 export interface TripDetailT {
@@ -160,7 +163,7 @@ export interface RemoveTripPersonData {
 const TRIP_ROW = `id nameBn dateKey placeBn departAt returnAt status`;
 const CHECKPOINT = `key labelBn order`;
 const GROUP = `id kind code nameBn leaderName helperNames order memberIds capacity leaderStaffId helperStaffIds`;
-const PERSON = `id kind nameBn classLabelBn gender careGroupId gameGroupId vehicleGroupId seatLabelBn withPersonId noteBn absent`;
+const PERSON = `id kind nameBn classLabelBn gender careGroupId gameGroupId vehicleGroupId seatLabelBn withPersonId noteBn absent staffId leftAt leftWithBn`;
 const GROUP_COUNT = `groupId groupNameBn leaderName expected present missingNames countedByName at reported`;
 const CANDIDATE_STUDENT = `studentId nameBn classLabelBn gender onTrip`;
 const CANDIDATE_STAFF = `userId name role onTrip`;
