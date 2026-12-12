@@ -136,6 +136,17 @@ describe("permissions", () => {
     expect((await setTripPersonAbsent(office, tripId, await personId("ছাত্রী ৩"), true)).absent).toBe(true);
   });
 
+  test("a supervisor named on the trip counts any group and marks anyone absent", async () => {
+    const p = fixture();
+    p.trip.supervisorStaffNames = ["শিক্ষক খ"];
+    const tripId = await load(p);
+    const c2 = await groupId("C2");
+    expect((await getTripDetail(help1, tripId)).countGroupIds).toEqual([await groupId("C1"), c2]);
+    expect((await submitTripHeadCount(help1, { tripId, groupId: c2, checkpointKey: "depart", missingPersonIds: [] })).present).toBe(1);
+    expect((await setTripPersonAbsent(help1, tripId, await personId("ছাত্রী ৩"), true)).absent).toBe(true);
+    expect((await getTripDetail(lead2, tripId)).canManage).toBe(false);
+  });
+
   test("detail: myGroupIds, countGroupIds and canManage follow the role", async () => {
     const tripId = await load();
     const [c1, c2, g1, l1] = await Promise.all(["C1", "C2", "G1", "L1"].map(groupId));
