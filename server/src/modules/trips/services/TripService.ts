@@ -49,7 +49,7 @@ function requireView(ctx: AppContext): string {
 }
 
 /** trip:manage, or a supervisor named on this trip (who counts any group and marks anyone absent). */
-const managesTrip = (ctx: AppContext, trip: { supervisorStaffIds?: Types.ObjectId[] }): boolean =>
+export const managesTrip = (ctx: AppContext, trip: { supervisorStaffIds?: Types.ObjectId[] }): boolean =>
   canManage(ctx) || (trip.supervisorStaffIds ?? []).some((id) => id.toString() === ctx.auth?.userId);
 
 function requireCountOrManage(ctx: AppContext): { userId: string; manage: boolean } {
@@ -417,6 +417,9 @@ export interface TripPersonOut {
   withPersonId: string | null;
   noteBn: string | null;
   absent: boolean;
+  staffId: string | null;
+  leftAt: string | null;
+  leftWithBn: string | null;
 }
 
 export interface TripDetail {
@@ -502,6 +505,9 @@ export async function getTripDetail(ctx: AppContext, tripId: string): Promise<Tr
     withPersonId: p.withPersonId?.toString() ?? null,
     noteBn: p.noteBn ?? null,
     absent: p.absent,
+    staffId: p.staffId?.toString() ?? null,
+    leftAt: p.leftAt?.toISOString() ?? null,
+    leftWithBn: p.leftWithBn ?? null,
   }));
 
   return {
@@ -571,7 +577,8 @@ export async function getTripCountStatus(ctx: AppContext, tripId: string, checkp
         groupId: gid,
         groupNameBn: g.nameBn,
         leaderName: g.leaderName ?? null,
-        expected,
+        // A count already sent keeps the numbers of that moment (children moved / left later do not change it).
+        expected: countDoc.expected ?? expected,
         present: countDoc.present,
         missingNames: countDoc.missingPersonIds.map((id) => nameById.get(id.toString()) ?? "?"),
         countedByName: countDoc.countedByName,
@@ -714,7 +721,12 @@ export async function setTripPersonAbsent(ctx: AppContext, tripId: string, perso
   }
 
   person.absent = absent;
-  await TripPerson.updateOne({ _id: person._id }, { $set: { absent } });
+  // Back to present also clears a "left part-way" mark (it was a mistake, or the child came back).
+  await TripPerson.updateOne({ _id: person._id }, absent ? { $set: { absent } } : { $set: { absent }, $unset: { leftAt: "", leftWithBn: "" } });
+  if (!absent) {
+    person.leftAt = undefined;
+    person.leftWithBn = undefined;
+  }
 
   await writeAudit({
     eventKind: "TRIP_PERSON_ABSENT_SET",
@@ -737,5 +749,8 @@ export async function setTripPersonAbsent(ctx: AppContext, tripId: string, perso
     withPersonId: person.withPersonId?.toString() ?? null,
     noteBn: person.noteBn ?? null,
     absent: person.absent,
+    staffId: person.staffId?.toString() ?? null,
+    leftAt: person.leftAt?.toISOString() ?? null,
+    leftWithBn: person.leftWithBn ?? null,
   };
 }
