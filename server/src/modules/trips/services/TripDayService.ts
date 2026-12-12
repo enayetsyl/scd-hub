@@ -76,6 +76,21 @@ async function peopleOut(ctx: AppContext, tripId: Types.ObjectId, ids: string[])
 
 const namesBn = (list: { nameBn: string }[]) => (list.length <= 4 ? list.map((p) => p.nameBn).join(", ") : `${list.slice(0, 3).map((p) => p.nameBn).join(", ")} ও আরও ${list.length - 3} জন`);
 
+/** The vehicle most members of a care group ride in (clear winner only), ignoring the people being moved. */
+export function mostCommonVehicleId(vehicleIds: (string | null | undefined)[]): string | null {
+  const counts = new Map<string, number>();
+  for (const v of vehicleIds) if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
+  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  if (!ranked.length || (ranked[1] && ranked[1][1] === ranked[0][1])) return null;
+  return ranked[0][0];
+}
+
+async function pickVehicleOfGroup(tripId: Types.ObjectId, careGroupId: Types.ObjectId, movingIds: string[]) {
+  const members = await TripPerson.find({ tripId, careGroupId, _id: { $nin: movingIds } }, { vehicleGroupId: 1 }).lean();
+  const best = mostCommonVehicleId(members.map((m) => m.vehicleGroupId?.toString()));
+  return best ? TripGroup.findOne({ _id: best, tripId, kind: "VEHICLE" }).lean() : null;
+}
+
 /** Move people to another care group and/or vehicle (null = leave that one as it is). */
 export async function moveTripPeople(
   ctx: AppContext,
@@ -98,9 +113,18 @@ export async function moveTripPeople(
   const $set: Record<string, Types.ObjectId> = {};
   if (care) $set.careGroupId = care._id;
   if (vehicle) $set.vehicleGroupId = vehicle._id;
+  // Moved to another care group with no vehicle named: ride where most of that group rides (tie / none → unchanged).
+  let followed: { nameBn: string } | null = null;
+  if (care && !vehicle) {
+    const target = await pickVehicleOfGroup(trip._id, care._id, ids);
+    if (target) {
+      $set.vehicleGroupId = target._id;
+      if (people.some((p) => p.vehicleGroupId?.toString() !== target._id.toString())) followed = target;
+    }
+  }
   await TripPerson.updateMany({ _id: { $in: ids }, tripId: trip._id }, { $set });
 
-  const where = [care && `${care.nameBn} দলে`, vehicle && `${vehicle.nameBn}-এ`].filter(Boolean).join(" ও ");
+  const where = [care && `${care.nameBn} দলে`, (vehicle ?? followed) && `${(vehicle ?? followed)!.nameBn}-এ`].filter(Boolean).join(" ও ");
   await log(ctx, trip._id, "movePeople", `${namesBn(people)} → ${where}`, ids);
   return peopleOut(ctx, trip._id, ids);
 }
