@@ -2143,7 +2143,7 @@ function WinterTaskNavigator(): React.ReactElement {
   );
 }
 
-// D-#1680: trip day mode (picnic planner) — the list, then one trip with four sections.
+// Trip day mode (picnic planner) — the list, then one trip with four sections.
 const TripStack = createNativeStackNavigator<TripStackParamList>();
 function TripNavigator(): React.ReactElement {
   const stackOptions = useStackOptions();
@@ -2454,7 +2454,7 @@ export function AppTabs(): React.ReactElement {
   const canBookLcTeacher = any("book_lifecycle:teacher_view", "book_lifecycle:report");
   // D-#1620: winter-task booklet review — a named reviewer, and the Principal.
   const canWinterTask = any("winter_task:review", "winter_task:manage");
-  // D-#1680: trip day mode (picnic planner) — trip:view for every teacher/office.
+  // Trip day mode (picnic planner) — trip:view for every teacher/office.
   const canTrip = any("trip:view");
   // D-#1030–#1033: exam paper bank — every staff member may be given a paper to review
   // (exam_papers:review is SELF), so the stack mounts for any of its actions.
