@@ -92,7 +92,7 @@ const listBn = (names: string[]): string => names.join(", ");
 
 type TripLean = { _id: Types.ObjectId; nameBn: string; dateKey: string; placeBn: string; departAt?: string; returnAt?: string; status: string };
 type GroupLean = Pick<ITripGroup, "kind" | "code" | "nameBn" | "leaderName" | "leaderStaffId" | "helperNames" | "helperStaffIds" | "capacity" | "order"> & { _id: Types.ObjectId };
-type PersonLean = Pick<ITripPerson, "kind" | "nameBn" | "classLabelBn" | "gender" | "careGroupId" | "gameGroupId" | "vehicleGroupId" | "seatLabelBn" | "withPersonId" | "noteBn" | "absent"> & { _id: Types.ObjectId };
+type PersonLean = Pick<ITripPerson, "kind" | "nameBn" | "classLabelBn" | "gender" | "careGroupId" | "gameGroupId" | "vehicleGroupId" | "seatLabelBn" | "withPersonId" | "noteBn" | "absent" | "staffId" | "leftAt" | "leftWithBn"> & { _id: Types.ObjectId };
 
 export function tripRowOut(t: TripLean): TripRow {
   return {
@@ -136,6 +136,9 @@ function personOut(p: PersonLean): TripPersonOut {
     withPersonId: p.withPersonId?.toString() ?? null,
     noteBn: p.noteBn ?? null,
     absent: p.absent,
+    staffId: p.staffId?.toString() ?? null,
+    leftAt: p.leftAt?.toISOString() ?? null,
+    leftWithBn: p.leftWithBn ?? null,
   };
 }
 
@@ -433,6 +436,8 @@ export async function createTrip(ctx: AppContext, input: TripFields & { copyFrom
           vehicleGroupId: mapRef(groupMap, p.vehicleGroupId),
           withPersonId: mapRef(personMap, p.withPersonId),
           absent: false,
+          leftAt: undefined,
+          leftWithBn: undefined,
         })),
       );
     }

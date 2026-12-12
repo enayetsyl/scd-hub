@@ -78,6 +78,9 @@ TripPersonRef.implement({
     withPersonId: t.string({ nullable: true, resolve: (r) => r.withPersonId }),
     noteBn: t.string({ nullable: true, resolve: (r) => r.noteBn }),
     absent: t.exposeBoolean("absent"),
+    staffId: t.string({ nullable: true, resolve: (r) => r.staffId }),
+    leftAt: t.string({ nullable: true, resolve: (r) => r.leftAt }),
+    leftWithBn: t.string({ nullable: true, resolve: (r) => r.leftWithBn }),
   }),
 });
 
