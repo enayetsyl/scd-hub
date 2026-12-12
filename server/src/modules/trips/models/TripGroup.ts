@@ -16,6 +16,7 @@ export interface ITripGroup extends Document {
   leaderName?: string;
   helperStaffIds: Types.ObjectId[];
   helperNames: string[];
+  capacity?: number; // VEHICLE: number of seats; optional
   order: number;
   createdAt: Date;
   updatedAt: Date;
@@ -31,6 +32,7 @@ const TripGroupSchema = new Schema<ITripGroup>(
     leaderName: { type: String, trim: true },
     helperStaffIds: { type: [Schema.Types.ObjectId], ref: "User", default: [] },
     helperNames: { type: [String], default: [] },
+    capacity: { type: Number, min: 1 },
     order: { type: Number, required: true, min: 1 },
   },
   { timestamps: true },

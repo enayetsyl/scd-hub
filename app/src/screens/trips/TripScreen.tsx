@@ -23,6 +23,8 @@ import {
 import { Badge, Body, Button, Card, Muted, Notice, Screen, Select } from "../../components/ui";
 import { QueryGate } from "../../components/QueryGate";
 import { useAuth } from "../../auth/AuthContext";
+import { TRIP_DAY_CHANGES_QUERY } from "../../graphql/tripDay";
+import { DayBulkBar, DayChangesList, DayGroupsToVehicle, DayHandOver, DayPersonRow, canChangePerson, leadsGroup } from "./TripDayParts";
 import { usePullRefresh } from "../../lib/useRefresh";
 import { friendlyError } from "../../lib/errors";
 import { STR, bnNum } from "../../lib/labels";
@@ -51,13 +53,20 @@ function SectionChip({ label, selected, onPress }: { label: string; selected: bo
   );
 }
 
-export default function TripScreen({ route }: Props): React.ReactElement {
+export default function TripScreen({ route, navigation }: Props): React.ReactElement {
   const { tripId } = route.params;
   const colors = useColors();
-  const { can } = useAuth();
+  const { can, user } = useAuth();
 
   const [q, refetchTrip] = useQuery({ query: TRIP_QUERY, variables: { id: tripId }, requestPolicy: "cache-and-network" });
-  const reload = (): void => refetchTrip({ requestPolicy: "network-only" });
+  const selectedCheckpointRef = useRef<TripCheckpointT | null>(null);
+  const [changesQ, refetchChanges] = useQuery({ query: TRIP_DAY_CHANGES_QUERY, variables: { tripId }, requestPolicy: "cache-and-network" });
+  // After any change: the trip, the count status (only when a checkpoint is open) and the change log.
+  const reload = (): void => {
+    refetchTrip({ requestPolicy: "network-only" });
+    refetchChanges({ requestPolicy: "network-only" });
+    if (selectedCheckpointRef.current) refetchCountStatus({ requestPolicy: "network-only" });
+  };
   const { refreshing, onRefresh } = usePullRefresh(q.fetching, reload);
 
   const [, submitCount] = useMutation(SUBMIT_TRIP_HEAD_COUNT);
@@ -65,6 +74,9 @@ export default function TripScreen({ route }: Props): React.ReactElement {
 
   const [activeSection, setActiveSection] = useState<SectionKey>("myPart");
   const [selectedCheckpoint, setSelectedCheckpoint] = useState<TripCheckpointT | null>(null);
+  selectedCheckpointRef.current = selectedCheckpoint;
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [missingIdsByGroup, setMissingIdsByGroup] = useState<Map<string, Set<string>>>(new Map());
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Msg | null>(null);
@@ -255,6 +267,55 @@ export default function TripScreen({ route }: Props): React.ReactElement {
 
   const groupMembers = useCallback((groupId: string) => people.filter((p) => p.careGroupId === groupId && !p.absent), [people]);
 
+  // A child moved or marked left mid-count is no longer a member: drop it from the ticked-missing sets.
+  useEffect(() => {
+    setMissingIdsByGroup((prev) => {
+      let changed = false;
+      const next = new Map<string, Set<string>>();
+      prev.forEach((set, gid) => {
+        const ok = new Set(people.filter((p) => p.careGroupId === gid && !p.absent).map((p) => p.id));
+        const kept = new Set([...set].filter((id) => ok.has(id)));
+        if (kept.size !== set.size) changed = true;
+        next.set(gid, kept);
+      });
+      return changed ? next : prev;
+    });
+  }, [people]);
+
+  // --- Day changes ---
+  const myUserId = user?.id ?? null;
+  const canChange = (p: TripPersonT): boolean => canChangePerson(p, canManage, groups, myUserId);
+  const mayChangeAny = canManage || groups.some((g) => g.kind === "CARE" && leadsGroup(g, myUserId));
+  const mayHandOver = (g: TripGroupT): boolean => canManage || leadsGroup(g, myUserId);
+  const toggleSelected = (id: string): void => setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const renderPerson = (p: TripPersonT, trailing?: React.ReactNode): React.ReactElement => (
+    <DayPersonRow
+      key={p.id}
+      tripId={tripId}
+      person={p}
+      groups={groups}
+      canChange={canChange(p)}
+      selectMode={selectMode}
+      selected={selectedIds.includes(p.id)}
+      onToggleSelect={() => toggleSelected(p.id)}
+      run={run}
+      busy={busy}
+      trailing={trailing}
+    />
+  );
+  const bulkBar = mayChangeAny ? (
+    <DayBulkBar
+      tripId={tripId}
+      groups={groups}
+      selectMode={selectMode}
+      setSelectMode={setSelectMode}
+      selectedIds={selectedIds}
+      clearSelection={() => setSelectedIds([])}
+      run={run}
+      busy={busy}
+    />
+  ) : null;
+
   // --- Status Section ---
   const statusCheckpoints = checkpoints;
 
@@ -269,6 +330,26 @@ export default function TripScreen({ route }: Props): React.ReactElement {
               <Badge text={trip.trip.status === "ACTIVE" ? STR.tripStActive : STR.tripStDone} tone={trip.trip.status === "ACTIVE" ? "info" : "muted"} />
               {trip.trip.departAt && <Badge text={STR.tripDeparts.replace("{time}", trip.trip.departAt!)} tone="muted" />}
               {trip.trip.returnAt && <Badge text={STR.tripReturns.replace("{time}", trip.trip.returnAt!)} tone="muted" />}
+              <Button
+                title={STR.tripProgOpen}
+                variant="secondary"
+                onPress={() => navigation.navigate("TripProgram", { tripId, title: trip.trip.nameBn })}
+              />
+              <Button title={STR.tripEBoard} variant="secondary" onPress={() => navigation.navigate("TripBoard", { tripId, title: trip.trip.nameBn })} />
+              <Button title={STR.tripEPrintPage} variant="secondary" onPress={() => navigation.navigate("TripPrint", { tripId, title: trip.trip.nameBn })} />
+              {can("trip:manage") && can("popup_notice:view") && (
+                <Button title={STR.tripERsvp} variant="secondary" onPress={() => navigation.navigate("TripRsvp", { tripId, title: trip.trip.nameBn })} />
+              )}
+              {can("trip:manage") && (
+                <Button title={STR.tripEMessages} variant="secondary" onPress={() => navigation.navigate("TripMessages", { tripId, title: trip.trip.nameBn })} />
+              )}
+              {can("trip:manage") && (
+                <Button
+                  title={STR.tripPlanPlanner}
+                  variant="secondary"
+                  onPress={() => navigation.navigate("TripPlanner", { tripId, title: trip.trip.nameBn })}
+                />
+              )}
             </View>
 
             {msg ? <Notice tone={msg.tone} message={msg.text} /> : null}
@@ -285,11 +366,16 @@ export default function TripScreen({ route }: Props): React.ReactElement {
               ))}
             </View>
 
+            <View style={{ marginBottom: space(3) }}>
+              <DayChangesList changes={changesQ.data?.tripDayChanges ?? []} />
+            </View>
+
             {/* 1. My Part */}
             {activeSection === "myPart" && (
               <View>
                 {myCareGroups.length > 0 && (
                   <View>
+                    {bulkBar}
                     <Text style={{ ...typeScale.bodyStrong, color: colors.textPrimary, marginBottom: space(2) }}>👶 {STR.tripMyCareGroups}</Text>
                     {myCareGroups.map((g) => {
                       const members = peopleByCareGroup.get(g.id) ?? [];
@@ -298,19 +384,11 @@ export default function TripScreen({ route }: Props): React.ReactElement {
                         <Card key={g.id} style={{ marginBottom: space(3) }}>
                           <Body style={{ fontWeight: "700", marginBottom: space(1) }}>{g.nameBn} ({g.code})</Body>
                           <Muted style={{ marginBottom: space(2) }}>{STR.tripLeader.replace("{name}", g.leaderName ?? STR.tripNoLeader)}</Muted>
-                          <View style={{ gap: space(1) }}>
-                            {presentMembers.map((p) => (
-                              <View key={p.id} style={{ flexDirection: "row", alignItems: "center", gap: space(2), paddingVertical: space(1) }}>
-                                <Body>{p.nameBn}</Body>
-                                {p.classLabelBn && <Badge text={p.classLabelBn} tone="muted" />}
-                                {p.seatLabelBn && <Badge text={STR.tripSeat.replace("{seat}", p.seatLabelBn)} tone="info" />}
-                                {p.vehicleGroupId && (
-                                  <Badge text={STR.tripVehicleGroup.replace("{code}", groups.find((vg) => vg.id === p.vehicleGroupId)?.code ?? p.vehicleGroupId)} tone="muted" />
-                                )}
-                              </View>
-                            ))}
-                            {presentMembers.length === 0 && <Muted>{STR.tripNoMembers}</Muted>}
+                          <View>
+                            {members.map((p) => renderPerson(p))}
+                            {members.length === 0 && <Muted>{STR.tripNoMembers}</Muted>}
                           </View>
+                          {mayHandOver(g) ? <DayHandOver tripId={tripId} group={g} people={people} run={run} busy={busy} /> : null}
                         </Card>
                       );
                     })}
@@ -398,6 +476,8 @@ export default function TripScreen({ route }: Props): React.ReactElement {
             {/* 2. Full Plan */}
             {activeSection === "fullPlan" && (
               <View>
+                {canManage ? <DayGroupsToVehicle tripId={tripId} groups={groups} run={run} busy={busy} setMsg={setMsg} /> : null}
+                {bulkBar}
                 {careGroups.length > 0 && (
                   <View>
                     <Text style={{ ...typeScale.bodyStrong, color: colors.textPrimary, marginBottom: space(2) }}>👶 {STR.tripCareGroups}</Text>
@@ -407,40 +487,29 @@ export default function TripScreen({ route }: Props): React.ReactElement {
                       const canToggleAbsent = canManage || myGroupIds.includes(g.id);
                       return (
                         <Card key={g.id} style={{ marginBottom: space(3) }}>
-                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: space(2) }}>
-                            <Body style={{ fontWeight: "700" }}>{g.nameBn} ({g.code})</Body>
-                            <View style={{ flexDirection: "row", gap: space(1) }}>
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space(1), marginBottom: space(2) }}>
+                            <Body style={{ fontWeight: "700", flexGrow: 1 }}>{g.nameBn} ({g.code})</Body>
+                            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(1) }}>
                               <Badge text={STR.tripExpected.replace("{n}", bnNum(members.length))} tone="muted" />
                               <Badge text={STR.tripPresent.replace("{n}", bnNum(presentMembers.length))} tone="ok" />
                               {members.length !== presentMembers.length && <Badge text={STR.tripAbsentN.replace("{n}", bnNum(members.length - presentMembers.length))} tone="warn" />}
                             </View>
                           </View>
                           <Muted style={{ marginBottom: space(2) }}>{STR.tripLeader.replace("{name}", g.leaderName ?? STR.tripNoLeader)}</Muted>
-                          <View style={{ gap: space(1) }}>
-                            {members.map((p) => (
-                              <View key={p.id} style={{ flexDirection: "row", alignItems: "center", gap: space(2), paddingVertical: space(1), opacity: p.absent ? 0.5 : 1 }}>
-                                <Body style={{ flex: 1, color: p.absent ? colors.textDisabled : colors.textPrimary }}>
-                                  {p.nameBn}{p.absent ? ` ${STR.tripAbsentLabel}` : ""}
-                                </Body>
-                                {p.classLabelBn && <Badge text={p.classLabelBn} tone="muted" />}
-                                {p.seatLabelBn && <Badge text={STR.tripSeat.replace("{seat}", p.seatLabelBn)} tone="info" />}
-                                {p.vehicleGroupId && (
-                                  <Badge text={STR.tripVehicleGroup.replace("{code}", groups.find((vg) => vg.id === p.vehicleGroupId)?.code ?? p.vehicleGroupId)} tone="muted" />
-                                )}
-                                {canToggleAbsent && (
-                                  <Select<string>
-                                    value={p.absent ? "yes" : "no"}
-                                    options={[
-                                      { label: STR.tripOptCame, value: "no" },
-                                      { label: STR.tripOptNotCame, value: "yes" },
-                                    ]}
-                                    onChange={(v) => handleSetAbsent(p, v === "yes")}
-                                  />
-                                )}
-                              </View>
-                            ))}
-                            {presentMembers.length === 0 && <Muted>{STR.tripNoMembers}</Muted>}
+                          <View>
+                            {members.map((p) => renderPerson(p, canToggleAbsent && !p.leftAt ? (
+                              <Select<string>
+                                value={p.absent ? "yes" : "no"}
+                                options={[
+                                  { label: STR.tripOptCame, value: "no" },
+                                  { label: STR.tripOptNotCame, value: "yes" },
+                                ]}
+                                onChange={(v) => handleSetAbsent(p, v === "yes")}
+                              />
+                            ) : undefined))}
+                            {members.length === 0 && <Muted>{STR.tripNoMembers}</Muted>}
                           </View>
+                          {mayHandOver(g) ? <DayHandOver tripId={tripId} group={g} people={people} run={run} busy={busy} /> : null}
                         </Card>
                       );
                     })}

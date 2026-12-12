@@ -1,5 +1,6 @@
 # STATUS
 
+- 2026-12-12: **BUILT — Picnic planner in the app + picnic-day changes (D-#1730)**, branch `feat/trip-module` → PR to dev. Office sets up the next picnic without Claude (create/copy, groups, people, warnings, program, RSVP from the pop-up); on the day supervisors/teachers move children, hand over groups, share vehicles, mark a child who left with a guardian. Deploy the server before the OTA.
 - 2026-12-12: **BUILT — Trip day mode (picnic planner) (D-#1729)**, branch `trip-day` → PR to dev #1724, promo to main. Plan loaded by `server/scripts/importTrip.ts` (real plan JSON stays off the repo); leaders count heads on the phone at each checkpoint; supervisors see the status. First use: picnic 13 Dec 2026.
 - 2026-12-09: **BUILT — English papers number questions 1(a), 1(b) in mark entry (D-#1721)**, branch `hub/20261209-183428-scd-hub-9fa9` → PR to dev. Display only; marks stay keyed by item key. Printed question paper labels unchanged.
 - 2026-11-28: **BUILT — exam flow EF-1..EF-5 (D-#1690–#1694)**, branch `feat/exam-flow`. Help guides for the new screens are drafts (pictures to capture); the exam scan screen uses the file picker (no camera helper yet).
