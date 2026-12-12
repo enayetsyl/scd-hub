@@ -335,6 +335,14 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
                 variant="secondary"
                 onPress={() => navigation.navigate("TripProgram", { tripId, title: trip.trip.nameBn })}
               />
+              <Button title={STR.tripEBoard} variant="secondary" onPress={() => navigation.navigate("TripBoard", { tripId, title: trip.trip.nameBn })} />
+              <Button title={STR.tripEPrintPage} variant="secondary" onPress={() => navigation.navigate("TripPrint", { tripId, title: trip.trip.nameBn })} />
+              {can("trip:manage") && can("popup_notice:view") && (
+                <Button title={STR.tripERsvp} variant="secondary" onPress={() => navigation.navigate("TripRsvp", { tripId, title: trip.trip.nameBn })} />
+              )}
+              {can("trip:manage") && (
+                <Button title={STR.tripEMessages} variant="secondary" onPress={() => navigation.navigate("TripMessages", { tripId, title: trip.trip.nameBn })} />
+              )}
               {can("trip:manage") && (
                 <Button
                   title={STR.tripPlanPlanner}
