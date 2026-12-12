@@ -29,6 +29,8 @@ export const TRIP_DAY_ERRORS_BN = {
   needWho: "কার সাথে গেল লিখুন (যেমন: মা, বাবা, চাচা)",
   staffNotOnTrip: "এই শিক্ষক এই ভ্রমণে নেই",
   noPeople: "কাউকে বাছাই করা হয়নি",
+  notHere: "এই শিশু আজ আসেনি — আগে \"এসেছে\" করুন",
+  notLeft: "এই শিশু চলে যায়নি",
 } as const;
 
 async function tripOrThrow(tripId: string) {
@@ -157,6 +159,9 @@ export async function setTripPersonLeft(
   await requireDayRights(ctx, trip, [person.careGroupId]);
   const who = (leftWithBn ?? "").trim();
   if (left && !who) throw new Error(TRIP_DAY_ERRORS_BN.needWho);
+  // "Left" is for a child who came; undo only clears a left mark (a "did not come" mark stays as it is).
+  if (left && person.absent && !person.leftAt) throw new Error(TRIP_DAY_ERRORS_BN.notHere);
+  if (!left && !person.leftAt) throw new Error(TRIP_DAY_ERRORS_BN.notLeft);
 
   await TripPerson.updateOne(
     { _id: person._id },

@@ -167,6 +167,17 @@ describe("trip day changes", () => {
     await setTripPersonLeft(office, tripId, s2, true, "চাচা");
     expect((await setTripPersonAbsent(office, tripId, s2, false)).leftWithBn).toBeNull();
 
+    // undo only clears a left mark; a child who did not come cannot "leave"
+    await expect(setTripPersonLeft(office, tripId, s2, false)).rejects.toThrow(TRIP_DAY_ERRORS_BN.notLeft);
+    await setTripPersonAbsent(office, tripId, s2, true);
+    await expect(setTripPersonLeft(office, tripId, s2, true, "মা")).rejects.toThrow(TRIP_DAY_ERRORS_BN.notHere);
+    await setTripPersonAbsent(office, tripId, s2, false);
+    // another group's teacher, and an id from another trip
+    await expect(handOverTripGroup(lead2, tripId, c1, (await User.findOne({ name: "শিক্ষক ক" }).lean())!._id.toString())).rejects.toThrow(TRIP_DAY_ERRORS_BN.forbidden);
+    const other = await load({ ...fixture(), trip: { ...fixture().trip, nameBn: "অন্য পিকনিক" } });
+    const otherC1 = (await TripGroup.findOne({ tripId: other, code: "C1" }).lean())!._id.toString();
+    await expect(moveTripPeople(office, tripId, [s2], otherC1)).rejects.toThrow(TRIP_DAY_ERRORS_BN.groupNotFound);
+
     const log = await tripDayChanges(lead2, tripId);
     expect(log.map((l) => l.summaryBn)).toEqual(["ছাত্র ২ চলে গেছে — চাচা-এর সাথে", "ছাত্র ২ আবার দলে", "ছাত্র ২ চলে গেছে — মা-এর সাথে"]);
     await expect(tripDayChanges(guardian, tripId)).rejects.toThrow();

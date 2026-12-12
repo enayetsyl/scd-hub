@@ -15,7 +15,8 @@ import {
 } from "../services/TripRsvpService";
 import { TripPersonRef, TripRowRef } from "./trips";
 
-const MANAGE = { hasAnyPermission: ["trip:manage"] as Permission[] };
+// The service also requires trip:manage (scopes in one object are OR-ed, so it is checked there).
+const MANAGE = { hasPermission: "popup_notice:view" as Permission };
 
 const TripPopupOptionRef = builder.objectRef<TripPopupOption>("TripPopupOption");
 TripPopupOptionRef.implement({
