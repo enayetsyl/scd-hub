@@ -219,6 +219,7 @@ import "./modules/winter-task/resolvers/winterTask";
 import "./modules/trips/resolvers/trips";
 import "./modules/trips/resolvers/planner";
 import "./modules/trips/resolvers/program";
+import "./modules/trips/resolvers/rsvp";
 import "./modules/exam-papers/resolvers/examPapers";
 import "./modules/quran-exam/resolvers/quranExam";
 import "./modules/viva/resolvers/viva";
