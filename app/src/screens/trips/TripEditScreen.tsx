@@ -30,6 +30,15 @@ type Props = NativeStackScreenProps<TripStackParamList, "TripEdit">;
 type Msg = { tone: "ok" | "danger"; text: string };
 type Checkpoint = { key: string; labelBn: string };
 
+// Same as the server's DEFAULT_TRIP_CHECKPOINTS: a new trip starts with these unless the list is edited.
+const DEFAULT_CHECKPOINTS: Checkpoint[] = [
+  { key: "depart", labelBn: "রওনার আগে" },
+  { key: "arrive", labelBn: "পৌঁছে" },
+  { key: "lunch", labelBn: "দুপুরের খাবারের আগে" },
+  { key: "board_return", labelBn: "ফেরার গাড়িতে ওঠা" },
+  { key: "back_school", labelBn: "স্কুলে ফিরে" },
+];
+
 const rowWrap: ViewStyle = { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space(1) };
 const small: ViewStyle = { minHeight: 36, paddingHorizontal: space(2) };
 
@@ -51,7 +60,8 @@ export default function TripEditScreen({ route, navigation }: Props): React.Reac
   const [returnAt, setReturnAt] = useState("");
   const [status, setStatus] = useState("ACTIVE");
   const [copyFromTripId, setCopyFromTripId] = useState("");
-  const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
+  const [checkpoints, setCheckpoints] = useState<Checkpoint[]>(DEFAULT_CHECKPOINTS);
+  const [cpTouched, setCpTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Msg | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -84,7 +94,7 @@ export default function TripEditScreen({ route, navigation }: Props): React.Reac
 
   const save = async (): Promise<void> => {
     if (!nameBn.trim() || !dateKey || !placeBn.trim()) { fail(STR.tripPlanRequired); return; }
-    if (isEdit && checkpoints.some((c) => !c.labelBn.trim())) { fail(STR.tripPlanCheckpointEmpty); return; }
+    if ((isEdit || cpTouched) && checkpoints.some((c) => !c.labelBn.trim())) { fail(STR.tripPlanCheckpointEmpty); return; }
     setBusy(true);
     setMsg(null);
     try {
@@ -101,6 +111,8 @@ export default function TripEditScreen({ route, navigation }: Props): React.Reac
         if (res.error) { fail(friendlyError(res.error)); return; }
         const cp = await setCheckpointsMut({ tripId, labels: checkpoints.map((c) => c.labelBn.trim()), keys: checkpoints.map((c) => c.key) });
         if (cp.error) { fail(friendlyError(cp.error)); return; }
+        // Keep the server's keys, so a second Save does not send the new rows with key "" again.
+        if (cp.data) setCheckpoints(cp.data.setTripCheckpoints.map((c) => ({ key: c.key, labelBn: c.labelBn })));
         refreshAll();
         setMsg({ tone: "ok", text: STR.tripPlanSaved });
       } else {
@@ -113,8 +125,13 @@ export default function TripEditScreen({ route, navigation }: Props): React.Reac
           copyFromTripId: copyFromTripId || null,
         });
         if (res.error) { fail(friendlyError(res.error)); return; }
-        refetchTrips({ requestPolicy: "network-only" });
         const made = res.data?.createTrip;
+        // An untouched list keeps the defaults (or the copied trip's list); an edited one is saved on the new trip.
+        if (made && cpTouched) {
+          const cp = await setCheckpointsMut({ tripId: made.id, labels: checkpoints.map((c) => c.labelBn.trim()), keys: checkpoints.map((c) => c.key) });
+          if (cp.error) { fail(friendlyError(cp.error)); refetchTrips({ requestPolicy: "network-only" }); return; }
+        }
+        refetchTrips({ requestPolicy: "network-only" });
         if (made) navigation.replace("TripPlanner", { tripId: made.id, title: made.nameBn });
         else navigation.goBack();
       }
@@ -142,8 +159,9 @@ export default function TripEditScreen({ route, navigation }: Props): React.Reac
     }
   };
 
-  const patchCp = (i: number, labelBn: string): void => setCheckpoints((prev) => prev.map((c, k) => (k === i ? { ...c, labelBn } : c)));
-  const moveCp = (i: number, d: number): void =>
+  const patchCp = (i: number, labelBn: string): void => { setCpTouched(true); setCheckpoints((prev) => prev.map((c, k) => (k === i ? { ...c, labelBn } : c))); };
+  const moveCp = (i: number, d: number): void => {
+    setCpTouched(true);
     setCheckpoints((prev) => {
       const j = i + d;
       if (j < 0 || j >= prev.length) return prev;
@@ -151,6 +169,7 @@ export default function TripEditScreen({ route, navigation }: Props): React.Reac
       [next[i], next[j]] = [next[j], next[i]];
       return next;
     });
+  };
 
   if (!canManage) {
     return (
@@ -198,7 +217,7 @@ export default function TripEditScreen({ route, navigation }: Props): React.Reac
         </Card>
       ) : null}
 
-      {isEdit ? (
+      {(
         <Card style={{ marginBottom: space(3) }}>
           <Body style={{ fontWeight: "700", marginBottom: space(2) }}>{STR.tripPlanCheckpoints}</Body>
           {checkpoints.length === 0 ? <Muted>{STR.tripNoCheckpoints}</Muted> : null}
@@ -208,13 +227,13 @@ export default function TripEditScreen({ route, navigation }: Props): React.Reac
               <View style={rowWrap}>
                 {i > 0 ? <Button title={`${STR.tripPlanUp} ↑`} variant="ghost" style={small} onPress={() => moveCp(i, -1)} /> : null}
                 {i < checkpoints.length - 1 ? <Button title={`${STR.tripPlanDown} ↓`} variant="ghost" style={small} onPress={() => moveCp(i, 1)} /> : null}
-                <Button title={STR.tripPlanRemove} variant="ghost" style={small} onPress={() => setCheckpoints((prev) => prev.filter((_, k) => k !== i))} />
+                <Button title={STR.tripPlanRemove} variant="ghost" style={small} onPress={() => { setCpTouched(true); setCheckpoints((prev) => prev.filter((_, k) => k !== i)); }} />
               </View>
             </View>
           ))}
-          <Button title={STR.tripPlanAddCheckpoint} variant="secondary" onPress={() => setCheckpoints((prev) => [...prev, { key: "", labelBn: "" }])} />
+          <Button title={STR.tripPlanAddCheckpoint} variant="secondary" onPress={() => { setCpTouched(true); setCheckpoints((prev) => [...prev, { key: "", labelBn: "" }]); }} />
         </Card>
-      ) : null}
+      )}
 
       <View style={rowWrap}>
         <Button title={STR.tripPlanSave} loading={busy} onPress={save} />

@@ -43,9 +43,14 @@ const groupOptions = (groups: TripGroupT[], kind: "CARE" | "VEHICLE", skipId?: s
 
 const whoChips = (): string[] => [STR.tripDayWithMother, STR.tripDayWithFather, STR.tripDayWithGuardian, STR.tripDayWithRelative];
 
+/** The caller leads or helps this group (server rule — countGroupIds also holds the caller's own TripPerson group, which does not count). */
+export function leadsGroup(g: TripGroupT | undefined, myUserId: string | null): boolean {
+  return !!g && !!myUserId && (g.leaderStaffId === myUserId || g.helperStaffIds.includes(myUserId));
+}
+
 /** Children only (staff are handled by the group hand-over). */
-export function canChangePerson(p: TripPersonT, canManage: boolean, countGroupIds: string[]): boolean {
-  return p.kind !== "STAFF" && (canManage || (!!p.careGroupId && countGroupIds.includes(p.careGroupId)));
+export function canChangePerson(p: TripPersonT, canManage: boolean, groups: TripGroupT[], myUserId: string | null): boolean {
+  return p.kind !== "STAFF" && (canManage || (!!p.careGroupId && leadsGroup(groups.find((g) => g.id === p.careGroupId), myUserId)));
 }
 
 export function DayPersonRow({
