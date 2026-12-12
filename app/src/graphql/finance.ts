@@ -935,6 +935,9 @@ export const EXIMUS_DAY_CHECKS_PAGE_QUERY = gql<
 export const EXIMUS_LATEST_CHECKS_QUERY = gql<{ financeEximusLatestChecks: EximusDayCheckT[] }, Record<string, never>>`
   query FinanceEximusLatestChecks {
     financeEximusLatestChecks { ${EXIMUS_DAY_CHECK_FIELDS} }
+  }
+`;
+
 // ---------------------------------------------------------------------------
 // S5 (D-#1726) — SALARY postings ↔ HR payroll run (net total only; no per-staff amounts)
 // ---------------------------------------------------------------------------

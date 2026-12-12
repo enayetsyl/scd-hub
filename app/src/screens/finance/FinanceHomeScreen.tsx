@@ -42,6 +42,8 @@ export default function FinanceHomeScreen(): React.ReactElement {
             ) : null}
             {can("finance_ledger:view") ? (
               <Button title={STR.finEximusCheckNav} variant="secondary" onPress={() => nav.navigate("EximusCheck")} />
+            ) : null}
+            {can("finance_ledger:view") ? (
               <Button title={STR.finSalNav} variant="secondary" onPress={() => nav.navigate("FinanceSalary")} />
             ) : null}
             {can("reconciliation:view") ? (
