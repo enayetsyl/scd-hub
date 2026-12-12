@@ -349,6 +349,11 @@ export type WinterTaskStackParamList = {
   WinterBooklets: undefined;
   WinterBooklet: { bookletId: string; title: string };
 };
+/** D-#1680 — trip day mode (picnic planner). Trips stays first: the initial route takes no params. */
+export type TripStackParamList = {
+  Trips: undefined;
+  Trip: { tripId: string; title: string };
+};
 /** SB-1 (D-#980) — the storybook shelf. StoryShelf stays first: the initial route takes no params. */
 /** AS-1 (D-#988) — activity sheets. ActivityBanks stays first: the initial route takes no params. */
 export type ActivityStackParamList = {
@@ -1029,6 +1034,8 @@ export type TabParamList = {
   ClassBooksTab: NavigatorScreenParams<ClassBooksStackParamList>;
   /** D-#1620 — winter-task booklet review (winter_task:review | manage). */
   WinterTaskTab: NavigatorScreenParams<WinterTaskStackParamList>;
+  /** D-#1680 — trip day mode (picnic planner) (trip:view). */
+  TripTab: NavigatorScreenParams<TripStackParamList>;
   /** D-#1030–#1033 — exam paper bank: draft papers + item review, and Mohammadpur's papers. */
   ExamPapersTab: NavigatorScreenParams<ExamPapersStackParamList>;
   GuardianBooksTab: NavigatorScreenParams<ClassBooksStackParamList>;
