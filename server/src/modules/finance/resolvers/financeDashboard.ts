@@ -83,6 +83,7 @@ YearOverviewRef.implement({
     iouOutstanding: t.exposeFloat("iouOutstanding"),
     zakatApplied: t.exposeFloat("zakatApplied"),
     providerReceivableOutstanding: t.exposeFloat("providerReceivableOutstanding"),
+    onlineNotInBank: t.exposeFloat("onlineNotInBank"),
     feesDueOutstanding: t.exposeFloat("feesDueOutstanding"),
     lastReconciliation: t.field({ type: LastReconRef, nullable: true, resolve: (r) => r.lastReconciliation }),
   }),

@@ -806,6 +806,7 @@ export type FinanceStackParamList = {
   Reconciliation: undefined;
   FinanceSalary: undefined;
   BankStatement: undefined;
+  OnlinePayments: undefined;
   Budget: undefined;
   FinanceDashboard: undefined;
 };
