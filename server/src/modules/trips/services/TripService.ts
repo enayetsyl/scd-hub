@@ -396,7 +396,10 @@ export interface TripGroupOut {
   code: string;
   nameBn: string;
   leaderName: string | null;
+  leaderStaffId: string | null;
   helperNames: string[];
+  helperStaffIds: string[];
+  capacity: number | null;
   order: number;
   memberIds: string[];
 }
@@ -478,7 +481,10 @@ export async function getTripDetail(ctx: AppContext, tripId: string): Promise<Tr
     code: g.code,
     nameBn: g.nameBn,
     leaderName: g.leaderName ?? null,
+    leaderStaffId: g.leaderStaffId?.toString() ?? null,
     helperNames: g.helperNames ?? [],
+    helperStaffIds: g.helperStaffIds?.map((id) => id.toString()) ?? [],
+    capacity: g.capacity ?? null,
     order: g.order,
     memberIds: peopleByCareGroup.get(g._id.toString())?.map((id) => id.toString()) ?? [],
   }));

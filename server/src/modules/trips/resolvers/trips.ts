@@ -24,7 +24,7 @@ import {
   type TripRow,
 } from "../services/TripService";
 
-const TripRowRef = builder.objectRef<TripRow>("Trip");
+export const TripRowRef = builder.objectRef<TripRow>("Trip");
 TripRowRef.implement({
   fields: (t) => ({
     id: t.exposeString("id"),
@@ -37,7 +37,7 @@ TripRowRef.implement({
   }),
 });
 
-const TripCheckpointRef = builder.objectRef<TripDetail["checkpoints"][number]>("TripCheckpoint");
+export const TripCheckpointRef = builder.objectRef<TripDetail["checkpoints"][number]>("TripCheckpoint");
 TripCheckpointRef.implement({
   fields: (t) => ({
     key: t.exposeString("key"),
@@ -46,7 +46,7 @@ TripCheckpointRef.implement({
   }),
 });
 
-const TripGroupRef = builder.objectRef<TripDetail["groups"][number]>("TripGroup");
+export const TripGroupRef = builder.objectRef<TripDetail["groups"][number]>("TripGroup");
 TripGroupRef.implement({
   fields: (t) => ({
     id: t.exposeString("id"),
@@ -54,13 +54,16 @@ TripGroupRef.implement({
     code: t.exposeString("code"),
     nameBn: t.exposeString("nameBn"),
     leaderName: t.string({ nullable: true, resolve: (r) => r.leaderName }),
+    leaderStaffId: t.string({ nullable: true, resolve: (r) => r.leaderStaffId }),
     helperNames: t.exposeStringList("helperNames"),
+    helperStaffIds: t.exposeStringList("helperStaffIds"),
+    capacity: t.int({ nullable: true, resolve: (r) => r.capacity }),
     order: t.exposeInt("order"),
     memberIds: t.exposeStringList("memberIds"),
   }),
 });
 
-const TripPersonRef = builder.objectRef<TripPersonOut>("TripPerson");
+export const TripPersonRef = builder.objectRef<TripPersonOut>("TripPerson");
 TripPersonRef.implement({
   fields: (t) => ({
     id: t.exposeString("id"),
