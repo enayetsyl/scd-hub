@@ -287,6 +287,8 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
   const canChange = (p: TripPersonT): boolean => canChangePerson(p, canManage, groups, myUserId);
   const mayChangeAny = canManage || groups.some((g) => g.kind === "CARE" && leadsGroup(g, myUserId));
   const mayHandOver = (g: TripGroupT): boolean => canManage || leadsGroup(g, myUserId);
+  const notCame = (list: TripPersonT[]): number => list.filter((p) => p.absent && !p.leftAt).length;
+  const goneHome = (list: TripPersonT[]): number => list.filter((p) => !!p.leftAt).length;
   const toggleSelected = (id: string): void => setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   const renderPerson = (p: TripPersonT, trailing?: React.ReactNode): React.ReactElement => (
     <DayPersonRow
@@ -382,7 +384,13 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
                       const presentMembers = members.filter((p) => !p.absent);
                       return (
                         <Card key={g.id} style={{ marginBottom: space(3) }}>
-                          <Body style={{ fontWeight: "700", marginBottom: space(1) }}>{g.nameBn} ({g.code})</Body>
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space(1), marginBottom: space(1) }}>
+                            <Body style={{ fontWeight: "700", flexGrow: 1 }}>{g.nameBn} ({g.code})</Body>
+                            <Badge text={STR.tripExpected.replace("{n}", bnNum(members.length))} tone="muted" />
+                            <Badge text={STR.tripPresent.replace("{n}", bnNum(presentMembers.length))} tone="ok" />
+                            {notCame(members) > 0 && <Badge text={STR.tripAbsentN.replace("{n}", bnNum(notCame(members)))} tone="danger" />}
+                            {goneHome(members) > 0 && <Badge text={STR.tripDayLeftN.replace("{n}", bnNum(goneHome(members)))} tone="warn" />}
+                          </View>
                           <Muted style={{ marginBottom: space(2) }}>{STR.tripLeader.replace("{name}", g.leaderName ?? STR.tripNoLeader)}</Muted>
                           <View>
                             {members.map((p) => renderPerson(p))}
@@ -492,7 +500,8 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
                             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(1) }}>
                               <Badge text={STR.tripExpected.replace("{n}", bnNum(members.length))} tone="muted" />
                               <Badge text={STR.tripPresent.replace("{n}", bnNum(presentMembers.length))} tone="ok" />
-                              {members.length !== presentMembers.length && <Badge text={STR.tripAbsentN.replace("{n}", bnNum(members.length - presentMembers.length))} tone="warn" />}
+                              {notCame(members) > 0 && <Badge text={STR.tripAbsentN.replace("{n}", bnNum(notCame(members)))} tone="danger" />}
+                              {goneHome(members) > 0 && <Badge text={STR.tripDayLeftN.replace("{n}", bnNum(goneHome(members)))} tone="warn" />}
                             </View>
                           </View>
                           <Muted style={{ marginBottom: space(2) }}>{STR.tripLeader.replace("{name}", g.leaderName ?? STR.tripNoLeader)}</Muted>
@@ -536,16 +545,28 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
                               <View key={seat} style={{ padding: space(2), borderRadius: radius.sm, backgroundColor: colors.surfaceAlt }}>
                                 <Body style={{ fontWeight: "700", marginBottom: space(1) }}>{STR.tripSeatLabel.replace("{seat}", seat)}</Body>
                                 {occupants.map((p) => (
-                                  <Body key={p.id} style={{ marginLeft: space(2) }}>
-                                    {p.nameBn}
-                                    {p.withPersonId ? (
-                                      <>
-                                        {" "}
-                                        {STR.tripWithAdult.replace("{adult}", people.find((pp) => pp.id === p.withPersonId)?.nameBn ?? "")}
-                                      </>
+                                  <View key={p.id} style={{ marginLeft: space(2), marginBottom: space(1) }}>
+                                    <Body>
+                                      {p.nameBn}
+                                      {p.withPersonId ? (
+                                        <>
+                                          {" "}
+                                          {STR.tripWithAdult.replace("{adult}", people.find((pp) => pp.id === p.withPersonId)?.nameBn ?? "")}
+                                        </>
+                                      ) : null}
+                                      {p.absent ? ` ${STR.tripAbsentLabel}` : ""}
+                                    </Body>
+                                    {canManage && (p.kind === "GUEST" || p.kind === "CHILD") && !p.leftAt ? (
+                                      <Select<string>
+                                        value={p.absent ? "yes" : "no"}
+                                        options={[
+                                          { label: STR.tripOptCame, value: "no" },
+                                          { label: STR.tripOptNotCame, value: "yes" },
+                                        ]}
+                                        onChange={(v) => handleSetAbsent(p, v === "yes")}
+                                      />
                                     ) : null}
-                                    {p.absent ? ` ${STR.tripAbsentLabel}` : ""}
-                                  </Body>
+                                  </View>
                                 ))}
                               </View>
                             ))}
@@ -706,8 +727,9 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
                             {(() => {
                               const reportedCount = countStatus.filter((s) => s.reported).length;
                               const totalGroups = careGroups.length;
-                              const totalPresent = countStatus.reduce((sum, s) => sum + (s.present ?? 0), 0);
-                              const totalExpected = countStatus.reduce((sum, s) => sum + s.expected, 0);
+                              const reportedRows = countStatus.filter((s) => s.reported);
+                              const totalPresent = reportedRows.reduce((sum, s) => sum + (s.present ?? 0), 0);
+                              const totalExpected = reportedRows.reduce((sum, s) => sum + s.expected, 0);
                               return (
                                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginBottom: space(2) }}>
                                   <Badge text={STR.tripStatusReportedGroups.replace("{reported}", String(reportedCount)).replace("{total}", String(totalGroups))} tone="muted" />

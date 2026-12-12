@@ -12,7 +12,7 @@ import { Trip } from "../modules/trips/models/Trip";
 import { TripGroup } from "../modules/trips/models/TripGroup";
 import { TripPerson } from "../modules/trips/models/TripPerson";
 import { TripHeadCount } from "../modules/trips/models/TripHeadCount";
-import { TRIP_DAY_ERRORS_BN, handOverTripGroup, moveTripGroupsToVehicle, moveTripPeople, setTripPersonLeft, tripDayChanges } from "../modules/trips/services/TripDayService";
+import { TRIP_DAY_ERRORS_BN, handOverTripGroup, mostCommonVehicleId, moveTripGroupsToVehicle, moveTripPeople, setTripPersonLeft, tripDayChanges } from "../modules/trips/services/TripDayService";
 import {
   TRIP_ERRORS_BN,
   getTripCountStatus,
@@ -181,5 +181,44 @@ describe("trip day changes", () => {
     const log = await tripDayChanges(lead2, tripId);
     expect(log.map((l) => l.summaryBn)).toEqual(["ছাত্র ২ চলে গেছে — চাচা-এর সাথে", "ছাত্র ২ আবার দলে", "ছাত্র ২ চলে গেছে — মা-এর সাথে"]);
     await expect(tripDayChanges(guardian, tripId)).rejects.toThrow();
+  });
+
+  test("moving a child to another care group also moves the vehicle (clear majority only)", async () => {
+    const tripId = await load();
+    const c2 = await groupId("C2");
+    const l1 = await groupId("L1");
+    const l2 = (await TripGroup.create({ tripId, kind: "VEHICLE", code: "L2", nameBn: "গাড়ি ২", order: 5 }))._id.toString();
+    const s1 = await personId("ছাত্র ১");
+    const s3 = await personId("ছাত্রী ৩");
+    // C2 has one member (s3) riding in L2 → a clear winner
+    await TripPerson.updateOne({ _id: s3 }, { $set: { vehicleGroupId: l2 } });
+    const moved = await moveTripPeople(lead1, tripId, [s1], c2);
+    expect(moved[0].vehicleGroupId).toBe(l2);
+    expect(moved[0].seatLabelBn).toBe("বেঞ্চ ১");
+    expect((await tripDayChanges(office, tripId))[0].summaryBn).toContain("গাড়ি ২-এ");
+    // a tie (L2 vs L1) leaves the vehicle as it is
+    const s2 = await personId("ছাত্র ২");
+    await TripPerson.updateOne({ _id: s1 }, { $set: { vehicleGroupId: l1 } });
+    const moved2 = await moveTripPeople(lead1, tripId, [s2], c2);
+    expect(moved2[0].vehicleGroupId).toBe(l1);
+    // an explicit vehicle wins over the follow-the-group rule
+    const moved3 = await moveTripPeople(office, tripId, [s2], null, l2);
+    expect(moved3[0].vehicleGroupId).toBe(l2);
+    expect(mostCommonVehicleId([])).toBeNull();
+    expect(mostCommonVehicleId(["a", "a", "b"])).toBe("a");
+    expect(mostCommonVehicleId(["a", "b"])).toBeNull();
+  });
+
+  test("office can mark a guest or a child who rides with an adult as not came (and back)", async () => {
+    const payload = fixture();
+    payload.people.push({ kind: "GUEST", nameBn: "অতিথি মা", gender: "F", vehicleGroup: "L1", seatLabelBn: "বেঞ্চ ৩", order: 6 });
+    const tripId = await load(payload);
+    const guest = await personId("অতিথি মা");
+    const child = await personId("অতিথি শিশু");
+    expect((await setTripPersonAbsent(office, tripId, guest, true)).absent).toBe(true);
+    expect((await setTripPersonAbsent(office, tripId, child, true)).absent).toBe(true);
+    expect((await setTripPersonAbsent(office, tripId, guest, false)).absent).toBe(false);
+    // a teacher who does not lead a care group cannot mark a guest (no care group)
+    await expect(setTripPersonAbsent(lead2, tripId, guest, true)).rejects.toThrow();
   });
 });
