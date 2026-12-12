@@ -214,6 +214,13 @@ import WinterBookletsScreen from "../screens/winterTask/WinterBookletsScreen";
 import WinterBookletScreen from "../screens/winterTask/WinterBookletScreen";
 import TripsScreen from "../screens/trips/TripsScreen";
 import TripScreen from "../screens/trips/TripScreen";
+import TripProgramScreen from "../screens/trips/TripProgramScreen";
+import TripEditScreen from "../screens/trips/TripEditScreen";
+import TripPlannerScreen from "../screens/trips/TripPlannerScreen";
+import TripRsvpScreen from "../screens/trips/TripRsvpScreen";
+import TripBoardScreen from "../screens/trips/TripBoardScreen";
+import TripPrintScreen from "../screens/trips/TripPrintScreen";
+import TripMessagesScreen from "../screens/trips/TripMessagesScreen";
 import ReviewHomeScreen from "../screens/review/ReviewHomeScreen";
 import ReviewHubScreen from "../screens/review/ReviewHubScreen";
 import ReviewChapterScreen from "../screens/review/ReviewChapterScreen";
@@ -2166,7 +2173,7 @@ function WinterTaskNavigator(): React.ReactElement {
   );
 }
 
-// Trip day mode (picnic planner) — the list, then one trip with four sections.
+// Trip day mode (picnic planner) — the list, then one trip with four sections, plus the program screen.
 const TripStack = createNativeStackNavigator<TripStackParamList>();
 function TripNavigator(): React.ReactElement {
   const stackOptions = useStackOptions();
@@ -2174,6 +2181,13 @@ function TripNavigator(): React.ReactElement {
     <TripStack.Navigator screenOptions={stackOptions}>
       <TripStack.Screen name="Trips" component={TripsScreen} options={{ title: STR.tripTitle }} />
       <TripStack.Screen name="Trip" component={TripScreen} options={({ route }) => ({ title: route.params.title })} />
+      <TripStack.Screen name="TripProgram" component={TripProgramScreen} options={({ route }) => ({ title: route.params.title })} />
+      <TripStack.Screen name="TripEdit" component={TripEditScreen} options={({ route }) => ({ title: route.params.tripId ? STR.tripPlanEdit : STR.tripPlanNew })} />
+      <TripStack.Screen name="TripPlanner" component={TripPlannerScreen} options={({ route }) => ({ title: route.params.title })} />
+      <TripStack.Screen name="TripRsvp" component={TripRsvpScreen} options={({ route }) => ({ title: route.params.title })} />
+      <TripStack.Screen name="TripBoard" component={TripBoardScreen} options={({ route }) => ({ title: route.params.title })} />
+      <TripStack.Screen name="TripPrint" component={TripPrintScreen} options={({ route }) => ({ title: route.params.title })} />
+      <TripStack.Screen name="TripMessages" component={TripMessagesScreen} options={({ route }) => ({ title: route.params.title })} />
     </TripStack.Navigator>
   );
 }

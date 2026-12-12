@@ -22,6 +22,9 @@ export interface ITripPerson extends Document {
   withPersonId?: Types.ObjectId; // a CHILD's adult (ref to another TripPerson)
   noteBn?: string;
   absent: boolean;
+  /** Left part-way (taken home by a guardian / someone else): absent from then on. */
+  leftAt?: Date;
+  leftWithBn?: string;
   order: number;
   createdAt: Date;
   updatedAt: Date;
@@ -43,6 +46,8 @@ const TripPersonSchema = new Schema<ITripPerson>(
     withPersonId: { type: Schema.Types.ObjectId, ref: "TripPerson" },
     noteBn: { type: String, trim: true },
     absent: { type: Boolean, default: false },
+    leftAt: { type: Date },
+    leftWithBn: { type: String, trim: true },
     order: { type: Number, required: true, min: 1 },
   },
   { timestamps: true },
