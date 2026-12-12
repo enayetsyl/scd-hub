@@ -469,7 +469,8 @@ export async function setTripEquipment(
 export async function buildTripEquipmentFromGames(ctx: AppContext, tripId: string): Promise<TripEquipmentItemOut[]> {
   const actorId = requireManage(ctx);
   const tid = await tripOrThrow(tripId);
-  const rounds = await TripRound.find({ tripId: tid }).lean();
+  const teamIds = new Set((await gameTeams(tid)).map((g) => g._id.toString()));
+  const rounds = (await TripRound.find({ tripId: tid }).lean()).map((r) => ({ ...r, cells: r.cells.filter((c) => teamIds.has(c.gameGroupId.toString())) }));
   const maxTeams = new Map<string, number>();
   for (const r of rounds) {
     const perRound = new Map<string, number>();

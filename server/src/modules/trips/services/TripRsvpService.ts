@@ -22,8 +22,11 @@ export const TRIP_RSVP_ERRORS_BN = {
   noPopup: "এই ভ্রমণের সাথে কোনো পপ-আপ যুক্ত নেই",
 } as const;
 
+/** trip:manage AND popup_notice:view — guardians' answers are pop-up report data (both can be granted separately). */
 function requireManage(ctx: AppContext): Types.ObjectId {
-  if (!ctx.auth || !callerHasPermission(ctx.auth, "trip:manage")) throw new ForbiddenError(TRIP_RSVP_ERRORS_BN.forbidden);
+  if (!ctx.auth || !callerHasPermission(ctx.auth, "trip:manage") || !callerHasPermission(ctx.auth, "popup_notice:view")) {
+    throw new ForbiddenError(TRIP_RSVP_ERRORS_BN.forbidden);
+  }
   return new Types.ObjectId(ctx.auth.userId);
 }
 

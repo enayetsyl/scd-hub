@@ -151,6 +151,8 @@ describe("trip RSVP from a per-child pop-up", () => {
     // A teacher cannot see guardians' answers; a whole-family notice cannot be linked.
     const teacher = ctxOf(new Types.ObjectId().toString(), "TEACHER");
     await expect(tripRsvp(teacher, trip.id)).rejects.toThrow(TRIP_RSVP_ERRORS_BN.forbidden);
+    const tripOnly = { auth: { userId: new Types.ObjectId().toString(), role: "TEACHER", grantedPermissions: ["trip:manage"] } } as unknown as AppContext;
+    await expect(tripRsvp(tripOnly, trip.id)).rejects.toThrow(TRIP_RSVP_ERRORS_BN.forbidden);
     const plain = await published({ perChild: false, actions: [{ kind: "ACK", labelBn: "ঠিক আছে" }], audience: { guardian: { classLevels: [] } } });
     await expect(linkTripPopup(sender, trip.id, plain.n.id)).rejects.toThrow(TRIP_RSVP_ERRORS_BN.notPerChild);
 

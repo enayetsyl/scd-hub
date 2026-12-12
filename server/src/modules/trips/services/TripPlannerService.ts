@@ -20,6 +20,7 @@ import {
   TripGroup,
   TripPerson,
   TripHeadCount,
+  TripRound,
   TRIP_GROUP_KINDS,
   TRIP_STATUSES,
   GENDERS,
@@ -608,6 +609,8 @@ export async function deleteTripGroup(ctx: AppContext, tripId: string, groupId: 
   }
   const field = group.kind === "CARE" ? "careGroupId" : group.kind === "GAME" ? "gameGroupId" : "vehicleGroupId";
   await TripPerson.updateMany({ tripId: trip._id, [field]: group._id }, { $unset: { [field]: "" } });
+  // A game team also leaves the rotation (so equipment counts stay right).
+  if (group.kind === "GAME") await TripRound.updateMany({ tripId: trip._id }, { $pull: { cells: { gameGroupId: group._id } } });
   await TripGroup.deleteOne({ _id: group._id });
   await audit(actorId, trip._id, "deleteGroup", [group._id.toString()], { code: group.code });
   return true;
