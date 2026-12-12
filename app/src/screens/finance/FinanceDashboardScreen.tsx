@@ -12,6 +12,7 @@ import {
   FINANCE_YEAR_OVERVIEW_QUERY,
   FINANCE_YTD_INCOME_STATEMENT_QUERY,
   FINANCE_TRENDS_QUERY,
+  EXIMUS_LATEST_CHECKS_QUERY,
 } from "../../graphql/finance";
 import { Screen, Card, Body, Muted, Button, Field, Row, Divider, Loader } from "../../components/ui";
 import {
@@ -22,8 +23,16 @@ import {
 } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
+import { useAuth } from "../../auth/AuthContext";
+
+const LEDGER_LABEL: Record<string, string> = {
+  CASH: STR.finEximusLedgerCash,
+  BANK: STR.finEximusLedgerBank,
+  ONLINE: STR.finEximusLedgerOnline,
+};
 
 export default function FinanceDashboardScreen(): React.ReactElement {
+  const { can } = useAuth();
   const [academicYearId, setAcademicYearId] = useState("");
   const [active, setActive] = useState("");
 
@@ -33,6 +42,8 @@ export default function FinanceDashboardScreen(): React.ReactElement {
     pause: !active,
   });
   const overview = overviewQ.data?.financeYearOverview ?? null;
+  const [latestChecksQ] = useQuery({ query: EXIMUS_LATEST_CHECKS_QUERY, variables: {}, pause: !active || !can("reconciliation:view") });
+  const latestChecks = latestChecksQ.data?.financeEximusLatestChecks ?? [];
 
   const [stmtQ] = useQuery({
     query: FINANCE_YTD_INCOME_STATEMENT_QUERY,
@@ -85,6 +96,14 @@ export default function FinanceDashboardScreen(): React.ReactElement {
                     label={STR.finLastRecon}
                     value={`${overview.lastReconciliation.date} · ${STR.finBankDiff}: ${overview.lastReconciliation.bankDiff != null ? money(overview.lastReconciliation.bankDiff) : "—"}`}
                   />
+                </>
+              ) : null}
+              {latestChecks.length > 0 ? (
+                <>
+                  <Divider />
+                  {latestChecks.map((c) => (
+                    <Row key={c.id} label={`${STR.finEximusChecksLatest} · ${LEDGER_LABEL[c.ledger] ?? c.ledger}`} value={`${c.dateKey} · ${STR.finEximusDiff}: ${money(c.difference)}`} />
+                  ))}
                 </>
               ) : null}
             </>

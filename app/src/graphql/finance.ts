@@ -815,6 +815,130 @@ export const FINANCE_TRENDS_QUERY = gql<
   }
 `;
 
+// --- Eximus parallel check (finance adoption S6) -----------------------------
+
+export interface EximusCheckEximusItemT {
+  rowNo: number;
+  dateKey: string;
+  voucherNo: string;
+  particulars: string;
+  amount: number;
+  head: string | null;
+  schoolId: string | null;
+}
+export interface EximusCheckAppItemT {
+  refKind: "POSTING" | "QARD_IOU";
+  refId: string;
+  dateKey: string;
+  amount: number;
+  head: string;
+  schoolId: string | null;
+  label: string;
+}
+export interface EximusCheckDayT {
+  dateKey: string;
+  eximusNet: number;
+  excludedNet: number;
+  otherBranchesNet: number;
+  eximusClosing: number;
+  knownDifference: number;
+  appNet: number;
+  appClosing: number;
+  netDifference: number;
+  closingDifference: number;
+  eximusRows: number;
+  appRows: number;
+  differs: boolean;
+}
+/** The parsed `resultJson` of the check (server EximusCheckResult). */
+export interface EximusCheckResultT {
+  ledger: string;
+  branch: string;
+  fileName: string;
+  from: string;
+  to: string;
+  file: { rows: number; openingDate: string; openingBalance: number; closing: number | null; chainOk: boolean; breakCount: number; branches: string[] };
+  openingDifference: number;
+  days: EximusCheckDayT[];
+  totals: { eximusNet: number; appNet: number; excludedNet: number; otherBranchesNet: number; netDifference: number; daysDiffering: number; activeDays: number };
+  counts: { eximusItems: number; matched: number; matchedImported: number; matchedNextDay: number; eximusOnly: number; appOnly: number; ambiguous: number; possibleTypos: number; excludedRows: number; otherBranchRows: number; unmappedHeadRows: number };
+  eximusOnly: EximusCheckEximusItemT[];
+  appOnly: EximusCheckAppItemT[];
+  ambiguous: Array<{ eximus: EximusCheckEximusItemT[]; app: EximusCheckAppItemT[]; moreEximus?: number; moreApp?: number }>;
+  possibleTypos: Array<{ eximus: EximusCheckEximusItemT; app: EximusCheckAppItemT }>;
+  truncated: boolean;
+  canRecord: boolean;
+}
+export interface EximusCheckPayloadT {
+  ledger: string;
+  from: string;
+  to: string;
+  canRecord: boolean;
+  resultJson: string;
+  recorded: { batchId: string | null; written: number; unchanged: number; replaced: number } | null;
+}
+export interface EximusCheckVars {
+  csv: string;
+  fileName: string;
+  ledger: string;
+  sidecar?: string | null;
+  from?: string | null;
+  to?: string | null;
+}
+
+const EXIMUS_CHECK_FIELDS = `ledger from to canRecord resultJson recorded { batchId written unchanged replaced }`;
+
+export const EXIMUS_CHECK = gql<{ financeEximusCheck: EximusCheckPayloadT }, EximusCheckVars>`
+  mutation FinanceEximusCheck($csv: String!, $fileName: String!, $ledger: String!, $sidecar: String, $from: String, $to: String) {
+    financeEximusCheck(csv: $csv, fileName: $fileName, ledger: $ledger, sidecar: $sidecar, from: $from, to: $to) {
+      ${EXIMUS_CHECK_FIELDS}
+    }
+  }
+`;
+
+export const EXIMUS_RECORD_CLOSINGS = gql<{ financeEximusRecordClosings: EximusCheckPayloadT }, EximusCheckVars>`
+  mutation FinanceEximusRecordClosings($csv: String!, $fileName: String!, $ledger: String!, $sidecar: String, $from: String, $to: String) {
+    financeEximusRecordClosings(csv: $csv, fileName: $fileName, ledger: $ledger, sidecar: $sidecar, from: $from, to: $to) {
+      ${EXIMUS_CHECK_FIELDS}
+    }
+  }
+`;
+
+// Eximus day figures from an uploaded ledger file (S6) — kept apart from the reconciliation history.
+export interface EximusDayCheckT {
+  id: string;
+  dateKey: string;
+  ledger: string;
+  eximusClosing: number;
+  knownDifference: number;
+  adjustedClosing: number;
+  appClosing: number;
+  difference: number;
+  fileName: string;
+  recordedAt: string;
+}
+const EXIMUS_DAY_CHECK_FIELDS = "id dateKey ledger eximusClosing knownDifference adjustedClosing appClosing difference fileName recordedAt";
+
+export const EXIMUS_DAY_CHECKS_PAGE_QUERY = gql<
+  { financeEximusDayChecksPage: { rows: EximusDayCheckT[]; total: number; page: number; pageSize: number } },
+  { from: string; to: string; page: number; pageSize: number }
+>`
+  query FinanceEximusDayChecksPage($from: String!, $to: String!, $page: Int, $pageSize: Int) {
+    financeEximusDayChecksPage(from: $from, to: $to, page: $page, pageSize: $pageSize) {
+      rows { ${EXIMUS_DAY_CHECK_FIELDS} }
+      total
+      page
+      pageSize
+    }
+  }
+`;
+
+export const EXIMUS_LATEST_CHECKS_QUERY = gql<{ financeEximusLatestChecks: EximusDayCheckT[] }, Record<string, never>>`
+  query FinanceEximusLatestChecks {
+    financeEximusLatestChecks { ${EXIMUS_DAY_CHECK_FIELDS} }
+  }
+`;
+
 // ---------------------------------------------------------------------------
 // S5 (D-#1726) — SALARY postings ↔ HR payroll run (net total only; no per-staff amounts)
 // ---------------------------------------------------------------------------
