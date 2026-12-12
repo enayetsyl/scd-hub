@@ -30,6 +30,7 @@ import {
   type ITripPerson,
 } from "../models";
 import type { TripCheckpointOut, TripGroupOut, TripPersonOut, TripRow } from "./TripService";
+import { copyTripProgram, deleteTripProgram } from "./TripProgramService";
 
 export const TRIP_PLANNER_ERRORS_BN = {
   forbidden: "এই কাজের অনুমতি আপনার নেই",
@@ -405,7 +406,7 @@ export async function createTrip(ctx: AppContext, input: TripFields & { copyFrom
   });
 
   if (source) {
-    // Copy groups and people; head counts and absent marks are never copied.
+      // Copy groups, people and the program; head counts, absent marks and packed ticks are never copied.
     const [groups, people] = await Promise.all([
       TripGroup.find({ tripId: source._id }).sort({ order: 1 }).lean(),
       TripPerson.find({ tripId: source._id }).sort({ order: 1 }).lean(),
@@ -435,6 +436,7 @@ export async function createTrip(ctx: AppContext, input: TripFields & { copyFrom
         })),
       );
     }
+    await copyTripProgram(source._id, trip._id, groupMap);
   }
 
   await audit(actorId, trip._id, "createTrip", [], { copyFromTripId: source?._id.toString() ?? null });
@@ -490,9 +492,6 @@ export async function setTripCheckpoints(ctx: AppContext, tripId: string, labels
   return next;
 }
 
-/** Collections that hang off a trip and go when the trip is deleted (the program models add theirs here). */
-export const TRIP_CHILD_COLLECTIONS: { deleteMany(filter: { tripId: Types.ObjectId }): unknown }[] = [];
-
 export async function deleteTrip(ctx: AppContext, tripId: string): Promise<boolean> {
   const actorId = requireManage(ctx);
   const trip = await getTripOrThrow(tripId);
@@ -500,7 +499,7 @@ export async function deleteTrip(ctx: AppContext, tripId: string): Promise<boole
   await Promise.all([
     TripGroup.deleteMany({ tripId: trip._id }),
     TripPerson.deleteMany({ tripId: trip._id }),
-    ...TRIP_CHILD_COLLECTIONS.map((m) => m.deleteMany({ tripId: trip._id })),
+    deleteTripProgram(trip._id),
   ]);
   await Trip.deleteOne({ _id: trip._id });
   await audit(actorId, trip._id, "deleteTrip", [], { nameBn: trip.nameBn, dateKey: trip.dateKey });
