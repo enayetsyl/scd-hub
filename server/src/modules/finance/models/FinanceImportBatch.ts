@@ -6,7 +6,7 @@
  */
 import { Schema, model, Document, Types } from "mongoose";
 
-export const IMPORT_BATCH_STATUSES = ["DRY_RUN", "APPLYING", "APPLIED"] as const;
+export const IMPORT_BATCH_STATUSES = ["DRY_RUN", "APPLYING", "APPLIED", "CHECKED"] as const;
 
 export interface IImportCounts {
   rows: number;
@@ -23,6 +23,8 @@ export interface IImportCounts {
 export interface IFinanceImportBatch extends Document {
   _id: Types.ObjectId;
   system: string;
+  /** IMPORT (default, also when absent) writes postings; CHECK = an S6 parallel-check upload that writes none (status CHECKED). */
+  kind?: string;
   ledger: string;
   branch: string;
   fileName: string;
@@ -65,6 +67,7 @@ const CountsSchema = new Schema<IImportCounts>(
 const FinanceImportBatchSchema = new Schema<IFinanceImportBatch>(
   {
     system: { type: String, required: true, default: "EXIMUS" },
+    kind: { type: String, enum: ["IMPORT", "CHECK"], default: "IMPORT" },
     ledger: { type: String, required: true },
     branch: { type: String, required: true },
     fileName: { type: String, required: true, trim: true },

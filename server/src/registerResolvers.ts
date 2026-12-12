@@ -161,6 +161,7 @@ import "./modules/finance/resolvers/onlineSettlement";
 import "./modules/finance/resolvers/budget";
 import "./modules/finance/resolvers/financeDashboard";
 import "./modules/finance/resolvers/eximusImport";
+import "./modules/finance/resolvers/eximusCheck";
 import "./modules/saturday-revision/resolvers/revision";
 import "./modules/saturday-revision/resolvers/revisionDelivery";
 import "./modules/saturday-revision/resolvers/revisionSummary";
