@@ -216,6 +216,7 @@ import "./modules/popup-notices/resolvers/popupNotice";
 import "./modules/class-books/resolvers/classBooks";
 import "./modules/book-pdf/resolvers/bookPdf";
 import "./modules/winter-task/resolvers/winterTask";
+import "./modules/trips/resolvers/trips";
 import "./modules/exam-papers/resolvers/examPapers";
 import "./modules/quran-exam/resolvers/quranExam";
 import "./modules/viva/resolvers/viva";

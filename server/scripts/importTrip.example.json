@@ -1,0 +1,134 @@
+{
+  "trip": {
+    "nameBn": "নমুনা পিকনিক",
+    "dateKey": "2026-12-13",
+    "placeBn": "নমুনা মাঠ",
+    "departAt": "07:30",
+    "returnAt": "17:00",
+    "status": "ACTIVE",
+    "supervisorStaffNames": ["নমুনা শিক্ষক ১", "নমুনা অফিসার ১"],
+    "checkpoints": [
+      { "key": "depart", "labelBn": "স্কুল থেকে যাত্রা", "order": 1 },
+      { "key": "midway", "labelBn": "পথে বিরতি", "order": 2 },
+      { "key": "arrive", "labelBn": "স্থলে পৌঁছানো", "order": 3 },
+      { "key": "lunch", "labelBn": "দুপুরের খাবারের সময়", "order": 4 },
+      { "key": "return", "labelBn": "ফেরার পথ", "order": 5 }
+    ]
+  },
+  "groups": [
+    { "kind": "CARE", "code": "C1", "nameBn": "গ্রুপ ১", "leaderName": "নমুনা শিক্ষক ১", "helperNames": ["নমুনা শিক্ষক ২"], "order": 1 },
+    { "kind": "CARE", "code": "C2", "nameBn": "গ্রুপ ২", "leaderName": "নমুনা শিক্ষক ৩", "order": 2 },
+    { "kind": "CARE", "code": "C3", "nameBn": "গ্রুপ ৩", "leaderName": "নমুনা অফিসার ১", "helperNames": ["নমুনা শিক্ষক ৪", "নমুনা কর্মচারী ১"], "order": 3 },
+    { "kind": "GAME", "code": "G-শাপলা", "nameBn": "শাপলা দল", "order": 4 },
+    { "kind": "GAME", "code": "G-জবা", "nameBn": "জবা দল", "order": 5 },
+    { "kind": "VEHICLE", "code": "L1", "nameBn": "বাস ১", "leaderName": "নমুনা কর্মচারী ১", "order": 6 },
+    { "kind": "VEHICLE", "code": "L2", "nameBn": "বাস ২", "leaderName": "নমুনা কর্মচারী ২", "order": 7 }
+  ],
+  "people": [
+    {
+      "kind": "STAFF",
+      "staffName": "নমুনা শিক্ষক ১",
+      "nameBn": "নমুনা শিক্ষক ১",
+      "gender": "M",
+      "careGroup": "C1",
+      "order": 1
+    },
+    {
+      "kind": "STAFF",
+      "staffName": "নমুনা শিক্ষক ২",
+      "nameBn": "নমুনা শিক্ষক ২",
+      "gender": "F",
+      "careGroup": "C1",
+      "order": 2
+    },
+    {
+      "kind": "STAFF",
+      "staffName": "নমুনা শিক্ষক ৩",
+      "nameBn": "নমুনা শিক্ষক ৩",
+      "gender": "M",
+      "careGroup": "C2",
+      "order": 3
+    },
+    {
+      "kind": "STAFF",
+      "staffName": "নমুনা অফিসার ১",
+      "nameBn": "নমুনা অফিসার ১",
+      "gender": "M",
+      "careGroup": "C3",
+      "order": 4
+    },
+    {
+      "kind": "STUDENT",
+      "nameBn": "নমুনা শিক্ষার্থী ১",
+      "classLabelBn": "তৃতীয় শ্রেণি",
+      "gender": "M",
+      "careGroup": "C1",
+      "gameGroup": "G-শাপলা",
+      "vehicleGroup": "L1",
+      "seatLabelBn": "বেঞ্চ ১",
+      "noteBn": "নমুনা নোট",
+      "order": 5
+    },
+    {
+      "kind": "STUDENT",
+      "nameBn": "নমুনা শিক্ষার্থী ২",
+      "classLabelBn": "তৃতীয় শ্রেণি",
+      "gender": "F",
+      "careGroup": "C1",
+      "gameGroup": "G-জবা",
+      "vehicleGroup": "L1",
+      "seatLabelBn": "বেঞ্চ ২",
+      "order": 6
+    },
+    {
+      "kind": "STUDENT",
+      "nameBn": "নমুনা শিক্ষার্থী ৩",
+      "classLabelBn": "চতুর্থ শ্রেণি",
+      "gender": "M",
+      "careGroup": "C2",
+      "gameGroup": "G-শাপলা",
+      "vehicleGroup": "L2",
+      "seatLabelBn": "সামনে",
+      "order": 7
+    },
+    {
+      "kind": "STUDENT",
+      "nameBn": "নমুনা শিক্ষার্থী ৪",
+      "classLabelBn": "চতুর্থ শ্রেণি",
+      "gender": "F",
+      "careGroup": "C2",
+      "gameGroup": "G-জবা",
+      "vehicleGroup": "L2",
+      "seatLabelBn": "বেঞ্চ ১",
+      "order": 8
+    },
+    {
+      "kind": "STUDENT",
+      "nameBn": "নমুনা শিক্ষার্থী ৫",
+      "classLabelBn": "পঞ্চম শ্রেণি",
+      "gender": "M",
+      "careGroup": "C3",
+      "gameGroup": "G-শাপলা",
+      "vehicleGroup": "L1",
+      "seatLabelBn": "কোলে",
+      "absent": true,
+      "order": 9
+    },
+    {
+      "kind": "GUEST",
+      "nameBn": "নমুনা অতিথি ১",
+      "gender": "M",
+      "noteBn": "অভিভাবক",
+      "order": 10
+    },
+    {
+      "kind": "CHILD",
+      "nameBn": "নমুনা শিশু ১",
+      "gender": "M",
+      "withPersonName": "নমুনা অতিথি ১",
+      "vehicleGroup": "L2",
+      "seatLabelBn": "কোলে",
+      "order": 11
+    }
+  ]
+}

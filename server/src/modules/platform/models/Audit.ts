@@ -419,6 +419,9 @@ export type AuditEventKind =
   | "WINTER_BOOKLET_IMPORTED"  // a winter booklet imported / re-imported (D-#1620) — meta code/version/kept/stale
   | "WINTER_CHANGE_SUGGESTED"  // reviewer suggested an edit or left a page note (D-#1620) — meta bookletId/pageN/blockId
   | "WINTER_CHANGE_EDITED"     // reviewer edited her own open suggestion (D-#1620) — meta before/after
+  | "TRIP_IMPORTED"            // a trip (picnic) plan loaded / replaced by the import script — meta nameBn/dateKey/counts
+  | "TRIP_HEAD_COUNT_SUBMITTED" // a care-group head count at a trip checkpoint — meta tripId/checkpointKey/expected/present
+  | "TRIP_PERSON_ABSENT_SET"   // a trip person marked absent / present again — meta tripId/absent
   | "WINTER_CHANGE_DELETED"    // reviewer deleted her own open suggestion (D-#1620)
   | "WINTER_CHANGE_DECIDED"    // Principal accepted / rejected a suggestion (D-#1620) — meta accepted
   | "WINTER_BOOKLET_PDF_ATTACHED" // the printed PDF attached / replaced on a winter booklet (D-#1620) — meta code/fileId/previousFileId/bytes

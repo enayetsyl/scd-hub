@@ -970,6 +970,19 @@ export const FEATURE_CATALOGUE = {
       manage: { en: "Manage winter booklets", bn: "শীতের খাতার সিদ্ধান্ত", desc: "Accept or reject suggestions, mark a booklet approved, export the accepted text (booklets are imported by script)", teacher: false, office: false, flags: [] },
     },
   },
+  // Trip day mode (picnic planner, phase "day") — plan loaded by server script; teachers/staff
+  // with trip:view see the whole plan and their part; care-group leaders count heads at
+  // checkpoints; supervisor/Principal sees which groups reported and who is missing.
+  trip: {
+    group: "school_operations",
+    en: "Trip & picnic planner",
+    bn: "ভ্রমণ ও পিকনিক পরিকল্পনা",
+    actions: {
+      view: { en: "See trips", bn: "ভ্রমণ ও পিকনিক দেখা", desc: "Every trip's whole plan and my part", teacher: true, office: true, flags: [] },
+      count: { en: "Count heads on a trip", bn: "ভ্রমণে গণনা", desc: "Submit the head count for a care group I lead or help", teacher: true, office: true, flags: [] },
+      manage: { en: "Manage trips", bn: "ভ্রমণ পরিচালনা", desc: "Count any group, mark a person absent, see everything", teacher: false, office: true, flags: [] },
+    },
+  },
   // Activity sheets (AS-1..AS-6, D-#988/#989, docs/prd-activity-sheets.md): the 3,597-sheet bank —
   // trays of pre-printed sheets at the office, guardian-chosen sheets printed with the child's name.
   activity_sheets: {
