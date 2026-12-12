@@ -48,6 +48,10 @@ function requireView(ctx: AppContext): string {
   return ctx.auth!.userId;
 }
 
+/** trip:manage, or a supervisor named on this trip (who counts any group and marks anyone absent). */
+const managesTrip = (ctx: AppContext, trip: { supervisorStaffIds?: Types.ObjectId[] }): boolean =>
+  canManage(ctx) || (trip.supervisorStaffIds ?? []).some((id) => id.toString() === ctx.auth?.userId);
+
 function requireCountOrManage(ctx: AppContext): { userId: string; manage: boolean } {
   if (!ctx.auth || (!canCount(ctx) && !canManage(ctx))) throw new ForbiddenError(TRIP_ERRORS_BN.forbidden);
   return { userId: ctx.auth.userId, manage: canManage(ctx) };
@@ -452,7 +456,7 @@ export async function getTripDetail(ctx: AppContext, tripId: string): Promise<Tr
   }
 
   // Count group IDs: CARE groups I may count (all CARE groups when canManage)
-  const canManageTrip = canManage(ctx);
+  const canManageTrip = managesTrip(ctx, trip);
   const countGroupIds = groups
     .filter((g) => g.kind === "CARE" && (canManageTrip || myGroupIds.has(g._id.toString())))
     .map((g) => g._id.toString());
@@ -607,7 +611,7 @@ export async function submitTripHeadCount(ctx: AppContext, input: SubmitHeadCoun
   // Permission check: manage OR (leader/helper of this group with trip:count)
   const isLeaderOrHelper =
     group.leaderStaffId?.toString() === userId || (group.helperStaffIds ?? []).some((id) => id.toString() === userId);
-  if (!manage && !isLeaderOrHelper) throw new ForbiddenError(TRIP_ERRORS_BN.notLeaderOrHelper);
+  if (!manage && !managesTrip(ctx, trip) && !isLeaderOrHelper) throw new ForbiddenError(TRIP_ERRORS_BN.notLeaderOrHelper);
 
   const cp = trip.checkpoints.find((c) => c.key === input.checkpointKey);
   if (!cp) throw new Error(TRIP_ERRORS_BN.checkpointNotFound);
@@ -696,7 +700,7 @@ export async function setTripPersonAbsent(ctx: AppContext, tripId: string, perso
   if (!person || person.tripId.toString() !== tripId) throw new Error(TRIP_ERRORS_BN.personNotFound);
 
   // trip:manage, or the leader/helper of that person's CARE group
-  if (!manage) {
+  if (!manage && !managesTrip(ctx, trip)) {
     const group = person.careGroupId ? await TripGroup.findById(person.careGroupId).lean() : null;
     const leads =
       !!group && (group.leaderStaffId?.toString() === userId || (group.helperStaffIds ?? []).some((id) => id.toString() === userId));
