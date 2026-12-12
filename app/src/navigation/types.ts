@@ -363,6 +363,8 @@ export type TripStackParamList = {
   Trips: undefined;
   Trip: { tripId: string; title: string };
   TripProgram: { tripId: string; title: string };
+  TripEdit: { tripId?: string };
+  TripPlanner: { tripId: string; title: string };
 };
 /** SB-1 (D-#980) — the storybook shelf. StoryShelf stays first: the initial route takes no params. */
 /** AS-1 (D-#988) — activity sheets. ActivityBanks stays first: the initial route takes no params. */

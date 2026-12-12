@@ -1,6 +1,7 @@
 /**
  * TripsScreen (trip day mode, picnic planner) — list of trips, newest dateKey first.
  * Every teacher/staff with `trip:view` sees the whole plan and "my part".
+ * Users with `trip:manage` see "নতুন ভ্রমণ" button to create a trip.
  */
 import React from "react";
 import { RefreshControl, View } from "react-native";
@@ -37,6 +38,7 @@ function Row({ t, onOpen }: { t: TripT; onOpen: () => void }): React.ReactElemen
 
 export default function TripsScreen({ navigation }: Props): React.ReactElement {
   const { can } = useAuth();
+  const canManage = can("trip:manage");
   const [q, refetch] = useQuery({ query: TRIPS_QUERY, requestPolicy: "cache-and-network" });
   const reload = (): void => refetch({ requestPolicy: "network-only" });
   const { refreshing, onRefresh } = usePullRefresh(q.fetching, reload);
@@ -44,6 +46,11 @@ export default function TripsScreen({ navigation }: Props): React.ReactElement {
   return (
     <Screen scroll refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
       <Notice tone="info" message={STR.tripsHint} />
+      {canManage && (
+        <View style={{ marginBottom: space(3) }}>
+          <Button title={STR.tripPlanNew} onPress={() => navigation.navigate("TripEdit", {})} />
+        </View>
+      )}
       <QueryGate results={[q]} onRetry={reload} loaderLabel={STR.loading}>
         {trips.length === 0 ? (
           <EmptyState message={STR.tripsEmpty} />

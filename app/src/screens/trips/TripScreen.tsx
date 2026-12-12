@@ -51,7 +51,7 @@ function SectionChip({ label, selected, onPress }: { label: string; selected: bo
   );
 }
 
-export default function TripScreen({ route }: Props): React.ReactElement {
+export default function TripScreen({ route, navigation }: Props): React.ReactElement {
   const { tripId } = route.params;
   const colors = useColors();
   const { can } = useAuth();
@@ -269,6 +269,18 @@ export default function TripScreen({ route }: Props): React.ReactElement {
               <Badge text={trip.trip.status === "ACTIVE" ? STR.tripStActive : STR.tripStDone} tone={trip.trip.status === "ACTIVE" ? "info" : "muted"} />
               {trip.trip.departAt && <Badge text={STR.tripDeparts.replace("{time}", trip.trip.departAt!)} tone="muted" />}
               {trip.trip.returnAt && <Badge text={STR.tripReturns.replace("{time}", trip.trip.returnAt!)} tone="muted" />}
+              <Button
+                title={STR.tripProgOpen}
+                variant="secondary"
+                onPress={() => navigation.navigate("TripProgram", { tripId, title: trip.trip.nameBn })}
+              />
+              {canManage && (
+                <Button
+                  title={STR.tripPlanPlanner}
+                  variant="secondary"
+                  onPress={() => navigation.navigate("TripPlanner", { tripId, title: trip.trip.nameBn })}
+                />
+              )}
             </View>
 
             {msg ? <Notice tone={msg.tone} message={msg.text} /> : null}
