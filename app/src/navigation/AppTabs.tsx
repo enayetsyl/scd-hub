@@ -59,6 +59,7 @@ import type {
   BookLcStackParamList,
   BookLcTeacherStackParamList,
   WinterTaskStackParamList,
+  TripStackParamList,
   ExamPapersStackParamList,
   StorybooksStackParamList,
   ActivityStackParamList,
@@ -211,6 +212,8 @@ import BookPdfReaderScreen from "../screens/classbooks/BookPdfReaderScreen";
 import BookPdfAdminScreen from "../screens/classbooks/BookPdfAdminScreen";
 import WinterBookletsScreen from "../screens/winterTask/WinterBookletsScreen";
 import WinterBookletScreen from "../screens/winterTask/WinterBookletScreen";
+import TripsScreen from "../screens/trips/TripsScreen";
+import TripScreen from "../screens/trips/TripScreen";
 import ReviewHomeScreen from "../screens/review/ReviewHomeScreen";
 import ReviewHubScreen from "../screens/review/ReviewHubScreen";
 import ReviewChapterScreen from "../screens/review/ReviewChapterScreen";
@@ -2161,6 +2164,18 @@ function WinterTaskNavigator(): React.ReactElement {
   );
 }
 
+// D-#1680: trip day mode (picnic planner) — the list, then one trip with four sections.
+const TripStack = createNativeStackNavigator<TripStackParamList>();
+function TripNavigator(): React.ReactElement {
+  const stackOptions = useStackOptions();
+  return (
+    <TripStack.Navigator screenOptions={stackOptions}>
+      <TripStack.Screen name="Trips" component={TripsScreen} options={{ title: STR.tripTitle }} />
+      <TripStack.Screen name="Trip" component={TripScreen} options={({ route }) => ({ title: route.params.title })} />
+    </TripStack.Navigator>
+  );
+}
+
 // SB-1 (D-#980): the storybook shelf — one stack for staff (StorybooksTab) and guardians
 // (GuardianStoriesTab). StoryShelf is first: the initial route takes no params.
 const StorybooksStack = createNativeStackNavigator<StorybooksStackParamList>();
@@ -2460,6 +2475,8 @@ export function AppTabs(): React.ReactElement {
   const canBookLcTeacher = any("book_lifecycle:teacher_view", "book_lifecycle:report");
   // D-#1620: winter-task booklet review — a named reviewer, and the Principal.
   const canWinterTask = any("winter_task:review", "winter_task:manage");
+  // D-#1680: trip day mode (picnic planner) — trip:view for every teacher/office.
+  const canTrip = any("trip:view");
   // D-#1030–#1033: exam paper bank — every staff member may be given a paper to review
   // (exam_papers:review is SELF), so the stack mounts for any of its actions.
   const canExamPapers = any("exam_papers:review", "exam_papers:view", "exam_papers:manage", "exam_papers:view_reference", "exam_papers:manage_reference");
@@ -2483,7 +2500,7 @@ export function AppTabs(): React.ReactElement {
     canAssignment || canReview || canRoutine || canClassNotes || canAttendance || canPrint || canLibrary ||
     canChat || canPopup || canVocab || canClassTest || canComments || canObservation || canFreeMixing ||
     canEnglishDrive || canTeachingNotes || canRevision || canFinance || canHr || canReports ||
-    canSupportBook || canBookLc || canBookLcTeacher || canAdmin || canGuardian || canSyllabus || canScholarship || canMastery || canClassBooks || canWinterTask || canQuranExam || canViva || canAiAssist || canAiWorkspace || canDataAssistant || canExamPapers || canStaffCourse;
+    canSupportBook || canBookLc || canBookLcTeacher || canAdmin || canGuardian || canSyllabus || canScholarship || canMastery || canClassBooks || canWinterTask || canTrip || canQuranExam || canViva || canAiAssist || canAiWorkspace || canDataAssistant || canExamPapers || canStaffCourse;
   if (!hasAnyTab) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: space(6), backgroundColor: colors.bg }}>
@@ -2555,6 +2572,7 @@ export function AppTabs(): React.ReactElement {
         {canActivity ? <Drawer.Screen name="ActivityTab" component={ActivityNavigator} /> : null}
         {canClassBooks ? <Drawer.Screen name="ClassBooksTab" component={ClassBooksNavigator} /> : null}
         {canWinterTask ? <Drawer.Screen name="WinterTaskTab" component={WinterTaskNavigator} /> : null}
+        {canTrip ? <Drawer.Screen name="TripTab" component={TripNavigator} /> : null}
         {canExamPapers ? <Drawer.Screen name="ExamPapersTab" component={ExamPapersNavigator} /> : null}
         {canQuranExam ? <Drawer.Screen name="QuranExamTab" component={QuranExamNavigator} /> : null}
         {canViva ? <Drawer.Screen name="VivaTab" component={VivaNavigator} /> : null}
