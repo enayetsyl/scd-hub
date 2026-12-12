@@ -212,6 +212,7 @@ import WinterBookletsScreen from "../screens/winterTask/WinterBookletsScreen";
 import WinterBookletScreen from "../screens/winterTask/WinterBookletScreen";
 import TripsScreen from "../screens/trips/TripsScreen";
 import TripScreen from "../screens/trips/TripScreen";
+import TripProgramScreen from "../screens/trips/TripProgramScreen";
 import ReviewHomeScreen from "../screens/review/ReviewHomeScreen";
 import ReviewHubScreen from "../screens/review/ReviewHubScreen";
 import ReviewChapterScreen from "../screens/review/ReviewChapterScreen";
@@ -2143,7 +2144,7 @@ function WinterTaskNavigator(): React.ReactElement {
   );
 }
 
-// Trip day mode (picnic planner) — the list, then one trip with four sections.
+// Trip day mode (picnic planner) — the list, then one trip with four sections, plus the program screen.
 const TripStack = createNativeStackNavigator<TripStackParamList>();
 function TripNavigator(): React.ReactElement {
   const stackOptions = useStackOptions();
@@ -2151,6 +2152,7 @@ function TripNavigator(): React.ReactElement {
     <TripStack.Navigator screenOptions={stackOptions}>
       <TripStack.Screen name="Trips" component={TripsScreen} options={{ title: STR.tripTitle }} />
       <TripStack.Screen name="Trip" component={TripScreen} options={({ route }) => ({ title: route.params.title })} />
+      <TripStack.Screen name="TripProgram" component={TripProgramScreen} options={({ route }) => ({ title: route.params.title })} />
     </TripStack.Navigator>
   );
 }
