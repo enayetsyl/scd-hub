@@ -992,13 +992,17 @@ const ROLE_CHECK_DEFAULTS = {
     // Narrowed per child by currentSupportReaders (§8.2); Office never holds these.
     "support_profile:view", "support_profile:report",
     // Plan beside the book (PB-1, D-#1653): everyone who can open a plan reads the matching book chapter.
-    "lesson_plans:read_book"],
+    "lesson_plans:read_book",
+    // Trip day mode (picnic planner): every teacher sees the plan and counts heads for a group she leads/helps.
+    "trip:view", "trip:count"],
   OFFICE: ["review_stats:view_all", "homework:view_all", "homework:undo_any",
     // 2027 academic loop (docs/prd-academic-loop-2027.md §6, AL-0): declared ahead of AL-7/8/11/12/13.
     "assignment:suggest", "assignment:accept_swap", "assignment:finalise_on_leave", "assignment:comment",
     "homework_integrity:view_all", "lesson_progress:set_targets", "reports:loop_health",
     // Plan beside the book (PB-1, D-#1653): the Office reads the book chapter beside a plan too.
     "lesson_plans:read_book",
+    // Trip day mode (picnic planner): the Office sees, counts any group and manages the trip.
+    "trip:view", "trip:count", "trip:manage",
     // AI Assist rules (AI-3, D-#1093): the Office reads the active standard too.
     "ai_assist:read_rules",
     // AI comment checker (AI-5, D-#1095): the Office writes comments too.
