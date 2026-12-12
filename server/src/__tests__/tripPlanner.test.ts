@@ -25,6 +25,7 @@ import { Trip } from "../modules/trips/models/Trip";
 import { TripGroup } from "../modules/trips/models/TripGroup";
 import { TripPerson } from "../modules/trips/models/TripPerson";
 import { TripHeadCount } from "../modules/trips/models/TripHeadCount";
+import { TripGame, TripScheduleItem, TripRound, TripEquipmentItem } from "../modules/trips/models";
 import {
   TRIP_PLANNER_ERRORS_BN,
   addTripGuest,
@@ -77,6 +78,10 @@ beforeEach(async () => {
     TripGroup,
     TripPerson,
     TripHeadCount,
+    TripGame,
+    TripScheduleItem,
+    TripRound,
+    TripEquipmentItem,
     Audit,
     User,
     Student,
@@ -227,6 +232,27 @@ describe("createTrip", () => {
     // Head counts NOT copied
     const copiedCounts = await TripHeadCount.find({ tripId: copied.id }).lean();
     expect(copiedCounts).toHaveLength(0);
+  });
+
+  test("copy carries the program (schedule, rounds with remapped teams, equipment unpacked); delete removes it", async () => {
+    const srcId = await createBasicTrip(office);
+    const team = await upsertTripGroup(office, { tripId: srcId, kind: "GAME", nameBn: "শাপলা", helperStaffIds: [] });
+    const game = await TripGame.create({ nameBn: "দৌড়", rulesBn: "", equipment: [], active: true });
+    await TripScheduleItem.create({ tripId: srcId, startAt: "09:00", titleBn: "খেলা শুরু", order: 0 });
+    await TripRound.create({ tripId: srcId, order: 1, startAt: "09:00", cells: [{ gameGroupId: team.id, gameId: game._id }] });
+    await TripEquipmentItem.create({ tripId: srcId, itemBn: "বল", qty: 2, kind: "REUSABLE", packed: true, order: 0 });
+
+    const copied = await createTrip(office, { nameBn: "কপি", dateKey: "2027-01-10", placeBn: "মাঠ", copyFromTripId: srcId });
+    const newTeam = (await TripGroup.findOne({ tripId: copied.id, kind: "GAME" }).lean())!;
+    expect(await TripScheduleItem.countDocuments({ tripId: copied.id })).toBe(1);
+    const round = (await TripRound.findOne({ tripId: copied.id }).lean())!;
+    expect(round.cells[0].gameGroupId.toString()).toBe(newTeam._id.toString());
+    expect((await TripEquipmentItem.findOne({ tripId: copied.id }).lean())!.packed).toBe(false);
+
+    await deleteTrip(office, copied.id);
+    expect(await TripScheduleItem.countDocuments({ tripId: copied.id })).toBe(0);
+    expect(await TripRound.countDocuments({ tripId: copied.id })).toBe(0);
+    expect(await TripScheduleItem.countDocuments({ tripId: srcId })).toBe(1);
   });
 
   test("refuses duplicate nameBn + dateKey", async () => {
