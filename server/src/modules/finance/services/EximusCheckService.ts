@@ -299,6 +299,7 @@ interface Computed {
   result: EximusCheckResult;
   app: AppData;
   closingFigure: Map<string, DayFigure>;
+  gapKey: string;
 }
 
 async function compute(input: EximusCheckInput): Promise<Computed> {
@@ -323,8 +324,17 @@ async function compute(input: EximusCheckInput): Promise<Computed> {
   const dayRows = rowsIn.map((x) => ({ dateKey: x.r.dateKey, branchNet: round2(x.r.deposit - x.r.withdrawal), excluded: x.own && x.excluded, other: !x.own, balance: x.r.balance }));
   const exDays = eximusDays(dayRows, parsed.opening.balance, from, to);
 
-  const toEnd = new Date(`${addDays(to, 1)}T23:59:59.999Z`); // ±1 day matching reaches one day past the window
-  const app = await loadApp(toEnd);
+  // Load declarations first to determine gapKey, then load app postings up to max(to+1, gapKey)
+  // so the gap is independent of the requested window.
+  const declarations = await loadDeclarations();
+  const declared = declarations.filter((x) => x.ledger === input.ledger).map((x) => dayKeyOf(x.effectiveDate));
+  const appStartKey = declared.length ? declared.reduce((m, k) => (k < m ? k : m)) : parsed.opening.dateKey;
+  const gapKey = appStartKey > parsed.opening.dateKey ? appStartKey : parsed.opening.dateKey;
+  const toEnd = new Date(`${addDays(to, 1)}T23:59:59.999Z`);
+  const gapKeyEnd = new Date(`${addDays(gapKey, 0)}T23:59:59.999Z`);
+  const loadEnd = toEnd > gapKeyEnd ? toEnd : gapKeyEnd;
+  const app = await loadApp(loadEnd);
+  app.declarations = declarations; // replace with the same declarations we already loaded
   const { items: allApp, netByDay, rowsByDay } = appItems(app, input.ledger, parsed.opening.dateKey);
 
   // comparison universe = window ±1 day
@@ -351,20 +361,27 @@ async function compute(input: EximusCheckInput): Promise<Computed> {
   const typos = m.possibleTypos.filter((t) => inWin(t.eximus.dateKey) || inWin(t.app.dateKey));
   const matched = m.matched.filter((p) => inWin(p.eximus.dateKey));
 
+  // Compute raw day figures (without openingGap adjustment)
   const rawDays = exDays.map((e) => dayFigure(e, netByDay.get(e.dateKey) ?? 0, balanceAt(app, input.ledger, new Date(`${e.dateKey}T23:59:59.999Z`)), rowsByDay.get(e.dateKey) ?? 0));
-  // The gap before the first day measured (the other branches' share, or what the app lacks before it started): worked out once, whatever `from`
-  // is, so a narrower re-upload never turns a real difference (a day missing in the app) into 0. It is taken at the START of the measuring day —
-  // the file's opening figure is the balance BEFORE that day's rows — as that day's closingDifference − netDifference, so the day's own rows are
-  // never absorbed. The day is the later of the file's opening date and the date the app's own opening takes effect (before that the app has no
-  // books to compare, so the gap is measured where both exist).
-  const declared = app.declarations.filter((x) => x.ledger === input.ledger).map((x) => dayKeyOf(x.effectiveDate));
-  const appStartKey = declared.length ? declared.reduce((m, k) => (k < m ? k : m)) : parsed.opening.dateKey;
-  const gapKey = appStartKey > parsed.opening.dateKey ? appStartKey : parsed.opening.dateKey;
+
+  // The gap before the first day measured (the other branches' share, or what the app lacks before it started):
+  // worked out once at gapKey (the later of the file's opening date and the app's opening declaration date),
+  // so a narrower re-upload never turns a real difference into 0. The gap is the closingDifference − netDifference
+  // at gapKey, taken at the START of that day (the file's opening figure is the balance BEFORE that day's rows),
+  // so the day's own rows are never absorbed. Before gapKey the app has no books to compare, so closing differences
+  // there are not comparable — they show only in the day's movement difference (netDifference), not in the closing.
   const [gapDay] = eximusDays(dayRows, parsed.opening.balance, gapKey, gapKey);
   const gapFig = dayFigure(gapDay, netByDay.get(gapKey) ?? 0, balanceAt(app, input.ledger, new Date(`${gapKey}T23:59:59.999Z`)), rowsByDay.get(gapKey) ?? 0);
   const openingGap = round2(gapFig.closingDifference - gapFig.netDifference);
+
+  // Apply openingGap adjustment only for days on/after gapKey. For days before gapKey, keep raw figures
+  // (netDifference is meaningful; closingDifference is not comparable and will not be recorded).
   const closingFigure = new Map<string, DayFigure>();
   const days: DayFigure[] = rawDays.map((f) => {
+    if (f.dateKey < gapKey) {
+      closingFigure.set(f.dateKey, f);
+      return f;
+    }
     const adj: DayFigure = { ...f, adjustedClosing: round2(f.adjustedClosing + openingGap), closingDifference: round2(f.closingDifference - openingGap) };
     closingFigure.set(adj.dateKey, adj);
     return adj;
@@ -419,7 +436,7 @@ async function compute(input: EximusCheckInput): Promise<Computed> {
     truncated,
     canRecord: (RECON_LEDGERS as readonly string[]).includes(input.ledger),
   };
-  return { result, app, closingFigure };
+  return { result, app, closingFigure, gapKey };
 }
 
 /** The dry check: reads the file + the app, writes NOTHING. */
@@ -433,22 +450,27 @@ const near = (a: number, b: number): boolean => Math.abs(a - b) < 0.005;
 
 /**
  * Run the check and write each active day's Eximus figures to EximusDayCheck (one row per day + ledger, latest
- * wins). Only for CASH / BANK / ONLINE. A day whose stored figures (closing, known difference, app closing,
- * adjusted closing) are all unchanged is left alone, so running the same file twice writes nothing. Audited
- * per row; `replaced` is true only when the Eximus figure itself (closing or known difference) changed.
+ * wins). Only for CASH / BANK / ONLINE. Days before the gapKey (the later of the file's opening date and the
+ * app's opening declaration date) have non-comparable closing differences and are not recorded — their
+ * movement difference (netDifference) still appears in the check result. A day whose stored figures (closing,
+ * known difference, app closing, adjusted closing) are all unchanged is left alone, so running the same file
+ * twice writes nothing. Audited per row; `replaced` is true only when the Eximus figure itself (closing or
+ * known difference) changed.
  */
 export async function recordEximusClosings(
   input: EximusCheckInput,
   actor: FinanceActor,
 ): Promise<{ result: EximusCheckResult; recorded: RecordedSummary }> {
-  const { result, closingFigure } = await compute(input);
+  const { result, closingFigure, gapKey } = await compute(input);
   if (!result.canRecord) throw new FinanceError("Qard/IOU লেজারের জন্য শুধু তুলনা করা যায়, Eximus ব্যালেন্স সংরক্ষণ করা যায় না");
   const ledger = input.ledger as ReconLedger;
-  const keys = result.days.map((d) => d.dateKey);
+  // Only record days on/after gapKey; days before gapKey have non-comparable closing differences.
+  const keys = result.days.filter((d) => d.dateKey >= gapKey).map((d) => d.dateKey);
   const existing = new Map((await EximusDayCheck.find({ ledger, dateKey: { $in: keys } }).lean()).map((r) => [r.dateKey, r]));
   const plan: Array<{ day: DayFigure; previous: ReturnType<typeof existing.get> | null }> = [];
   let unchanged = 0;
   for (const d of result.days) {
+    if (d.dateKey < gapKey) continue; // closing not comparable before gapKey
     const f = closingFigure.get(d.dateKey) as DayFigure;
     const prev = existing.get(d.dateKey) ?? null;
     if (prev && near(prev.eximusClosing, f.eximusClosing) && near(prev.knownDifference, f.knownDifference) && near(prev.appClosing, f.appClosing) && near(prev.adjustedClosing, f.adjustedClosing) && near(prev.openingGap ?? 0, result.openingDifference)) {

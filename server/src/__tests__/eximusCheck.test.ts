@@ -182,7 +182,7 @@ test("opening day: the file's opening figure is the balance BEFORE that day's ro
   ].join("\n");
   // the app's own opening is declared so that its balance at the start of 01-05 is 50,000, and it holds the Exam Fee
   const { setOpeningBalance: declare } = await import("../modules/finance/services/FinanceLedgerService");
-  await declare({ ledger: "BANK", amount: 49000, effectiveDate: d("2027-05-01") }, actor); // + the 1,000 transferred in earlier = 50,000
+  await declare({ ledger: "BANK", amount: 50000, effectiveDate: d("2027-05-01") }, actor);
   await recordPosting({ date: d("2027-05-01"), kind: "OTHER_INCOME", mode: "BANK", amount: 2000, incomeHead: "EXAM_FEE" }, actor);
   const args = { csvText: csv, fileName: "open.csv", ledger: "BANK", from: "2027-05-01", to: "2027-05-01" };
   const ok = await checkEximus(args);
@@ -201,10 +201,48 @@ test("the app's own opening takes effect later than the file's opening date: the
     '"03-07-2027","Exam Fee","L-1","Sylhet Branch","100.00","","10,100.00"',
   ].join("\n");
   const { setOpeningBalance: declare } = await import("../modules/finance/services/FinanceLedgerService");
-  await declare({ ledger: "ONLINE", amount: 10500, effectiveDate: d("2027-07-03") }, actor); // the app starts its own books on 03-07
+  // App declares opening of 10,500 on 03-07, plus a prior posting of 140 on 01-07 (before the declaration)
+  // The app's balance at start of 03-07 = 10,500 + 140 = 10,640 vs file's 10,000 → gap 640
+  await declare({ ledger: "ONLINE", amount: 10500, effectiveDate: d("2027-07-03") }, actor);
+  await recordPosting({ date: d("2027-07-01"), kind: "OTHER_INCOME", mode: "ONLINE", amount: 140, incomeHead: "OTHER" }, actor);
   await recordPosting({ date: d("2027-07-03"), kind: "OTHER_INCOME", mode: "ONLINE", amount: 100, incomeHead: "EXAM_FEE" }, actor);
   const r = await checkEximus({ csvText: csv, fileName: "later.csv", ledger: "ONLINE", from: "2027-07-03", to: "2027-07-03" });
-  // app start of 03-07 = 10,500 + the 140 posted earlier = 10,640 vs the file's 10,000 → gap 640; the day itself matches
   expect(r.openingDifference).toBe(640);
   expect(r.days[0]).toMatchObject({ netDifference: 0, closingDifference: 0 });
+});
+
+test("days before the app's opening declaration (gapKey) produce no closing row in recording; later days record 0 difference", async () => {
+  // Eximus file opens 01-07, app declares opening on 05-07 → gapKey = 05-07
+  // App has postings on 01-07, 03-07, 04-07 (before gapKey) and 05-07 (on gapKey)
+  // The days before gapKey should not get EximusDayCheck rows recorded
+  const csv = [
+    '"01-07-2027","Opening Balance","Voucher","Branch","Deposit","Withdrawal","10,000.00"',
+    '"01-07-2027","Tuition Fee","G-1","Sylhet Branch","500.00","","10,500.00"',
+    '"03-07-2027","Exam Fee","G-2","Sylhet Branch","200.00","","10,700.00"',
+    '"04-07-2027","Transport","G-3","Sylhet Branch","","300.00","10,400.00"',
+    '"05-07-2027","Exam Fee","G-4","Sylhet Branch","100.00","","10,500.00"',
+  ].join("\n");
+  const { setOpeningBalance: declare } = await import("../modules/finance/services/FinanceLedgerService");
+  await declare({ ledger: "CASH", amount: 10000, effectiveDate: d("2027-07-05") }, actor);
+  // Postings before gapKey (01, 03, 04 July) — these should not produce closing rows
+  await recordPosting({ date: d("2027-07-01"), kind: "FEE_COLLECTION", mode: "CASH", amount: 500, feeLines: [{ head: "TUITION", amount: 500 }] }, actor);
+  await recordPosting({ date: d("2027-07-03"), kind: "OTHER_INCOME", mode: "CASH", amount: 200, incomeHead: "EXAM_FEE" }, actor);
+  await recordPosting({ date: d("2027-07-04"), kind: "EXPENSE", mode: "CASH", amount: 300, expenseHead: "TRANSPORT" }, actor);
+  // Posting on gapKey (05 July) — this should produce a closing row with 0 difference
+  await recordPosting({ date: d("2027-07-05"), kind: "OTHER_INCOME", mode: "CASH", amount: 100, incomeHead: "EXAM_FEE" }, actor);
+  const args = { csvText: csv, fileName: "gapkey.csv", ledger: "CASH", from: "2027-07-01", to: "2027-07-05" };
+  const recorded = await recordEximusClosings(args, actor);
+  // Only days from gapKey (05-07) onwards should be recorded
+  const checks = await EximusDayCheck.find({ ledger: "CASH", dateKey: { $gte: "2027-07-01", $lte: "2027-07-05" } }).lean();
+  expect(checks.length).toBe(1);
+  expect(checks[0].dateKey).toBe("2027-07-05");
+  expect(checks[0].difference).toBe(0);
+  // The check result still shows all active days with netDifference
+  const checkResult = recorded.result;
+  const dayKeys = checkResult.days.map((d) => d.dateKey).sort();
+  expect(dayKeys).toEqual(["2027-07-01", "2027-07-03", "2027-07-04", "2027-07-05"]);
+  // Days before gapKey have netDifference but closingDifference is not adjusted (raw)
+  // Day on gapKey has closingDifference = 0 after adjustment
+  const day05 = checkResult.days.find((d) => d.dateKey === "2027-07-05");
+  expect(day05?.closingDifference).toBe(0);
 });
