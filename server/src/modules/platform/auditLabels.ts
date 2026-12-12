@@ -542,6 +542,7 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   TRIP_IMPORTED: { bn: "ভ্রমণের পরিকল্পনা আনা হয়েছে", en: "Imported a trip plan", group: "ROSTER" },
   TRIP_HEAD_COUNT_SUBMITTED: { bn: "ভ্রমণে দলের গণনা পাঠিয়েছেন", en: "Sent a trip head count", group: "ATTENDANCE" },
   TRIP_PERSON_ABSENT_SET: { bn: "ভ্রমণে কাউকে অনুপস্থিত/উপস্থিত করেছেন", en: "Marked a trip person absent/present", group: "ATTENDANCE" },
+  TRIP_PLAN_CHANGED: { bn: "ভ্রমণের পরিকল্পনা পরিবর্তন করেছেন", en: "Changed the trip plan", group: "ROSTER" },
   WINTER_CHANGE_DELETED: { bn: "শীতের খাতার নিজের প্রস্তাব মুছেছেন", en: "Deleted own winter booklet suggestion", group: "CONTENT" },
   WINTER_CHANGE_DECIDED: { bn: "শীতের খাতার প্রস্তাব গ্রহণ / বাতিল করেছেন", en: "Accepted or rejected a winter booklet suggestion", group: "CONTENT" },
   WINTER_BOOKLET_PDF_ATTACHED: { bn: "শীতের খাতার ছাপা PDF যুক্ত হয়েছে", en: "Attached the printed PDF to a winter booklet", group: "CONTENT" },
