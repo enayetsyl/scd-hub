@@ -33,6 +33,8 @@ export interface ITrip extends Document {
   status: TripStatus;
   checkpoints: ITripCheckpoint[];
   supervisorStaffIds: Types.ObjectId[];
+  /** The per-child pop-up whose answers are this trip's RSVP (who is coming). */
+  popupNoticeId?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -56,6 +58,7 @@ const TripSchema = new Schema<ITrip>(
     status: { type: String, enum: TRIP_STATUSES, default: "ACTIVE" },
     checkpoints: { type: [CheckpointSchema], default: [] },
     supervisorStaffIds: { type: [Schema.Types.ObjectId], ref: "User", default: [] },
+    popupNoticeId: { type: Schema.Types.ObjectId, ref: "PopupNotice" },
   },
   { timestamps: true },
 );
