@@ -413,6 +413,7 @@ import ReconciliationScreen from "../screens/finance/ReconciliationScreen";
 import EximusCheckScreen from "../screens/finance/EximusCheckScreen";
 import SalaryLinkScreen from "../screens/finance/SalaryLinkScreen";
 import BankStatementScreen from "../screens/finance/BankStatementScreen";
+import OnlinePaymentsScreen from "../screens/finance/OnlinePaymentsScreen";
 import BudgetScreen from "../screens/finance/BudgetScreen";
 import FinanceDashboardScreen from "../screens/finance/FinanceDashboardScreen";
 import HrHomeScreen from "../screens/hr/HrHomeScreen";
@@ -1709,6 +1710,7 @@ function FinanceNavigator(): React.ReactElement {
       <FinanceStack.Screen name="EximusCheck" component={EximusCheckScreen} options={{ title: STR.finEximusCheckTitle }} />
       <FinanceStack.Screen name="FinanceSalary" component={SalaryLinkScreen} options={{ title: STR.finSalTitle }} />
       <FinanceStack.Screen name="BankStatement" component={BankStatementScreen} options={{ title: STR.finBankStmtTitle }} />
+      <FinanceStack.Screen name="OnlinePayments" component={OnlinePaymentsScreen} options={{ title: STR.finOnlTitle }} />
       <FinanceStack.Screen name="Budget" component={BudgetScreen} options={{ title: STR.finBudgetTitle }} />
       <FinanceStack.Screen name="FinanceDashboard" component={FinanceDashboardScreen} options={{ title: STR.finDashboardTitle }} />
     </FinanceStack.Navigator>

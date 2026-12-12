@@ -13,6 +13,7 @@ import type { FinanceActor } from "../services/FinanceLedgerService";
 import { dryRun, apply, batchesPage, linkImportedStudents } from "../services/EximusImportService";
 import { FinanceImportBatch, type IFinanceImportBatch } from "../models/FinanceImportBatch";
 import { callerHasPermission } from "@scd/shared";
+import { refreshOnlineAmbiguousLogged } from "../services/OnlineSettlementService";
 
 const isControl = (ledger: string): boolean => ledger === "QARD_CONTROL" || ledger === "IOU_CONTROL";
 
@@ -102,7 +103,10 @@ builder.mutationField("financeImportEximusApply", (t) =>
         const b = await FinanceImportBatch.findById(args.batchId).select("ledger").lean<{ ledger: string } | null>();
         if (b) assertQardCreate(ctx, b.ledger);
       }
-      return (await apply(args.batchId, actorOf(ctx))).batch;
+      const applied = await apply(args.batchId, actorOf(ctx));
+      // S3: new online receipts change what the matcher can decide — refresh the stored list (fire and log).
+      if (applied.written > 0) void refreshOnlineAmbiguousLogged("CHANGE");
+      return applied.batch;
     },
   }),
 );

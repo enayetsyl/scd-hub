@@ -53,12 +53,14 @@ const STATUS_LABEL: Record<BankMatchStatusT, () => string> = {
   AUTO: () => STR.finBankStmtAuto,
   MANUAL: () => STR.finBankStmtManual,
   IGNORED: () => STR.finBankStmtIgnored,
+  ONLINE: () => STR.finBankStmtOnline,
 };
 const STATUS_TONE: Record<BankMatchStatusT, "danger" | "ok" | "info" | "muted"> = {
   UNMATCHED: "danger",
   AUTO: "ok",
   MANUAL: "info",
   IGNORED: "muted",
+  ONLINE: "info",
 };
 
 export default function BankStatementScreen(): React.ReactElement {

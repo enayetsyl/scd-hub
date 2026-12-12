@@ -8,6 +8,7 @@ import type { AppContext } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
 import type { FinanceActor } from "../services/FinanceLedgerService";
 import type { IBankStatementLine } from "../models/BankStatementLine";
+import { refreshOnlineAmbiguousLogged } from "../services/OnlineSettlementService";
 import {
   previewStatementImport,
   applyStatementImport,
@@ -43,6 +44,8 @@ LineRef.implement({
     credit: t.exposeFloat("credit"),
     balance: t.exposeFloat("balance"),
     matchStatus: t.exposeString("matchStatus"),
+    onlineReceiptIds: t.stringList({ resolve: (r) => (r.onlineReceiptIds ?? []).map((i) => i.toString()) }),
+    onlineFee: t.float({ resolve: (r) => r.onlineFee ?? 0 }),
     matchedPostingIds: t.stringList({ resolve: (r) => (r.matchedPostingIds ?? []).map((i) => i.toString()) }),
     claimedBy: t.string({ nullable: true, resolve: (r) => r.claimedBy ?? null }),
     eximusReceiptNo: t.string({ nullable: true, resolve: (r) => r.eximusReceiptNo ?? null }),
@@ -89,6 +92,7 @@ SummaryRef.implement({
     auto: t.exposeInt("auto"),
     manual: t.exposeInt("manual"),
     ignored: t.exposeInt("ignored"),
+    online: t.exposeInt("online"),
     totalDebit: t.exposeFloat("totalDebit"),
     totalCredit: t.exposeFloat("totalCredit"),
   }),
@@ -164,7 +168,13 @@ builder.mutationField("importBankStatement", (t) =>
     description: "Apply a bank statement upload: new lines inserted (a re-upload never duplicates), then auto-matched. Audited. Requires reconciliation:create.",
     authScopes: { hasPermission: "reconciliation:create" },
     args: { fileBase64: t.arg.string({ required: true }), filename: t.arg.string({ required: false }) },
-    resolve: (_root, args, ctx) => applyStatementImport(args.fileBase64, args.filename ?? "", actorOf(ctx)),
+    resolve: async (_root, args, ctx) => {
+      const res = await applyStatementImport(args.fileBase64, args.filename ?? "", actorOf(ctx));
+      // S3: refresh the "online receipts the matcher would not decide" list once per upload (writes no claim).
+      // After the response is built — the upload does not wait for the full matcher; a failure is logged.
+      void refreshOnlineAmbiguousLogged("UPLOAD");
+      return res;
+    },
   }),
 );
 

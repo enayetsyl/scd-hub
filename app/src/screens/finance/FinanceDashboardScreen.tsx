@@ -87,6 +87,7 @@ export default function FinanceDashboardScreen(): React.ReactElement {
               <Row label={STR.finIouOutstanding} value={money(overview.iouOutstanding)} />
               <Row label={STR.finZakatApplied} value={money(overview.zakatApplied)} />
               <Row label={STR.finProviderReceivable} value={money(overview.providerReceivableOutstanding)} />
+              <Row label={STR.finOnlNotInBank} value={money(overview.onlineNotInBank)} />
               <Row label={STR.finFeesDue} value={money(overview.feesDueOutstanding)} />
               {overview.lastReconciliation ? (
                 <>

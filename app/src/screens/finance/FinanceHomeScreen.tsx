@@ -49,6 +49,9 @@ export default function FinanceHomeScreen(): React.ReactElement {
             {can("reconciliation:view") ? (
               <Button title={STR.finBankStmtNav} variant="secondary" onPress={() => nav.navigate("BankStatement")} />
             ) : null}
+            {can("reconciliation:view") ? (
+              <Button title={STR.finOnlNav} variant="secondary" onPress={() => nav.navigate("OnlinePayments")} />
+            ) : null}
             {can("budget:view") ? (
               <Button title={STR.finBudgetNav} variant="secondary" onPress={() => nav.navigate("Budget")} />
             ) : null}

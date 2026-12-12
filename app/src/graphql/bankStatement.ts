@@ -5,7 +5,7 @@
  */
 import { gql } from "urql";
 
-export type BankMatchStatusT = "UNMATCHED" | "AUTO" | "MANUAL" | "IGNORED";
+export type BankMatchStatusT = "UNMATCHED" | "AUTO" | "MANUAL" | "IGNORED" | "ONLINE";
 
 export interface BankStatementLineT {
   id: string;
@@ -30,6 +30,7 @@ export interface BankStatementSummaryT {
   auto: number;
   manual: number;
   ignored: number;
+  online: number;
   totalDebit: number;
   totalCredit: number;
 }
@@ -75,7 +76,7 @@ export const BANK_STATEMENT_LINES_PAGE_QUERY = gql<
 
 export const BANK_STATEMENT_SUMMARY_QUERY = gql<{ bankStatementSummary: BankStatementSummaryT }, { month: string }>`
   query BankStatementSummary($month: String!) {
-    bankStatementSummary(month: $month) { month total unmatched auto manual ignored totalDebit totalCredit }
+    bankStatementSummary(month: $month) { month total unmatched auto manual ignored online totalDebit totalCredit }
   }
 `;
 

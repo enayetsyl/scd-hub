@@ -807,6 +807,7 @@ export type FinanceStackParamList = {
   EximusCheck: undefined;
   FinanceSalary: undefined;
   BankStatement: undefined;
+  OnlinePayments: undefined;
   Budget: undefined;
   FinanceDashboard: undefined;
 };

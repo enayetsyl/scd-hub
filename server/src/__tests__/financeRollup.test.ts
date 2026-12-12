@@ -25,6 +25,7 @@ jest.mock("../modules/finance/services/FeeSupportService", () => ({
 }));
 const mockLastRecon = jest.fn();
 jest.mock("../modules/finance/services/ReconciliationService", () => ({ mostRecentReconciliation: () => mockLastRecon() }));
+jest.mock("../modules/finance/services/OnlineSettlementService", () => ({ onlineNotInBankTotal: async () => 1234 }));
 
 import * as RU from "../modules/finance/services/FinanceRollupService";
 
@@ -76,6 +77,7 @@ describe("FinanceRollupService", () => {
     expect(o.iouOutstanding).toBe(800);
     expect(o.ytdSurplus).toBe(8000);
     expect(o.zakatApplied).toBe(9000); // 6000+3000
+    expect(o.onlineNotInBank).toBe(1234);
     expect(o.providerReceivableOutstanding).toBe(2000);
     expect(o.feesDueOutstanding).toBe(12000);
     expect(o.lastReconciliation).toEqual({ date: d("2026-03-31T23:59:59.999Z").toISOString(), bankDiff: 200, eximusDiff: { CASH: 0, BANK: 100, ONLINE: 0 } });
