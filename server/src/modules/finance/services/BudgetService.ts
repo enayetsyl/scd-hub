@@ -10,6 +10,7 @@ import {
   FINANCE_EXPENSE_HEADS,
   FINANCE_INCOME_HEADS,
   BUDGET_LINE_KINDS,
+  isPassThroughHead,
 } from "@scd/shared";
 import { BudgetLine, type IBudgetLine } from "../models/BudgetLine";
 import { FinancePosting } from "../models/FinancePosting";
@@ -19,6 +20,13 @@ import {
   monthsBetween,
   aggregateActuals,
   headVariance,
+  monthKeyOf,
+  subsidyMonths,
+  subsidyTotals,
+  passThroughMonths,
+  type SubsidyMonth,
+  type SubsidyTotals,
+  type PassThroughMonth,
   type ActualPostingLike,
   type HeadVariance,
 } from "../budgetMath";
@@ -51,6 +59,7 @@ function snapshot(line: IBudgetLine) {
  *  prior+new (the budget's history, D-#101 pattern). */
 export async function setBudgetLine(input: SetBudgetLineInput, actor: FinanceActor): Promise<IBudgetLine> {
   if (!KIND_SET.has(input.kind)) throw new FinanceError(`অজানা বাজেট ধরন: ${input.kind}`);
+  if (isPassThroughHead(input.head)) throw new FinanceError("যাকাত পাস-থ্রু — স্কুলের বাজেটে ধরা হয় না");
   const validHead = input.kind === "EXPENSE" ? EXPENSE_SET.has(input.head) : INCOME_SET.has(input.head);
   if (!validHead) throw new FinanceError(`“${input.head}” খাতটি ${input.kind} বাজেটের জন্য বৈধ নয়`);
   if (!Number.isFinite(input.annualAmount) || input.annualAmount < 0) throw new FinanceError("বার্ষিক পরিমাণ বৈধ নয়");
@@ -121,8 +130,6 @@ async function loadActualPostings(start: Date, end: Date): Promise<ActualPosting
   }));
 }
 
-const monthKeyOf = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-
 export interface BudgetVsActual {
   academicYearId: string;
   asOfMonth: string;
@@ -148,6 +155,34 @@ export async function budgetVsActual(academicYearId: string, asOf: Date = new Da
   });
   out.sort((a, b) => (a.kind === b.kind ? a.head.localeCompare(b.head) : a.kind.localeCompare(b.kind)));
   return { academicYearId, asOfMonth, lines: out };
+}
+
+export interface SubsidyView {
+  academicYearId: string;
+  asOfMonth: string;
+  months: SubsidyMonth[];
+  ytd: SubsidyTotals;
+  passThrough: { months: PassThroughMonth[]; ytd: { received: number; passedOn: number; held: number } };
+}
+
+/** The Subsidy view (owner ruling 11 Dec): per month operating income (excl. Subsidy + Zakat), expense,
+ *  deficit, subsidy received from the head office, gap; year-to-date; plus the Zakat pass-through section. */
+export async function subsidyView(academicYearId: string, asOf: Date = new Date()): Promise<SubsidyView> {
+  const { start, end } = await loadYearBounds(academicYearId);
+  const monthKeys = monthsBetween(start, end);
+  const asOfMonth = monthKeyOf(asOf);
+  const actuals = aggregateActuals(await loadActualPostings(start, end));
+  const months = subsidyMonths(actuals, monthKeys);
+  const pt = passThroughMonths(actuals, monthKeys);
+  const y = pt.filter((m) => m.monthKey <= asOfMonth);
+  const sum = (f: (m: PassThroughMonth) => number) => Math.round(y.reduce((a, m) => a + f(m), 0) * 100) / 100;
+  return {
+    academicYearId,
+    asOfMonth,
+    months,
+    ytd: subsidyTotals(months, asOfMonth),
+    passThrough: { months: pt, ytd: { received: sum((m) => m.received), passedOn: sum((m) => m.passedOn), held: sum((m) => m.held) } },
+  };
 }
 
 export interface SurplusMonth {

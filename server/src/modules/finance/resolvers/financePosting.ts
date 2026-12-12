@@ -126,6 +126,8 @@ MonthToDateRef.implement({
     expenseByHead: t.field({ type: [HeadTotalRef], resolve: (m) => m.expenseByHead }),
     totalIn: t.exposeFloat("totalIn"),
     totalOut: t.exposeFloat("totalOut"),
+    zakatReceived: t.float({ resolve: (m) => m.passThrough.received, description: "Zakat received in the month (pass-through; NOT in totalIn)." }),
+    zakatPassedOn: t.float({ resolve: (m) => m.passThrough.passedOn, description: "Zakat passed on in the month (pass-through; NOT in totalOut)." }),
   }),
 });
 
@@ -162,6 +164,7 @@ builder.mutationField("recordFinancePosting", (t) =>
       toLedger: t.arg.string({ required: false }),
       salaryBaseAmount: t.arg.float({ required: false }),
       salaryAdjustments: t.arg({ type: [SalaryAdjustmentInputRef], required: false }),
+      salaryRunId: t.arg.string({ required: false, description: "SALARY only: link the new posting to this approved_locked payroll run at once (D-#1726)." }),
     },
     resolve: (_root, args, ctx) =>
       recordPosting(
@@ -180,6 +183,7 @@ builder.mutationField("recordFinancePosting", (t) =>
           salaryAdjustments: args.salaryAdjustments ?? undefined,
         },
         actorOf(ctx),
+        { salaryRunId: args.salaryRunId ?? null },
       ),
   }),
 );

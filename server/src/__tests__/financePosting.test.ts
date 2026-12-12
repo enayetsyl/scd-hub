@@ -77,6 +77,10 @@ jest.mock("../modules/staff-mistakes/services/StaffMistakeNoteService", () => ({
   recordPlaceMistake: jest.fn().mockResolvedValue(false),
   hasPlaceNote: jest.fn().mockResolvedValue(false),
 }));
+// The bank-statement release on reversal (S2) is covered on a real Mongo in bankStatementService.test.ts.
+jest.mock("../modules/finance/services/BankStatementService", () => ({
+  releaseLinesForReversedPosting: jest.fn().mockResolvedValue(0),
+}));
 jest.mock("../modules/finance/models/FinancePosting", () => ({
   FinancePosting: makeModel(mockPostings, "fp"),
 }));

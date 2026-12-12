@@ -7,13 +7,13 @@
 import React, { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useQuery, useMutation } from "urql";
-import { RECORD_RECONCILIATION, RECONCILIATION_HISTORY_PAGE_QUERY } from "../../graphql/finance";
+import { RECORD_RECONCILIATION, RECONCILIATION_HISTORY_PAGE_QUERY, EXIMUS_DAY_CHECKS_PAGE_QUERY } from "../../graphql/finance";
 import { Screen, Card, Body, Muted, Button, Field, Row, Notice, Divider, Loader, ErrorBanner } from "../../components/ui";
 import { DateField } from "../../components/DateField";
 import { Pager } from "../../components/Pager";
 import { usePageState, PAGE_SIZE } from "../../lib/paging";
 import { dateKey, addDaysKey } from "../../lib/dates";
-import { STR, money } from "../../lib/labels";
+import { STR, money, reconSourceLabel } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
@@ -32,7 +32,12 @@ export default function ReconciliationScreen(): React.ReactElement {
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [last, setLast] = useState<{ bankDiff: number; cash: number; bank: number; online: number } | null>(null);
+  const [last, setLast] = useState<{
+    bankDiff: number | null;
+    source: string | null;
+    lineDate: string | null;
+    eximus: { cash: number; bank: number; online: number } | null;
+  } | null>(null);
 
   // D-#761: the history query REQUIRES from/to — it used to be sent `{}`, failed validation,
   // and the screen (no error shown) read "none". Default to the last 90 days and page it.
@@ -48,19 +53,31 @@ export default function ReconciliationScreen(): React.ReactElement {
   const historyPage = historyQ.data?.reconciliationHistoryPage;
   const history = historyPage?.rows ?? [];
 
+  // The Eximus day figures read from uploaded files — a separate list shown beside the history for the same dates.
+  const [checksPage, setChecksPage] = usePageState(`${histFrom}|${histTo}|eximus`);
+  const [checksQ] = useQuery({
+    query: EXIMUS_DAY_CHECKS_PAGE_QUERY,
+    variables: { from: histFrom, to: histTo, page: checksPage, pageSize: PAGE_SIZE },
+    pause: !historyActive || !histFrom || !histTo || !can("reconciliation:view"),
+  });
+  const checks = checksQ.data?.financeEximusDayChecksPage?.rows ?? [];
+
   async function onRecord(): Promise<void> {
     setError(null);
     setOk(null);
-    if (!date.trim() || !bankBal.trim()) return setError(STR.errGeneric);
+    if (!date.trim()) return setError(STR.errGeneric);
+    // Eximus: all three blank → NOT sent (null), never 0/0/0; some blank → ask for all three.
+    const ex = [eximusCash, eximusBank, eximusOnline].map((v) => v.trim());
+    const filled = ex.filter(Boolean).length;
+    if (filled > 0 && filled < 3) return setError(STR.finEximusAllThree);
+    const exNums = ex.map(Number);
+    if (filled === 3 && exNums.some((n) => !Number.isFinite(n))) return setError(STR.errGeneric);
+    if (bankBal.trim() && !Number.isFinite(Number(bankBal))) return setError(STR.errGeneric);
     setBusy(true);
     const res = await record({
       date: date.trim(),
-      bankStatementBalance: Number(bankBal),
-      eximusClosing: {
-        CASH: eximusCash.trim() ? Number(eximusCash) : 0,
-        BANK: eximusBank.trim() ? Number(eximusBank) : 0,
-        ONLINE: eximusOnline.trim() ? Number(eximusOnline) : 0,
-      },
+      bankStatementBalance: bankBal.trim() ? Number(bankBal) : null, // blank → the server takes the uploaded statement's balance
+      eximusClosing: filled === 3 ? { CASH: exNums[0], BANK: exNums[1], ONLINE: exNums[2] } : null,
       note: note.trim() || null,
     });
     setBusy(false);
@@ -68,7 +85,13 @@ export default function ReconciliationScreen(): React.ReactElement {
     if (res.data) {
       const r = res.data.recordReconciliation;
       setOk(STR.finReconRecorded);
-      setLast({ bankDiff: r.bankDiff, cash: r.eximusDiff.CASH, bank: r.eximusDiff.BANK, online: r.eximusDiff.ONLINE });
+      const xd = r.eximusDiff;
+      setLast({
+        bankDiff: r.bankDiff ?? null,
+        source: r.bankBalanceSource ?? null,
+        lineDate: r.bankBalanceLineDate ?? null,
+        eximus: xd ? { cash: xd.CASH, bank: xd.BANK, online: xd.ONLINE } : null,
+      });
     }
   }
 
@@ -82,6 +105,7 @@ export default function ReconciliationScreen(): React.ReactElement {
           <Body style={{ fontWeight: "700", marginBottom: space(2) }}>{STR.finReconTitle}</Body>
           <DateField label={STR.finDate} value={date} onChange={setDate} />
           <Field label={STR.finBankStatement} value={bankBal} onChangeText={setBankBal} keyboardType="number-pad" />
+          <Muted style={{ marginBottom: space(2) }}>{STR.finBankBlankHint}</Muted>
           <Field label={STR.finEximusCash} value={eximusCash} onChangeText={setEximusCash} keyboardType="number-pad" />
           <Field label={STR.finEximusBank} value={eximusBank} onChangeText={setEximusBank} keyboardType="number-pad" />
           <Field label={STR.finEximusOnline} value={eximusOnline} onChangeText={setEximusOnline} keyboardType="number-pad" />
@@ -92,10 +116,15 @@ export default function ReconciliationScreen(): React.ReactElement {
           {last ? (
             <View style={{ marginTop: space(2) }}>
               <Divider />
-              <Row label={STR.finBankDiff} value={money(last.bankDiff)} />
-              <Row label={`${STR.finEximusDiff} · ${STR.finEximusCash}`} value={money(last.cash)} />
-              <Row label={`${STR.finEximusDiff} · ${STR.finEximusBank}`} value={money(last.bank)} />
-              <Row label={`${STR.finEximusDiff} · ${STR.finEximusOnline}`} value={money(last.online)} />
+              {last.bankDiff != null ? <Row label={STR.finBankDiff} value={money(last.bankDiff)} /> : null}
+              {last.source ? <Row label={STR.finBankBalanceSource} value={`${reconSourceLabel(last.source)}${last.lineDate ? ` · ${last.lineDate}` : ""}`} /> : null}
+              {last.eximus ? (
+                <>
+                  <Row label={`${STR.finEximusDiff} · ${STR.finEximusCash}`} value={money(last.eximus.cash)} />
+                  <Row label={`${STR.finEximusDiff} · ${STR.finEximusBank}`} value={money(last.eximus.bank)} />
+                  <Row label={`${STR.finEximusDiff} · ${STR.finEximusOnline}`} value={money(last.eximus.online)} />
+                </>
+              ) : null}
             </View>
           ) : null}
         </Card>
@@ -112,10 +141,30 @@ export default function ReconciliationScreen(): React.ReactElement {
           ) : historyActive && history.length === 0 ? (
             <Muted style={{ marginTop: space(2) }}>{STR.finNone}</Muted>
           ) : (
-            history.map((r) => <Row key={r.id} label={r.date} value={`${STR.finBankDiff}: ${money(r.bankDiff)}`} />)
+            history.map((r) => (
+              <Row
+                key={r.id}
+                label={r.date}
+                value={`${STR.finBankDiff}: ${r.bankDiff != null ? money(r.bankDiff) : "—"}${r.bankBalanceSource ? ` · ${reconSourceLabel(r.bankBalanceSource)}${r.bankBalanceLineDate ? ` · ${r.bankBalanceLineDate}` : ""}` : ""}`}
+              />
+            ))
           )}
           {historyActive ? (
             <Pager page={histPage} pageSize={PAGE_SIZE} total={historyPage?.total ?? 0} onPage={setHistPage} />
+          ) : null}
+          {historyActive && checks.length > 0 ? (
+            <View style={{ marginTop: space(3) }}>
+              <Divider />
+              <Body style={{ fontWeight: "700", marginTop: space(2) }}>{STR.finEximusChecksTitle}</Body>
+              {checks.map((c) => (
+                <Row
+                  key={c.id}
+                  label={`${c.dateKey} · ${c.ledger}`}
+                  value={`${STR.finEximusEximusClose}: ${money(c.eximusClosing)} · ${STR.finEximusKnownDiff}: ${money(c.knownDifference)} · ${STR.finEximusAppClose}: ${money(c.appClosing)} · ${STR.finEximusDiff}: ${money(c.difference)}`}
+                />
+              ))}
+              <Pager page={checksPage} pageSize={PAGE_SIZE} total={checksQ.data?.financeEximusDayChecksPage?.total ?? 0} onPage={setChecksPage} />
+            </View>
           ) : null}
         </Card>
       </ScrollView>

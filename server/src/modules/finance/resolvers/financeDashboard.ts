@@ -54,6 +54,8 @@ MonthlyReportRef.implement({
     totalIn: t.exposeFloat("totalIn"),
     totalOut: t.exposeFloat("totalOut"),
     net: t.exposeFloat("net"),
+    zakatReceived: t.float({ resolve: (r) => r.passThrough.received }),
+    zakatPassedOn: t.float({ resolve: (r) => r.passThrough.passedOn }),
     ledgerSnapshot: t.field({ type: [LedgerSnapshotRef], resolve: (r) => r.ledgerSnapshot }),
   }),
 });
@@ -81,6 +83,7 @@ YearOverviewRef.implement({
     iouOutstanding: t.exposeFloat("iouOutstanding"),
     zakatApplied: t.exposeFloat("zakatApplied"),
     providerReceivableOutstanding: t.exposeFloat("providerReceivableOutstanding"),
+    onlineNotInBank: t.exposeFloat("onlineNotInBank"),
     feesDueOutstanding: t.exposeFloat("feesDueOutstanding"),
     lastReconciliation: t.field({ type: LastReconRef, nullable: true, resolve: (r) => r.lastReconciliation }),
   }),

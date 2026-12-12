@@ -8,6 +8,7 @@
  *
  * Identity/operational plane; NO corpus path (ADR-005).
  */
+import { onlineNotInBankTotal } from "./OnlineSettlementService";
 import { allLedgerBalancesAsOf, ledgerBalanceAsOf } from "./FinanceLedgerService";
 import { monthToDate, type HeadTotal } from "./FinanceSnapshotService";
 import { surplusDeficit, budgetVsActual } from "./BudgetService";
@@ -38,6 +39,8 @@ export interface MonthlyReport {
   totalIn: number;
   totalOut: number;
   net: number;
+  /** Zakat pass-through for the month — outside totalIn / totalOut / net. */
+  passThrough: { received: number; passedOn: number; held: number };
   ledgerSnapshot: LedgerSnapshotCell[];
 }
 
@@ -55,6 +58,7 @@ export async function monthlyReport(month: string): Promise<MonthlyReport> {
     totalIn: mtd.totalIn,
     totalOut: mtd.totalOut,
     net: mtd.totalIn - mtd.totalOut,
+    passThrough: mtd.passThrough,
     ledgerSnapshot: balances.map((b) => ({ ledger: b.ledger, balance: b.amount })),
   };
 }
@@ -72,6 +76,8 @@ export interface YearOverview {
   zakatApplied: number;
   /** Σ provider receivable outstanding (raised − received). */
   providerReceivableOutstanding: number;
+  /** S3: collected online (Sylhet), not yet in the bank. */
+  onlineNotInBank: number;
   /** School-wide outstanding guardian fee-due. */
   feesDueOutstanding: number;
   /** The most recent reconciliation's diffs (null when none). */
@@ -80,7 +86,7 @@ export interface YearOverview {
 
 /** The year KPI bundle (J-FIN6-1) — one live view, no cross-file stitching. */
 export async function yearOverview(academicYearId: string, asOf: Date = new Date()): Promise<YearOverview> {
-  const [cash, bank, online, qard, iou, sd, providers, feesDue, lastRecon] = await Promise.all([
+  const [cash, bank, online, qard, iou, sd, providers, feesDue, lastRecon, onlinePending] = await Promise.all([
     ledgerBalanceAsOf("CASH", asOf),
     ledgerBalanceAsOf("BANK", asOf),
     ledgerBalanceAsOf("ONLINE", asOf),
@@ -90,6 +96,7 @@ export async function yearOverview(academicYearId: string, asOf: Date = new Date
     providerStatements(),
     totalGuardianDueOutstanding(asOf),
     mostRecentReconciliation(),
+    onlineNotInBankTotal(),
   ]);
 
   const zakatApplied = providers.reduce((s, p) => s + p.raised, 0);
@@ -105,6 +112,7 @@ export async function yearOverview(academicYearId: string, asOf: Date = new Date
     iouOutstanding: iou,
     zakatApplied,
     providerReceivableOutstanding,
+    onlineNotInBank: onlinePending,
     feesDueOutstanding: feesDue,
     lastReconciliation: lastRecon
       ? { date: lastRecon.date.toISOString(), bankDiff: lastRecon.bankDiff ?? null, eximusDiff: lastRecon.eximusDiff ?? null }

@@ -483,12 +483,15 @@ export const QARD_IOU_PARTY_ENTRIES_QUERY = gql<
 export interface ReconciliationEntryT {
   id: string;
   date: string;
-  bankStatementBalance: number;
+  bankStatementBalance: number | null;
+  /** STATEMENT (last line of that day) | STATEMENT_CARRIED (earlier day's last line) | MANUAL (typed). */
+  bankBalanceSource: string | null;
+  bankBalanceLineDate: string | null;
   appBankBalance: number;
-  bankDiff: number;
-  eximusClosing: FinanceLedgerVecT;
+  bankDiff: number | null;
+  eximusClosing: FinanceLedgerVecT | null;
   appClosing: FinanceLedgerVecT;
-  eximusDiff: FinanceLedgerVecT;
+  eximusDiff: FinanceLedgerVecT | null;
   note: string | null;
   createdAt: string;
 }
@@ -498,13 +501,13 @@ export interface EximusClosingInput {
   ONLINE: number;
 }
 
-const RECON_FIELDS = `id date bankStatementBalance appBankBalance bankDiff eximusClosing { ${LEDGER_VEC} } appClosing { ${LEDGER_VEC} } eximusDiff { ${LEDGER_VEC} } note createdAt`;
+const RECON_FIELDS = `id date bankStatementBalance bankBalanceSource bankBalanceLineDate appBankBalance bankDiff eximusClosing { ${LEDGER_VEC} } appClosing { ${LEDGER_VEC} } eximusDiff { ${LEDGER_VEC} } note createdAt`;
 
 export const RECORD_RECONCILIATION = gql<
   { recordReconciliation: ReconciliationEntryT },
-  { date: string; bankStatementBalance: number; eximusClosing: EximusClosingInput; note?: string | null }
+  { date: string; bankStatementBalance?: number | null; eximusClosing?: EximusClosingInput | null; note?: string | null }
 >`
-  mutation RecordReconciliation($date: String!, $bankStatementBalance: Float!, $eximusClosing: FinanceLedgerTripleInput!, $note: String) {
+  mutation RecordReconciliation($date: String!, $bankStatementBalance: Float, $eximusClosing: FinanceLedgerTripleInput, $note: String) {
     recordReconciliation(date: $date, bankStatementBalance: $bankStatementBalance, eximusClosing: $eximusClosing, note: $note) {
       ${RECON_FIELDS}
     }
@@ -672,6 +675,39 @@ export const BUDGET_SURPLUS_DEFICIT_QUERY = gql<
   }
 `;
 
+export interface BudgetSubsidyMonthT {
+  monthKey: string;
+  operatingIncome: number;
+  expense: number;
+  deficit: number;
+  subsidyReceived: number;
+  gap: number;
+}
+export interface BudgetSubsidyViewT {
+  academicYearId: string;
+  asOfMonth: string;
+  months: BudgetSubsidyMonthT[];
+  ytd: { operatingIncome: number; expense: number; surplusDeficit: number; deficit: number; subsidyReceived: number; gap: number };
+  zakatMonths: Array<{ monthKey: string; received: number; passedOn: number; held: number }>;
+  zakatYtd: { received: number; passedOn: number; held: number };
+}
+
+export const BUDGET_SUBSIDY_VIEW_QUERY = gql<
+  { budgetSubsidyView: BudgetSubsidyViewT },
+  { academicYearId: string; asOf?: string | null }
+>`
+  query BudgetSubsidyView($academicYearId: String!, $asOf: String) {
+    budgetSubsidyView(academicYearId: $academicYearId, asOf: $asOf) {
+      academicYearId
+      asOfMonth
+      months { monthKey operatingIncome expense deficit subsidyReceived gap }
+      ytd { operatingIncome expense surplusDeficit deficit subsidyReceived gap }
+      zakatMonths { monthKey received passedOn held }
+      zakatYtd { received passedOn held }
+    }
+  }
+`;
+
 // ---------------------------------------------------------------------------
 // FIN-6A — monthly report + year overview + YTD income statement + trends
 // ---------------------------------------------------------------------------
@@ -709,8 +745,8 @@ export const FINANCE_MONTHLY_REPORT_QUERY = gql<
 
 export interface FinanceReconSummaryT {
   date: string;
-  bankDiff: number;
-  eximusDiff: FinanceLedgerVecT;
+  bankDiff: number | null;
+  eximusDiff: FinanceLedgerVecT | null;
 }
 export interface FinanceYearOverviewT {
   academicYearId: string;
@@ -722,6 +758,7 @@ export interface FinanceYearOverviewT {
   iouOutstanding: number;
   zakatApplied: number;
   providerReceivableOutstanding: number;
+  onlineNotInBank: number;
   feesDueOutstanding: number;
   lastReconciliation: FinanceReconSummaryT | null;
 }
@@ -733,7 +770,7 @@ export const FINANCE_YEAR_OVERVIEW_QUERY = gql<
   query FinanceYearOverview($academicYearId: String!, $asOf: String) {
     financeYearOverview(academicYearId: $academicYearId, asOf: $asOf) {
       academicYearId cashPosition ytdIncome ytdExpense ytdSurplus
-      qardOutstanding iouOutstanding zakatApplied providerReceivableOutstanding feesDueOutstanding
+      qardOutstanding iouOutstanding zakatApplied providerReceivableOutstanding onlineNotInBank feesDueOutstanding
       lastReconciliation { date bankDiff eximusDiff { ${LEDGER_VEC} } }
     }
   }
@@ -775,5 +812,186 @@ export const FINANCE_TRENDS_QUERY = gql<
 >`
   query FinanceTrends($academicYearId: String!, $asOf: String) {
     financeTrends(academicYearId: $academicYearId, asOf: $asOf) { monthKey income expense net }
+  }
+`;
+
+// --- Eximus parallel check (finance adoption S6) -----------------------------
+
+export interface EximusCheckEximusItemT {
+  rowNo: number;
+  dateKey: string;
+  voucherNo: string;
+  particulars: string;
+  amount: number;
+  head: string | null;
+  schoolId: string | null;
+}
+export interface EximusCheckAppItemT {
+  refKind: "POSTING" | "QARD_IOU";
+  refId: string;
+  dateKey: string;
+  amount: number;
+  head: string;
+  schoolId: string | null;
+  label: string;
+}
+export interface EximusCheckDayT {
+  dateKey: string;
+  eximusNet: number;
+  excludedNet: number;
+  otherBranchesNet: number;
+  eximusClosing: number;
+  knownDifference: number;
+  appNet: number;
+  appClosing: number;
+  netDifference: number;
+  closingDifference: number;
+  eximusRows: number;
+  appRows: number;
+  differs: boolean;
+}
+/** The parsed `resultJson` of the check (server EximusCheckResult). */
+export interface EximusCheckResultT {
+  ledger: string;
+  branch: string;
+  fileName: string;
+  from: string;
+  to: string;
+  file: { rows: number; openingDate: string; openingBalance: number; closing: number | null; chainOk: boolean; breakCount: number; branches: string[] };
+  openingDifference: number;
+  days: EximusCheckDayT[];
+  totals: { eximusNet: number; appNet: number; excludedNet: number; otherBranchesNet: number; netDifference: number; daysDiffering: number; activeDays: number };
+  counts: { eximusItems: number; matched: number; matchedImported: number; matchedNextDay: number; eximusOnly: number; appOnly: number; ambiguous: number; possibleTypos: number; excludedRows: number; otherBranchRows: number; unmappedHeadRows: number };
+  eximusOnly: EximusCheckEximusItemT[];
+  appOnly: EximusCheckAppItemT[];
+  ambiguous: Array<{ eximus: EximusCheckEximusItemT[]; app: EximusCheckAppItemT[]; moreEximus?: number; moreApp?: number }>;
+  possibleTypos: Array<{ eximus: EximusCheckEximusItemT; app: EximusCheckAppItemT }>;
+  truncated: boolean;
+  canRecord: boolean;
+}
+export interface EximusCheckPayloadT {
+  ledger: string;
+  from: string;
+  to: string;
+  canRecord: boolean;
+  resultJson: string;
+  recorded: { batchId: string | null; written: number; unchanged: number; replaced: number } | null;
+}
+export interface EximusCheckVars {
+  csv: string;
+  fileName: string;
+  ledger: string;
+  sidecar?: string | null;
+  from?: string | null;
+  to?: string | null;
+}
+
+const EXIMUS_CHECK_FIELDS = `ledger from to canRecord resultJson recorded { batchId written unchanged replaced }`;
+
+export const EXIMUS_CHECK = gql<{ financeEximusCheck: EximusCheckPayloadT }, EximusCheckVars>`
+  mutation FinanceEximusCheck($csv: String!, $fileName: String!, $ledger: String!, $sidecar: String, $from: String, $to: String) {
+    financeEximusCheck(csv: $csv, fileName: $fileName, ledger: $ledger, sidecar: $sidecar, from: $from, to: $to) {
+      ${EXIMUS_CHECK_FIELDS}
+    }
+  }
+`;
+
+export const EXIMUS_RECORD_CLOSINGS = gql<{ financeEximusRecordClosings: EximusCheckPayloadT }, EximusCheckVars>`
+  mutation FinanceEximusRecordClosings($csv: String!, $fileName: String!, $ledger: String!, $sidecar: String, $from: String, $to: String) {
+    financeEximusRecordClosings(csv: $csv, fileName: $fileName, ledger: $ledger, sidecar: $sidecar, from: $from, to: $to) {
+      ${EXIMUS_CHECK_FIELDS}
+    }
+  }
+`;
+
+// Eximus day figures from an uploaded ledger file (S6) — kept apart from the reconciliation history.
+export interface EximusDayCheckT {
+  id: string;
+  dateKey: string;
+  ledger: string;
+  eximusClosing: number;
+  knownDifference: number;
+  adjustedClosing: number;
+  appClosing: number;
+  difference: number;
+  fileName: string;
+  recordedAt: string;
+}
+const EXIMUS_DAY_CHECK_FIELDS = "id dateKey ledger eximusClosing knownDifference adjustedClosing appClosing difference fileName recordedAt";
+
+export const EXIMUS_DAY_CHECKS_PAGE_QUERY = gql<
+  { financeEximusDayChecksPage: { rows: EximusDayCheckT[]; total: number; page: number; pageSize: number } },
+  { from: string; to: string; page: number; pageSize: number }
+>`
+  query FinanceEximusDayChecksPage($from: String!, $to: String!, $page: Int, $pageSize: Int) {
+    financeEximusDayChecksPage(from: $from, to: $to, page: $page, pageSize: $pageSize) {
+      rows { ${EXIMUS_DAY_CHECK_FIELDS} }
+      total
+      page
+      pageSize
+    }
+  }
+`;
+
+export const EXIMUS_LATEST_CHECKS_QUERY = gql<{ financeEximusLatestChecks: EximusDayCheckT[] }, Record<string, never>>`
+  query FinanceEximusLatestChecks {
+    financeEximusLatestChecks { ${EXIMUS_DAY_CHECK_FIELDS} }
+  }
+`;
+
+// ---------------------------------------------------------------------------
+// S5 (D-#1726) — SALARY postings ↔ HR payroll run (net total only; no per-staff amounts)
+// ---------------------------------------------------------------------------
+
+export interface SalaryPostingRowT {
+  id: string;
+  date: string;
+  mode: string;
+  amount: number;
+  note: string | null;
+  linkedRunId: string | null;
+}
+export interface SalaryMonthT {
+  monthKey: string;
+  run: { id: string; netTotal: number; payslipCount: number } | null;
+  postingTotal: number;
+  linkedTotal: number;
+  difference: number | null;
+  linked: SalaryPostingRowT[];
+  unlinked: SalaryPostingRowT[];
+}
+const SALARY_POSTING_FIELDS = `id date mode amount note linkedRunId`;
+export const FINANCE_SALARY_YEAR_QUERY = gql<{ financeSalaryYear: SalaryMonthT[] }, { year: number }>`
+  query FinanceSalaryYear($year: Int!) {
+    financeSalaryYear(year: $year) {
+      monthKey
+      run { id netTotal payslipCount }
+      postingTotal
+      linkedTotal
+      difference
+      linked { ${SALARY_POSTING_FIELDS} }
+      unlinked { ${SALARY_POSTING_FIELDS} }
+    }
+  }
+`;
+export const LINK_SALARY_POSTINGS = gql<
+  { linkSalaryPostings: number },
+  { runId: string; postingIds: string[]; note?: string | null }
+>`
+  mutation LinkSalaryPostings($runId: String!, $postingIds: [String!]!, $note: String) {
+    linkSalaryPostings(runId: $runId, postingIds: $postingIds, note: $note)
+  }
+`;
+export const UNLINK_SALARY_POSTING = gql<{ unlinkSalaryPosting: boolean }, { postingId: string }>`
+  mutation UnlinkSalaryPosting($postingId: String!) {
+    unlinkSalaryPosting(postingId: $postingId)
+  }
+`;
+export const POST_SALARY_FROM_RUN = gql<
+  { postSalaryFromRun: string },
+  { runId: string; mode: string; date: string; amount?: number | null; note?: string | null }
+>`
+  mutation PostSalaryFromRun($runId: String!, $mode: String!, $date: String!, $amount: Float, $note: String) {
+    postSalaryFromRun(runId: $runId, mode: $mode, date: $date, amount: $amount, note: $note)
   }
 `;
