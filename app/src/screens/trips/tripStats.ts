@@ -1,7 +1,38 @@
 /**
  * Head-count maths for the trip board and the print page — computed in the app from TRIP_QUERY.
  */
-import type { TripGroupT, TripPersonT } from "../../graphql/trips";
+// Structural copies of TripGroupT / TripPersonT (app/src/graphql/trips.ts) — kept local so this pure file
+// can be unit-tested from the server workspace without pulling the app's GraphQL module.
+export interface TripGroupT {
+  id: string;
+  kind: string;
+  code: string;
+  nameBn: string;
+  leaderName: string | null;
+  helperNames: string[];
+  order: number;
+  memberIds: string[];
+  capacity: number | null;
+  leaderStaffId: string | null;
+  helperStaffIds: string[];
+}
+export interface TripPersonT {
+  id: string;
+  kind: string;
+  nameBn: string;
+  classLabelBn: string | null;
+  gender: string;
+  careGroupId: string | null;
+  gameGroupId: string | null;
+  vehicleGroupId: string | null;
+  seatLabelBn: string | null;
+  withPersonId: string | null;
+  noteBn: string | null;
+  absent: boolean;
+  staffId: string | null;
+  leftAt: string | null;
+  leftWithBn: string | null;
+}
 
 /** The lap seat word — the same string as LAP_SEAT in server/src/modules/trips/services/TripPlannerService.ts. */
 export const LAP_SEAT = "কোলে";
@@ -45,6 +76,30 @@ export interface TripStats {
   noCareGroup: number;
 }
 
+const BN_DIGITS = "০১২৩৪৫৬৭৮৯";
+const ORDINAL_WORDS = ["প্রথম", "দ্বিতীয়", "তৃতীয়", "চতুর্থ", "পঞ্চম", "ষষ্ঠ", "সপ্তম", "অষ্টম", "নবম", "দশম"];
+
+/** Class order for the "by class" table: প্লে, নার্সারি, কেজি, ১ম, ২য় … ; null = unknown label (goes last). */
+export function classLevelRank(label: string): number | null {
+  const t = label.trim();
+  if (!t) return null;
+  if (t.includes("প্লে")) return 0;
+  if (t.includes("নার্সারি") || t.includes("নার্সারী")) return 1;
+  if (t.includes("কেজি")) return 2;
+  const word = ORDINAL_WORDS.findIndex((w) => t.includes(w));
+  if (word >= 0) return 3 + word;
+  const digits = t.replace(/[০-৯]/g, (d) => String(BN_DIGITS.indexOf(d))).match(/\d+/);
+  return digits ? 2 + Number(digits[0]) : null;
+}
+
+/** Sort rows by class level; unknown labels last in their first-seen order. */
+export function sortByClassLevel<T extends { label: string }>(rows: T[]): T[] {
+  return rows
+    .map((r, i) => ({ r, i, k: classLevelRank(r.label) }))
+    .sort((a, b) => (a.k ?? Infinity) - (b.k ?? Infinity) || a.i - b.i)
+    .map((x) => x.r);
+}
+
 const byOrder = (a: TripGroupT, b: TripGroupT): number => a.order - b.order;
 
 export function computeTripStats(people: TripPersonT[], groups: TripGroupT[]): TripStats {
@@ -63,7 +118,8 @@ export function computeTripStats(people: TripPersonT[], groups: TripGroupT[]): T
   }
 
   const vehicleRows: VehicleRow[] = vehicles.map((vehicle) => {
-    const occupants = people.filter((p) => p.vehicleGroupId === vehicle.id);
+    // Absent people (did not come / gone home) do not take a seat.
+    const occupants = people.filter((p) => p.vehicleGroupId === vehicle.id && !p.absent);
     const lap = occupants.filter((p) => p.seatLabelBn === LAP_SEAT).length;
     const seated = occupants.length - lap;
     const capacity = vehicle.capacity ?? null;
@@ -87,10 +143,11 @@ export function computeTripStats(people: TripPersonT[], groups: TripGroupT[]): T
     girls: students.filter((s) => s.gender === "F").length,
     absent: people.filter((p) => p.absent && !p.leftAt).length,
     left: people.filter((p) => !!p.leftAt).length,
-    byClass: [...classMap.values()],
+    byClass: sortByClassLevel([...classMap.values()]),
     vehicles: vehicleRows,
     careGroups: careRows,
     noVehicle: people.filter((p) => !p.vehicleGroupId).length,
-    noCareGroup: people.filter((p) => !p.careGroupId && (p.kind === "STUDENT" || p.kind === "CHILD")).length,
+    // A child who rides with an adult (withPersonId) is cared for by that adult.
+    noCareGroup: people.filter((p) => !p.careGroupId && !p.withPersonId && (p.kind === "STUDENT" || p.kind === "CHILD")).length,
   };
 }
