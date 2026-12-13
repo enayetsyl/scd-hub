@@ -64,6 +64,7 @@ export function DayPersonRow({
   run,
   busy,
   trailing,
+  onMovedCare,
 }: {
   tripId: string;
   person: TripPersonT;
@@ -75,6 +76,8 @@ export function DayPersonRow({
   run: DayRun;
   busy: boolean;
   trailing?: React.ReactNode;
+  /** Called after the child moved to another care group (the parent may offer a vehicle change). */
+  onMovedCare?: (careGroupId: string, personIds: string[]) => void;
 }): React.ReactElement {
   const colors = useColors();
   const [, moveMut] = useMutation(MOVE_TRIP_PEOPLE);
@@ -90,7 +93,10 @@ export function DayPersonRow({
 
   const move = async (care: string | null, vehicle: string | null): Promise<void> => {
     const ok = await run(() => moveMut({ tripId, personIds: [person.id], toCareGroupId: care, toVehicleGroupId: vehicle }), STR.tripDayMoved);
-    if (ok) setOpen(false);
+    if (ok) {
+      setOpen(false);
+      if (care && !vehicle) onMovedCare?.(care, [person.id]);
+    }
   };
   const markLeft = async (): Promise<void> => {
     setConfirm(false);
@@ -191,6 +197,7 @@ export function DayBulkBar({
   clearSelection,
   run,
   busy,
+  onMovedCare,
 }: {
   tripId: string;
   groups: TripGroupT[];
@@ -200,11 +207,17 @@ export function DayBulkBar({
   clearSelection: () => void;
   run: DayRun;
   busy: boolean;
+  onMovedCare?: (careGroupId: string, personIds: string[]) => void;
 }): React.ReactElement {
   const [, moveMut] = useMutation(MOVE_TRIP_PEOPLE);
   const move = async (care: string | null, vehicle: string | null): Promise<void> => {
-    const ok = await run(() => moveMut({ tripId, personIds: selectedIds, toCareGroupId: care, toVehicleGroupId: vehicle }), STR.tripDayMoved);
-    if (ok) { clearSelection(); setSelectMode(false); }
+    const moved = selectedIds;
+    const ok = await run(() => moveMut({ tripId, personIds: moved, toCareGroupId: care, toVehicleGroupId: vehicle }), STR.tripDayMoved);
+    if (ok) {
+      clearSelection();
+      setSelectMode(false);
+      if (care && !vehicle) onMovedCare?.(care, moved);
+    }
   };
   return (
     <View style={{ marginBottom: space(3) }}>
@@ -346,5 +359,47 @@ export function DayChangesList({ changes }: { changes: TripDayChangeT[] }): Reac
         </View>
       ))}
     </FoldCard>
+  );
+}
+
+// ========== Vehicle offer after a move (the group rides in more than one vehicle) ==========
+
+export interface VehicleOffer {
+  personIds: string[];
+  names: string;
+  vehicleIds: string[];
+}
+
+/** One tap per vehicle: the server could not pick one (the new group rides in several), so the teacher chooses. */
+export function DayVehicleOffer({
+  tripId,
+  offer,
+  groups,
+  run,
+  busy,
+  onDone,
+}: {
+  tripId: string;
+  offer: VehicleOffer;
+  groups: TripGroupT[];
+  run: DayRun;
+  busy: boolean;
+  onDone: () => void;
+}): React.ReactElement {
+  const [, moveMut] = useMutation(MOVE_TRIP_PEOPLE);
+  const put = async (vehicleId: string): Promise<void> => {
+    const ok = await run(() => moveMut({ tripId, personIds: offer.personIds, toCareGroupId: null, toVehicleGroupId: vehicleId }), STR.tripDayMoved);
+    if (ok) onDone();
+  };
+  return (
+    <Card style={{ marginBottom: space(3) }}>
+      <Body style={{ marginBottom: space(2) }}>{STR.tripDayVehicleOffer.replace("{names}", offer.names)}</Body>
+      <View style={rowWrap}>
+        {offer.vehicleIds.map((id) => (
+          <Button key={id} title={STR.tripDayVehicleOfferBtn.replace("{code}", groups.find((g) => g.id === id)?.code ?? "")} loading={busy} onPress={() => { void put(id); }} />
+        ))}
+        <Button title={STR.tripDayVehicleOfferSkip} variant="secondary" onPress={onDone} />
+      </View>
+    </Card>
   );
 }

@@ -122,7 +122,7 @@ export default function TripPrintScreen({ route }: Props): React.ReactElement {
               });
               return (
                 <View key={row.vehicle.id} style={pageBreak}>
-                  <H>{`${row.vehicle.nameBn} (${row.vehicle.code}) — ${STR.tripESeats}: ${row.capacity ? n(row.capacity) : DASH}, ${STR.tripESeatedHead}: ${n(row.seated)}`}</H>
+                  <H>{`${row.vehicle.nameBn} (${row.vehicle.code}) — ${row.capacity ? `${STR.tripESeats}: ${n(row.capacity)}, ` : ""}${STR.tripESeatedHead}: ${n(row.seated)}`}</H>
                   {sorted.length === 0 ? (
                     <Text style={text}>{STR.tripENoOccupants}</Text>
                   ) : (
