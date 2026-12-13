@@ -110,7 +110,23 @@ export function sortByClassLevel<T extends { label: string }>(rows: T[]): T[] {
 /** Care groups whose leader is a trip teacher marked "did not come" (or gone home). Handing the group over clears it. */
 export function absentLeaderGroupIds(people: TripPersonT[], groups: TripGroupT[]): Set<string> {
   const absentStaff = new Set(people.filter((p) => p.kind === "STAFF" && p.absent && !!p.staffId).map((p) => p.staffId as string));
-  return new Set(groups.filter((g) => g.kind === "CARE" && !!g.leaderStaffId && absentStaff.has(g.leaderStaffId)).map((g) => g.id));
+  // A helper (second teacher) on the trip who is present is in charge — the server treats the group as covered.
+  const presentStaff = new Set(people.filter((p) => p.kind === "STAFF" && !p.absent && !!p.staffId).map((p) => p.staffId as string));
+  return new Set(
+    groups
+      .filter((g) => g.kind === "CARE" && !!g.leaderStaffId && absentStaff.has(g.leaderStaffId) && !(g.helperStaffIds ?? []).some((id) => presentStaff.has(id)))
+      .map((g) => g.id),
+  );
+}
+
+/** A child who must be under some teacher: a student / non-rider child who is here (not absent / gone home) and rides with no adult. */
+export function needsCareGroup(p: TripPersonT): boolean {
+  return (p.kind === "STUDENT" || p.kind === "CHILD") && !p.withPersonId && !p.absent;
+}
+
+/** How many of these members have "no teacher" (their group's leader did not come). Shared by the trip screen and the board. */
+export function countOrphans(members: TripPersonT[]): number {
+  return members.filter(needsCareGroup).length;
 }
 
 /**
@@ -149,13 +165,12 @@ export function computeTripStats(people: TripPersonT[], groups: TripGroupT[]): T
     const occupants = people.filter((p) => p.vehicleGroupId === vehicle.id && !p.absent);
     const lap = occupants.filter((p) => p.seatLabelBn === LAP_SEAT).length;
     const seated = occupants.length - lap;
-    const capacity = vehicle.capacity ?? null;
+    const capacity = vehicle.capacity || null; // 0 = not set, same as null
     const careIds = new Set(occupants.map((p) => p.careGroupId).filter((id): id is string => !!id));
     return { vehicle, occupants, seated, lap, capacity, over: capacity !== null && seated > capacity, careGroups: care.filter((g) => careIds.has(g.id)) };
   });
 
   const orphanGroups = absentLeaderGroupIds(people, groups);
-  const needsCareGroup = (p: TripPersonT): boolean => (p.kind === "STUDENT" || p.kind === "CHILD") && !p.withPersonId;
   const careRows: CareRow[] = care.map((group) => {
     const members = people.filter((p) => p.careGroupId === group.id);
     const vIds = new Set(members.map((p) => p.vehicleGroupId).filter((id): id is string => !!id));
@@ -165,7 +180,7 @@ export function computeTripStats(people: TripPersonT[], groups: TripGroupT[]): T
       members,
       vehicles: vehicles.filter((v) => vIds.has(v.id)),
       leaderAbsent,
-      orphans: leaderAbsent ? members.filter(needsCareGroup).length : 0,
+      orphans: leaderAbsent ? countOrphans(members) : 0,
     };
   });
   const leaderAbsentChildren = careRows.reduce((sum, r) => sum + r.orphans, 0);
