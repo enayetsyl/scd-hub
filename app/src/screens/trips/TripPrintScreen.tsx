@@ -111,7 +111,8 @@ export default function TripPrintScreen({ route }: Props): React.ReactElement {
               />
             ) : null}
             {stats.noVehicle > 0 ? <Line label={STR.tripENoVehicleLabel} value={n(stats.noVehicle)} /> : null}
-            {stats.noCareGroup > 0 ? <Line label={STR.tripENoCareGroupLabel} value={n(stats.noCareGroup)} /> : null}
+            {stats.noCareGroup - stats.leaderAbsentChildren > 0 ? <Line label={STR.tripENoCareGroupLabel} value={n(stats.noCareGroup - stats.leaderAbsentChildren)} /> : null}
+            {stats.leaderAbsentChildren > 0 ? <Line label={STR.tripELeaderAbsentLabel} value={n(stats.leaderAbsentChildren)} /> : null}
 
             {/* 3. One section (one page on web) per vehicle */}
             {stats.vehicles.map((row) => {

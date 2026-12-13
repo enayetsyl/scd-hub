@@ -61,7 +61,7 @@ export default function TripBoardScreen({ route, navigation }: Props): React.Rea
             {stats.careGroups.filter((r) => r.leaderAbsent && r.orphans > 0).map((r) => (
               <Notice key={r.group.id} tone="danger" message={STR.tripELeaderAbsent.replace("{group}", r.group.nameBn).replace("{n}", n(r.orphans))} />
             ))}
-            {stats.noCareGroup > 0 ? <Notice tone="warn" message={STR.tripENoCareGroup.replace("{n}", n(stats.noCareGroup))} /> : null}
+            {stats.noCareGroup - stats.leaderAbsentChildren > 0 ? <Notice tone="warn" message={STR.tripENoCareGroup.replace("{n}", n(stats.noCareGroup - stats.leaderAbsentChildren))} /> : null}
 
             {stats.byClass.length > 0 ? (
               <Card style={{ marginBottom: space(3) }}>
