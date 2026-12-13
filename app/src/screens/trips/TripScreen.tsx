@@ -24,7 +24,9 @@ import { Badge, Body, Button, Card, Muted, Notice, Screen, Select } from "../../
 import { QueryGate } from "../../components/QueryGate";
 import { useAuth } from "../../auth/AuthContext";
 import { TRIP_DAY_CHANGES_QUERY } from "../../graphql/tripDay";
-import { DayBulkBar, DayChangesList, DayGroupsToVehicle, DayHandOver, DayPersonRow, canChangePerson, leadsGroup } from "./TripDayParts";
+import { DayBulkBar, DayChangesList, DayGroupsToVehicle, DayHandOver, DayPersonRow, DayVehicleOffer, canChangePerson, leadsGroup, type VehicleOffer } from "./TripDayParts";
+import { absentLeaderGroupIds, countOrphans, vehicleOptionsForGroup } from "./tripStats";
+import { FoldCard } from "../../components/FoldCard";
 import { usePullRefresh } from "../../lib/useRefresh";
 import { friendlyError } from "../../lib/errors";
 import { STR, bnNum } from "../../lib/labels";
@@ -79,6 +81,7 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [missingIdsByGroup, setMissingIdsByGroup] = useState<Map<string, Set<string>>>(new Map());
   const [busy, setBusy] = useState(false);
+  const [vehicleOffer, setVehicleOffer] = useState<VehicleOffer | null>(null);
   const [msg, setMsg] = useState<Msg | null>(null);
   const [lastSubmit, setLastSubmit] = useState<{ groupId: string; checkpointKey: string; present: number; expected: number; time: string } | null>(null);
 
@@ -287,6 +290,18 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
   const canChange = (p: TripPersonT): boolean => canChangePerson(p, canManage, groups, myUserId);
   const mayChangeAny = canManage || groups.some((g) => g.kind === "CARE" && leadsGroup(g, myUserId));
   const mayHandOver = (g: TripGroupT): boolean => canManage || leadsGroup(g, myUserId);
+  const leaderAbsentIds = useMemo(() => absentLeaderGroupIds(people, groups), [people, groups]);
+  const orphanCount = countOrphans;
+  // After a child moves to another care group: the server follows the group's vehicle (the majority one when several);
+  // when the group rides in 2+ vehicles, offer one tap each so the teacher can change it.
+  const offerVehicle = (careGroupId: string, personIds: string[]): void => {
+    // The server checks rights on the child's NEW group, so only a manager or that group's leader may change the vehicle.
+    if (!canManage && !leadsGroup(groups.find((g) => g.id === careGroupId), myUserId)) return;
+    const { options } = vehicleOptionsForGroup(people, careGroupId, personIds);
+    if (options.length < 2) return;
+    const names = people.filter((p) => personIds.includes(p.id)).map((p) => p.nameBn).join(", ");
+    setVehicleOffer({ personIds, names, vehicleIds: options });
+  };
   const notCame = (list: TripPersonT[]): number => list.filter((p) => p.absent && !p.leftAt).length;
   const goneHome = (list: TripPersonT[]): number => list.filter((p) => !!p.leftAt).length;
   const toggleSelected = (id: string): void => setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -303,6 +318,7 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
       run={run}
       busy={busy}
       trailing={trailing}
+      onMovedCare={offerVehicle}
     />
   );
   const bulkBar = mayChangeAny ? (
@@ -315,6 +331,7 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
       clearSelection={() => setSelectedIds([])}
       run={run}
       busy={busy}
+      onMovedCare={offerVehicle}
     />
   ) : null;
 
@@ -368,6 +385,8 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
               ))}
             </View>
 
+            {vehicleOffer ? <DayVehicleOffer tripId={tripId} offer={vehicleOffer} groups={groups} run={run} busy={busy} onDone={() => setVehicleOffer(null)} /> : null}
+
             <View style={{ marginBottom: space(3) }}>
               <DayChangesList changes={changesQ.data?.tripDayChanges ?? []} />
             </View>
@@ -390,8 +409,10 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
                             <Badge text={STR.tripPresent.replace("{n}", bnNum(presentMembers.length))} tone="ok" />
                             {notCame(members) > 0 && <Badge text={STR.tripAbsentN.replace("{n}", bnNum(notCame(members)))} tone="danger" />}
                             {goneHome(members) > 0 && <Badge text={STR.tripDayLeftN.replace("{n}", bnNum(goneHome(members)))} tone="warn" />}
+                            {leaderAbsentIds.has(g.id) && orphanCount(members) > 0 && <Badge text={STR.tripDayLeaderAbsentN.replace("{n}", bnNum(orphanCount(members)))} tone="danger" />}
                           </View>
                           <Muted style={{ marginBottom: space(2) }}>{STR.tripLeader.replace("{name}", g.leaderName ?? STR.tripNoLeader)}</Muted>
+                          {leaderAbsentIds.has(g.id) && orphanCount(members) > 0 ? <Notice tone="danger" message={STR.tripDayLeaderAbsentHelp} /> : null}
                           <View>
                             {members.map((p) => renderPerson(p))}
                             {members.length === 0 && <Muted>{STR.tripNoMembers}</Muted>}
@@ -502,9 +523,11 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
                               <Badge text={STR.tripPresent.replace("{n}", bnNum(presentMembers.length))} tone="ok" />
                               {notCame(members) > 0 && <Badge text={STR.tripAbsentN.replace("{n}", bnNum(notCame(members)))} tone="danger" />}
                               {goneHome(members) > 0 && <Badge text={STR.tripDayLeftN.replace("{n}", bnNum(goneHome(members)))} tone="warn" />}
+                            {leaderAbsentIds.has(g.id) && orphanCount(members) > 0 && <Badge text={STR.tripDayLeaderAbsentN.replace("{n}", bnNum(orphanCount(members)))} tone="danger" />}
                             </View>
                           </View>
                           <Muted style={{ marginBottom: space(2) }}>{STR.tripLeader.replace("{name}", g.leaderName ?? STR.tripNoLeader)}</Muted>
+                          {leaderAbsentIds.has(g.id) && orphanCount(members) > 0 ? <Notice tone="danger" message={STR.tripDayLeaderAbsentHelp} /> : null}
                           <View>
                             {members.map((p) => renderPerson(p, canToggleAbsent && !p.leftAt ? (
                               <Select<string>
@@ -556,7 +579,7 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
                                       ) : null}
                                       {p.absent ? ` ${STR.tripAbsentLabel}` : ""}
                                     </Body>
-                                    {canManage && (p.kind === "GUEST" || p.kind === "CHILD") && !p.leftAt ? (
+                                    {canManage && !p.leftAt ? (
                                       <Select<string>
                                         value={p.absent ? "yes" : "no"}
                                         options={[
@@ -599,6 +622,29 @@ export default function TripScreen({ route, navigation }: Props): React.ReactEle
                     })}
                   </View>
                 )}
+                {canManage ? (
+                  <FoldCard id={`trip-everyone-${tripId}`} title={STR.tripEveryone} aside={<Badge text={bnNum(people.length)} tone="muted" />}>
+                    {people.map((p) => (
+                      <View key={p.id} style={{ paddingVertical: space(1), borderBottomWidth: 1, borderBottomColor: colors.border }}>
+                        <Body>
+                          {p.nameBn}
+                          {p.classLabelBn ? ` · ${p.classLabelBn}` : ""}
+                          {p.leftAt ? ` ${STR.tripDayLeftN.replace("{n}", "").trim()}` : p.absent ? ` ${STR.tripAbsentLabel}` : ""}
+                        </Body>
+                        {!p.leftAt ? (
+                          <Select<string>
+                            value={p.absent ? "yes" : "no"}
+                            options={[
+                              { label: STR.tripOptCame, value: "no" },
+                              { label: STR.tripOptNotCame, value: "yes" },
+                            ]}
+                            onChange={(v) => handleSetAbsent(p, v === "yes")}
+                          />
+                        ) : null}
+                      </View>
+                    ))}
+                  </FoldCard>
+                ) : null}
               </View>
             )}
 
