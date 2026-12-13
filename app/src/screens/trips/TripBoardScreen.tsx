@@ -58,6 +58,9 @@ export default function TripBoardScreen({ route, navigation }: Props): React.Rea
             </Card>
 
             {stats.noVehicle > 0 ? <Notice tone="warn" message={STR.tripENoVehicle.replace("{n}", n(stats.noVehicle))} /> : null}
+            {stats.careGroups.filter((r) => r.leaderAbsent && r.orphans > 0).map((r) => (
+              <Notice key={r.group.id} tone="danger" message={STR.tripELeaderAbsent.replace("{group}", r.group.nameBn).replace("{n}", n(r.orphans))} />
+            ))}
             {stats.noCareGroup > 0 ? <Notice tone="warn" message={STR.tripENoCareGroup.replace("{n}", n(stats.noCareGroup))} /> : null}
 
             {stats.byClass.length > 0 ? (
@@ -84,12 +87,13 @@ export default function TripBoardScreen({ route, navigation }: Props): React.Rea
                     <View style={rowWrap}>
                       <Body style={{ fontWeight: "700" }}>{r.vehicle.nameBn} ({r.vehicle.code})</Body>
                       <Badge
-                        text={STR.tripESeated.replace("{seated}", n(r.seated)).replace("{capacity}", r.capacity ? n(r.capacity) : STR.tripEDash)}
+                        text={r.capacity ? STR.tripESeated.replace("{seated}", n(r.seated)).replace("{capacity}", n(r.capacity)) : STR.tripESeatedNoCap.replace("{seated}", n(r.seated))}
                         tone={r.over ? "danger" : "ok"}
                       />
                       {r.lap > 0 ? <Badge text={STR.tripELapN.replace("{n}", n(r.lap))} tone="muted" /> : null}
                     </View>
                     <Muted>{STR.tripEPeopleN.replace("{n}", n(r.occupants.length))}</Muted>
+                    {!r.capacity ? <Muted>{STR.tripESeatsNotSet}</Muted> : null}
                     {r.over ? <Muted>{STR.tripEOverCapacity}</Muted> : null}
                     {r.careGroups.length > 0 ? <Muted>{STR.tripECareGroupsInVehicle}: {r.careGroups.map((g) => g.nameBn).join(", ")}</Muted> : null}
                   </View>
