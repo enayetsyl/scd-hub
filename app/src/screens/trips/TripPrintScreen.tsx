@@ -111,7 +111,8 @@ export default function TripPrintScreen({ route }: Props): React.ReactElement {
               />
             ) : null}
             {stats.noVehicle > 0 ? <Line label={STR.tripENoVehicleLabel} value={n(stats.noVehicle)} /> : null}
-            {stats.noCareGroup > 0 ? <Line label={STR.tripENoCareGroupLabel} value={n(stats.noCareGroup)} /> : null}
+            {stats.noCareGroup - stats.leaderAbsentChildren > 0 ? <Line label={STR.tripENoCareGroupLabel} value={n(stats.noCareGroup - stats.leaderAbsentChildren)} /> : null}
+            {stats.leaderAbsentChildren > 0 ? <Line label={STR.tripELeaderAbsentLabel} value={n(stats.leaderAbsentChildren)} /> : null}
 
             {/* 3. One section (one page on web) per vehicle */}
             {stats.vehicles.map((row) => {
@@ -122,7 +123,7 @@ export default function TripPrintScreen({ route }: Props): React.ReactElement {
               });
               return (
                 <View key={row.vehicle.id} style={pageBreak}>
-                  <H>{`${row.vehicle.nameBn} (${row.vehicle.code}) — ${STR.tripESeats}: ${row.capacity ? n(row.capacity) : DASH}, ${STR.tripESeatedHead}: ${n(row.seated)}`}</H>
+                  <H>{`${row.vehicle.nameBn} (${row.vehicle.code}) — ${row.capacity ? `${STR.tripESeats}: ${n(row.capacity)}, ` : ""}${STR.tripESeatedHead}: ${n(row.seated)}`}</H>
                   {sorted.length === 0 ? (
                     <Text style={text}>{STR.tripENoOccupants}</Text>
                   ) : (
