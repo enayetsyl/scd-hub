@@ -3011,7 +3011,7 @@ export const MESSAGE_TEMPLATE_REGISTRY: Record<MessageTemplateKey, MessageTempla
       "আসসালামু আলাইকুম {name}। SCD Hub অ্যাপে আপনার (অভিভাবক) লগইন তথ্য:\n" +
       "আইডি: {identifier}\n" +
       "পাসওয়ার্ড: {password}\n" +
-      "লগইন লিংক: https://scdhub.shafayet.me\n" +
+      "লগইন লিংক: https://scdhub.scdsyl.org\n" +
       "অনুগ্রহ করে তথ্যগুলো গোপন রাখুন এবং প্রথমবার লগইনের পর সংরক্ষণ করুন।\n" +
       "\n" +
       "আমরা Eximus থেকে ধাপে ধাপে SCD Hub অ্যাপে স্থানান্তরিত হচ্ছি। " +
@@ -3027,7 +3027,7 @@ export const MESSAGE_TEMPLATE_REGISTRY: Record<MessageTemplateKey, MessageTempla
       "আসসালামু আলাইকুম {name}। SCD Hub অ্যাপে আপনার (শিক্ষক/স্টাফ) লগইন তথ্য:\n" +
       "আইডি: {identifier}\n" +
       "পাসওয়ার্ড: {password}\n" +
-      "লগইন লিংক: https://scdhub.shafayet.me\n" +
+      "লগইন লিংক: https://scdhub.scdsyl.org\n" +
       "অনুগ্রহ করে তথ্যগুলো গোপন রাখুন এবং প্রথমবার লগইনের পর সংরক্ষণ করুন।",
     defaultLangMode: "BN",
   },
