@@ -7470,7 +7470,7 @@ const STR_BN = {
   rpReviewed: "দেখা হয়েছে",
   rrApproved: "আপনি আগের সংস্করণটি {when}অনুমোদন করেছিলেন।",
   rrChanges: "আপনি আগের সংস্করণে {when}পরিবর্তন চেয়েছিলেন।",
-  rrWhen: "{date}-এ ",
+  rrWhen: "{date} তারিখে ",
   rrChanged: "এই সংস্করণে বদলেছে: {list}।",
   rrMore: "আরও {n}টি",
   rrSame: "লেখা বদলায়নি — শুধু নতুন সংস্করণ।",

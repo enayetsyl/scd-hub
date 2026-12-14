@@ -130,8 +130,27 @@ describe("earlierVerdictRounds", () => {
     await round(v1, { status: "superseded", verdict: "APPROVE", reviewerId: OTHER, submittedAt: T1 }); // someone else's
     await round(v1, { status: "superseded", assignedAt: T1 }); // closed with no verdict
     const cur = await round(v2, { assignedAt: T1 });
-    await round(v2, { status: "submitted", verdict: "APPROVE", assignedAt: T2, submittedAt: T2 }); // newer
+    const v3 = await art("session_plan", { period_index: 1, summary: "3" }, false);
+    await round(v3, { status: "submitted", verdict: "APPROVE", assignedAt: T2, submittedAt: T2 }); // newer, other version
     expect((await earlierVerdictRounds([probeOf(cur)])).size).toBe(0);
+  });
+
+  test("a round with a different anchorWord is a different thread", async () => {
+    const v1 = await art("session_plan", { period_index: 1 }, false);
+    const v2 = await art("session_plan", { period_index: 1, summary: "2" });
+    await round(v1, { status: "superseded", verdict: "APPROVE", anchorWord: "কবিতা", submittedAt: T1 });
+    const cur = await round(v2, { assignedAt: T2 });
+    expect((await earlierVerdictRounds([probeOf(cur)])).size).toBe(0);
+  });
+
+  test("latest earlier round on the SAME version as the current one → no notice (even if an older version was reviewed)", async () => {
+    const v1 = await art("session_plan", { period_index: 1, summary: "1" }, false);
+    const v2 = await art("session_plan", { period_index: 1, summary: "2" });
+    await round(v1, { status: "superseded", verdict: "CHANGES_REQUESTED", submittedAt: T0 });
+    await round(v2, { status: "superseded", verdict: "APPROVE", submittedAt: T1, assignedAt: T1 });
+    const cur = await round(v2, { assignedAt: T2 }); // same v2 re-assigned
+    expect((await earlierVerdictRounds([probeOf(cur)])).size).toBe(0);
+    expect(await planEarlierReviewFor(cur._id.toString(), REVIEWER.toString())).toBeNull();
   });
 
   test("a different session of the same chapter is a different thread", async () => {
@@ -206,6 +225,16 @@ describe("diffPlanSections", () => {
       "session_plan",
     );
     expect(d.sections).toEqual(["Exit-Check", "বাড়ির কাজ"]);
+  });
+
+  test("a period-count-only change is not a title change", () => {
+    const d = diffPlanSections(
+      env({ session_title: "T", period_of: 3 }),
+      env({ session_title: "T", period_of: 4 }),
+      "session_plan",
+    );
+    expect(d.sections).toEqual(["পিরিয়ডের ক্রম ও সংখ্যা"]);
+    expect(d.sections).not.toContain("শিরোনাম");
   });
 
   test("an unknown key becomes one generic section, once", () => {

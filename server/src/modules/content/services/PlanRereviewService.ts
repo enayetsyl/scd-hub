@@ -107,13 +107,14 @@ export async function earlierVerdictRounds(probes: readonly RereviewProbe[]): Pr
       let best: RawEarlier | null = null;
       for (const c of pool) {
         if (c._id.toString() === p.id) continue;
-        if (c.artifactId.toString() === p.artifactId) continue; // same version: nothing was re-issued
         const older = c.assignedAt.getTime() < p.assignedAt.getTime() ||
           (c.assignedAt.getTime() === p.assignedAt.getTime() && c._id.toString() < p.id);
         if (!older) continue;
         if (!best || stamp(c) > stamp(best) || (stamp(c) === stamp(best) && c._id.toString() > best._id.toString())) best = c;
       }
-      if (best) {
+      // The LATEST earlier verdict round decides. If it is on the SAME version as this round (the
+      // same version re-assigned), the teacher already reviewed exactly this text: no notice.
+      if (best && best.artifactId.toString() !== p.artifactId) {
         out.set(p.id, {
           roundId: best._id.toString(),
           artifactId: best.artifactId.toString(),
@@ -143,9 +144,9 @@ const SPINE_SECTIONS: Record<string, string> = {
 };
 
 const SESSION_SECTIONS: Record<string, string> = {
-  session_form: "শিরোনাম",
-  period_index: "শিরোনাম",
-  period_of: "শিরোনাম",
+  session_form: "পিরিয়ডের ক্রম ও সংখ্যা",
+  period_index: "পিরিয়ডের ক্রম ও সংখ্যা",
+  period_of: "পিরিয়ডের ক্রম ও সংখ্যা",
   session_title: "শিরোনাম",
   summary: "এক নজরে ও শিক্ষকের প্রস্তুতি",
   session_header: "এই পিরিয়ডে",
