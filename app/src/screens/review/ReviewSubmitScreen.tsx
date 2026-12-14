@@ -18,6 +18,8 @@ import {
   ADD_REVIEW_VOICE_NOTE,
   DELETE_REVIEW_VOICE_NOTE,
 } from "../../graphql/operations";
+import { PLAN_EARLIER_REVIEW } from "../../graphql/reviewHub";
+import { rereviewNoticeLines } from "../../lib/rereviewNotice";
 import type { ReviewStackParamList } from "../../navigation/types";
 import {
   Screen,
@@ -63,6 +65,9 @@ export default function ReviewSubmitScreen({ route, navigation }: Props): React.
   const client = useClient();
   const [{ data, fetching, error }, refetch] = useQuery({ query: ARTIFACT_QUERY, variables: { id: artifactId } });
   const [, submitReview] = useMutation(SUBMIT_PLAN_REVIEW);
+  // A new version of a plan she already reviewed: say so, and what changed (null = a first review).
+  const [{ data: earlierData }] = useQuery({ query: PLAN_EARLIER_REVIEW, variables: { assignmentId } });
+  const earlier = earlierData?.planEarlierReview ?? null;
   // Voice notes (VN-1): clips are saved server-side the moment they are recorded (drafts), so an app
   // restart or a dropped connection before Submit loses nothing; Submit then sends them with the text.
   const [{ data: voiceData }, refetchVoice] = useQuery({
@@ -197,6 +202,8 @@ export default function ReviewSubmitScreen({ route, navigation }: Props): React.
         />
       ) : null}
       {pdfError ? <Notice message={pdfError} tone="danger" /> : null}
+
+      {earlier ? <Notice message={rereviewNoticeLines(earlier).join("\n")} tone="info" /> : null}
 
       <Divider />
 
