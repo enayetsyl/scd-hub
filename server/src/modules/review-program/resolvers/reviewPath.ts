@@ -67,6 +67,7 @@ ItemRef.implement({
     left: t.exposeInt("left"),
     total: t.exposeInt("total"),
     decided: t.exposeBoolean("decided"),
+    rereview: t.exposeBoolean("rereview", { description: "A plan she already gave a verdict on in an earlier version." }),
     screen: t.exposeString("screen", { description: "A screen of the ReviewTab stack." }),
     paramsJson: t.exposeString("paramsJson"),
   }),
@@ -82,6 +83,7 @@ ChapterRef.implement({
     left: t.exposeInt("left"),
     total: t.exposeInt("total"),
     decided: t.exposeBoolean("decided"),
+    rereviewLeft: t.exposeInt("rereviewLeft", { description: "Of `left`, how many are re-reviews (updated plans)." }),
     dueKey: t.string({ nullable: true, resolve: (c) => c.dueKey }),
     items: t.field({ type: [ItemRef], resolve: (c) => c.items }),
   }),
@@ -97,6 +99,7 @@ BookRef.implement({
     titleBn: t.exposeString("titleBn"),
     left: t.exposeInt("left"),
     total: t.exposeInt("total"),
+    rereviewLeft: t.exposeInt("rereviewLeft"),
     chapters: t.field({ type: [ChapterRef], resolve: (b) => b.chapters }),
   }),
 });
