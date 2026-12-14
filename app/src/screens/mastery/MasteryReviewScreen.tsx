@@ -26,7 +26,7 @@ import {
 } from "../../graphql/masteryReview";
 import { Screen, Card, Body, Muted, Badge, Button, Chip, ChipRow, Field, Loader, Notice, Select } from "../../components/ui";
 import { STR, bnNum, hwSubjectLabel, masteryClassLabel } from "../../lib/labels";
-import { useMasteryLevelLabels } from "../../lib/useMasteryLevelLabels";
+import { useMasteryLevelLabels, type MasteryLevelWords } from "../../lib/useMasteryLevelLabels";
 import { space, useColors } from "../../theme";
 import { fill } from "./masteryStateUi";
 import {
@@ -182,8 +182,26 @@ function RowLine({
   );
 }
 
-function GroupCard({ q, g, onOpen, pendingOnly }: { q: ReviewQueue; g: Group; onOpen: (code: string) => void; pendingOnly: boolean }): React.ReactElement {
-  const levels = useMasteryLevelLabels();
+/**
+ * `levels` comes from the screen, NEVER from useMasteryLevelLabels() here: this card is mounted
+ * once per objective (dozens in one commit), and every urql useQuery that mounts on a key others
+ * already read pushes the result to all of them (setState, synchronously, in production) — the
+ * fan-out that crossed React's nested-update limit as "Minified React error #185" (GlitchTip #98;
+ * same family as the header-help fix #66–#77).
+ */
+function GroupCard({
+  q,
+  g,
+  onOpen,
+  pendingOnly,
+  levels,
+}: {
+  q: ReviewQueue;
+  g: Group;
+  onOpen: (code: string) => void;
+  pendingOnly: boolean;
+  levels: Pick<MasteryLevelWords, "objective" | "sub">;
+}): React.ReactElement {
   const [rejecting, setRejecting] = useState<string | null>(null);
   const bulk = useReviewAction(MASTERY_REVIEW_DECIDE);
   const all = [g.objective, ...g.children];
@@ -345,7 +363,7 @@ export default function MasteryReviewScreen({ navigation, route }: Props): React
           <View key={s.chapter} style={{ gap: space(2) }}>
             <Body style={{ fontWeight: "700", color: colors.textSecondary }}>{s.chapter}</Body>
             {groups.map((g) => (
-              <GroupCard key={g.key} q={q} g={g} onOpen={open} pendingOnly={pendingOnly} />
+              <GroupCard key={g.key} q={q} g={g} onOpen={open} pendingOnly={pendingOnly} levels={levels} />
             ))}
           </View>
         );
