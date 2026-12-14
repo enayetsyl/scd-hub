@@ -26,6 +26,7 @@ import { ReviewAssignment } from "../../content/models/ReviewAssignment";
 import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { QUESTION_DOC_TYPE } from "../../questions/services/QuestionReviewService";
 import { ReviewTask } from "../models/ReviewTask";
+import { earlierVerdictRounds } from "../../content/services/PlanRereviewService";
 import { resolveQuestionAnchors, type RoundGroup } from "./ReviewProgramService";
 
 export type ReviewPathItemKind = "CHAPTER_PLAN" | "SESSION_PLAN" | "PLAN" | "QUESTIONS";
@@ -40,6 +41,8 @@ export interface ReviewPathItem {
   total: number;
   /** Every round of the item has a verdict. */
   decided: boolean;
+  /** A plan whose reviewer already gave a verdict on an earlier version (a re-review). */
+  rereview: boolean;
   /** A ReviewStackParamList screen of the ReviewTab. */
   screen: string;
   /** JSON of the screen's params. */
@@ -56,6 +59,8 @@ export interface ReviewPathChapter {
   left: number;
   total: number;
   decided: boolean;
+  /** How many of `left` are plans she already reviewed in an earlier version. */
+  rereviewLeft: number;
   dueKey: string | null;
   items: ReviewPathItem[];
 }
@@ -68,6 +73,7 @@ export interface ReviewPathBook {
   titleBn: string;
   left: number;
   total: number;
+  rereviewLeft: number;
   chapters: ReviewPathChapter[];
 }
 
@@ -100,6 +106,8 @@ export interface PathPlanRound {
   status: string;
   verdict: string | null;
   feedback: string | null;
+  /** She already gave a verdict on an earlier version of this plan. */
+  rereview?: boolean;
   /** The plan's own title, when known (a session plan's lesson name). */
   title?: string | null;
 }
@@ -199,7 +207,7 @@ export function buildReviewPath(input: {
       book = {
         key: bk, subject: c.subject, classLevel: c.classLevel, anchorWord: c.anchorWord,
         titleBn: `${subjectLabel(c.subject, c.classLevel)} · ${classLabelBn(c.classLevel)}`,
-        left: 0, total: 0, chapters: [],
+        left: 0, total: 0, rereviewLeft: 0, chapters: [],
       };
       books.set(bk, book);
     }
@@ -223,6 +231,7 @@ export function buildReviewPath(input: {
         left: decided ? 0 : 1,
         total: 1,
         decided,
+        rereview: p.rereview === true,
         screen: "ReviewSubmit",
         paramsJson: JSON.stringify({
           assignmentId: p.id, artifactId: p.artifactId, initialVerdict: p.verdict, initialFeedback: p.feedback,
@@ -238,6 +247,7 @@ export function buildReviewPath(input: {
         left: c.qLeft,
         total: c.qTotal,
         decided: c.qLeft === 0,
+        rereview: false,
         screen: "QuestionReviewQueue",
         paramsJson: JSON.stringify({
           subject: c.subject, classLevel: c.classLevel,
@@ -250,16 +260,18 @@ export function buildReviewPath(input: {
     }
     const left = items.reduce((n, i) => n + i.left, 0);
     const total = items.reduce((n, i) => n + i.total, 0);
+    const rereviewLeft = items.reduce((n, i) => n + (i.rereview && i.left > 0 ? i.left : 0), 0);
     const key = chapterKey(c.subject, c.classLevel, c.anchorWord, c.chapter);
     book.chapters.push({
       key, chapter: c.chapter, chapterNo,
       labelBn: `${c.anchorWord} ${bnNum(c.chapter)}`,
-      left, total, decided: left === 0,
+      left, total, decided: left === 0, rereviewLeft,
       dueKey: input.dueByChapter?.get(key) ?? null,
       items,
     });
     book.left += left;
     book.total += total;
+    book.rereviewLeft += rereviewLeft;
   }
 
   const out = [...books.values()];
@@ -352,7 +364,7 @@ export async function myReviewPath(auth: AuthPayload): Promise<ReviewPath> {
         docType: { $in: [...PLAN_DOC_TYPES] },
         status: { $in: ["assigned", "submitted"] },
       })
-        .select("docType subject classLevel anchorWord addressNumber sessionIndex artifactId status verdict feedback")
+        .select("docType subject classLevel anchorWord addressNumber sessionIndex artifactId status verdict feedback assignedAt")
         .lean()) as unknown as Array<{
         _id: Types.ObjectId;
         artifactId: Types.ObjectId;
@@ -365,6 +377,7 @@ export async function myReviewPath(auth: AuthPayload): Promise<ReviewPath> {
         status: string;
         verdict?: string | null;
         feedback?: string | null;
+        assignedAt: Date;
       }>)
     : [];
   const titles = new Map<string, string>();
@@ -374,6 +387,16 @@ export async function myReviewPath(auth: AuthPayload): Promise<ReviewPath> {
       .lean()) as unknown as Array<{ _id: Types.ObjectId; address?: { title?: string | null } }>;
     for (const a of arts) if (a.address?.title) titles.set(a._id.toString(), a.address.title);
   }
+  // One batched read for the whole list: which open plans she already reviewed in an earlier version.
+  const earlier = await earlierVerdictRounds(
+    planDocs
+      .filter((d) => d.status === "assigned")
+      .map((d) => ({
+        id: d._id.toString(), reviewerId: reviewerId.toString(), artifactId: d.artifactId.toString(),
+        docType: d.docType, subject: d.subject, classLevel: d.classLevel, anchorWord: d.anchorWord,
+        addressNumber: d.addressNumber, sessionIndex: d.sessionIndex ?? null, assignedAt: d.assignedAt,
+      })),
+  );
   const planRounds: PathPlanRound[] = planDocs.map((d) => ({
     id: d._id.toString(),
     artifactId: d.artifactId.toString(),
@@ -387,6 +410,7 @@ export async function myReviewPath(auth: AuthPayload): Promise<ReviewPath> {
     verdict: d.verdict ?? null,
     feedback: d.feedback ?? null,
     title: titles.get(d.artifactId.toString()) ?? null,
+    rereview: earlier.has(d._id.toString()),
   }));
   const questionGroups = canQuestions ? await questionGroupsOf(reviewerId) : [];
   if (planRounds.length === 0 && questionGroups.length === 0) return { books: [], next: null, totalLeft: 0 };

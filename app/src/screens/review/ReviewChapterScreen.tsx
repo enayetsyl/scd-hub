@@ -56,6 +56,7 @@ export default function ReviewChapterScreen({ navigation, route }: Props): React
           text={item.decided ? STR.rpReviewed : `${STR.rhLeft} ${bnNum(item.left)}${item.total > item.left ? ` / ${STR.rhOf} ${bnNum(item.total)}` : ""}`}
           tone={item.decided ? "ok" : "warn"}
         />
+        {item.rereview && !item.decided ? <Badge text={STR.rrChipOne} tone="info" /> : null}
       </View>
     </Card>
   );
@@ -77,6 +78,7 @@ export default function ReviewChapterScreen({ navigation, route }: Props): React
                 text={chapter.decided ? STR.rpChapterDone : `${STR.rhLeft} ${bnNum(chapter.left)} / ${STR.rhOf} ${bnNum(chapter.total)}`}
                 tone={chapter.decided ? "ok" : "warn"}
               />
+              {chapter.rereviewLeft > 0 ? <Badge text={STR.rrChip.replace("{n}", bnNum(chapter.rereviewLeft))} tone="info" /> : null}
               {chapter.dueKey ? <Badge text={`${STR.rhDue}: ${fullDateLabel(chapter.dueKey)}`} tone="muted" /> : null}
             </View>
             {nextItem ? (

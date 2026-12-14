@@ -47,6 +47,8 @@ export interface ReviewPathItemT {
   left: number;
   total: number;
   decided: boolean;
+  /** A plan she already gave a verdict on in an earlier version. */
+  rereview: boolean;
   /** A screen of the ReviewTab stack. */
   screen: string;
   paramsJson: string;
@@ -61,6 +63,8 @@ export interface ReviewPathChapterT {
   left: number;
   total: number;
   decided: boolean;
+  /** Of `left`, how many are re-reviews (updated plans). */
+  rereviewLeft: number;
   dueKey: string | null;
   items: ReviewPathItemT[];
 }
@@ -73,6 +77,7 @@ export interface ReviewPathBookT {
   titleBn: string;
   left: number;
   total: number;
+  rereviewLeft: number;
   chapters: ReviewPathChapterT[];
 }
 
@@ -84,12 +89,12 @@ export interface ReviewPathT {
 
 const PATH_FIELDS = `
   totalLeft
-  next { bookTitleBn chapterLabelBn item { key kind titleBn left total decided screen paramsJson } }
+  next { bookTitleBn chapterLabelBn item { key kind titleBn left total decided rereview screen paramsJson } }
   books {
-    key subject classLevel anchorWord titleBn left total
+    key subject classLevel anchorWord titleBn left total rereviewLeft
     chapters {
-      key chapter chapterNo labelBn left total decided dueKey
-      items { key kind titleBn left total decided screen paramsJson }
+      key chapter chapterNo labelBn left total decided rereviewLeft dueKey
+      items { key kind titleBn left total decided rereview screen paramsJson }
     }
   }
 `;
@@ -305,6 +310,31 @@ export const REVIEW_COVERAGE_QUERY = gql<{ reviewCoverage: ReviewCoverageT }, Re
           questions { ${COUNTS} }
         }
       }
+    }
+  }
+`;
+
+// ---------------------------------------------------------------------------
+// Re-review notice: "you already reviewed an earlier version of this plan"
+// ---------------------------------------------------------------------------
+
+export interface PlanEarlierReviewT {
+  /** APPROVE | APPROVE_WITH_CONDITION | CHANGES_REQUESTED */
+  verdict: string;
+  submittedAt: string | null;
+  feedback: string | null;
+  /** False when either version has no readable plan body. */
+  comparable: boolean;
+  identical: boolean;
+  /** Changed section names (Bangla), at most 6. */
+  sections: string[];
+  moreCount: number;
+}
+
+export const PLAN_EARLIER_REVIEW = gql<{ planEarlierReview: PlanEarlierReviewT | null }, { assignmentId: string }>`
+  query PlanEarlierReview($assignmentId: String!) {
+    planEarlierReview(assignmentId: $assignmentId) {
+      verdict submittedAt feedback comparable identical sections moreCount
     }
   }
 `;
