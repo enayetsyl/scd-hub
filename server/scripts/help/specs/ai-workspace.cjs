@@ -111,7 +111,7 @@ exports.run = async (h) => {
   await page.evaluate((origin) => {
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-      if (n.nodeValue.includes(origin)) n.nodeValue = n.nodeValue.split(origin).join("https://scdhub.shafayet.me");
+      if (n.nodeValue.includes(origin)) n.nodeValue = n.nodeValue.split(origin).join("https://scdhub.scdsyl.org");
     }
   }, new URL(page.url()).origin);
   await h.shot(page, "ai-workspace-claude", 0, [{ re: "^সংযোগের ঠিকানা" }, { re: "^Claude Code:" }], { anchor: { text: "Claude সংযোগ" } });

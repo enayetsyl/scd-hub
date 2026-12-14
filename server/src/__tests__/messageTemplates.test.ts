@@ -115,7 +115,7 @@ describe("J5 — renderTemplate returns the byte-identical code default (no over
     ).toBe(
       "আসসালামু আলাইকুম করিম। SCD Hub অ্যাপে আপনার (অভিভাবক) লগইন তথ্য:\n" +
         "আইডি: 01711\nপাসওয়ার্ড: Ab2Cd3Ef\n" +
-        "লগইন লিংক: https://scdhub.shafayet.me\n" +
+        "লগইন লিংক: https://scdhub.scdsyl.org\n" +
         "অনুগ্রহ করে তথ্যগুলো গোপন রাখুন এবং প্রথমবার লগইনের পর সংরক্ষণ করুন।\n" +
         "\n" +
         "আমরা Eximus থেকে ধাপে ধাপে SCD Hub অ্যাপে স্থানান্তরিত হচ্ছি। " +

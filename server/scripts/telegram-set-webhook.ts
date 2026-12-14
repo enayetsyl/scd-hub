@@ -10,7 +10,7 @@
  */
 import "dotenv/config";
 
-const HOOK_URL = process.env.TELEGRAM_WEBHOOK_URL || "https://scdhub.shafayet.me/triggers/telegram/webhook";
+const HOOK_URL = process.env.TELEGRAM_WEBHOOK_URL || "https://scdhub.scdsyl.org/triggers/telegram/webhook";
 
 async function call(method: string, body: Record<string, unknown>): Promise<{ ok: boolean; description?: string; result?: unknown }> {
   const res = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/${method}`, {
