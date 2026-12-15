@@ -125,6 +125,25 @@ describe("import (real harness)", () => {
     expect(await ContentArtifact.countDocuments({})).toBe(0);
   });
 
+  it("#181: a KG ARABIC session plan imports; ARABIC stays plan-only and an unknown subject still fails", async () => {
+    const PP = path.join(REPO, "server/import/cases/pre-primary");
+    const read = (n: string) => JSON.parse(fs.readFileSync(path.join(PP, n), "utf8")) as Record<string, unknown>;
+    const r = await importEnvelope(read("pass_kg_arabic_session_plan.json"), ACTOR);
+    expect(r.failChecks).toEqual([]);
+    expect(r.verdict).toBe("PASS");
+    const row = await ContentArtifact.findById(r.artifactId).lean();
+    expect(row?.subject).toBe("ARABIC");
+    expect(row?.classLevel).toBe(0);
+    expect(SUBJECTS).not.toContain("ARABIC");
+    expect(FOUNDATION_SUBJECTS as readonly string[]).not.toContain("ARABIC");
+    const q = await importEnvelope(read("fail_question_arabic.json"), ACTOR);
+    expect(q.verdict).toBe("FAIL");
+    const bad = { ...read("pass_kg_arabic_session_plan.json"), subject: "PHYS" };
+    const u = await importEnvelope(bad, ACTOR);
+    expect(u.verdict).toBe("FAIL");
+    expect(u.failChecks.join("\n")).toMatch(/PHYS/);
+  });
+
   it("acceptance 5: an ISLAM question without ref19_topic_id passes; an LO-tagged BAN question passes without it, a TOP-tagged one still fails", async () => {
     const islam = await importEnvelope(kase("pass_islam_c3_question_no_ref19.json"), ACTOR);
     expect(islam.failChecks).toEqual([]);

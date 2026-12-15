@@ -67,6 +67,12 @@ import { DEFAULT_ADVICE_LETTER_BODY } from "./adviceLetter";
 export const SUBJECTS = ["BAN", "ENG", "MATH", "SCI", "BGS", "ISLAM", "ICT", "BAN2", "ENG2"] as const;
 export type Subject = (typeof SUBJECTS)[number];
 
+/** PLAN axis for subjects: chapter/session plans may also carry ARABIC (KG Arabic). MIRROR of the
+ *  envelope root `subject` enum (the allOf rule keeps question/stimulus/question_set off ARABIC).
+ *  ARABIC is deliberately NOT in `SUBJECTS` — no foundation Subject row, no routine binding. */
+export const CONTENT_PLAN_SUBJECTS = [...SUBJECTS, "ARABIC"] as const;
+export type ContentPlanSubject = (typeof CONTENT_PLAN_SUBJECTS)[number];
+
 /** The five NCTB general subjects (the pre-2027 content list). Anything exam- or scholarship-
  *  specific that means "the five general subjects" reads this, not `SUBJECTS` (D-#1310). */
 export const NCTB_GENERAL_SUBJECTS = ["BAN", "ENG", "MATH", "SCI", "BGS"] as const;
