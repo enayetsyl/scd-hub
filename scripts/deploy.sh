@@ -81,7 +81,7 @@ build() {
     if ( cd app && EXPO_PUBLIC_RELEASE="$WEB_RELEASE" npx expo export --platform web --clear --source-maps ); then
       git rev-parse HEAD > "$WEB_MARK"
       printf '%s' "$WEB_RELEASE" > app/dist/release.txt
-      ( cd app && npx sentry-cli --url https://scdhub-errors.shafayet.me sourcemaps upload \
+      ( cd app && npx sentry-cli --url https://scdhub-errors.scdsyl.org sourcemaps upload \
           --org scd --project scdhub-app --release "$(cat dist/release.txt)" dist ) \
         || say "sentry sourcemap upload failed (non-fatal)"
     else
