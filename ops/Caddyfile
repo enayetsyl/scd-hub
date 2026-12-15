@@ -37,6 +37,17 @@
 	}
 }
 
+# Same lockdown for the school's own domain (owner 14 Dec 2026: shafayet.me is not ours and
+# went dark; the app moves to scdhub.scdsyl.org). Cloudflare Origin CA cert *.scdsyl.org to 2041.
+(cloudflare_only_scdsyl) {
+	tls /etc/caddy/certs/scdsyl-origin.pem /etc/caddy/certs/scdsyl-origin.key {
+		client_auth {
+			mode require_and_verify
+			trust_pool file /etc/caddy/certs/cf-origin-pull-ca.pem
+		}
+	}
+}
+
 scdhub.shafayet.me {
 	import cloudflare_only
 	encode gzip zstd
@@ -101,5 +112,48 @@ scdhub-dev.shafayet.me {
 # can be PROXIED like prod. errors.scdhub.shafayet.me is two labels deep -> not covered.
 scdhub-errors.shafayet.me {
 	import cloudflare_only
+	reverse_proxy 127.0.0.1:8050
+}
+
+# The school's own domain (owner 14-15 Dec 2026; shafayet.me went dark 14 Dec). The shafayet
+# blocks above stay until nothing points at them.
+scdhub.scdsyl.org {
+	import cloudflare_only_scdsyl
+	encode gzip zstd
+	import security_headers
+	@api path /graphql* /healthz /readyz /pdf* /files* /triggers* /events* /export* /mcp* /oauth* /.well-known/oauth-*
+	handle @api {
+		reverse_proxy 127.0.0.1:4000 {
+			header_up X-Real-IP {client_ip}
+		}
+	}
+	# Self-hosted Android distribution (D-#311): APK + version.json live outside the
+	# deploy dirs so deploys/rollbacks never touch them. version.json is no-store so
+	# the in-app update gate never reads a stale versionCode through Cloudflare.
+	handle_path /downloads/* {
+		root * /opt/scdhub/downloads
+		header /scd-hub-latest.apk Content-Type application/vnd.android.package-archive
+		header /scd-hub-latest.apk Content-Disposition "attachment; filename=scd-hub.apk"
+		header /version.json Cache-Control "no-store"
+		file_server
+	}
+	handle {
+		root * /opt/scdhub/prod/app/dist
+		@immutable path /_expo/static/* /assets/*
+		header @immutable Cache-Control "public, max-age=31536000, immutable"
+		@nonasset not path /_expo/static/* /assets/*
+		header @nonasset Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+scdhub-dev.scdsyl.org {
+	import cloudflare_only_scdsyl
+	import dev_site
+}
+
+scdhub-errors.scdsyl.org {
+	import cloudflare_only_scdsyl
 	reverse_proxy 127.0.0.1:8050
 }
