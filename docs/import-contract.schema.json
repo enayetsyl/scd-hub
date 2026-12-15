@@ -16,7 +16,7 @@
       "enum": ["chapter_plan", "session_plan", "question", "question_set", "stimulus", "question_batch"],
       "description": "Selects the payload sub-schema. 'question_set' is app-generated (REQ-ASSEMBLE), reserved for possible bulk import (no branch). 'stimulus' is a shared passage/poem/audio-script/image-set referenced by questions (QDN-09). 'question_batch' (v1.1) is a WRAPPER: it carries no payload of its own, only `batch` metadata + an `items` array of standard question envelopes."
     },
-    "subject": { "enum": ["BAN", "ENG", "MATH", "SCI", "BGS", "ISLAM", "ICT", "BAN2", "ENG2"], "description": "Authoritative indexed copy. v1.2 (D-#1310): + ISLAM (Classes 1–5), ICT / BAN2 (Bangla 2nd paper) / ENG2 (English 2nd paper) for Class 6; BAN / ENG = the only paper, or the 1st paper in Class 6. Harness asserts equality with payload.subject for plan types; question/stimulus payloads do not duplicate it." },
+    "subject": { "enum": ["BAN", "ENG", "MATH", "SCI", "BGS", "ISLAM", "ICT", "BAN2", "ENG2", "ARABIC"], "description": "Authoritative indexed copy. ARABIC (KG Arabic) is accepted for chapter/session PLANS only — the allOf rule below keeps question/stimulus/question_set off it. v1.2 (D-#1310): + ISLAM (Classes 1–5), ICT / BAN2 (Bangla 2nd paper) / ENG2 (English 2nd paper) for Class 6; BAN / ENG = the only paper, or the 1st paper in Class 6. Harness asserts equality with payload.subject for plan types; question/stimulus payloads do not duplicate it." },
     "class_level": { "type": "integer", "minimum": -1, "maximum": 6, "description": "Authoritative indexed copy (C1–C6; Class 6 added v1.2, D-#1310). v1.3 (D-#1642): plan doc-types may also carry -1 = Nursery, 0 = KG (the roster numbering, D-#30); every other doc-type stays 1..6 (the allOf rule below)." },
     "address": { "$ref": "#/$defs/addressBlock", "description": "Book-hierarchy address. Required for plan doc-types; optional otherwise." },
     "curation_tag": { "enum": ["KEEP_AS_IS", "NEEDS_REPLACEMENT", "FLEXIBLE"], "description": "Required for plan doc-types." },
@@ -102,7 +102,7 @@
     {
       "$comment": "v1.3 (D-#1642): only chapter/session plans may carry the pre-primary levels -1 (Nursery) / 0 (KG); questions, stimuli and sets stay Classes 1..6.",
       "if": { "properties": { "doc_type": { "enum": ["question", "stimulus", "question_set"] } }, "required": ["doc_type"] },
-      "then": { "properties": { "class_level": { "minimum": 1 } } }
+      "then": { "properties": { "class_level": { "minimum": 1 }, "subject": { "not": { "const": "ARABIC" } } } }
     },
     {
       "$comment": "Chapter Plan.",
