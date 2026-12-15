@@ -436,15 +436,27 @@ builder.queryField("childAttendanceHistory", (t) =>
   }),
 );
 
+/**
+ * HIDDEN for guardians (owner 15 Dec 2026). `guardianDueFor` sums the guardian's share of
+ * FEE_COLLECTION postings, i.e. money the school RECEIVED, and the app has no record of
+ * what a child owes, so the screen showed every family's total PAID as "বকেয়া" (91
+ * children). Until a real dues model exists (fee plan − paid) the field answers null:
+ * the fee screen shows its empty state and the home "ফি বকেয়া" alert never fires — on
+ * every installed app, without a phone update. Flip GUARDIAN_FEE_DUE_ON to bring it back.
+ */
+const GUARDIAN_FEE_DUE_ON = false;
+
 builder.queryField("childFeeDue", (t) =>
   t.field({
     type: GuardianFeeDueRef,
+    nullable: true,
     authScopes: { hasPermission: "guardian:read_child" },
     args: {
       studentId: t.arg.string({ required: true }),
     },
     resolve: async (_r, args, ctx) => {
       await assertGuardianOfStudent(ctx, args.studentId);
+      if (!GUARDIAN_FEE_DUE_ON) return null;
       return childFeeDue(args.studentId);
     },
   }),

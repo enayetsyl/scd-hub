@@ -368,7 +368,8 @@ export default function GuardianHomeScreen({ route }: { route?: { params?: { stu
   }
   const shortcuts = [
     { key: "attendance", title: STR.gpAttendance, onPress: () => nav.navigate("ChildAttendance") },
-    { key: "fees", title: STR.gpFees, onPress: () => nav.navigate("ChildFees") },
+    // Fees hidden for guardians (owner 15 Dec 2026): the "due" was really the total PAID.
+    // The server answers childFeeDue with null meanwhile; restore this tile with it.
     { key: "leave", title: STR.gpLeave, onPress: () => nav.navigate("ChildLeave") },
     { key: "mastery", title: STR.gpMsProgress, onPress: () => nav.navigate("ChildMastery") },
     ...(lessonProgressOn ? [{ key: "missed", title: STR.gpMissedLessons, onPress: () => nav.navigate("ChildMissedLessons") }] : []),
