@@ -10,8 +10,13 @@ import { countFailure } from "../observability/dailyCounts";
 // resolved against the page origin — works for prod AND dev with no per-env
 // config and no domain baked into the bundle. NATIVE has no same-origin, so it
 // needs an absolute URL from EXPO_PUBLIC_API_URL (else the local dev default).
+//
+// 15 Dec 2026: the app moved from scdhub.shafayet.me (not the school's domain; it went dark
+// on 14 Dec) to scdhub.scdsyl.org. A build whose env still names the old host is rewritten
+// here, so a stale env file or EAS variable can never ship a dead server address again.
+const RAW_API_URL = process.env.EXPO_PUBLIC_API_URL;
 export const API_URL =
-  process.env.EXPO_PUBLIC_API_URL ??
+  (RAW_API_URL ? RAW_API_URL.replace("://scdhub.shafayet.me", "://scdhub.scdsyl.org") : undefined) ??
   (Platform.OS === "web" ? "/graphql" : "http://localhost:4000/graphql");
 
 /** Base for the thin REST surface (PDF export), derived from the GraphQL URL. */
