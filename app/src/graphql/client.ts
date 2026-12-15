@@ -14,10 +14,12 @@ import { countFailure } from "../observability/dailyCounts";
 // 15 Dec 2026: the app moved from scdhub.shafayet.me (not the school's domain; it went dark
 // on 14 Dec) to scdhub.scdsyl.org. A build whose env still names the old host is rewritten
 // here, so a stale env file or EAS variable can never ship a dead server address again.
-const RAW_API_URL = process.env.EXPO_PUBLIC_API_URL;
-export const API_URL =
-  (RAW_API_URL ? RAW_API_URL.replace("://scdhub.shafayet.me", "://scdhub.scdsyl.org") : undefined) ??
-  (Platform.OS === "web" ? "/graphql" : "http://localhost:4000/graphql");
+// Keep `env ?? fallback` as ONE expression: with the env inlined as a string the bundler folds it
+// and the localhost fallback is dropped from the phone bundle (the OTA bundle check refuses a
+// bundle that still holds "localhost:4000").
+const RAW_API_URL =
+  process.env.EXPO_PUBLIC_API_URL ?? (Platform.OS === "web" ? "/graphql" : "http://localhost:4000/graphql");
+export const API_URL = RAW_API_URL.replace("://scdhub.shafayet.me", "://scdhub.scdsyl.org");
 
 /** Base for the thin REST surface (PDF export), derived from the GraphQL URL. */
 export const REST_BASE = API_URL.replace(/\/graphql\/?$/, "");
