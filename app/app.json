@@ -46,7 +46,7 @@
       [
         "@sentry/react-native/expo",
         {
-          "url": "https://scdhub-errors.shafayet.me",
+          "url": "https://scdhub-errors.scdsyl.org",
           "organization": "scd",
           "project": "scdhub-app"
         }
