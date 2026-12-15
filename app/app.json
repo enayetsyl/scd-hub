@@ -2,7 +2,7 @@
   "expo": {
     "name": "SCD Hub",
     "slug": "scd-hub",
-    "version": "1.1.7",
+    "version": "1.1.8",
     "runtimeVersion": "1.1.0",
     "updates": {
       "url": "https://u.expo.dev/ef69db4d-e518-4334-955f-d0abf69ec8d9",
@@ -31,7 +31,7 @@
         "backgroundColor": "#ffffff"
       },
       "package": "com.scd.hub",
-      "versionCode": 10,
+      "versionCode": 11,
       "permissions": [
         "android.permission.REQUEST_INSTALL_PACKAGES",
         "android.permission.CAMERA",
@@ -46,7 +46,7 @@
       [
         "@sentry/react-native/expo",
         {
-          "url": "https://scdhub-errors.shafayet.me",
+          "url": "https://scdhub-errors.scdsyl.org",
           "organization": "scd",
           "project": "scdhub-app"
         }

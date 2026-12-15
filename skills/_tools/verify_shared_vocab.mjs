@@ -13,7 +13,9 @@ const eq = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sor
 function check(name, cond) { console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}`); if (!cond) fails++; }
 
 console.log("=== A. mirrored enums match the envelope schema ===");
-check("subject",        eq(V.SUBJECTS,        P.subject.enum));
+const nonPlanSubj = (SCHEMA.allOf || []).find((b) => JSON.stringify(b.if || {}).includes("question_set"));
+check("subject (plans: root enum)", eq(V.CONTENT_PLAN_SUBJECTS, P.subject.enum));
+check("subject ARABIC is plan-only (SUBJECTS excludes it; allOf rule bars it from non-plans)", !V.SUBJECTS.includes("ARABIC") && V.CONTENT_PLAN_SUBJECTS.includes("ARABIC") && nonPlanSubj?.then?.properties?.subject?.not?.const === "ARABIC");
 check("doc_type",       eq(V.DOC_TYPES,       P.doc_type.enum));
 check("curation_tag",   eq(V.CURATION_TAGS,   P.curation_tag.enum));
 check("review_status",  eq(V.REVIEW_STATUSES, P.review_status.enum));

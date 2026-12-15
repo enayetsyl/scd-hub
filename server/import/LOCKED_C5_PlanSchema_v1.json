@@ -20,7 +20,7 @@
       }
     },
     "plan_type": { "enum": ["chapter_plan", "session_plan"] },
-    "subject": { "enum": ["BAN", "ENG", "MATH", "SCI", "BGS", "ISLAM", "ICT", "BAN2", "ENG2"] },
+    "subject": { "enum": ["BAN", "ENG", "MATH", "SCI", "BGS", "ISLAM", "ICT", "BAN2", "ENG2", "ARABIC"] },
     "class_level": { "oneOf": [ { "type": "integer", "minimum": 1, "maximum": 6 }, { "enum": ["NUR", "KG"] } ], "description": "1..6, or NUR (Nursery) / KG (D-#1642); the envelope carries -1 / 0 for NUR / KG." },
     "curation_tag": { "enum": ["KEEP_AS_IS", "NEEDS_REPLACEMENT", "FLEXIBLE"] },
 
