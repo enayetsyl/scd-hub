@@ -57,6 +57,7 @@ import {
   managerPermissionFor,
   type ReviewVoiceNoteDTO,
 } from "../services/ReviewVoiceNoteService";
+import { planEarlierReviewFor, type PlanEarlierReview } from "../services/PlanRereviewService";
 
 // ---------------------------------------------------------------------------
 // Object shape
@@ -763,6 +764,42 @@ builder.mutationField("cancelPlanReviews", (t) =>
         actorId: ctx.auth.userId,
         actorRole: ctx.auth.role,
       });
+    },
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Re-review notice: "you already reviewed an earlier version of this plan"
+// ---------------------------------------------------------------------------
+
+const PlanEarlierReviewRef = builder.objectRef<PlanEarlierReview>("PlanEarlierReview");
+PlanEarlierReviewRef.implement({
+  description:
+    "The caller's own latest earlier round WITH a verdict on the same plan (another version), plus " +
+    "the plan sections that changed since. Identity-plane; only ever the caller's own round.",
+  fields: (t) => ({
+    verdict: t.exposeString("verdict"),
+    submittedAt: t.string({ nullable: true, resolve: (r) => r.submittedAt }),
+    feedback: t.string({ nullable: true, description: "Short excerpt (<=200 chars).", resolve: (r) => r.feedback }),
+    comparable: t.exposeBoolean("comparable", { description: "False when either version has no readable plan body." }),
+    identical: t.exposeBoolean("identical", { description: "Comparable and no section differs." }),
+    sections: t.exposeStringList("sections", { description: "Changed section names (Bangla), at most 6." }),
+    moreCount: t.exposeInt("moreCount", { description: "Changed sections beyond `sections`." }),
+  }),
+});
+
+builder.queryField("planEarlierReview", (t) =>
+  t.field({
+    type: PlanEarlierReviewRef,
+    nullable: true,
+    description:
+      "For one of the caller's plan review rounds: the caller's latest earlier round with a verdict on the " +
+      "same plan (different version) and what changed, or null. Requires plan_review:review.",
+    authScopes: { hasPermission: "plan_review:review" },
+    args: { assignmentId: t.arg.string({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
+      return planEarlierReviewFor(args.assignmentId, ctx.auth.userId);
     },
   }),
 );

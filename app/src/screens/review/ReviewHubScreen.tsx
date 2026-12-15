@@ -138,6 +138,7 @@ function BookCard({
           text={book.left === 0 ? STR.rpChapterDone : `${STR.rhLeft} ${bnNum(book.left)} / ${STR.rhOf} ${bnNum(book.total)}`}
           tone={book.left === 0 ? "ok" : "warn"}
         />
+        {book.rereviewLeft > 0 ? <Badge text={STR.rrChip.replace("{n}", bnNum(book.rereviewLeft))} tone="info" /> : null}
       </View>
       {book.chapters.map((c) => {
         const due = c.dueKey && !c.decided ? dueState(c.dueKey, todayKey) : null;
@@ -154,6 +155,7 @@ function BookCard({
                 text={c.decided ? STR.rpChapterDone : `${STR.rhLeft} ${bnNum(c.left)} / ${STR.rhOf} ${bnNum(c.total)}`}
                 tone={c.decided ? "ok" : "warn"}
               />
+              {c.rereviewLeft > 0 ? <Badge text={STR.rrChip.replace("{n}", bnNum(c.rereviewLeft))} tone="info" /> : null}
               {due ? (
                 <Badge
                   text={due === "overdue" ? STR.rhOverdue : due === "today" ? STR.rhDueToday : STR.rhDue}

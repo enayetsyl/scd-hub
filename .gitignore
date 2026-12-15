@@ -16,6 +16,8 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 dist/
+app/dist.new/
+app/dist.old/
 build/
 coverage/
 
