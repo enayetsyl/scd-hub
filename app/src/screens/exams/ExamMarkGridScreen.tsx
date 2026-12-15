@@ -25,6 +25,8 @@ import {
   APPLY_EXAM_CT_PULL,
   EXAM_PAPER_ROSTER_QUERY,
 } from "../../graphql/operations";
+import { MY_EXAM_SCRIPT_BATCHES_QUERY } from "../../graphql/examScriptBatches";
+import { useAuth } from "../../auth/AuthContext";
 import { Screen, Card, Body, Muted, Button, Badge, Chip, Loader, Notice, Field, Divider } from "../../components/ui";
 import { STR, bnNum, examComponentLabel, routineSubjectLabel } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
@@ -36,6 +38,19 @@ type Props = NativeStackScreenProps<ExamsStackParamList, "ExamMarkGrid">;
 
 export default function ExamMarkGridScreen({ route, navigation }: Props): React.ReactElement {
   const { paperId } = route.params;
+  const { can } = useAuth();
+
+  // A teacher who holds this paper's scripts enters marks question by question in আমার খাতা;
+  // this grid takes totals only. Point them there (owner 15 Dec 2026: a teacher looked for the
+  // per-question entry here). Paused for anyone who cannot hold scripts.
+  const [myBatchesQ] = useQuery({
+    query: MY_EXAM_SCRIPT_BATCHES_QUERY,
+    pause: !can("exam_custody:acknowledge"),
+    requestPolicy: "cache-and-network",
+  });
+  const myOpenBundles = (myBatchesQ.data?.myExamScriptBatches ?? []).filter(
+    (b) => b.paperId === paperId && b.round === 1 && (b.status === "ISSUED" || b.status === "ACCEPTED"),
+  ).length;
 
   // Fetch the paper BY ID. It deliberately does not depend on being handed an examId:
   // the first live drive opened this screen from the hub with only a paperId and the
@@ -226,6 +241,16 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
         </Muted>
         {paper.tabulatedAt ? <Badge text={STR.exTabulated} tone="ok" /> : null}
       </Card>
+
+      {myOpenBundles > 0 ? (
+        <Card>
+          <Body style={{ fontWeight: "700" }}>{STR.exGridScriptHintTitle}</Body>
+          <Muted>{STR.exGridScriptHint}</Muted>
+          <View style={{ marginTop: space(2) }}>
+            <Button title={STR.exGridScriptHintOpen} variant="secondary" onPress={() => navigation.navigate("MyExamScriptBatches")} />
+          </View>
+        </Card>
+      ) : null}
 
       {ok ? <Notice message={ok} tone="ok" /> : null}
       {error ? <Notice message={error} tone="danger" /> : null}
