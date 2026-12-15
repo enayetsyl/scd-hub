@@ -71,28 +71,66 @@ build() {
   fi
   # D-#1657: the web bundle bakes EXPO_PUBLIC_RELEASE=<sha> (sentry.ts, web only) and the maps are
   # uploaded under that SAME value. The baked value is written next to the export
-  # (app/dist/release.txt) and the upload reads it from there, never `git rev-parse HEAD` at upload
-  # time: a skipped export leaves an older bundle whose release is older than HEAD.
-  # expo export --clear empties dist, so release.txt is written AFTER the export.
+  # (release.txt inside the new output dir) and the upload reads it from there, never
+  # `git rev-parse HEAD` at upload time: a skipped export leaves an older bundle whose release is older than HEAD.
   WEB_RELEASE="$(git rev-parse HEAD)"
+  # #207 (15 Dec 2026): a failed export must leave the PREVIOUS bundle serving. The export goes to
+  # app/dist.new; only a fully good one (release.txt written, maps uploaded + deleted) is swapped into
+  # app/dist. `expo export --clear` used to empty app/dist first, so a failed export meant an empty site.
   if [ -n "${SENTRY_AUTH_TOKEN:-}" ]; then
-    # (as before, a failed export here does not stop the deploy; it now also leaves the marker, so
-    # the next deploy retries the export instead of skipping it)
-    if ( cd app && EXPO_PUBLIC_RELEASE="$WEB_RELEASE" npx expo export --platform web --clear --source-maps ); then
+    # (a failed export here does not stop the deploy; the old bundle keeps serving and the marker
+    # stays behind, so the next deploy retries the export instead of skipping it)
+    if web_export --source-maps; then
+      swap_web_dist
       git rev-parse HEAD > "$WEB_MARK"
-      printf '%s' "$WEB_RELEASE" > app/dist/release.txt
-      ( cd app && npx sentry-cli --url https://scdhub-errors.scdsyl.org sourcemaps upload \
-          --org scd --project scdhub-app --release "$(cat dist/release.txt)" dist ) \
-        || say "sentry sourcemap upload failed (non-fatal)"
     else
-      say "web export FAILED (non-fatal) — the next deploy will retry it"
+      say "!!! WEB EXPORT FAILED (non-fatal) — keeping the PREVIOUS web bundle; the next deploy will retry it"
     fi
-    find app/dist -name '*.map' -delete 2>/dev/null || true
   else
-    ( cd app && EXPO_PUBLIC_RELEASE="$WEB_RELEASE" npx expo export --platform web --clear )
+    web_export || { say "!!! WEB EXPORT FAILED — keeping the PREVIOUS web bundle"; return 1; }
+    swap_web_dist
     git rev-parse HEAD > "$WEB_MARK"
-    printf '%s' "$WEB_RELEASE" > app/dist/release.txt
   fi
+}
+# Export the web bundle into app/dist.new (never into the live app/dist). Returns non-zero on any failure.
+# $@ = extra `expo export` flags (--source-maps => also upload the maps to GlitchTip, then delete them).
+web_export() {
+  rm -rf app/dist.new
+  # Metro's file cache lives in os.tmpdir()/metro-cache (@expo/metro-config reads os.tmpdir(), which Node
+  # takes from TMPDIR). Prod and dev deploys run at the same time on this one VM, and `--clear` in one
+  # removed directories under the other (ENOTEMPTY on /tmp/metro-cache/2e, 15 Dec 2026). A per-env
+  # TMPDIR gives each env its own cache; metro.config.js (and its Sentry serializer) is untouched.
+  local tmp="/tmp/scdhub-metro-$ENV"
+  mkdir -p "$tmp"
+  # Bounded lock: two web exports never run at once (CPU/RAM on one VM). Waits up to 15 min and says so.
+  local lock=/tmp/scdhub-deploy-web.lock
+  exec 9>"$lock"
+  if ! flock -n 9; then
+    say "another web export is running — waiting up to 15 min for $lock"
+    flock -w 900 9 || { say "web export lock not free after 15 min"; exec 9>&-; return 1; }
+  fi
+  local rc=0
+  (
+    cd app
+    TMPDIR="$tmp" EXPO_PUBLIC_RELEASE="$WEB_RELEASE" npx expo export --platform web --clear --output-dir dist.new "$@"
+  ) || rc=$?
+  exec 9>&-   # release the lock
+  [ "$rc" -eq 0 ] && [ -f app/dist.new/index.html ] || { rm -rf app/dist.new; return 1; }
+  printf '%s' "$WEB_RELEASE" > app/dist.new/release.txt
+  if [ "${1:-}" = "--source-maps" ]; then
+    ( cd app && npx sentry-cli --url https://scdhub-errors.scdsyl.org sourcemaps upload \
+        --org scd --project scdhub-app --release "$(cat dist.new/release.txt)" dist.new ) \
+      || say "sentry sourcemap upload failed (non-fatal)"
+    find app/dist.new -name '*.map' -delete 2>/dev/null || true
+  fi
+  return 0
+}
+# Swap the finished app/dist.new into place (two renames, same filesystem; the old bundle is removed last).
+swap_web_dist() {
+  rm -rf app/dist.old
+  [ -d app/dist ] && mv app/dist app/dist.old
+  mv app/dist.new app/dist
+  rm -rf app/dist.old
 }
 # AI Workspace job worker (W-4, D-#1251): restart it with the API so it never runs old code.
 # Only when its unit is installed on this host (ops/systemd/scdhub-ai-worker-<env>.service);
