@@ -243,9 +243,9 @@ jest.mock("../modules/comments/services/MeetingChainService", () => ({
 }));
 // H-2 — the 08:00 reviewer backlog reminder reads the hub (DB-backed); stubbed like every family.
 // A new family WITHOUT a stub here hangs this suite. Own tests: reviewBacklog.test.ts.
-const mockReviewBacklog = jest.fn((_dateKey: string) => Promise.resolve({ reviewersNotified: 0, supervisorsNotified: 0 }));
+const mockReviewBacklog = jest.fn((_dateKey: string, _opts?: unknown) => Promise.resolve({ reviewersNotified: 0, supervisorsNotified: 0 }));
 jest.mock("../modules/review-program/services/ReviewBacklogService", () => ({
-  dispatchReviewBacklog: (k: string) => mockReviewBacklog(k),
+  dispatchReviewBacklog: (k: string, o?: unknown) => mockReviewBacklog(k, o),
   REVIEW_BACKLOG_MINUTES: 8 * 60,
 }));
 // Review daily statistics (owner 22 Nov 2026): DB-backed recipients, stubbed like every family
@@ -1236,7 +1236,7 @@ describe("review backlog 08:00 reminder (H-2)", () => {
   it("fires at 08:00 on a school day and reports both counts", async () => {
     mockReviewBacklog.mockResolvedValueOnce({ reviewersNotified: 4, supervisorsNotified: 1 });
     const s = await runSchedulerTick(at(8, 0));
-    expect(mockReviewBacklog).toHaveBeenCalledWith(DATE);
+    expect(mockReviewBacklog).toHaveBeenCalledWith(DATE, {});
     expect(s.reviewBacklogEmitted).toBe(4);
     expect(s.reviewOverdueEmitted).toBe(1);
   });
@@ -1253,17 +1253,19 @@ describe("review backlog 08:00 reminder (H-2)", () => {
     expect(mockReviewBacklog).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["OFF", "HOLIDAY", "QURAN_ONLY"] as const)("does NOT run on a %s day", async (dayType) => {
+  // Owner 17 Dec 2026: the lesson-plan countdown goes every day; off-school days are pace-only.
+  it.each(["OFF", "HOLIDAY", "QURAN_ONLY"] as const)("runs pace-only on a %s day", async (dayType) => {
     mockResolveDayType.mockResolvedValue(dayType);
     await runSchedulerTick(at(8, 0));
-    expect(mockReviewBacklog).not.toHaveBeenCalled();
+    expect(mockReviewBacklog).toHaveBeenCalledWith(DATE, { paceOnly: true });
   });
 
-  it("does NOT run on a Friday or a Saturday even when the calendar says FULL", async () => {
+  it("runs pace-only on a Friday and a Saturday even when the calendar says FULL; full on Sunday", async () => {
     await runSchedulerTick(day(12, 8, 0));
     await runSchedulerTick(day(13, 8, 0));
-    expect(mockReviewBacklog).not.toHaveBeenCalled();
+    expect(mockReviewBacklog.mock.calls.map((c) => c[1])).toEqual([{ paceOnly: true }, { paceOnly: true }]);
     await runSchedulerTick(day(14, 8, 0));
-    expect(mockReviewBacklog).toHaveBeenCalledTimes(1);
+    expect(mockReviewBacklog).toHaveBeenCalledTimes(3);
+    expect(mockReviewBacklog.mock.calls[2][1]).toEqual({});
   });
 });

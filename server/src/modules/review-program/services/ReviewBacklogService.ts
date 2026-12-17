@@ -20,6 +20,7 @@ import { bnNum } from "../../../lib/bnNum";
 import { emit } from "../../notifications/services/NotificationService";
 import { holderIdsOf } from "../../access-control/services/holders";
 import { reviewHubForUser, type ReviewHubKind, type ReviewHubRow } from "./ReviewHubService";
+import { paceLineBn, reviewPaceForUser, type PaceCache } from "./ReviewPaceService";
 
 /** 08:00 Asia/Dhaka, minutes from midnight (the scheduler reads server-local time = Dhaka, see its TZ check). */
 export const REVIEW_BACKLOG_MINUTES = 8 * 60;
@@ -103,14 +104,23 @@ export interface ReviewBacklogResult {
   supervisorsNotified: number;
 }
 
+export interface ReviewBacklogOptions {
+  /** Off-school day (owner 17 Dec 2026): only reviewers whose lesson-plan target is still ahead; no supervisor line. */
+  paceOnly?: boolean;
+}
+
+/** Pace statuses that still have a live target ahead — the ones a pace-only day reminds. */
+const PACE_LIVE = new Set(["BEHIND", "ON_TRACK", "NO_PACE"]);
+
 /** One run for `dateKey` (YYYY-MM-DD, Dhaka). Idempotent per day through the emit dedupe keys. */
-export async function dispatchReviewBacklog(dateKey: string): Promise<ReviewBacklogResult> {
+export async function dispatchReviewBacklog(dateKey: string, opts: ReviewBacklogOptions = {}): Promise<ReviewBacklogResult> {
   const users = await User.find({ active: true, role: { $nin: ["GUARDIAN", "PRINCIPAL"] } })
     .select("name role additionalTemplates grantedPermissions revokedPermissions")
     .sort({ name: 1 })
     .lean();
 
   const overdue: Array<{ name: string; overdue: number }> = [];
+  const paceCache: PaceCache = new Map();
   let reviewersNotified = 0;
   let failed = 0;
 
@@ -130,12 +140,28 @@ export async function dispatchReviewBacklog(dateKey: string): Promise<ReviewBack
       const msg = backlogMessage(hub.rows, dateKey);
       if (!msg) continue;
       const late = overdueCount(hub.rows, dateKey);
-      if (late > 0) overdue.push({ name: u.name, overdue: late });
+      if (late > 0 && !opts.paceOnly) overdue.push({ name: u.name, overdue: late });
+      // Pace on lesson plans (owner 17 Dec 2026): a second body line and, when behind, a sharper title.
+      // A pace failure for one person falls back to the plain message — it never drops the push.
+      let titleBn = msg.titleBn;
+      let bodyBn = msg.bodyBn;
+      let paceLive = false;
+      try {
+        const pace = await reviewPaceForUser(id, new Date(`${dateKey}T08:00:00+06:00`), { hubRows: hub.rows, cache: paceCache });
+        paceLive = PACE_LIVE.has(pace.status);
+        const line = paceLineBn(pace);
+        if (line) bodyBn = `${bodyBn}\n${line}`;
+        if (pace.status === "BEHIND" && (pace.shortfall ?? 0) > 0) titleBn = `পাঠ পরিকল্পনায় পিছিয়ে: ${bnNum(pace.shortfall ?? 0)}টি`;
+      } catch (err) {
+        console.warn(`[reviewBacklog] ${id} pace skipped:`, err instanceof Error ? err.message : err);
+      }
+      // A pace-only day reminds just the reviewers with a live lesson-plan target (a pace failure = skip).
+      if (opts.paceOnly && !paceLive) continue;
       const res = await emit({
         recipientUserId: id,
         kind: "REVIEW_ASSIGNED",
-        titleBn: msg.titleBn,
-        bodyBn: msg.bodyBn,
+        titleBn,
+        bodyBn,
         refs: { screenTarget: HUB_TARGET, date: dateKey },
         dedupeKey: reviewBacklogKeys.reviewer(id, dateKey),
       });

@@ -7,7 +7,10 @@ import { isTaskDone } from "../modules/popup-notices/services/popupDoneWhen";
 import { mySummaryWork } from "../modules/comments/services/MeetingChainService";
 
 jest.mock("../modules/comments/services/MeetingChainService", () => ({ mySummaryWork: jest.fn() }));
+jest.mock("../modules/review-program/services/ReviewPaceService", () => ({ reviewPlansLeft: jest.fn() }));
+import { reviewPlansLeft } from "../modules/review-program/services/ReviewPaceService";
 const work = mySummaryWork as jest.MockedFunction<typeof mySummaryWork>;
+const plansLeft = reviewPlansLeft as jest.MockedFunction<typeof reviewPlansLeft>;
 
 const NOW = new Date("2026-11-03T04:00:00.000Z");
 const meeting = (sections: Array<{ ready: number; waiting: number; done: number }>) =>
@@ -26,4 +29,12 @@ test("MEETING_SUMMARIES: done only when nothing is ready or waiting", async () =
 test("MEETING_SUMMARIES: no longer anyone's class teacher (or no open meeting) = done", async () => {
   work.mockResolvedValueOnce([]);
   expect(await isTaskDone("MEETING_SUMMARIES", "u2", NOW)).toBe(true);
+});
+
+test("REVIEW_PLANS: done only when no lesson plan is left to review", async () => {
+  plansLeft.mockResolvedValueOnce(3);
+  expect(await isTaskDone("REVIEW_PLANS", "u1", NOW)).toBe(false);
+  plansLeft.mockResolvedValueOnce(0);
+  expect(await isTaskDone("REVIEW_PLANS", "u1", NOW)).toBe(true);
+  expect(plansLeft).toHaveBeenLastCalledWith("u1");
 });
