@@ -10675,6 +10675,8 @@ export interface ExamCustodyEventT {
   fromName: string | null;
   toUserId: string;
   toName: string | null;
+  /** "শ্রেণি ১ · বাংলা" — the paper's class and subject (null for exam-wide rows). */
+  paperLabel: string | null;
   declaredCount: number;
   countedCount: number | null;
   status: string;
@@ -10686,7 +10688,7 @@ export interface ExamCustodyEventT {
 }
 
 const CUSTODY_FIELDS = `
-  id examId paperId stage itemKind fromUserId fromName toUserId toName
+  id examId paperId stage itemKind fromUserId fromName toUserId toName paperLabel
   declaredCount countedCount status discrepancyNote handedOverAt acknowledgedAt envelopeLine
 `;
 
