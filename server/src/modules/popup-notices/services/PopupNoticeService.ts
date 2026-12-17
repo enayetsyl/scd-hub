@@ -64,7 +64,6 @@ import {
   type PopupAudienceInput,
 } from "./PopupAudienceService";
 import { isTaskDone } from "./popupDoneWhen";
-import { paceLineBn, reviewPaceForUser } from "../../review-program/services/ReviewPaceService";
 import { recordPlaceMistake } from "../../staff-mistakes/services/StaffMistakeNoteService";
 
 export { PopupNoticeError } from "./PopupAudienceService";
@@ -907,6 +906,8 @@ export async function myPopupQueue(ctx: AppContext, now = new Date()): Promise<P
     let pace = "";
     if (me.kind === "USER" && due.some((x) => hasPaceToken(x.n))) {
       try {
+        // Loaded lazily, only when a due notice carries the token (keeps the review models out of other callers).
+        const { paceLineBn, reviewPaceForUser } = await import("../../review-program/services/ReviewPaceService");
         pace = paceLineBn(await reviewPaceForUser(me.id.toString(), now)) ?? "";
       } catch (err) {
         console.error("popup review pace failed — token left empty:", err);
