@@ -352,6 +352,27 @@ async function family(label: string, body: () => Promise<void>): Promise<void> {
   }
 }
 
+/**
+ * Review backlog reminder (H-2, `review_backlog_daily`) — 08:00 Dhaka, every day. On a FULL school
+ * day (never Fri/Sat — a QURAN_ONLY Saturday carries no review day) it is the full reminder: every
+ * reviewer with something left + the supervisors' overdue line. On any other day, OFF/HOLIDAY
+ * included (owner 17 Dec 2026), it is pace-only: just reviewers whose lesson-plan target is still
+ * ahead, so the countdown keeps coming daily. runOnce guards the per-person hub queries, the emit
+ * dedupe keys (`review-backlog:<user>:<date>`) guard the rows across restarts.
+ */
+async function reviewBacklogFamily(now: Date, dateKey: string, dayType: string, summary: TickSummary): Promise<void> {
+  const schoolDay = dayType === "FULL" && now.getDay() !== 5 && now.getDay() !== 6;
+  await family("review backlog daily", async () => {
+    if (!windowOpen(minutesOfDay(now), REVIEW_BACKLOG_MINUTES)) return;
+    await runOnce(dateKey, "REVBACKLOG", async () => {
+      const res = await dispatchReviewBacklog(dateKey, schoolDay ? {} : { paceOnly: true });
+      summary.reviewBacklogEmitted = res.reviewersNotified;
+      summary.reviewOverdueEmitted = res.supervisorsNotified;
+    });
+  });
+}
+
+
 /** One scheduler pass. Pure-in-time: `now` is injectable for tests; production
  *  ticks call it with the wall clock. Safe to run any number of times. */
 export async function runSchedulerTick(now = new Date()): Promise<TickSummary> {
@@ -515,7 +536,9 @@ export async function runSchedulerTick(now = new Date()): Promise<TickSummary> {
   if (dayType === "OFF" || dayType === "HOLIDAY") {
     startVoiceTranscriptSweep(); // transcripts keep retrying on non-school days (not awaited)
     startTelegramNoticeSweep(); // "your ticket is fixed" notices (TB-1; throttled, not awaited)
-    return summary; // N2.5 — silent
+    // The lesson-plan countdown still goes on OFF/HOLIDAY days (owner 17 Dec 2026), pace-only.
+    await reviewBacklogFamily(now, dateKey, dayType, summary);
+    return summary; // N2.5 — silent otherwise
   }
   const nowMin = minutesOfDay(now);
 
@@ -1083,21 +1106,8 @@ export async function runSchedulerTick(now = new Date()): Promise<TickSummary> {
     });
   }
 
-  // --- Review backlog reminder (H-2, `review_backlog_daily`) — 08:00 Dhaka, FULL school days only.
-  // FULL, not merely "not OFF/HOLIDAY", and never Fri/Sat (the same weekday rule as the school week:
-  // a QURAN_ONLY Saturday carries no review day). One row per reviewer with something left, built from
-  // the hub's own rows; runOnce guards the per-person hub queries, the emit dedupe keys
-  // (`review-backlog:<user>:<date>`) guard the rows across restarts.
-  if (dayType === "FULL" && now.getDay() !== 5 && now.getDay() !== 6) {
-    await family("review backlog daily", async () => {
-      if (!windowOpen(nowMin, REVIEW_BACKLOG_MINUTES)) return;
-      await runOnce(dateKey, "REVBACKLOG", async () => {
-        const res = await dispatchReviewBacklog(dateKey);
-        summary.reviewBacklogEmitted = res.reviewersNotified;
-        summary.reviewOverdueEmitted = res.supervisorsNotified;
-      });
-    });
-  }
+  // --- Review backlog reminder (H-2) — see reviewBacklogFamily: full on a school day, pace-only otherwise.
+  await reviewBacklogFamily(now, dateKey, dayType, summary);
 
   // --- Attendance tiers (D-#96/#99) — CALL the AT-4 engine, one truth.
   // FULL days only (the dispatcher gates again itself — belt and braces).
