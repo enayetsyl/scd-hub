@@ -803,16 +803,22 @@ export function childrenOf(n: Pick<IPopupNotice, "perChild">, r: Pick<IPopupNoti
   }));
 }
 
-function showOf(n: IPopupNotice, r: IPopupNoticeRecipient, fromLabel: string, todayKey: string, now: Date): PopupShow {
+/** Merge field for the reviewer's lesson-plan pace line (owner 17 Dec 2026); filled in the queue path only. */
+const PACE_TOKEN = /\{(পর্যালোচনার_গতি|review_pace)\}/gi;
+const hasPaceToken = (n: Pick<IPopupNotice, "titleBn" | "bodyBn" | "titleEn" | "bodyEn">): boolean =>
+  [n.titleBn, n.bodyBn, n.titleEn, n.bodyEn].some((t) => !!t && new RegExp(PACE_TOKEN.source, "i").test(t));
+
+function showOf(n: IPopupNotice, r: IPopupNoticeRecipient, fromLabel: string, todayKey: string, now: Date, pace = ""): PopupShow {
+  const fill = (t: string): string => t.replace(PACE_TOKEN, pace);
   const live = n.status === "PUBLISHED" && displayStatus(n, now) === "LIVE";
   return {
     noticeId: n._id.toString(),
     version: n.version ?? 1,
     test: !!r.test,
-    titleBn: personalize(n.titleBn, r.vars),
-    bodyBn: personalize(n.bodyBn, r.vars),
-    titleEn: personalize(n.titleEn ?? "", r.vars),
-    bodyEn: personalize(n.bodyEn ?? "", r.vars),
+    titleBn: fill(personalize(n.titleBn, r.vars)),
+    bodyBn: fill(personalize(n.bodyBn, r.vars)),
+    titleEn: fill(personalize(n.titleEn ?? "", r.vars)),
+    bodyEn: fill(personalize(n.bodyEn ?? "", r.vars)),
     tone: n.tone,
     attachmentUrl: n.attachmentUrl ?? "",
     fromLabel,
@@ -896,6 +902,17 @@ export async function myPopupQueue(ctx: AppContext, now = new Date()): Promise<P
           (a.n.publishedAt ?? a.n.createdAt).getTime() - (b.n.publishedAt ?? b.n.createdAt).getTime() ||
           a.n._id.toString().localeCompare(b.n._id.toString()),
       );
+    // The pace line is read ONCE per queue call, only for a USER recipient with such a token; any failure = empty.
+    let pace = "";
+    if (me.kind === "USER" && due.some((x) => hasPaceToken(x.n))) {
+      try {
+        // Loaded lazily, only when a due notice carries the token (keeps the review models out of other callers).
+        const { paceLineBn, reviewPaceForUser } = await import("../../review-program/services/ReviewPaceService");
+        pace = paceLineBn(await reviewPaceForUser(me.id.toString(), now)) ?? "";
+      } catch (err) {
+        console.error("popup review pace failed — token left empty:", err);
+      }
+    }
     let quick = 0;
     const out: PopupShow[] = [];
     for (const { r, n } of due) {
@@ -904,7 +921,7 @@ export async function myPopupQueue(ctx: AppContext, now = new Date()): Promise<P
         quick += 1;
       }
       const sender = senders.get((n.publishedBy ?? n.createdBy).toString());
-      out.push(showOf(n, r, sender ? ROLE_FROM_BN[sender.role] ?? sender.name : "", todayKey, now));
+      out.push(showOf(n, r, sender ? ROLE_FROM_BN[sender.role] ?? sender.name : "", todayKey, now, pace));
     }
     return out;
   } catch (err) {
