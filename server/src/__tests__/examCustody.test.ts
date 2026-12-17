@@ -26,10 +26,15 @@ function matchVal(rv: unknown, cond: unknown): boolean {
   if (cond && typeof cond === "object" && !(cond instanceof Date) && "$in" in (cond as object)) {
     return (cond as { $in: unknown[] }).$in.map(idOf).includes(idOf(rv));
   }
+  if (cond && typeof cond === "object" && !(cond instanceof Date) && "$ne" in (cond as object)) {
+    return idOf(rv) !== idOf((cond as { $ne: unknown }).$ne);
+  }
   return idOf(rv) === idOf(cond);
 }
-const matches = (r: Row, q: Record<string, unknown>) =>
-  Object.entries(q).every(([k, v]) => matchVal(r[k], v));
+const matches = (r: Row, q: Record<string, unknown>): boolean =>
+  Object.entries(q).every(([k, v]) =>
+    k === "$or" ? (v as Array<Record<string, unknown>>).some((sub) => matches(r, sub)) : matchVal(r[k], v),
+  );
 
 function makeModel(store: Row[], prefix: string) {
   return {
@@ -86,7 +91,7 @@ jest.mock("../modules/notifications/services/NotificationService", () => ({
 }));
 
 import * as CS from "../modules/exams/services/ExamCustodyService";
-import { ExamError } from "../modules/exams/services/ExamService";
+import { ExamError, setExamScriptReceiver } from "../modules/exams/services/ExamService";
 
 const OFFICE = "0000000000000000000000a1";
 const TEACHER = "0000000000000000000000b1";
@@ -401,5 +406,79 @@ describe("G. notifications", () => {
     const row = await hand();
     await CS.acknowledgeHandover(row._id.toString(), 14, null, TEACHER);
     expect(mockNotifications.filter((n) => n.kind === "EXAM_CUSTODY_DISPUTED")).toHaveLength(0);
+  });
+});
+
+describe("G. script returns go to the exam office (17 Dec 2026)", () => {
+  const ASSIGNER = "0000000000000000000000c9"; // another assign holder (e.g. the Principal), not the giver
+  const ret = (stage: "CHECK_RETURN" | "RECHECK_RETURN" | "CHECK_ISSUE" = "CHECK_RETURN") =>
+    hand({ stage, fromUserId: TEACHER, toUserId: OFFICE, declaredCount: 4 });
+
+  test("inbox: an assign holder also sees returns addressed to someone else, flagged by the row's toUserId", async () => {
+    await ret();
+    const plain = await CS.myPendingAcknowledgements(ASSIGNER);
+    expect(plain).toHaveLength(0);
+    const withOthers = await CS.myPendingAcknowledgements(ASSIGNER, { includeReturnsForOthers: true });
+    expect(withOthers).toHaveLength(1);
+    expect(idOf(withOthers[0].toUserId)).toBe(OFFICE);
+  });
+
+  test("inbox: others' non-return rows stay out, and the caller's own gives are never shown back to them", async () => {
+    await ret("CHECK_ISSUE"); // an issue to the office: not a return
+    await ret();              // given BY the teacher
+    expect(await CS.myPendingAcknowledgements(ASSIGNER, { includeReturnsForOthers: true })).toHaveLength(1);
+    expect(await CS.myPendingAcknowledgements(TEACHER, { includeReturnsForOthers: true })).toHaveLength(0);
+  });
+
+  test("canAcceptOnBehalf: allowed for an assign holder on a RETURN row; refused for non-return rows, the giver, the named receiver, and non-holders", async () => {
+    const r = await ret("RECHECK_RETURN");
+    const issue = await ret("CHECK_ISSUE");
+    expect(CS.canAcceptOnBehalf(r, ASSIGNER, true)).toBe(true);
+    expect(CS.canAcceptOnBehalf(issue, ASSIGNER, true)).toBe(false);
+    expect(CS.canAcceptOnBehalf(r, TEACHER, true)).toBe(false); // the giver
+    expect(CS.canAcceptOnBehalf(r, OFFICE, true)).toBe(false);  // the named receiver signs the normal way
+    expect(CS.canAcceptOnBehalf(r, ASSIGNER, false)).toBe(false);
+  });
+
+  test("accepting on behalf keeps the named receiver and records the caller as acknowledgedBy", async () => {
+    const r = await ret();
+    const ack = await CS.acknowledgeHandover(r._id.toString(), 4, null, ASSIGNER, { anyActor: true });
+    expect(ack.status).toBe("ACKNOWLEDGED");
+    expect(idOf(ack.toUserId)).toBe(OFFICE);
+    expect(idOf(ack.acknowledgedBy)).toBe(ASSIGNER);
+  });
+
+  describe("setExamScriptReceiver", () => {
+    const AKMOL = "0000000000000000000000a2";
+    beforeEach(() => {
+      mockExams[0].save = () => Promise.resolve(mockExams[0]);
+      mockUsers.length = 0;
+      mockUsers.push(
+        { _id: { toString: () => AKMOL }, name: "Akmol", role: "OFFICE", active: true },
+        { _id: { toString: () => TEACHER }, name: "T", role: "TEACHER", active: true },
+        { _id: { toString: () => STRANGER }, name: "Off", role: "OFFICE", active: false },
+      );
+    });
+
+    test("names an active user who holds exam_custody:acknowledge, audited; null clears", async () => {
+      const exam = await setExamScriptReceiver(EXAM, AKMOL, OFFICE);
+      expect(idOf(exam.scriptReceiverUserId)).toBe(AKMOL);
+      expect(mockAudits.some((a) => a.eventKind === "EXAM_SCRIPT_RECEIVER_SET")).toBe(true);
+      const cleared = await setExamScriptReceiver(EXAM, null, OFFICE);
+      expect(cleared.scriptReceiverUserId).toBeNull();
+    });
+
+    test("refuses an unknown user, an inactive user, an unknown exam", async () => {
+      await expect(setExamScriptReceiver(EXAM, "ghost", OFFICE)).rejects.toThrow(ExamError);
+      await expect(setExamScriptReceiver(EXAM, STRANGER, OFFICE)).rejects.toThrow(/সক্রিয়/);
+      await expect(setExamScriptReceiver("nope", AKMOL, OFFICE)).rejects.toThrow(/পরীক্ষা পাওয়া/);
+    });
+
+    test("refuses a user who cannot sign for a handover (no exam_custody:acknowledge)", async () => {
+      const GUARD = "0000000000000000000000a7";
+      mockUsers.push({ _id: { toString: () => GUARD }, name: "Guardian", role: "GUARDIAN", active: true });
+      await expect(setExamScriptReceiver(EXAM, GUARD, OFFICE)).rejects.toThrow(/অনুমতি নেই/);
+      await expect(setExamScriptReceiver(EXAM, "not-an-id", OFFICE)).rejects.toThrow(ExamError);
+    });
   });
 });

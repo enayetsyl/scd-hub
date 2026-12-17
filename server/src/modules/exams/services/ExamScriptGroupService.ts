@@ -271,8 +271,10 @@ export async function returnScriptBatchGroup(groupId: string, count: number, act
   const out: IExamScriptBatch[] = [];
   for (const b of toReturn) out.push(await returnScriptBatch(idStr(b._id), b.studentIds.length, actorId, true));
   try {
+    // Tell the person the scripts were actually handed to (the exam office — owner, 17 Dec 2026), not the issuer.
+    const firstEv = out[0]?.returnCustodyEventId ? await ExamCustodyEvent.findById(out[0].returnCustodyEventId) : null;
     await emit({
-      recipientUserId: idStr(toReturn[0].issuedBy),
+      recipientUserId: firstEv ? idStr(firstEv.toUserId) : idStr(toReturn[0].issuedBy),
       kind: "EXAM_CUSTODY_HANDOVER",
       titleBn: "খাতা ফেরত — গ্রহণ স্বীকার করুন",
       bodyBn: `${bnNum(expected)}টি খাতা আপনার কাছে ফেরত দেওয়া হয়েছে। "একসাথে খাতা বণ্টন" পর্দায় গুনে একবারে গ্রহণ করুন।`,

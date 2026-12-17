@@ -32,6 +32,8 @@ import { defaultGradeScale, examCtAggregation, examStatus, defaultPaperShape } f
 import { ExamRoutine } from "../models/ExamRoutine";
 import { ExamPaper, type IExamPaper, type IPaperComponent } from "../models/ExamPaper";
 import { Class } from "../../foundation/models/Class";
+import { User } from "../../foundation/models/User";
+import { holdersOf } from "../../access-control/services/holders";
 import { ExamMark } from "../models/ExamMark";
 import { scaleFromQuestionPaper } from "./ExamPaperQuestionService";
 
@@ -482,6 +484,30 @@ export async function setExamRecheckMode(examId: string, mode: ExamRecheckMode, 
     targetId: exam._id,
     targetKind: "Exam",
     meta: { mode },
+  });
+  return exam;
+}
+
+/** Name (or clear, with null) who receives teachers' returned scripts for this exam. The receiver must be an
+ *  active login holding `exam_custody:acknowledge`. */
+export async function setExamScriptReceiver(examId: string, userId: string | null, actorId: string): Promise<IExam> {
+  const exam = await Exam.findById(examId);
+  if (!exam) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
+  if (userId) {
+    if (!Types.ObjectId.isValid(userId)) throw new ExamError("এই ব্যবহারকারী পাওয়া যায়নি বা সক্রিয় নন");
+    const u = await User.findById(userId);
+    if (!u || u.active === false) throw new ExamError("এই ব্যবহারকারী পাওয়া যায়নি বা সক্রিয় নন");
+    const ok = (await holdersOf("exam_custody:acknowledge")).some((h) => h._id.toString() === userId);
+    if (!ok) throw new ExamError("এই ব্যবহারকারীর হস্তান্তর গ্রহণের অনুমতি নেই");
+  }
+  exam.scriptReceiverUserId = userId ? new Types.ObjectId(userId) : null;
+  await exam.save();
+  await writeAudit({
+    eventKind: "EXAM_SCRIPT_RECEIVER_SET",
+    actorId,
+    targetId: exam._id,
+    targetKind: "Exam",
+    meta: { receiverUserId: userId },
   });
   return exam;
 }

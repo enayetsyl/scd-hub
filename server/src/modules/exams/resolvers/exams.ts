@@ -34,6 +34,7 @@ export interface ExamShape {
   ctAggregationMode: string;
   ctAggregationBestN: number | null;
   recheckMode: string;
+  scriptReceiverUserId: string | null;
   publishedAt: string | null;
   publishedVersion: number;
   createdAt: string | null;
@@ -81,6 +82,11 @@ ExamRef.implement({
     ctAggregationMode: t.string({ nullable: true, resolve: (r, _a, ctx) => (seesCycle(ctx) ? r.ctAggregationMode : null) }),
     ctAggregationBestN: t.int({ nullable: true, resolve: (r, _a, ctx) => (seesCycle(ctx) ? r.ctAggregationBestN : null) }),
     recheckMode: t.string({ nullable: true, resolve: (r, _a, ctx) => (seesCycle(ctx) ? r.recheckMode : null) }),
+    scriptReceiverUserId: t.string({
+      nullable: true,
+      description: "Who receives teachers' returned scripts for this exam (null = the single Office login).",
+      resolve: (r, _a, ctx) => (seesCycle(ctx) ? r.scriptReceiverUserId : null),
+    }),
     publishedAt: t.string({ nullable: true, resolve: (r, _a, ctx) => (seesCycle(ctx) ? r.publishedAt : null) }),
     publishedVersion: t.int({ nullable: true, resolve: (r, _a, ctx) => (seesCycle(ctx) ? r.publishedVersion : null) }),
     createdAt: t.string({ nullable: true, resolve: (r) => r.createdAt }),
@@ -100,6 +106,7 @@ export interface ExamRowLike {
   failRule?: string | null;
   ctAggregation?: ICtAggregation | null;
   recheckMode?: string | null;
+  scriptReceiverUserId?: Types.ObjectId | { toString(): string } | null;
   publishedAt?: Date | null;
   publishedVersion?: number | null;
   createdAt?: Date | null;
@@ -120,6 +127,7 @@ export function toShape(r: ExamRowLike): ExamShape {
     ctAggregationMode: ct.mode,
     ctAggregationBestN: ct.bestN ?? null,
     recheckMode: examRecheckMode(r),
+    scriptReceiverUserId: r.scriptReceiverUserId ? r.scriptReceiverUserId.toString() : null,
     publishedAt: r.publishedAt ? new Date(r.publishedAt).toISOString() : null,
     publishedVersion: r.publishedVersion ?? 0,
     createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : null,

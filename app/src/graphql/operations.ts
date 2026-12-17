@@ -10685,11 +10685,13 @@ export interface ExamCustodyEventT {
   acknowledgedAt: string | null;
   /** Room envelope handovers only ("কক্ষ ৩ · বুক ২ ×২ …"). */
   envelopeLine: string | null;
+  /** "Waiting on you" only: the row is addressed to someone else and the caller may accept it for them. */
+  onBehalf: boolean;
 }
 
 const CUSTODY_FIELDS = `
   id examId paperId stage itemKind fromUserId fromName toUserId toName paperLabel
-  declaredCount countedCount status discrepancyNote handedOverAt acknowledgedAt envelopeLine
+  declaredCount countedCount status discrepancyNote handedOverAt acknowledgedAt envelopeLine onBehalf
 `;
 
 export interface ExamCustodyRecipientT {

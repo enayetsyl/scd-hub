@@ -351,12 +351,44 @@ export async function custodyEventsPage(
   return queryPage(ExamCustodyEvent, filter, { handedOverAt: -1 }, args, (docs) => docs as IExamCustodyEvent[]);
 }
 
+/** May `callerId` accept this row for its named receiver? Only a script RETURN (CHECK_RETURN / RECHECK_RETURN),
+ *  only for a holder of `exam_results:assign`, never the named receiver (they sign normally) and never the giver. */
+export function canAcceptOnBehalf(
+  row: Pick<IExamCustodyEvent, "stage" | "toUserId" | "fromUserId">,
+  callerId: string,
+  callerHoldsAssign: boolean,
+): boolean {
+  return (
+    callerHoldsAssign &&
+    (row.stage === "CHECK_RETURN" || row.stage === "RECHECK_RETURN") &&
+    row.toUserId.toString() !== callerId &&
+    row.fromUserId.toString() !== callerId
+  );
+}
+
 /** "Waiting on you" — the handovers addressed to this user and still unanswered. */
-export async function myPendingAcknowledgements(userId: string): Promise<IExamCustodyEvent[]> {
-  return ExamCustodyEvent.find({
-    toUserId: new Types.ObjectId(userId),
-    status: "PENDING_ACK",
-  }).sort({ handedOverAt: 1 });
+export async function myPendingAcknowledgements(
+  userId: string,
+  /** `includeReturnsForOthers`: the caller holds `exam_results:assign`, so a pending script RETURN addressed
+   *  to someone else (and not given by the caller) is also theirs to accept on that person's behalf. */
+  opts: { includeReturnsForOthers?: boolean } = {},
+): Promise<IExamCustodyEvent[]> {
+  const me = new Types.ObjectId(userId);
+  const mine = { toUserId: me, status: "PENDING_ACK" };
+  const filter = opts.includeReturnsForOthers
+    ? {
+        $or: [
+          mine,
+          {
+            status: "PENDING_ACK",
+            stage: { $in: ["CHECK_RETURN", "RECHECK_RETURN"] },
+            toUserId: { $ne: me },
+            fromUserId: { $ne: me },
+          },
+        ],
+      }
+    : mine;
+  return ExamCustodyEvent.find(filter).sort({ handedOverAt: 1 });
 }
 
 /** Exceptions: disputed rows, plus anything sitting unacknowledged past `staleHours`. */
