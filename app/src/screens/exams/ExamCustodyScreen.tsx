@@ -163,6 +163,7 @@ export default function ExamCustodyScreen({ route }: Props): React.ReactElement 
           <Muted>
             {custodyItemKindLabel(e.itemKind)} · {e.fromName ?? "—"} → {e.toName ?? "—"}
           </Muted>
+          {e.onBehalf ? <Muted>{e.toName ?? "—"}-এর পক্ষে গ্রহণ (প্রয়োজনে)</Muted> : null}
           {e.envelopeLine ? <Body>{e.envelopeLine}</Body> : null}
           <Muted>{isoDateTimeLabel(e.handedOverAt)}</Muted>
         </View>

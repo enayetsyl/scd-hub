@@ -520,6 +520,52 @@ describe("return + receive", () => {
     await expect(BS.returnScriptBatch(b._id.toString(), 1, T1)).rejects.toThrow(ExamError); // twice
   });
 
+  describe("who receives the returned scripts (owner, 17 Dec 2026)", () => {
+    const AKMOL = "0000000000000000000000a2";
+    const setRole = (id: string, role: string, active = true) => {
+      const u = mockUsers.find((x) => x._id.toString() === id)!;
+      u.role = role;
+      u.active = active;
+    };
+    const toOf = async (): Promise<string> => {
+      const b = await submitted();
+      await BS.returnScriptBatch(b._id.toString(), 2, T1);
+      return String(mockEvents[mockEvents.length - 1].toUserId);
+    };
+
+    test("the exam's named receiver wins over the single Office login and the issuer", async () => {
+      mockUsers.push({ _id: { toString: () => AKMOL }, name: "Akmol", role: "OFFICE", active: true });
+      mockExams[0].scriptReceiverUserId = { toString: () => T3 };
+      setRole(T3, "OFFICE");
+      expect(await toOf()).toBe(T3);
+    });
+
+    test("no named receiver, exactly one active OFFICE login: scripts go to him, not to the issuer", async () => {
+      setRole(OFFICE, "PRINCIPAL");
+      mockUsers.push({ _id: { toString: () => AKMOL }, name: "Akmol", role: "OFFICE", active: true });
+      expect(await toOf()).toBe(AKMOL);
+    });
+
+    test("two OFFICE logins (or none): falls back to the issuer", async () => {
+      mockUsers.push({ _id: { toString: () => AKMOL }, name: "Akmol", role: "OFFICE", active: true });
+      setRole(T3, "OFFICE");
+      expect(await toOf()).toBe(OFFICE);
+    });
+
+    test("an inactive named receiver is skipped", async () => {
+      setRole(T3, "OFFICE", false);
+      mockExams[0].scriptReceiverUserId = { toString: () => T3 };
+      mockUsers.push({ _id: { toString: () => AKMOL }, name: "Akmol", role: "OFFICE", active: true });
+      expect(await toOf()).toBe(AKMOL);
+    });
+
+    test("never the returning teacher, even if they are the named receiver or the only Office login", async () => {
+      setRole(T1, "OFFICE");
+      mockExams[0].scriptReceiverUserId = { toString: () => T1 };
+      expect(await toOf()).toBe(OFFICE); // falls through to the issuer
+    });
+  });
+
   test("signing the return on the custody screen closes the batch too", async () => {
     const b = await submitted();
     await BS.returnScriptBatch(b._id.toString(), 2, T1);
