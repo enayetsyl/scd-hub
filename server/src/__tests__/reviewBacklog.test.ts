@@ -236,4 +236,36 @@ describe("dispatchReviewBacklog", () => {
     expect(mockEmit.mock.calls[0][0]).toMatchObject({ titleBn: "আজ পর্যালোচনা বাকি: ৩", bodyBn: "প্ল্যান ৩ — সবচেয়ে কাছের শেষ তারিখ ২৫ নভেম্বর" });
     warn.mockRestore();
   });
+
+  it("pace-only day (Fri/Sat/holiday): only reviewers with a live target ahead, and no supervisor line", async () => {
+    mockUserFind.mockResolvedValue([user("u1", "কাওসার"), user("u2", "জেরিন"), user("u3", "নুহা"), user("u4", "ফিদা")]);
+    mockHolders.mockResolvedValue(["sup1"]);
+    mockHub.mockResolvedValue({ rows: [row("PLAN", 3, "2026-11-10")], totalLeft: 3 });
+    mockPace.mockImplementation(async (id: string) =>
+      id === "u1"
+        ? { status: "BEHIND", shortfall: 2, line: "গতি-১" }
+        : id === "u2"
+          ? { status: "ON_TRACK", shortfall: 0, line: "গতি-২" }
+          : id === "u3"
+            ? { status: "PASSED", shortfall: null, line: null }
+            : { status: "NO_TARGET", shortfall: null, line: null },
+    );
+    const res = await dispatchReviewBacklog(TODAY, { paceOnly: true });
+    expect(res).toEqual({ reviewersNotified: 2, supervisorsNotified: 0 });
+    expect(mockHolders).not.toHaveBeenCalled();
+    const sent = mockEmit.mock.calls.map((c) => c[0]);
+    expect(sent.map((i) => i.recipientUserId)).toEqual(["u1", "u2"]);
+    expect(sent[0].titleBn).toBe("পাঠ পরিকল্পনায় পিছিয়ে: ২টি");
+    expect(sent[0].bodyBn).toContain("গতি-১");
+  });
+
+  it("pace-only day: a pace failure skips that person instead of sending a plain backlog", async () => {
+    mockUserFind.mockResolvedValue([user("u1", "কাওসার")]);
+    mockHub.mockResolvedValue({ rows: [row("PLAN", 3)], totalLeft: 3 });
+    mockPace.mockRejectedValue(new Error("db"));
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect((await dispatchReviewBacklog(TODAY, { paceOnly: true })).reviewersNotified).toBe(0);
+    expect(mockEmit).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
 });
