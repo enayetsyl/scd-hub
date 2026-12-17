@@ -4,6 +4,7 @@
  * same read as their Today card — and never a sweep over the school.
  */
 import { mySummaryWork } from "../../comments/services/MeetingChainService";
+import { reviewPlansLeft } from "../../review-program/services/ReviewPaceService";
 import type { PopupDoneWhen } from "../models/PopupNotice";
 
 export async function isTaskDone(doneWhen: PopupDoneWhen, userId: string, now: Date): Promise<boolean> {
@@ -12,6 +13,8 @@ export async function isTaskDone(doneWhen: PopupDoneWhen, userId: string, now: D
       const work = await mySummaryWork(userId, now);
       return work.every((m) => m.sections.every((s) => s.ready === 0 && s.waiting === 0));
     }
+    case "REVIEW_PLANS":
+      return (await reviewPlansLeft(userId)) === 0;
     default:
       return false;
   }

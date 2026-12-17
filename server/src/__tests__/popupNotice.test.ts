@@ -61,10 +61,18 @@ import {
   type PopupNoticeInput,
 } from "../modules/popup-notices/services/PopupNoticeService";
 import { isTaskDone } from "../modules/popup-notices/services/popupDoneWhen";
+import { reviewPaceForUser } from "../modules/review-program/services/ReviewPaceService";
 
 // D-#913: the task check is the class teacher's meeting work list; stubbed per test here.
 jest.mock("../modules/popup-notices/services/popupDoneWhen", () => ({ isTaskDone: jest.fn(async () => false) }));
 const taskDone = isTaskDone as jest.MockedFunction<typeof isTaskDone>;
+
+// The reviewer's pace line: stubbed per test; the real maths is in reviewPace.test.ts.
+jest.mock("../modules/review-program/services/ReviewPaceService", () => ({
+  reviewPaceForUser: jest.fn(),
+  paceLineBn: (p: { line: string | null }) => p.line,
+}));
+const paceFor = reviewPaceForUser as jest.MockedFunction<typeof reviewPaceForUser>;
 
 jest.setTimeout(120_000);
 
@@ -788,5 +796,47 @@ describe("sender", () => {
     const h = await myPopupHistoryPage(me, {}, NEXT_DAY);
     expect(h.rows.map((r) => r.show.noticeId)).toEqual([b.id, a.id]);
     expect(h.rows[1]).toMatchObject({ choiceLabel: "পড়েছি", live: true });
+  });
+});
+
+describe("review pace token (17 Dec 2026)", () => {
+  afterEach(() => paceFor.mockReset());
+  const paceNotice = {
+    audience: { staff: { classTeachersOnly: true } },
+    titleBn: "গতি {review_pace}",
+    bodyBn: "{নাম}, {পর্যালোচনার_গতি}",
+    repeat: "daily",
+    rules: { closeButton: true },
+  } as Partial<PopupNoticeInput>;
+
+  test("the token is replaced per person; nothing left or a failure gives an empty string; read once per queue call", async () => {
+    const s = await school();
+    const n = await sent(ctxOf(s.office, "OFFICE"), paceNotice);
+    expect(n.recipientCount).toBe(2);
+
+    paceFor.mockImplementation(async (id: string) => ({ line: id === s.c3F ? "বাকি ৩টি" : null }) as never);
+    const mine = await myPopupQueue(ctxOf(s.c3F, "TEACHER"), NOW);
+    expect(mine).toHaveLength(1);
+    expect(mine[0].bodyBn.endsWith(", বাকি ৩টি")).toBe(true);
+    expect(mine[0].titleBn).toBe("গতি বাকি ৩টি");
+    expect(paceFor).toHaveBeenCalledTimes(1);
+
+    const none = await myPopupQueue(ctxOf(s.kgF, "TEACHER"), NOW);
+    expect(none[0].bodyBn.endsWith(", ")).toBe(true);
+    expect(none[0].titleBn).toBe("গতি ");
+
+    paceFor.mockRejectedValue(new Error("boom"));
+    const err = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const failed = await myPopupQueue(ctxOf(s.c3F, "TEACHER"), NEXT_DAY);
+    err.mockRestore();
+    expect(failed).toHaveLength(1);
+    expect(failed[0].titleBn).toBe("গতি ");
+  });
+
+  test("a notice without the token never reads the pace", async () => {
+    const s = await school();
+    await sent(ctxOf(s.office, "OFFICE"), { audience: { staff: { classTeachersOnly: true } } } as Partial<PopupNoticeInput>);
+    expect(await myPopupQueue(ctxOf(s.c3F, "TEACHER"), NOW)).toHaveLength(1);
+    expect(paceFor).not.toHaveBeenCalled();
   });
 });
