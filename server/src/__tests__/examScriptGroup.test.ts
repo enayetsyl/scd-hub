@@ -154,4 +154,20 @@ describe("multi-class handover", () => {
     await expect(GS.receiveScriptBatchGroup(gid, 2, OFFICE)).rejects.toThrow(ExamError);
     await GS.receiveScriptBatchGroup(gid, 3, OFFICE);
   });
+
+  test("group return: the office login is the receiver AND gets the 'returned' notice, not the issuer (owner, 17 Dec 2026)", async () => {
+    const AKMOL = "0000000000000000000000a9";
+    mockUsers.push({ _id: oid(AKMOL), name: "Akmol", role: "OFFICE", active: true });
+    const made = await give([S1(1), S2(1)]);
+    const gid = String(made[0].groupId);
+    await GS.acceptScriptBatchGroup(gid, 2, T1);
+    for (const b of mockBatches) b.status = "SUBMITTED";
+    mockNotes.length = 0;
+    await GS.returnScriptBatchGroup(gid, 2, T1);
+    const ret = mockEvents.filter((e) => e.stage === "CHECK_RETURN");
+    expect(ret.length).toBe(2);
+    expect(ret.every((e) => String(e.toUserId) === AKMOL)).toBe(true);
+    const notice = mockNotes.find((n) => String(n.dedupeKey).startsWith("exam-script-group-returned:"));
+    expect(notice && String(notice.recipientUserId)).toBe(AKMOL);
+  });
 });

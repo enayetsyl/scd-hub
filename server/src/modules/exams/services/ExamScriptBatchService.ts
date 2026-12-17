@@ -500,7 +500,27 @@ async function crossCount(batch: IExamScriptBatch): Promise<number> {
   return n;
 }
 
-/** After submitting, the teacher records the scripts going back to the issuer (CHECK_RETURN /
+/** Who the returned scripts go to (owner ruling 17 Dec 2026: the exam office, not whoever issued the batch):
+ *  1. the exam's named `scriptReceiverUserId`, if active and not the returning teacher;
+ *  2. else the ONE active OFFICE login (if exactly one, and not the returning teacher);
+ *  3. else the batch issuer (the old behaviour). */
+export async function resolveScriptReceiver(
+  examId: string,
+  batch: Pick<IExamScriptBatch, "issuedBy">,
+  actorId: string,
+): Promise<string> {
+  const exam = await Exam.findById(examId);
+  const named = exam?.scriptReceiverUserId ? idStr(exam.scriptReceiverUserId) : null;
+  if (named && named !== actorId) {
+    const u = await User.findById(named);
+    if (u && u.active !== false) return named;
+  }
+  const office = await User.find({ role: "OFFICE", active: true });
+  if (office.length === 1 && idStr(office[0]._id) !== actorId) return idStr(office[0]._id);
+  return idStr(batch.issuedBy);
+}
+
+/** After submitting, the teacher records the scripts going back to the exam office (CHECK_RETURN /
  *  RECHECK_RETURN with their count). Office then acknowledges — the custody chain does the rest. */
 export async function returnScriptBatch(batchId: string, count: number, actorId: string, quiet = false): Promise<IExamScriptBatch> {
   const batch = await ExamScriptBatch.findById(batchId);
@@ -510,13 +530,14 @@ export async function returnScriptBatch(batchId: string, count: number, actorId:
   if (batch.returnCustodyEventId) throw new ExamError("খাতা ফেরতের তথ্য আগেই দেওয়া হয়েছে");
   if (!Number.isInteger(count) || count < 0) throw new ExamError("সংখ্যা সঠিক নয়");
 
+  const receiverId = await resolveScriptReceiver(idStr(batch.examId), batch, actorId);
   const handover = await recordHandover(
     {
       examId: idStr(batch.examId),
       paperId: idStr(batch.paperId),
       stage: batch.round === 1 ? "CHECK_RETURN" : "RECHECK_RETURN",
       itemKind: "ANSWER_SCRIPT",
-      toUserId: idStr(batch.issuedBy),
+      toUserId: receiverId,
       declaredCount: count,
       quiet,
     },

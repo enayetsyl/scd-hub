@@ -20,6 +20,7 @@ import {
   custodyEventsForExam,
   custodyEventsPage,
   myPendingAcknowledgements,
+  canAcceptOnBehalf,
   custodyExceptions,
   type CustodyBalance,
   type StageTally,
@@ -30,6 +31,7 @@ import type { IExamCustodyEvent } from "../models/ExamCustodyEvent";
 import { User } from "../../foundation/models/User";
 import { Class } from "../../foundation/models/Class";
 import { ExamPaper } from "../models/ExamPaper";
+import { ExamCustodyEvent } from "../models/ExamCustodyEvent";
 import { holdersOf } from "../../access-control/services/holders";
 import { pageRef } from "../../../pageRef";
 import { envelopeLineOf } from "../services/ExamEnvelopeService";
@@ -63,6 +65,8 @@ interface CustodyView {
   toName: string | null;
   /** "শ্রেণি ১ · বাংলা" — which paper the handover is for (null for exam-wide rows). */
   paperLabel: string | null;
+  /** Inbox only: the row is addressed to someone else and the caller may accept it for them. */
+  onBehalf: boolean;
 }
 
 const CustodyEventRef = builder.objectRef<CustodyView>("ExamCustodyEvent");
@@ -85,6 +89,10 @@ CustodyEventRef.implement({
       description: "Class and subject of the paper, e.g. শ্রেণি ১ · বাংলা; null when the row has no paper.",
       resolve: (v) => v.paperLabel,
     }),
+    onBehalf: t.boolean({
+      description: "Waiting-on-you list only: true when the row is addressed to someone else and you may accept it on their behalf (script returns). False elsewhere.",
+      resolve: (v) => v.onBehalf,
+    }),
     declaredCount: t.int({ resolve: (v) => v.doc.declaredCount }),
     countedCount: t.int({ nullable: true, resolve: (v) => v.doc.countedCount ?? null }),
     status: t.string({ resolve: (v) => v.doc.status }),
@@ -99,7 +107,7 @@ CustodyEventRef.implement({
   }),
 });
 
-async function decorate(rows: IExamCustodyEvent[]): Promise<CustodyView[]> {
+async function decorate(rows: IExamCustodyEvent[], callerId: string | null = null): Promise<CustodyView[]> {
   const ids = [...new Set(rows.flatMap((r) => [r.fromUserId.toString(), r.toUserId.toString()]))];
   const users = ids.length ? await User.find({ _id: { $in: ids } }) : [];
   const byId = new Map(users.map((u) => [u._id.toString(), u.name as string]));
@@ -121,6 +129,7 @@ async function decorate(rows: IExamCustodyEvent[]): Promise<CustodyView[]> {
     fromName: byId.get(doc.fromUserId.toString()) ?? null,
     toName: byId.get(doc.toUserId.toString()) ?? null,
     paperLabel: doc.paperId ? labelByPaper.get(doc.paperId.toString()) ?? null : null,
+    onBehalf: callerId !== null && doc.toUserId.toString() !== callerId,
   }));
 }
 
@@ -243,7 +252,9 @@ builder.queryField("myPendingCustodyAcknowledgements", (t) =>
     authScopes: { hasPermission: "exam_custody:acknowledge" },
     resolve: async (_root, _args, ctx) => {
       assertCustody(ctx, "exam_custody:acknowledge");
-      return decorate(await myPendingAcknowledgements(ctx.auth!.userId));
+      const me = ctx.auth!.userId;
+      const includeReturnsForOthers = callerHasPermission(ctx.auth!, "exam_results:assign");
+      return decorate(await myPendingAcknowledgements(me, { includeReturnsForOthers }), me);
     },
   }),
 );
@@ -316,7 +327,7 @@ builder.mutationField("acknowledgeExamCustodyHandover", (t) =>
     description:
       "The NAMED RECEIVER confirms with THEIR own count. Equal → ACKNOWLEDGED; different " +
       "→ DISPUTED, keeping both numbers plus a REQUIRED note. Nobody else can acknowledge, " +
-      "not even the giver or a manager. Audited.",
+      "not even the giver or a manager — except that a script RETURN may also be accepted on the office's behalf by an exam_results:assign holder who did not give it. Audited.",
     authScopes: { hasPermission: "exam_custody:acknowledge" },
     args: {
       eventId: t.arg.string({ required: true }),
@@ -326,8 +337,14 @@ builder.mutationField("acknowledgeExamCustodyHandover", (t) =>
     resolve: async (_root, args, ctx) => {
       assertCustody(ctx, "exam_custody:acknowledge");
       try {
+        // Script returns are addressed to the exam office, but an assign holder (Tazkir, the Principal, ...) may
+        // accept for them; the row keeps the named receiver and `acknowledgedBy` is the caller. Never the giver.
+        const pre = await ExamCustodyEvent.findById(args.eventId);
+        const onBehalf =
+          !!pre && canAcceptOnBehalf(pre, ctx.auth!.userId, callerHasPermission(ctx.auth!, "exam_results:assign"));
         const row = await acknowledgeHandover(
           args.eventId, args.countedCount, args.discrepancyNote ?? null, ctx.auth!.userId,
+          onBehalf ? { anyActor: true } : {},
         );
         // MK-3: a script batch's return handover signed here also closes the batch.
         await syncBatchAfterAcknowledge(args.eventId, ctx.auth!.userId);
