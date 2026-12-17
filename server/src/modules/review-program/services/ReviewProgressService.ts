@@ -303,6 +303,22 @@ async function batchState(programId: string, batch: number): Promise<BatchState>
   return { ...base, daily: foldDaily(resolved.filter((g) => keys.has(keyOf(g)))) };
 }
 
+/** Every reviewer's lesson plans decided per Dhaka day in a batch (plans + chapter plans, never questions),
+ *  with the batch target and the first day its pace may look at. Read once per batch by the pace reminder. */
+export async function batchPlanDaily(
+  programId: string,
+  batch: number,
+): Promise<{ targetDate: string | null; windowStartKey: string | null; byReviewer: Map<string, Map<string, number>> }> {
+  const st = await batchState(programId, batch);
+  const byReviewer = new Map<string, Map<string, number>>();
+  for (const [reviewerId, days] of st.daily) {
+    const out = new Map<string, number>();
+    for (const [k, c] of days) if (c.plans + c.chapterPlans > 0) out.set(k, c.plans + c.chapterPlans);
+    byReviewer.set(reviewerId, out);
+  }
+  return { targetDate: st.targetDate, windowStartKey: st.windowStartKey, byReviewer };
+}
+
 // ---------------------------------------------------------------------------
 // Snapshots
 // ---------------------------------------------------------------------------

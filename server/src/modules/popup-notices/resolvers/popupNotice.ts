@@ -140,7 +140,7 @@ const PopupNoticeRef = builder.objectRef<PopupNoticeDTO>("PopupNotice").implemen
     startsAt: t.string({ nullable: true, resolve: (n) => n.startsAt }),
     endsOn: t.exposeString("endsOn"),
     repeat: t.exposeString("repeat"),
-    doneWhen: t.string({ nullable: true, description: "MEETING_SUMMARIES = ends per person when the task is done (D-#913).", resolve: (n) => n.doneWhen }),
+    doneWhen: t.string({ nullable: true, description: "MEETING_SUMMARIES | REVIEW_PLANS = ends per person when the task is done (D-#913).", resolve: (n) => n.doneWhen }),
     perChild: t.exposeBoolean("perChild", { description: "One answer per child (guardians only, 2+ CHOICE buttons)." }),
     status: t.exposeString("status"),
     displayStatus: t.exposeString("displayStatus", { description: "DRAFT | SCHEDULED | LIVE | ENDED | WITHDRAWN — derived from the dates." }),
@@ -396,7 +396,7 @@ const NoticeInput = builder.inputType("PopupNoticeInput", {
     perChild: t.boolean({ required: false, description: "One answer per child (guardians only, 2+ CHOICE buttons). Omitted on a re-save = keep." }),
     doneWhen: t.string({
       required: false,
-      description: "MEETING_SUMMARIES = closing does not finish it; it ends per person when their class-teacher summaries are written (D-#913). Staff only. Omitted on a re-save = keep.",
+      description: "MEETING_SUMMARIES (closing does not finish it; ends per person when their class-teacher summaries are written, D-#913) | REVIEW_PLANS (ends when they have no lesson plan left to review). Staff only. Omitted on a re-save = keep.",
     }),
   }),
 });

@@ -38,8 +38,9 @@ export type PopupRepeat = (typeof POPUP_REPEATS)[number];
  *   MEETING_SUMMARIES  no child of theirs is left without a class-teacher summary in any
  *                      open parents' meeting (mySummaryWork: nothing READY or WAITING). A
  *                      teacher who is no longer anyone's class teacher is done too.
+ *   REVIEW_PLANS       the reviewer has no lesson plan left to review (the hub's PLAN rows).
  */
-export const POPUP_DONE_WHENS = ["MEETING_SUMMARIES"] as const;
+export const POPUP_DONE_WHENS = ["MEETING_SUMMARIES", "REVIEW_PLANS"] as const;
 export type PopupDoneWhen = (typeof POPUP_DONE_WHENS)[number];
 
 export const POPUP_ACTION_KINDS = ["ACK", "CHOICE", "OPEN_SCREEN", "OPEN_LINK"] as const;
