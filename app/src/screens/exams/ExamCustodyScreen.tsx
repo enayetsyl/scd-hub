@@ -159,6 +159,7 @@ export default function ExamCustodyScreen({ route }: Props): React.ReactElement 
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: space(2) }}>
         <View style={{ flexShrink: 1 }}>
           <Body style={{ fontWeight: "700" }}>{custodyStageLabel(e.stage)}</Body>
+          {e.paperLabel ? <Body>{e.paperLabel}</Body> : null}
           <Muted>
             {custodyItemKindLabel(e.itemKind)} · {e.fromName ?? "—"} → {e.toName ?? "—"}
           </Muted>

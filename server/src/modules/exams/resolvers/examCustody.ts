@@ -10,7 +10,7 @@
  */
 import { builder } from "../../../schema";
 import { ForbiddenError } from "../../../middleware/authz";
-import { callerHasPermission, CUSTODY_STAGES, CUSTODY_ITEM_KINDS } from "@scd/shared";
+import { callerHasPermission, CUSTODY_STAGES, CUSTODY_ITEM_KINDS, subjectLabel } from "@scd/shared";
 import type { AppContext } from "../../../context";
 import {
   recordHandover,
@@ -28,6 +28,8 @@ import { ExamError } from "../services/ExamService";
 import { syncBatchAfterAcknowledge, syncBatchAfterCancel } from "../services/ExamScriptBatchService";
 import type { IExamCustodyEvent } from "../models/ExamCustodyEvent";
 import { User } from "../../foundation/models/User";
+import { Class } from "../../foundation/models/Class";
+import { ExamPaper } from "../models/ExamPaper";
 import { holdersOf } from "../../access-control/services/holders";
 import { pageRef } from "../../../pageRef";
 import { envelopeLineOf } from "../services/ExamEnvelopeService";
@@ -59,6 +61,8 @@ interface CustodyView {
   doc: IExamCustodyEvent;
   fromName: string | null;
   toName: string | null;
+  /** "শ্রেণি ১ · বাংলা" — which paper the handover is for (null for exam-wide rows). */
+  paperLabel: string | null;
 }
 
 const CustodyEventRef = builder.objectRef<CustodyView>("ExamCustodyEvent");
@@ -76,6 +80,11 @@ CustodyEventRef.implement({
     fromName: t.string({ nullable: true, resolve: (v) => v.fromName }),
     toUserId: t.string({ resolve: (v) => v.doc.toUserId.toString() }),
     toName: t.string({ nullable: true, resolve: (v) => v.toName }),
+    paperLabel: t.string({
+      nullable: true,
+      description: "Class and subject of the paper, e.g. শ্রেণি ১ · বাংলা; null when the row has no paper.",
+      resolve: (v) => v.paperLabel,
+    }),
     declaredCount: t.int({ resolve: (v) => v.doc.declaredCount }),
     countedCount: t.int({ nullable: true, resolve: (v) => v.doc.countedCount ?? null }),
     status: t.string({ resolve: (v) => v.doc.status }),
@@ -94,10 +103,24 @@ async function decorate(rows: IExamCustodyEvent[]): Promise<CustodyView[]> {
   const ids = [...new Set(rows.flatMap((r) => [r.fromUserId.toString(), r.toUserId.toString()]))];
   const users = ids.length ? await User.find({ _id: { $in: ids } }) : [];
   const byId = new Map(users.map((u) => [u._id.toString(), u.name as string]));
+  const paperIds = [...new Set(rows.map((r) => r.paperId?.toString()).filter((x): x is string => !!x))];
+  const papers = paperIds.length ? await ExamPaper.find({ _id: { $in: paperIds } }).select("classId subject").lean() : [];
+  const classIds = [...new Set(papers.map((p) => p.classId.toString()))];
+  const classes = classIds.length ? await Class.find({ _id: { $in: classIds } }).select("nameBn level").lean() : [];
+  const classById = new Map(classes.map((c) => [c._id.toString(), c]));
+  const labelByPaper = new Map(
+    papers.map((p) => {
+      const c = classById.get(p.classId.toString());
+      const cls = c?.nameBn ?? null;
+      const subj = subjectLabel(p.subject, c?.level ?? null);
+      return [p._id.toString(), cls ? `${cls} · ${subj}` : subj];
+    }),
+  );
   return rows.map((doc) => ({
     doc,
     fromName: byId.get(doc.fromUserId.toString()) ?? null,
     toName: byId.get(doc.toUserId.toString()) ?? null,
+    paperLabel: doc.paperId ? labelByPaper.get(doc.paperId.toString()) ?? null : null,
   }));
 }
 
