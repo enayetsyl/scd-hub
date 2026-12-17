@@ -20,6 +20,7 @@ import {
   refreshPaperScalesFromQuestionPapers,
   type RefreshScaleResult,
   setExamRecheckMode,
+  setExamScriptReceiver,
   type SetupPapersResult,
   examById,
   papersForExam,
@@ -264,6 +265,25 @@ builder.mutationField("setExamRecheckMode", (t) =>
       if (!EXAM_RECHECK_MODES.includes(args.mode as never)) throw new ForbiddenError("অজানা রিচেকের নিয়ম");
       try {
         const exam = await setExamRecheckMode(args.examId, args.mode as never, ctx.auth!.userId);
+        return toShape(exam as unknown as ExamRowLike);
+      } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+builder.mutationField("setExamScriptReceiver", (t) =>
+  t.field({
+    type: ExamRef,
+    description:
+      "Name who receives teachers' returned answer scripts for this exam (null clears it, then the single " +
+      "Office login is used). The receiver must be an active login holding exam_custody:acknowledge. " +
+      "Office/Principal (exam_results:settings). Audited.",
+    authScopes: { hasPermission: "exam_results:settings" },
+    args: { examId: t.arg.string({ required: true }), userId: t.arg.string({ required: false }) },
+    resolve: async (_root, args, ctx) => {
+      assertExamManager(ctx);
+      try {
+        const exam = await setExamScriptReceiver(args.examId, args.userId || null, ctx.auth!.userId);
         return toShape(exam as unknown as ExamRowLike);
       } catch (err) { rethrow(err); }
     },
