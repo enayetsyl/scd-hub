@@ -25,6 +25,7 @@
  *   - Guardian read (AS-T5): `guardian:read_child` + assertGuardianOfStudent
  *     (the GP-1 link gate) — AJ-8.
  */
+import { isValidObjectId } from "mongoose";
 import { builder } from "../../../schema";
 import { pageRef } from "../../../pageRef";
 import type { GuardianWorkClaimView } from "../services/WorkClaimView";
@@ -1824,6 +1825,8 @@ builder.queryField("assignmentOpenRecords", (t) =>
     },
     resolve: async (_root, args, ctx) => {
       if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
+      // "" / a bad id = no section picked yet (GlitchTip #22): nothing to list, never a CastError.
+      if (!isValidObjectId(args.sectionId) || !isValidObjectId(args.classId)) return [];
       await assertCanRead(ctx, args.sectionId, args.classId, undefined, AS_READ);
       const rows = await listOpenAsRecordsSvc(args.sectionId, args.states as LifecycleState[]);
       // Per-item subject-readability: drop items the caller may not open (a
@@ -1874,6 +1877,7 @@ builder.queryField("assignmentItemTallies", (t) =>
     },
     resolve: async (_root, args, ctx) => {
       if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
+      if (!isValidObjectId(args.sectionId) || !isValidObjectId(args.classId)) return [];
       await assertCanRead(ctx, args.sectionId, args.classId, undefined, AS_READ);
       // Same scope as assignmentOpenRecords above (D-#388) — the counts must cover
       // exactly the cards the caller can see, folded ones included.
