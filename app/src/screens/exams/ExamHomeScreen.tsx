@@ -154,6 +154,8 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
           <Body style={{ fontWeight: "700", fontSize: 18 }}>{STR.sbdHomeTitle}</Body>
           {boardQ.fetching && !boardQ.data ? (
             <Loader label={STR.loading} />
+          ) : boardQ.error ? (
+            <Notice message={friendlyError(boardQ.error)} tone="danger" />
           ) : (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
               <Badge text={`${STR.sbdHomeLeft}: ${bnNum(boardLeft)}`} tone={boardLeft > 0 ? "warn" : "ok"} />

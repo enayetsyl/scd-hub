@@ -25,7 +25,7 @@ import { Badge, Body, Button, Card, Chip, Divider, Field, Loader, Muted, Notice,
 import { useAuth } from "../../auth/AuthContext";
 import { friendlyError } from "../../lib/errors";
 import { STR, bnNum, examTermLabel, routineSubjectLabel } from "../../lib/labels";
-import { LATE_DAYS, heldBatches, holderText, leftLabel, matchesSearch, phaseLabel, phaseTone, problemsOf, roundShort, type ProblemKind } from "../../lib/examBoardView";
+import { heldBatches, holderText, leftLabel, matchesSearch, phaseLabel, phaseTone, problemsOf, roundShort, type ProblemKind } from "../../lib/examBoardView";
 import { space } from "../../theme/tokens";
 import type { ExamsStackParamList } from "../../navigation/types";
 
@@ -67,6 +67,10 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
   const [search, setSearch] = useState("");
   const [workLeftOnly, setWorkLeftOnly] = useState(false);
   const [openPaperId, setOpenPaperId] = useState<string | null>(route.params?.paperId ?? null);
+  /** Arriving from a paper card on the Exam home: show just that paper (expanded) until "show all". */
+  const [onlyPaperId, setOnlyPaperId] = useState<string | null>(route.params?.paperId ?? null);
+  /** Remind feedback, shown next to the batch it is about. */
+  const [notes, setNotes] = useState<Record<string, { text: string; ok: boolean }>>({});
   const [cancelId, setCancelId] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -78,12 +82,13 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
     () =>
       rows.filter(
         (r) =>
+          (!onlyPaperId || r.paperId === onlyPaperId) &&
           matchesSearch(r, search, subjectName) &&
-          (!workLeftOnly || r.workLeft) &&
+          (tab !== "SUBJECT" || !workLeftOnly || r.workLeft) &&
           (tab !== "PROBLEMS" || problemsOf(r).length > 0),
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rows, search, workLeftOnly, tab],
+    [rows, search, workLeftOnly, tab, onlyPaperId],
   );
 
   function refresh(): void {
@@ -95,8 +100,8 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
     setError(null); setOk(null); setBusy(true);
     const res = await remindBatch({ batchId });
     setBusy(false);
-    if (res.error) return setError(friendlyError(res.error));
-    setOk(res.data?.remindExamScriptBatch ? STR.sbdReminded : STR.sbdRemindedToday);
+    if (res.error) return setNotes((n) => ({ ...n, [batchId]: { text: friendlyError(res.error!), ok: false } }));
+    setNotes((n) => ({ ...n, [batchId]: { text: res.data?.remindExamScriptBatch ? STR.sbdReminded : STR.sbdRemindedToday, ok: true } }));
   }
 
   async function onTakeBack(batchId: string): Promise<void> {
@@ -156,7 +161,7 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
                 key={e.id}
                 label={`${e.name} · ${examTermLabel(e.term)}`}
                 selected={e.id === examId}
-                onPress={() => { setSelectedExam(e.id); setOpenPaperId(null); }}
+                onPress={() => { setSelectedExam(e.id); setOpenPaperId(null); setOnlyPaperId(null); }}
               />
             ))}
           </View>
@@ -183,6 +188,8 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
       {tab === "TEACHER" ? (
         teacherQ.fetching && !teacherQ.data ? (
           <Loader label={STR.loading} />
+        ) : teacherQ.error ? (
+          <Notice message={friendlyError(teacherQ.error)} tone="danger" />
         ) : teachers.length === 0 ? (
           <Muted>{STR.sbdNoTeachers}</Muted>
         ) : (
@@ -209,8 +216,14 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
                       <Button title={STR.sbdRemind} variant="secondary" onPress={() => onRemind(b.batchId)} disabled={busy} />
                     </View>
                   ) : null}
+                  {notes[b.batchId] ? <Notice message={notes[b.batchId].text} tone={notes[b.batchId].ok ? "ok" : "danger"} /> : null}
                 </View>
               ))}
+              {t.atOffice.length > 0 ? (
+                <Muted style={{ marginTop: space(3) }}>
+                  {STR.sbdAtOffice}: {t.atOffice.map((b) => `${b.className ?? "—"} ${routineSubjectLabel(b.subject, b.classLevel)}`).join(", ")}
+                </Muted>
+              ) : null}
               {t.done.length > 0 ? (
                 <Muted style={{ marginTop: space(3) }}>
                   {STR.sbdDoneBatches}: {t.done.map((b) => `${b.className ?? "—"} ${routineSubjectLabel(b.subject, b.classLevel)}`).join(", ")}
@@ -225,6 +238,11 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
         <Muted>{tab === "PROBLEMS" ? STR.sbdNoProblems : STR.sbdNoMatch}</Muted>
       ) : (
         <>
+          {onlyPaperId ? (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
+              <Chip label={STR.sbdShowAll} onPress={() => setOnlyPaperId(null)} />
+            </View>
+          ) : null}
           <Muted>{bnNum(shown.length)}{STR.sbdCount}</Muted>
           {shown.map((r) => (
             <PaperCard
@@ -237,6 +255,7 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
               onToggle={() => setOpenPaperId((cur) => (cur === r.paperId ? null : r.paperId))}
               onOpenBatches={() => openBatches(r)}
               onRemind={onRemind}
+              notes={notes}
               takeBackBox={takeBackBox}
             />
           ))}
@@ -249,7 +268,9 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
 function problemText(kind: ProblemKind, row: ScriptBoardRowT): string {
   if (kind === "DIFFERENCES") return `${bnNum(row.openDifferences)} ${STR.sbdDiffs}`;
   if (kind === "CUSTODY") return STR.sbdCustodyBad;
-  return `${STR.sbdLateHold} (${bnNum(LATE_DAYS)}+ ${STR.sbdDays})`;
+  if (kind === "BLOCKED") return row.blockedReason ? `${STR.sbpBlocked}: ${row.blockedReason}` : STR.sbpBlocked;
+  if (kind === "RECEIVE") return STR.sblReceive;
+  return STR.sbdLateHold;
 }
 
 interface PaperCardProps {
@@ -261,10 +282,11 @@ interface PaperCardProps {
   onToggle: () => void;
   onOpenBatches: () => void;
   onRemind: (batchId: string) => void;
+  notes: Record<string, { text: string; ok: boolean }>;
   takeBackBox: (b: ScriptBoardBatchT) => React.ReactElement;
 }
 
-function PaperCard({ row, expanded, showProblems, canAct, busy, onToggle, onOpenBatches, onRemind, takeBackBox }: PaperCardProps): React.ReactElement {
+function PaperCard({ row, expanded, showProblems, canAct, busy, onToggle, onOpenBatches, onRemind, notes, takeBackBox }: PaperCardProps): React.ReactElement {
   const title = `${row.className ?? "—"} · ${routineSubjectLabel(row.subject, row.classLevel)}`;
   const held = heldBatches(row);
   const problems = problemsOf(row);
@@ -276,6 +298,13 @@ function PaperCard({ row, expanded, showProblems, canAct, busy, onToggle, onOpen
           <Badge text={phaseLabel(row.phase)} tone={phaseTone(row.phase)} />
         </View>
         <Muted>{bnNum(row.students)} {STR.sbdStudents}</Muted>
+        {!row.tabulated
+          ? row.rounds
+              .filter((r) => r.notGivenOut > 0 && (r.round < 3 || r.assigned > 0))
+              .map((r) => (
+                <Muted key={r.round}>{roundShort(r.round)}: {STR.sbdNotGiven}: {bnNum(r.notGivenOut)}</Muted>
+              ))
+          : null}
         {(held.length ? held : row.batches).map((b) => (
           <Muted key={b.batchId}>{holderText(b)}</Muted>
         ))}
@@ -298,11 +327,12 @@ function PaperCard({ row, expanded, showProblems, canAct, busy, onToggle, onOpen
               <Muted>
                 {bnNum(b.saved)}/{bnNum(b.students)} · {b.left ? leftLabel(b.left) : STR.sbdDoneBatches} · {bnNum(b.daysHeld)} {STR.sbdDays}
               </Muted>
-              {canAct && b.left ? (
+              {canAct && b.left && !b.returnRecorded ? (
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
                   <Button title={STR.sbdRemind} variant="secondary" onPress={() => onRemind(b.batchId)} disabled={busy} />
                 </View>
               ) : null}
+              {notes[b.batchId] ? <Notice message={notes[b.batchId].text} tone={notes[b.batchId].ok ? "ok" : "danger"} /> : null}
               {canAct && (b.status === "ISSUED" || b.status === "ACCEPTED") ? takeBackBox(b) : null}
             </View>
           ))}

@@ -15,6 +15,8 @@ const phaseLabels = (): Record<string, string> => ({
   DIFFERENCES_OPEN: STR.sbpDiff,
   SCRIPTS_BACK_DUE: STR.sbpBack,
   AWAITING_NEXT: STR.sbpNext,
+  REST_NOT_GIVEN: STR.sbpRest,
+  BLOCKED: STR.sbpBlocked,
   READY: STR.sbpReady,
   TABULATED: STR.sbpTab,
 });
@@ -27,6 +29,8 @@ const PHASE_TONE: Record<string, PhaseTone> = {
   DIFFERENCES_OPEN: "danger",
   SCRIPTS_BACK_DUE: "warn",
   AWAITING_NEXT: "warn",
+  REST_NOT_GIVEN: "warn",
+  BLOCKED: "danger",
   READY: "ok",
   TABULATED: "ok",
 };
@@ -40,6 +44,7 @@ const leftLabels = (): Record<string, string> => ({
   CHECK: STR.sblCheck,
   HAND_IN: STR.sblHandIn,
   RETURN_SCRIPTS: STR.sblReturn,
+  RECEIVE: STR.sblReceive,
 });
 export const leftLabel = (left: string | null): string => (left ? leftLabels()[left] ?? left : "");
 
@@ -55,8 +60,9 @@ export function holderText(b: ScriptBoardBatchT): string {
   return `${roundShort(b.round)}: ${who}${done} ${bnNum(b.saved)}/${bnNum(b.students)}`;
 }
 
-/** Batches still with a teacher (not back at Office). */
-export const heldBatches = (row: ScriptBoardRowT): ScriptBoardBatchT[] => row.batches.filter((b) => b.left !== null);
+/** Batches still with a teacher (not back at Office, and not waiting on Office's receive). */
+export const heldBatches = (row: ScriptBoardRowT): ScriptBoardBatchT[] =>
+  row.batches.filter((b) => b.left !== null && b.left !== "RECEIVE");
 
 /** The one-line "এখন: ২য় দেখা — রহিম" for a paper (phase + the names of who holds it). */
 export function nowLine(row: ScriptBoardRowT): string {
@@ -65,7 +71,7 @@ export function nowLine(row: ScriptBoardRowT): string {
   return names.length ? `${base} — ${names.join(", ")}` : base;
 }
 
-export type ProblemKind = "DIFFERENCES" | "CUSTODY" | "LATE";
+export type ProblemKind = "DIFFERENCES" | "CUSTODY" | "BLOCKED" | "RECEIVE" | "LATE";
 
 /** Why a paper is on the "সমস্যা" tab (empty = no problem). */
 export function problemsOf(row: ScriptBoardRowT): ProblemKind[] {
@@ -73,6 +79,8 @@ export function problemsOf(row: ScriptBoardRowT): ProblemKind[] {
   const out: ProblemKind[] = [];
   if (row.openDifferences > 0) out.push("DIFFERENCES");
   if (row.custodyIssues > 0) out.push("CUSTODY");
+  if (row.phase === "BLOCKED") out.push("BLOCKED");
+  if (row.batches.some((b) => b.left === "RECEIVE")) out.push("RECEIVE");
   if (heldBatches(row).some((b) => b.daysHeld > LATE_DAYS)) out.push("LATE");
   return out;
 }
