@@ -10,7 +10,7 @@ import { AI_PROJECT_FILES_PAGE, DELETE_AI_PROJECT_FILE, REREAD_AI_PROJECT_FILE, 
 import { Card, Body, Muted, Button, Notice, Loader, ErrorBanner, Badge } from "../../components/ui";
 import { Pager } from "../../components/Pager";
 import { usePageState } from "../../lib/paging";
-import { FILE_VIEW_SUPPORTED, openStoredFile, pickAndUploadAiWorkspaceFile } from "../../lib/files";
+import { FILE_VIEW_SUPPORTED, fileOpenErrorText, openStoredFile, pickAndUploadAiWorkspaceFile } from "../../lib/files";
 import { useConfirm } from "../../state/ConfirmContext";
 import { useToast } from "../../state/ToastContext";
 import { STR } from "../../lib/labels";
@@ -76,7 +76,7 @@ function FileCard({ f, canEdit, onViewText, onChanged }: { f: AiProjectFileT; ca
             <Button title={STR.awReadGemini} variant="secondary" loading={busy} onPress={() => void run(reread({ fileId: f.id, mode: "gemini" }))} />
           </>
         ) : null}
-        {FILE_VIEW_SUPPORTED && f.storedFileId ? <Button title={STR.awOpenOriginal} variant="secondary" onPress={() => void openStoredFile(f.storedFileId!)} /> : null}
+        {FILE_VIEW_SUPPORTED && f.storedFileId ? <Button title={STR.awOpenOriginal} variant="secondary" onPress={() => void openStoredFile(f.storedFileId!).catch((e) => toast.show(fileOpenErrorText(e), "danger"))} /> : null}
         {canEdit && f.status !== "processing" ? <Button title={STR.awDelete} variant="danger" loading={busy} onPress={() => void onDelete()} /> : null}
       </View>
     </Card>

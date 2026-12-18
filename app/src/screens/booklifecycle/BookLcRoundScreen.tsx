@@ -35,7 +35,8 @@ import { QueryGate } from "../../components/QueryGate";
 import { useAuth } from "../../auth/AuthContext";
 import { useConfirm } from "../../state/ConfirmContext";
 import { friendlyError } from "../../lib/errors";
-import { openStoredFile } from "../../lib/files";
+import { fileOpenErrorText, openStoredFile } from "../../lib/files";
+import { useToast } from "../../state/ToastContext";
 import { downloadBookLcMemo, downloadBookLcTranscriptionPack, pickBookLcFile, postBookLc, readPickedText } from "../../lib/bookLcFiles";
 import { BL_UPLOAD_TRANSCRIPTION } from "../../graphql/bookLifecycleEdit";
 import { usePullRefresh } from "../../lib/useRefresh";
@@ -57,6 +58,7 @@ function CheckRow({ mark, onCheck, canCheck }: { mark: BlMarkT | { checkedAt: st
 }
 
 export default function BookLcRoundScreen({ route }: Props): React.ReactElement {
+  const toast = useToast();
   const { roundId } = route.params;
   const { can } = useAuth();
   const { confirmAction } = useConfirm();
@@ -210,8 +212,8 @@ export default function BookLcRoundScreen({ route }: Props): React.ReactElement 
             {r.memoPdfFileId ? (
               <Card style={{ marginTop: space(3) }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
-                  <Button title={BL.memoPdf} variant="secondary" onPress={() => void openStoredFile(r.memoPdfFileId!)} />
-                  {r.bookPdfFileId ? <Button title={`${BL.bookPdf} (${r.packetScope === "changed" ? BL.scopeChanged : BL.scopeWhole})`} variant="secondary" onPress={() => void openStoredFile(r.bookPdfFileId!)} /> : null}
+                  <Button title={BL.memoPdf} variant="secondary" onPress={() => void openStoredFile(r.memoPdfFileId!).catch((e) => toast.show(fileOpenErrorText(e), "danger"))} />
+                  {r.bookPdfFileId ? <Button title={`${BL.bookPdf} (${r.packetScope === "changed" ? BL.scopeChanged : BL.scopeWhole})`} variant="secondary" onPress={() => void openStoredFile(r.bookPdfFileId!).catch((e) => toast.show(fileOpenErrorText(e), "danger"))} /> : null}
                   {Platform.OS === "web" ? <Button title={`${BL.memo} .md`} variant="ghost" onPress={() => void downloadBookLcMemo(r.id, `memo-${r.memoNo}.md`)} /> : null}
                 </View>
               </Card>
@@ -241,7 +243,7 @@ export default function BookLcRoundScreen({ route }: Props): React.ReactElement 
                 {r.scanFileIds.length ? (
                   <ChipRow>
                     {r.scanFileIds.map((s, i) => (
-                      <Chip key={s} label={`${BL.scans} ${bnNum(i + 1)}`} onPress={() => void openStoredFile(s)} />
+                      <Chip key={s} label={`${BL.scans} ${bnNum(i + 1)}`} onPress={() => void openStoredFile(s).catch((e) => toast.show(fileOpenErrorText(e), "danger"))} />
                     ))}
                   </ChipRow>
                 ) : (

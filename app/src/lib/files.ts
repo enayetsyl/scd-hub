@@ -33,6 +33,11 @@ export const FILE_VIEW_SUPPORTED = Platform.OS === "web" || Platform.OS === "and
 
 export class FileUploadError extends Error {}
 
+/** The words to show when opening a stored file fails: our own Bangla message, else a generic one (GlitchTip #62). */
+export function fileOpenErrorText(e: unknown): string {
+  return e instanceof FileUploadError && e.message ? e.message : STR.errGeneric;
+}
+
 /**
  * The filename for a React Native FormData file part. RN 0.74 sends it twice —
  * `filename="<name>"; filename*=utf-8''<encodeURI(name)>` — and encodeURI leaves
