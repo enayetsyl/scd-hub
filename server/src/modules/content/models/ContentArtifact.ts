@@ -9,7 +9,7 @@
  */
 import { Schema, model, Document, Types } from "mongoose";
 import type { DocType, CurationTag, ReviewStatus } from "@scd/shared";
-import { DOC_TYPES, CURATION_TAGS, REVIEW_STATUSES } from "@scd/shared";
+import { DOC_TYPES, CURATION_TAGS, REVIEW_STATUSES, PLAN_DOC_TYPES } from "@scd/shared";
 
 export interface IContentArtifact extends Document {
   _id: Types.ObjectId;
@@ -139,3 +139,14 @@ ContentArtifactSchema.index({ "envelopeJson.payload.qid": 1, current: 1 });
 ContentArtifactSchema.index({ importBatchId: 1 }, { sparse: true });
 
 export const ContentArtifact = model<IContentArtifact>("ContentArtifact", ContentArtifactSchema);
+
+/**
+ * Add "no RETIRED PLAN" to a browse filter (owner ruling 18 Dec 2026: hidden Nursery/KG English plans).
+ * Plans (chapter_plan / session_plan) with `retiredAt` set drop out; every other doc type is untouched
+ * (question retirement has its own readers). Pushes onto `$and`, so it never clobbers another gate.
+ */
+export function hideRetiredPlans(filter: Record<string, unknown>): void {
+  const ands = (filter.$and as Record<string, unknown>[] | undefined) ?? [];
+  ands.push({ $or: [{ docType: { $nin: [...PLAN_DOC_TYPES] } }, { retiredAt: null }] });
+  filter.$and = ands;
+}
