@@ -8,7 +8,8 @@ import { useQuery } from "urql";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { REFERENCE_PAPER_PAGE_QUERY } from "../../graphql/examPapers";
 import { Button, ErrorBanner, Muted, Screen } from "../../components/ui";
-import { openStoredFile } from "../../lib/files";
+import { fileOpenErrorText, openStoredFile } from "../../lib/files";
+import { useToast } from "../../state/ToastContext";
 import { friendlyError } from "../../lib/errors";
 import { STR, bnNum } from "../../lib/labels";
 import type { ExamPapersStackParamList } from "../../navigation/types";
@@ -46,6 +47,7 @@ function Page({ paperId, page, width, aspect }: { paperId: string; page: number;
 }
 
 export default function ReferencePaperReaderScreen({ route, navigation }: Props): React.ReactElement {
+  const toast = useToast();
   const { paperId, title, pageCount, pageAspect, sourceFileId } = route.params;
   const { width } = useWindowDimensions();
   const [zoomIdx, setZoomIdx] = useState(0);
@@ -58,7 +60,7 @@ export default function ReferencePaperReaderScreen({ route, navigation }: Props)
     <Screen padded={false} bleed>
       <ScrollView contentContainerStyle={{ padding: space(4), alignItems: zoom === 1 ? "center" : "flex-start" }}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginBottom: space(3), alignSelf: "stretch", justifyContent: "center" }}>
-          {sourceFileId ? <Button title={STR.epOpenOriginal} variant="secondary" onPress={() => void openStoredFile(sourceFileId)} /> : null}
+          {sourceFileId ? <Button title={STR.epOpenOriginal} variant="secondary" onPress={() => void openStoredFile(sourceFileId).catch((e) => toast.show(fileOpenErrorText(e), "danger"))} /> : null}
           <Button title="−" variant="ghost" disabled={zoomIdx === 0} onPress={() => setZoomIdx(zoomIdx - 1)} />
           <Button title="＋" variant="ghost" disabled={zoomIdx === ZOOMS.length - 1} onPress={() => setZoomIdx(zoomIdx + 1)} />
         </View>

@@ -15,7 +15,8 @@ import { QueryGate } from "../../components/QueryGate";
 import { useAuth } from "../../auth/AuthContext";
 import { useConfirm } from "../../state/ConfirmContext";
 import { friendlyError } from "../../lib/errors";
-import { openStoredFile } from "../../lib/files";
+import { fileOpenErrorText, openStoredFile } from "../../lib/files";
+import { useToast } from "../../state/ToastContext";
 import { downloadBookLcMaster, pickBookLcFile, postBookLc } from "../../lib/bookLcFiles";
 import type { BookLcStackParamList } from "../../navigation/types";
 import { space } from "../../theme";
@@ -27,6 +28,7 @@ type Props = NativeStackScreenProps<BookLcStackParamList, "BookLcVersion">;
 const ROLE_BN: Record<string, string> = { master_md: "মাস্টার .md", master_docx: "মাস্টার DOCX", master_pdf: "মাস্টার PDF", edition: "সংস্করণ-ফাইল" };
 
 export default function BookLcVersionScreen({ route }: Props): React.ReactElement {
+  const toast = useToast();
   const { versionId } = route.params;
   const { can } = useAuth();
   const { confirmAction } = useConfirm();
@@ -121,7 +123,7 @@ export default function BookLcVersionScreen({ route }: Props): React.ReactElemen
 
             <SectionTitle>{BL.files}</SectionTitle>
             {v.files.map((f, i) => (
-              <Card key={i} style={{ marginBottom: space(2) }} onPress={() => void openStoredFile(f.fileId)}>
+              <Card key={i} style={{ marginBottom: space(2) }} onPress={() => void openStoredFile(f.fileId).catch((e) => toast.show(fileOpenErrorText(e), "danger"))}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), alignItems: "center" }}>
                   <Body>
                     {ROLE_BN[f.role] ?? f.role}
@@ -148,7 +150,7 @@ export default function BookLcVersionScreen({ route }: Props): React.ReactElemen
               v.changes.map((c, i) => (
                 <Card key={i} style={{ marginBottom: space(2) }}>
                   <Muted>
-                    {c.chapterKey} · {c.where || "—"} {c.page ? `· পৃ. ${c.page}` : ""} · {c.refs.join(", ")} · {c.route}
+                    {c.chapterKey} · {c.where || "—"} {c.page ? `· পৃ. ${c.page}` : ""} · {(c.refs ?? []).join(", ")} · {c.route}
                     {c.sacred ? " · কুরআন/হাদিস/দোয়া" : ""}
                   </Muted>
                   <Body>

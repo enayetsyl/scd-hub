@@ -15,7 +15,8 @@ import { Pager } from "../../components/Pager";
 import { useAuth } from "../../auth/AuthContext";
 import { friendlyError } from "../../lib/errors";
 import { usePullRefresh } from "../../lib/useRefresh";
-import { openStoredFile } from "../../lib/files";
+import { fileOpenErrorText, openStoredFile } from "../../lib/files";
+import { useToast } from "../../state/ToastContext";
 import type { BookLcStackParamList } from "../../navigation/types";
 import { space } from "../../theme";
 import { BL, SOURCE_LABEL, VIA_LABEL } from "./blStrings";
@@ -25,6 +26,7 @@ type Props = NativeStackScreenProps<BookLcStackParamList, "BookLcFeedback">;
 const FILTERS: (string | null)[] = ["open", "with_reviewer", "accepted", "applied", "rejected", null];
 
 export default function BookLcFeedbackScreen({ route }: Props): React.ReactElement {
+  const toast = useToast();
   const { bookId } = route.params;
   const { can } = useAuth();
   const manage = can("book_lifecycle:manage");
@@ -93,7 +95,7 @@ export default function BookLcFeedbackScreen({ route }: Props): React.ReactEleme
             {f.rulingVerdict ? <Muted>{`${BL.ruledBy}: ${f.rulingVerdict}${f.rulingNoteBn ? ` — ${f.rulingNoteBn}` : ""}${f.rulingFromPaper ? ` · ${BL.stampPaper}` : ""}`}</Muted> : null}
             {f.rejectReasonBn ? <Muted>{`${BL.reject}: ${f.rejectReasonBn}`}</Muted> : null}
             {f.duplicateOfCode ? <Muted>{`${BL.duplicate}: ${f.duplicateOfCode}`}</Muted> : null}
-            {f.scanFileId ? <Button title={BL.scans} variant="ghost" onPress={() => void openStoredFile(f.scanFileId!)} /> : null}
+            {f.scanFileId ? <Button title={BL.scans} variant="ghost" onPress={() => void openStoredFile(f.scanFileId!).catch((e) => toast.show(fileOpenErrorText(e), "danger"))} /> : null}
             {manage && f.status === "open" ? (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
                 <Button title={BL.toReviewer} variant="secondary" onPress={() => void act([f.id], "needs_reviewer")} />

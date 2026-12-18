@@ -13,7 +13,8 @@ import { Pager } from "../../components/Pager";
 import { useAuth } from "../../auth/AuthContext";
 import { friendlyError } from "../../lib/errors";
 import { usePullRefresh } from "../../lib/useRefresh";
-import { openStoredFile } from "../../lib/files";
+import { fileOpenErrorText, openStoredFile } from "../../lib/files";
+import { useToast } from "../../state/ToastContext";
 import { pickBookLcFile, postBookLc } from "../../lib/bookLcFiles";
 import { bnNum, classLevelLabel, subjectLabel } from "../../lib/labels";
 import type { BookLcStackParamList } from "../../navigation/types";
@@ -25,6 +26,7 @@ type Props = NativeStackScreenProps<BookLcStackParamList, "BookLcBook">;
 type Tab = "versions" | "rounds" | "decisions" | "drafts" | "history";
 
 export default function BookLcBookScreen({ navigation, route }: Props): React.ReactElement {
+  const toast = useToast();
   const { bookId } = route.params;
   const { can } = useAuth();
   const manage = can("book_lifecycle:manage");
@@ -128,7 +130,7 @@ export default function BookLcBookScreen({ navigation, route }: Props): React.Re
                 <View style={{ marginTop: space(3) }}>
                   <Muted>{BL.historyFiles}</Muted>
                   {book.historyFiles.map((h) => (
-                    <Button key={h.fileId} title={h.label} variant="ghost" onPress={() => void openStoredFile(h.fileId)} />
+                    <Button key={h.fileId} title={h.label} variant="ghost" onPress={() => void openStoredFile(h.fileId).catch((e) => toast.show(fileOpenErrorText(e), "danger"))} />
                   ))}
                 </View>
               ) : null}
