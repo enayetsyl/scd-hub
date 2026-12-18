@@ -10606,6 +10606,15 @@ export const APPLY_EXAM_CT_PULL = gql<{ applyExamCtPull: number }, { paperId: st
   }
 `;
 
+export const APPLY_EXAM_VIVA_PULL = gql<
+  { applyExamVivaPull: { written: number; absent: number; blank: number; incomplete: number } },
+  { paperId: string }
+>`
+  mutation ApplyExamVivaPull($paperId: String!) {
+    applyExamVivaPull(paperId: $paperId) { written absent blank incomplete }
+  }
+`;
+
 // --- EX-4 recheck ----------------------------------------------------------
 
 export interface ExamRecheckRowT {

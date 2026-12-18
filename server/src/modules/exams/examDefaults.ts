@@ -51,8 +51,15 @@ export const examCtAggregation = (e: object): CtAggregation => (e as ExamFields)
 export const examRecheckMode = (e: object | null | undefined): ExamRecheckMode =>
   ((e as { recheckMode?: ExamRecheckMode | null } | null | undefined)?.recheckMode) ?? "VERIFY";
 
+/** A paper whose ONLY component is ORAL (Quran): no written script exists, so it has no script rounds,
+ *  no custody and no "not given out" — its marks come from the locked viva paper. */
+export const isOralOnly = (paper: { components?: readonly { component: string }[] | null }): boolean => {
+  const comps = paper.components ?? [];
+  return comps.length > 0 && comps.every((c) => c.component === "ORAL");
+};
+
 export interface DefaultPaperShape {
-  components: { component: "CT" | "ADAB" | "FINAL"; maxMarks: number }[];
+  components: { component: "CT" | "ADAB" | "FINAL" | "ORAL"; maxMarks: number }[];
   paperFullMarks: number;
 }
 
@@ -76,3 +83,18 @@ export function defaultPaperShape(level: number, subject: string): DefaultPaperS
     paperFullMarks: 80,
   };
 }
+
+export interface OralSyllabusRow {
+  label: string;
+  itemType?: string | null;
+  count?: number | null;
+  marksEach?: number | null;
+  total: number;
+}
+
+/** The oral rows of a syllabus mark table (D-#1080): itemType "oral", or a row labelled
+ *  মৌখিক / Oral whose type was left blank (Nursery English's row 9 on prod). */
+export function oralRows<T extends OralSyllabusRow>(rows: T[]): T[] {
+  return rows.filter((r) => r.itemType === "oral" || (!r.itemType && /মৌখিক|\boral\b/i.test(r.label)));
+}
+

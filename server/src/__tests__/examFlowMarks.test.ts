@@ -12,6 +12,8 @@ const mockUsers: Row[] = [];
 const mockAssignments: Row[] = [];
 const mockCustody: Row[] = [];
 const mockStudents: Row[] = [];
+const mockSyllabi: Row[] = [];
+const mockVivas: Row[] = [];
 let mockSeq = 0;
 const mockAudits: Array<Record<string, unknown>> = [];
 
@@ -36,7 +38,12 @@ function makeModel(store: Row[], prefix: string) {
       p.sort = () => Promise.resolve(hits);
       return p;
     },
-    findOne: (q: Record<string, unknown> = {}) => Promise.resolve(store.find((r) => matches(r, q)) ?? null),
+    findOne: (q: Record<string, unknown> = {}) => {
+      const hit = store.find((r) => matches(r, q)) ?? null;
+      const p = Promise.resolve(hit) as Promise<Row | null> & { lean: () => Promise<Row | null> };
+      p.lean = () => Promise.resolve(hit);
+      return p;
+    },
     findById: (id: unknown) => Promise.resolve(store.find((r) => r._id.toString() === idOf(id)) ?? null),
     findByIdAndUpdate: (id: unknown, upd: { $set: Record<string, unknown> }) => {
       const row = store.find((r) => r._id.toString() === idOf(id));
@@ -62,6 +69,8 @@ jest.mock("../modules/exams/models/ExamAssignment", () => ({
   },
 }));
 jest.mock("../modules/exams/models/ExamCustodyEvent", () => ({ ExamCustodyEvent: makeModel(mockCustody, "f") }));
+jest.mock("../modules/exams/models/ExamSyllabus", () => ({ ExamSyllabus: makeModel(mockSyllabi, "7") }));
+jest.mock("../modules/viva/models/VivaPaper", () => ({ VivaPaper: makeModel(mockVivas, "8") }));
 jest.mock("../modules/foundation/models/Class", () => ({ Class: makeModel(mockClasses, "1") }));
 jest.mock("../modules/foundation/models/User", () => ({ User: makeModel(mockUsers, "2") }));
 jest.mock("../modules/foundation/models/Student", () => ({ Student: makeModel(mockStudents, "3") }));
@@ -99,7 +108,7 @@ const slot = (classId: string, subject: string, dateKey: string, kind = "WRITTEN
 });
 
 beforeEach(() => {
-  [mockPapers, mockMarks, mockExams, mockRoutines, mockClasses, mockUsers, mockAssignments, mockCustody, mockStudents]
+  [mockPapers, mockMarks, mockExams, mockRoutines, mockClasses, mockUsers, mockAssignments, mockCustody, mockStudents, mockSyllabi, mockVivas]
     .forEach((s) => (s.length = 0));
   mockAudits.length = 0;
   mockScale = null;
@@ -166,6 +175,84 @@ describe("setupExamPapersFromRoutine", () => {
     expect(again).toEqual({ created: 0, kept: 3, skipped: 0 });
     expect(mockPapers).toHaveLength(3);
     expect(nur.paperFullMarks).toBe(50);
+  });
+
+  describe("ORAL slots (owner 18 Dec 2026)", () => {
+    const CL_KG = "00000000000000000000e000";
+    const comps = (subject: string, classId = CL_NUR) =>
+      (mockPapers.find((p) => p.subject === subject && idOf(p.classId) === classId)!.components as Array<{ component: string; maxMarks: number }>);
+    beforeEach(() => {
+      mockClasses.push({ _id: { toString: () => CL_KG }, level: 0 });
+      mockRoutines.push({
+        _id: { toString: () => "d1" },
+        examId: { toString: () => EXAM },
+        slots: [
+          slot(CL_NUR, "BAN", "2026-12-02"),
+          slot(CL_NUR, "BAN", "2026-11-26", "ORAL"),
+          slot(CL_NUR, "QURAN", "2026-12-02", "ORAL"),
+          slot(CL_KG, "QURAN", "2026-12-01", "ORAL"),
+        ],
+      });
+      mockSyllabi.push({ _id: { toString: () => "s" }, examId: { toString: () => EXAM }, classId: { toString: () => CL_NUR }, subject: "BAN", marks: [{ label: "মৌখিক", itemType: "oral", total: 10 }] });
+      mockSyllabi.push({ _id: { toString: () => "s" }, examId: { toString: () => EXAM }, classId: { toString: () => CL_NUR }, subject: "QURAN", marks: [{ label: "মৌখিক", itemType: "oral", total: 50 }] });
+      mockVivas.push({ _id: { toString: () => "v" }, examId: { toString: () => EXAM }, classId: { toString: () => CL_KG }, subject: "QURAN", fullMarks: 100 });
+    });
+
+    test("a written + oral subject gets FINAL (100 - oral) + ORAL; an oral-only subject gets an ORAL-only paper", async () => {
+      const r = await ES.setupExamPapersFromRoutine(EXAM, ACTOR);
+      expect(r).toEqual({ created: 3, kept: 0, skipped: 0 });
+      expect(comps("BAN")).toEqual([{ component: "FINAL", maxMarks: 90 }, { component: "ORAL", maxMarks: 10 }]);
+      expect(mockPapers.find((p) => p.subject === "BAN")!.paperFullMarks).toBe(90);
+      expect(mockPapers.find((p) => p.subject === "BAN")!.examDateKey).toBe("2026-12-02"); // the written sitting
+      expect(comps("QURAN")).toEqual([{ component: "ORAL", maxMarks: 50 }]);
+      // KG Quran has no syllabus oral row: the viva paper's full marks (100) are the max
+      expect(comps("QURAN", CL_KG)).toEqual([{ component: "ORAL", maxMarks: 100 }]);
+    });
+
+    test("Nursery Arabic: the syllabus total is 50, so the paper is FINAL 40 + ORAL 10 (not 90 + 10)", async () => {
+      mockRoutines.length = 0;
+      mockRoutines.push({
+        _id: { toString: () => "d1" },
+        examId: { toString: () => EXAM },
+        slots: [slot(CL_NUR, "ARABIC", "2026-12-03"), slot(CL_NUR, "ARABIC", "2026-12-01", "ORAL")],
+      });
+      mockSyllabi.push({
+        _id: { toString: () => "sa" }, examId: { toString: () => EXAM }, classId: { toString: () => CL_NUR }, subject: "ARABIC", fullMarks: 50,
+        marks: [{ label: "ক্লাস টেস্ট", total: 10 }, { label: "মৌখিক", itemType: "oral", total: 10 }],
+      });
+      const r = await ES.setupExamPapersFromRoutine(EXAM, ACTOR);
+      expect(r).toEqual({ created: 1, kept: 0, skipped: 0 });
+      expect(comps("ARABIC")).toEqual([{ component: "FINAL", maxMarks: 40 }, { component: "ORAL", maxMarks: 10 }]);
+      expect(mockPapers.find((p) => p.subject === "ARABIC")!.paperFullMarks).toBe(40);
+    });
+
+    test("an oral that leaves FINAL at zero or less is reported in skipped, not silently dropped", async () => {
+      mockRoutines.length = 0;
+      mockRoutines.push({
+        _id: { toString: () => "d1" },
+        examId: { toString: () => EXAM },
+        slots: [slot(CL_NUR, "BAN", "2026-12-03"), slot(CL_NUR, "BAN", "2026-12-01", "ORAL")],
+      });
+      mockSyllabi.length = 0;
+      mockSyllabi.push({ _id: { toString: () => "sb" }, examId: { toString: () => EXAM }, classId: { toString: () => CL_NUR }, subject: "BAN", fullMarks: 10, marks: [{ label: "মৌখিক", itemType: "oral", total: 10 }] });
+      const r = await ES.setupExamPapersFromRoutine(EXAM, ACTOR);
+      expect(r).toEqual({ created: 0, kept: 0, skipped: 1 });
+      expect(mockPapers).toHaveLength(0);
+    });
+
+    test("an oral slot for a non-routine subject does not inflate skipped", async () => {
+      mockRoutines.length = 0;
+      mockRoutines.push({ _id: { toString: () => "d1" }, examId: { toString: () => EXAM }, slots: [slot(CL_NUR, "NOPE", "2026-12-01", "ORAL"), slot(CL_NUR, "BAN", "2026-12-02")] });
+      const r = await ES.setupExamPapersFromRoutine(EXAM, ACTOR);
+      expect(r).toEqual({ created: 1, kept: 0, skipped: 0 });
+    });
+
+    test("an oral-only slot with no known oral marks makes no paper (reported)", async () => {
+      mockVivas.length = 0;
+      const r = await ES.setupExamPapersFromRoutine(EXAM, ACTOR);
+      expect(r.skipped).toBe(1);
+      expect(mockPapers.some((p) => idOf(p.classId) === CL_KG)).toBe(false);
+    });
   });
 
   test("refuses with no routine", async () => {

@@ -62,6 +62,7 @@ export interface VivaPaperT {
   examiners: VivaExaminerT[];
   frozen: boolean;
   lockedAt: string | null;
+  pullWarning?: string | null;
   progress: { children: number; done: number; absent: number; started: number };
 }
 
@@ -98,7 +99,7 @@ const PAPER = `
   items { key label marks ref parts partMarks pictureIds }
   sets { key label drawn items { key label marks ref parts partMarks pictureIds } }
   examiners { userId name studentIds children done absent }
-  frozen lockedAt
+  frozen lockedAt pullWarning
   progress { children done absent started }
 `;
 const ROW = `studentId name roll examinerId examinerName absent setKey needsDraw marks { key value } total done canEdit`;

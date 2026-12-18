@@ -21,7 +21,7 @@ import { EXAM_COMPONENTS, MARK_ENTRY_STATUSES } from "@scd/shared";
 import type { ExamComponent, MarkEntryStatus } from "@scd/shared";
 
 /** Where the value came from — so a pulled CT can be told apart from a typed one. */
-export const MARK_SOURCES = ["MANUAL", "CT_PULL"] as const;
+export const MARK_SOURCES = ["MANUAL", "CT_PULL", "VIVA"] as const;
 export type MarkSource = (typeof MARK_SOURCES)[number];
 
 export interface IExamMark extends Document {
