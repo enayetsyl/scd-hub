@@ -28,7 +28,7 @@ import { writeAudit } from "../../platform/services/AuditService";
 import { Exam, type IExam, type IGradeBand } from "../models/Exam";
 import { AcademicYear } from "../../foundation/models/AcademicYear";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
-import { defaultGradeScale, examCtAggregation, examStatus, defaultPaperShape } from "../examDefaults";
+import { defaultGradeScale, examCtAggregation, examStatus, defaultPaperShape, oralRows } from "../examDefaults";
 import { ExamRoutine } from "../models/ExamRoutine";
 import { ExamPaper, type IExamPaper, type IPaperComponent } from "../models/ExamPaper";
 import { Class } from "../../foundation/models/Class";
@@ -36,6 +36,8 @@ import { User } from "../../foundation/models/User";
 import { holdersOf } from "../../access-control/services/holders";
 import { ExamMark } from "../models/ExamMark";
 import { scaleFromQuestionPaper } from "./ExamPaperQuestionService";
+import { ExamSyllabus } from "../models/ExamSyllabus";
+import { VivaPaper } from "../../viva/models/VivaPaper";
 
 /** A deliberate EX-1..EX-9 refusal with a Bangla reason (registered as expected, so the
  *  message reaches the screen and never pages — observability/sentry.ts). */
@@ -88,7 +90,11 @@ export function bandFor(scale: readonly IGradeBand[], percent: number): IGradeBa
 
 /** THE composition guard (D-#376). Deliberately does NOT check the component SET or the
  *  count — 1, 2 and 3-component papers are all legitimate (Nursery / KG+C3-Maths / rest).
- *  The only invariant is that a paper is marked out of 100. */
+ *  The only invariant is that a paper is marked out of 100 — or out of 50 (Nursery Arabic
+ *  = 40 written + 10 oral, and Nursery Quran = 50 all oral; owner 18 Dec 2026). */
+/** The paper totals a paper may carry: 100, or 50 (Nursery Arabic / Quran). */
+const EXAM_PAPER_COMPONENT_TOTALS = [EXAM_PAPER_COMPONENT_TOTAL, 50] as const;
+
 export function validateComponents(components: readonly IPaperComponent[]): void {
   if (!components.length) throw new ExamError("বিষয়পত্রে অন্তত একটি অংশ থাকতে হবে");
   const seen = new Set<ExamComponent>();
@@ -103,9 +109,9 @@ export function validateComponents(components: readonly IPaperComponent[]): void
     if (!(c.maxMarks > 0)) throw new ExamError(`${c.component}: পূর্ণমান শূন্যের বেশি হতে হবে`);
   }
   const total = components.reduce((s, c) => s + c.maxMarks, 0);
-  if (Math.abs(total - EXAM_PAPER_COMPONENT_TOTAL) > 0.001) {
+  if (!EXAM_PAPER_COMPONENT_TOTALS.some((t) => Math.abs(total - t) <= 0.001)) {
     throw new ExamError(
-      `বিষয়পত্রের অংশগুলোর যোগফল ${EXAM_PAPER_COMPONENT_TOTAL} হতে হবে (এখন ${total})`,
+      `বিষয়পত্রের অংশগুলোর যোগফল ${EXAM_PAPER_COMPONENT_TOTALS.join(" বা ")} হতে হবে (এখন ${total})`,
     );
   }
 }
@@ -353,6 +359,17 @@ export async function setExamStatus(
   return exam;
 }
 
+/** The oral marks a subject carries (the syllabus oral rows' total, else the viva paper's full marks, else null)
+ *  and the paper total its syllabus gives (`fullMarks`, default 100). */
+async function oralInfoFor(examId: Types.ObjectId, classId: string, subject: string): Promise<{ oral: number; total: number } | null> {
+  const syl = await ExamSyllabus.findOne({ examId, classId: new Types.ObjectId(classId), subject }, { marks: 1, fullMarks: 1 }).lean();
+  const total = syl?.fullMarks ?? EXAM_PAPER_COMPONENT_TOTAL;
+  const rows = oralRows((syl?.marks ?? []) as Parameters<typeof oralRows>[0]);
+  if (rows.length) return { oral: Math.round(rows.reduce((a, r) => a + r.total, 0) * 2) / 2, total };
+  const viva = await VivaPaper.findOne({ examId, classId: new Types.ObjectId(classId), subject }, { fullMarks: 1 }).lean();
+  return viva ? { oral: viva.fullMarks, total } : null;
+}
+
 export interface SetupPapersResult {
   created: number;
   kept: number;
@@ -364,7 +381,9 @@ export interface SetupPapersResult {
  * EF-2: create the ExamPaper for every (class, subject) WRITTEN slot of the exam's routine.
  * Idempotent — a paper that already exists is kept untouched (its marks and its shape survive);
  * only missing ones are created, through `upsertExamPaper` with the 2026 default component split
- * (`defaultPaperShape`). ORAL slots make no paper (the viva/Quran oral have their own marking).
+ * (`defaultPaperShape`). An ORAL slot adds an ORAL component to that subject's paper (FINAL gives up the oral's
+ * marks so the paper still totals 100); a subject with ONLY an oral slot gets an ORAL-only paper (Quran). The
+ * oral max comes from the syllabus oral rows, else the viva paper's full marks.
  */
 export async function setupExamPapersFromRoutine(examId: string, actorId: string): Promise<SetupPapersResult> {
   const exam = await Exam.findById(examId);
@@ -378,16 +397,26 @@ export async function setupExamPapersFromRoutine(examId: string, actorId: string
   }
 
   // One entry per (class, subject); the earliest date wins when a subject sits twice.
-  const wanted = new Map<string, { classId: string; subject: string; dateKey: string }>();
+  const wanted = new Map<string, { classId: string; subject: string; dateKey: string; written: boolean; oral: boolean; writtenDate: string | null; oralDate: string | null }>();
   let skipped = 0;
   for (const slot of routine.slots) {
-    if (slot.kind !== "WRITTEN") continue;
-    if (!ROUTINE_SUBJECTS.includes(slot.subject as never)) { skipped++; continue; }
-    const key = `${slot.classId.toString()}|${slot.subject}`;
-    const prev = wanted.get(key);
-    if (!prev || slot.dateKey < prev.dateKey) {
-      wanted.set(key, { classId: slot.classId.toString(), subject: slot.subject, dateKey: slot.dateKey });
+    if (!ROUTINE_SUBJECTS.includes(slot.subject as never)) {
+      // Only an unusable WRITTEN slot is reported; an unknown-subject oral slot was never counted (it makes no paper either way).
+      if (slot.kind === "WRITTEN") skipped++;
+      continue;
     }
+    const key = `${slot.classId.toString()}|${slot.subject}`;
+    const w = wanted.get(key) ?? { classId: slot.classId.toString(), subject: slot.subject, dateKey: slot.dateKey, written: false, oral: false, writtenDate: null, oralDate: null };
+    // The paper's date is the earliest WRITTEN sitting; an oral-only subject keeps its oral date.
+    if (slot.kind === "WRITTEN") {
+      w.written = true;
+      if (!w.writtenDate || slot.dateKey < w.writtenDate) w.writtenDate = slot.dateKey;
+    } else {
+      w.oral = true;
+      if (!w.oralDate || slot.dateKey < w.oralDate) w.oralDate = slot.dateKey;
+    }
+    w.dateKey = w.writtenDate ?? w.oralDate ?? slot.dateKey;
+    wanted.set(key, w);
   }
 
   const levels = new Map<string, number | null>();
@@ -402,24 +431,49 @@ export async function setupExamPapersFromRoutine(examId: string, actorId: string
     }
     const level = levels.get(w.classId);
     if (level === null || level === undefined) { skipped++; continue; }
-    const shape = defaultPaperShape(level, w.subject);
+    const oralInfo = w.oral ? await oralInfoFor(exam._id, w.classId, w.subject) : null;
+    const oralMax = oralInfo?.oral ?? null;
+    if (w.oral && oralMax === null && !w.written) { skipped++; continue; }
+    let shape = defaultPaperShape(level, w.subject);
+    if (!w.written && oralMax !== null) {
+      shape = { components: [{ component: "ORAL", maxMarks: oralMax }], paperFullMarks: oralMax };
+    } else if (oralMax !== null) {
+      // The paper total is the syllabus's own full marks (Nursery Arabic = 50, else 100):
+      // FINAL = total - oral - CT - ADAB, so the paper still sums to its syllabus total.
+      const total = oralInfo?.total ?? EXAM_PAPER_COMPONENT_TOTAL;
+      const fixed = shape.components.filter((c) => c.component !== "FINAL").reduce((a, c) => a + c.maxMarks, 0);
+      const finalMax = total - oralMax - fixed;
+      if (!(finalMax > 0)) { skipped++; continue; } // reported, never silently dropped
+      shape = {
+        components: shape.components.map((c) => (c.component === "FINAL" ? { ...c, maxMarks: finalMax } : c)).concat({ component: "ORAL", maxMarks: oralMax }),
+        paperFullMarks: finalMax,
+      };
+    }
     // MK-2: the scripts are marked out of the question paper's written total, when there is one.
-    const scale = await scaleFromQuestionPaper({
-      examId: exam._id,
-      classId: new Types.ObjectId(w.classId),
-      subject: w.subject as RoutineSubject,
-    });
-    await upsertExamPaper(
-      {
-        examId,
-        classId: w.classId,
-        subject: w.subject as RoutineSubject,
-        components: shape.components,
-        paperFullMarks: scale ?? shape.paperFullMarks,
-        examDateKey: w.dateKey,
-      },
-      actorId,
-    );
+    const scale = w.written
+      ? await scaleFromQuestionPaper({
+          examId: exam._id,
+          classId: new Types.ObjectId(w.classId),
+          subject: w.subject as RoutineSubject,
+        })
+      : null;
+    try {
+      await upsertExamPaper(
+        {
+          examId,
+          classId: w.classId,
+          subject: w.subject as RoutineSubject,
+          components: shape.components,
+          paperFullMarks: scale ?? shape.paperFullMarks,
+          examDateKey: w.dateKey,
+        },
+        actorId,
+      );
+    } catch (err) {
+      // An oral-only subject whose syllabus oral total is not 50/100 cannot be a paper yet — reported, never silent.
+      if (!w.written && err instanceof ExamError) { skipped++; continue; }
+      throw err;
+    }
     created++;
   }
 

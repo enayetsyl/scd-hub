@@ -26,6 +26,27 @@ const input = (over: Partial<BoardRowInput>): BoardRowInput => ({
   ...over,
 });
 
+describe("computeBoardRow — ORAL-only paper (Quran)", () => {
+  const oralPaper = (extra: Record<string, unknown> = {}) => paper({ components: [{ component: "ORAL", maxMarks: 50 }], ...extra });
+  const oral = (studentId: string) => mark(studentId, { component: "ORAL", rawMark: 40 });
+
+  test("stays on the board with no rounds and no custody; 'oral not pulled' until every child has a mark", () => {
+    const row = computeBoardRow(input({ paper: oralPaper(), marks: [oral("s1")] }));
+    expect(row.phase).toBe("ORAL_NOT_PULLED");
+    expect(row.nextRound).toBeNull();
+    expect(row.rounds.every((r) => r.notGivenOut === 0 && r.assigned === 0)).toBe(true);
+    expect(row.custodyOk).toBe(true);
+    expect(row.workLeft).toBe(true);
+    expect(row.blockedReason).toMatch(/মৌখিক নম্বর এখনও আসেনি/);
+  });
+
+  test("'oral pulled' when every child has an ORAL mark, then TABULATED", () => {
+    const marks = STUDENTS.map(oral);
+    expect(computeBoardRow(input({ paper: oralPaper(), marks })).phase).toBe("ORAL_PULLED");
+    expect(computeBoardRow(input({ paper: oralPaper({ tabulatedAt: D(10) }), marks })).phase).toBe("TABULATED");
+  });
+});
+
 describe("computeBoardRow", () => {
   it("counts students per round and per step, and the ones not yet given out", () => {
     const row = computeBoardRow(

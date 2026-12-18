@@ -50,7 +50,9 @@ import {
   vivaPictureBank,
   vivaPictures,
   vivaSheet,
+  vivaChildTotals,
 } from "../modules/viva/services/VivaService";
+import * as ExamMarks from "../modules/exams/services/ExamMarkService";
 
 jest.setTimeout(120_000);
 
@@ -562,5 +564,48 @@ describe("viva: lock", () => {
     expect(sheet.rows.every((r) => !r.canEdit)).toBe(true);
     await lockVivaPaper(t.office, id, false);
     expect((await setVivaMark(t.office, id, t.kids[0]!, key, 5)).total).toBe(5);
+  });
+});
+
+describe("viva: the exam-result join", () => {
+  it("vivaChildTotals reports absent / touched / done / total per child (real rows)", async () => {
+    const t = await setup();
+    const ban = await t.paper("BAN");
+    const banKey = (await vivaSheet(t.office, ban)).paper.items[0]!.key;
+    await setVivaMark(t.office, ban, t.kids[0]!, banKey, 7);
+    await setVivaAbsent(t.office, ban, t.kids[1]!, true);
+    const r = await vivaChildTotals(new Types.ObjectId(ban));
+    const by = new Map(r.rows.map((x) => [x.studentId, x]));
+    expect(by.get(t.kids[0]!)).toMatchObject({ absent: false, touched: true, done: true, total: 7 });
+    expect(by.get(t.kids[1]!)).toMatchObject({ absent: true, done: false, total: 0 });
+    expect(by.has(t.kids[2]!)).toBe(false); // never tapped: no row at all
+
+    const quran = await t.paper("QURAN");
+    const qKey = (await vivaSheet(t.office, quran)).paper.items[0]!.key;
+    await setVivaMark(t.office, quran, t.kids[0]!, qKey, 5);
+    const q = (await vivaChildTotals(new Types.ObjectId(quran))).rows.find((x) => x.studentId === t.kids[0]!)!;
+    expect(q).toMatchObject({ touched: true, done: false, total: 5 }); // 1 of 7 questions: incomplete
+  });
+
+  it("the lock stands when the automatic pull throws, and the result carries a warning", async () => {
+    const t = await setup();
+    const id = await t.paper("BAN");
+    const spy = jest.spyOn(ExamMarks, "applyVivaPullForVivaPaper").mockRejectedValueOnce(new Error("boom"));
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const locked = await lockVivaPaper(t.office, id, true);
+      expect(locked.lockedAt).not.toBeNull();
+      expect(locked.pullWarning).toMatch(/boom/);
+      expect((await VivaPaper.findById(id))!.lockedAt).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it("a lock with no matching exam paper carries no warning", async () => {
+    const t = await setup();
+    const locked = await lockVivaPaper(t.office, await t.paper("ENG"), true);
+    expect(locked.pullWarning).toBeNull();
   });
 });

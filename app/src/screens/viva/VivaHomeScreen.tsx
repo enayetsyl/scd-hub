@@ -41,6 +41,8 @@ function PaperCard({ p, navigation, office, onChanged }: { p: VivaPaperT; naviga
     if (locking && !(await confirmAction({ title: STR.vivaLock, message: STR.vivaLockConfirm }))) return;
     const res = await lock({ paperId: p.id, lock: locking });
     if (res.error) return setErr(friendlyError(res.error));
+    const warn = res.data?.lockVivaPaper?.pullWarning;
+    if (warn) setErr(`${STR.vivaLockWarn}: ${warn}`);
     onChanged();
   };
   return (

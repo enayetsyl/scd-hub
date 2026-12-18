@@ -5258,20 +5258,22 @@ export const EXAM_TERM_LABELS_EN: Record<ExamTerm, string> = {
  *  (D-#531): the source sheet writes "ক্লাস টেস্ট 10" and "আখলাক 10" as rows 7-8 of
  *  Nursery Arabic's মানবন্টন, which are not question items but the CT and Adab
  *  components. Tagging the row ties the syllabus handed to a parent to the report
- *  card issued to the same parent — Σ rows = 100 = Σ ExamPaper.components. */
-export const EXAM_COMPONENTS = ["CT", "ADAB", "FINAL"] as const;
+ *  card issued to the same parent — Σ rows = the syllabus total (100, or 50 for Nursery Arabic) = Σ ExamPaper.components. */
+export const EXAM_COMPONENTS = ["CT", "ADAB", "FINAL", "ORAL"] as const;
 export type ExamComponent = (typeof EXAM_COMPONENTS)[number];
 
 export const EXAM_COMPONENT_LABELS_BN: Record<ExamComponent, string> = {
   CT: "শ্রেণি পরীক্ষা",
   ADAB: "আদব",
   FINAL: "সেমিস্টার ফাইনাল",
+  ORAL: "মৌখিক",
 };
 
 export const EXAM_COMPONENT_LABELS_EN: Record<ExamComponent, string> = {
   CT: "Class Test",
   ADAB: "Adab",
   FINAL: "Semester Final",
+  ORAL: "Oral",
 };
 
 /** The syllabus approval chain (D-#533). Office writes → the SUBJECT TEACHER signs

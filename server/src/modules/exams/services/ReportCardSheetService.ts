@@ -20,6 +20,7 @@ const TRANSCRIPT_COLUMN: Record<ExamComponent, string> = {
   CT: "CT",
   ADAB: "Performance",
   FINAL: "Semester Final",
+  ORAL: "Oral",
 };
 import type { GradeLetter } from "@scd/shared";
 import type { ReportCard } from "./ReportCardService";
@@ -62,7 +63,7 @@ export function buildReportCardMarkdown(card: ReportCard): string {
   // --- the subject table ---------------------------------------------------
   // Columns follow THIS card's own components, so a Nursery card has no Adab column and a
   // Class-3 Maths row has no CT figure — the shape is per paper, not per class band.
-  const componentOrder = ["CT", "ADAB", "FINAL"] as const;
+  const componentOrder = ["CT", "ADAB", "FINAL", "ORAL"] as const;
   const present = componentOrder.filter((c) => card.rows.some((r) => r.cells.some((x) => x.component === c)));
   const head = ["Subject", "Full Marks", ...present.map((c) => TRANSCRIPT_COLUMN[c]), "Obtained", "Highest", "Grade Point", "Grade"];
 

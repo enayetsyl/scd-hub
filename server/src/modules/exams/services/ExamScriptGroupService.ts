@@ -17,6 +17,7 @@
  *   receive → Office's ONE count; equal → every class received; different → class by class.
  */
 import { Types } from "mongoose";
+import { isOralOnly } from "../examDefaults";
 import { ExamScriptBatch, SCRIPT_BATCH_OPEN, type IExamScriptBatch } from "../models/ExamScriptBatch";
 import { ExamPaper, type IExamPaper } from "../models/ExamPaper";
 import { Exam } from "../models/Exam";
@@ -75,7 +76,7 @@ async function examYear(examId: string): Promise<{ year: number | null; term: st
 
 /** Every student who sits `subject` in this exam, across all classes, with their book and batch state. */
 export async function examSubjectRoster(examId: string, subject: string): Promise<SubjectRosterRow[]> {
-  const papers = (await ExamPaper.find({ examId: new Types.ObjectId(examId), subject })).filter((p) => !p.tabulatedAt);
+  const papers = (await ExamPaper.find({ examId: new Types.ObjectId(examId), subject })).filter((p) => !p.tabulatedAt && !isOralOnly(p));
   if (!papers.length) return [];
   const classes = await Class.find({ _id: { $in: [...new Set(papers.map((p) => idStr(p.classId)))] } });
   const cById = new Map(classes.map((c) => [idStr(c._id), c]));

@@ -60,8 +60,17 @@ on a mark saves it at once (no save button). Halves are allowed (`০ ½ ১ …
 
 ## 5. Results and lock
 Per paper: each child's oral total (absent = 0, shown "অনু."). `viva:lock` locks a paper;
-nobody edits a locked paper (Office can unlock; both audited). Joining the oral total with
-the written marks waits for written-mark entry (prd-exams.md EX-2/EX-3).
+nobody edits a locked paper (Office can unlock; both audited).
+
+**The join with the written marks is done (owner, 18 Dec 2026).** `ORAL` is a fourth exam-paper
+component (`EXAM_COMPONENTS`: CT / ADAB / FINAL / ORAL). A paper may total 100 **or 50** (Nursery
+Arabic = 40 written + 10 oral; Nursery Quran = 50, all oral). `applyVivaPull` carries a LOCKED viva
+paper's totals into the matching exam paper (same exam + class + subject) as ORAL marks
+(`source: "VIVA"`; absent stays absent; a child with no oral marks stays blank, never 0). It runs
+automatically, best effort, when a paper is locked, and by hand from the mark grid
+("মৌখিক নম্বর আনুন", `exam_results:assign`); it is idempotent, audited (`EXAM_ORAL_PULLED`), and
+ORAL cannot be typed into the grid. A subject with only an oral slot (Quran) gets an ORAL-only
+paper: no scripts, no custody, never on the script board.
 
 ## 6. Permissions (`viva`, D-#1084)
 | Action | Default | What |

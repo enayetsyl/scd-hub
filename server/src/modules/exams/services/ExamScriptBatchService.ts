@@ -19,6 +19,7 @@
  * ticked / crossed in ExamCheckService instead of typed.
  */
 import { Types } from "mongoose";
+import { isOralOnly } from "../examDefaults";
 import { ExamScriptBatch, SCRIPT_BATCH_OPEN, type IExamScriptBatch } from "../models/ExamScriptBatch";
 import { ExamPaper, type IExamPaper } from "../models/ExamPaper";
 import { Exam } from "../models/Exam";
@@ -34,9 +35,55 @@ import { questionListsFor, type QuestionKeys } from "./ExamPaperQuestionService"
 import { checkSavedStudentIds, checksSavedFor } from "./ExamCheckService";
 import { emit } from "../../notifications/services/NotificationService";
 import { bnNum } from "../../../lib/bnNum";
+import { dhakaDayKey } from "../../../lib/dhakaDay";
+import { MY_SCRIPTS_SCREEN_TARGET } from "./ExamScriptGroupService";
 
 /** Where a "batch submitted" notice opens: the Office screen খাতা বণ্টন (SCHOOL_NOTICE; vocab untouched). */
 export const SCRIPT_BATCH_SCREEN_TARGET = "ExamsTab/ExamScriptBatches";
+
+/**
+ * Office nudges the holder of a live batch. One notice per batch per calendar day (dedupe key);
+ * returns false when the holder was already reminded today (Dhaka day). A batch back at Office, taken
+ * back, or whose return the teacher already recorded (Office's receive is next) has nothing to remind.
+ */
+export async function remindScriptBatch(batchId: string, actorId?: string, now: Date = new Date()): Promise<boolean> {
+  if (!batchId || !Types.ObjectId.isValid(batchId)) throw new ExamError("খাতার ব্যাচ পাওয়া যায়নি");
+  const batch = await ExamScriptBatch.findById(batchId);
+  if (!batch) throw new ExamError("খাতার ব্যাচ পাওয়া যায়নি");
+  if (batch.status === "RETURNED" || batch.status === "CANCELLED") {
+    throw new ExamError("এই ব্যাচের খাতা অফিসে ফেরত এসেছে — মনে করানোর কিছু নেই");
+  }
+  if (batch.returnCustodyEventId) {
+    throw new ExamError("শিক্ষক খাতা ফেরত দিয়েছেন — এখন অফিসের গ্রহণ বাকি, মনে করানোর কিছু নেই");
+  }
+  const n = batch.studentIds.length;
+  const what =
+    batch.status === "SUBMITTED"
+      ? "জমা দেওয়া খাতা অফিসে ফেরত দিন"
+      : batch.status === "ISSUED"
+        ? "খাতা গ্রহণ করুন"
+        : batch.round === 1
+          ? "নম্বর তুলে জমা দিন"
+          : "চেক শেষ করে জমা দিন";
+  const res = await emit({
+    recipientUserId: idStr(batch.teacherUserId),
+    kind: "SCHOOL_NOTICE",
+    titleBn: "খাতার কাজ বাকি আছে",
+    bodyBn: `${bnNum(n)}টি খাতা আপনার কাছে আছে — ${what}।`,
+    refs: { screenTarget: MY_SCRIPTS_SCREEN_TARGET },
+    dedupeKey: `exam-script-batch-remind:${idStr(batch._id)}:${dhakaDayKey(now)}`,
+  });
+  if (res.created) {
+    await writeAudit({
+      eventKind: "EXAM_SCRIPT_BATCH_REMINDED",
+      actorId: actorId ?? idStr(batch.issuedBy),
+      targetId: batch._id,
+      targetKind: "ExamScriptBatch",
+      meta: { examId: idStr(batch.examId), paperId: idStr(batch.paperId), round: batch.round, teacherUserId: idStr(batch.teacherUserId) },
+    });
+  }
+  return res.created;
+}
 
 export interface CreateBatchInput {
   paperId: string;
@@ -62,6 +109,7 @@ type CheckedBatch = { paper: IExamPaper; round: 1 | 2 | 3; studentIds: string[] 
 async function validateBatch(input: CreateBatchInput, actorId: string): Promise<CheckedBatch> {
   const paper = await ExamPaper.findById(input.paperId);
   if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
+  if (isOralOnly(paper)) throw new ExamError("শুধু-মৌখিক বিষয়পত্রে খাতা নেই — ব্যাচ দেওয়া যাবে না");
   if (paper.tabulatedAt) throw new ExamError("সংকলিত বিষয়পত্রে নতুন খাতার ব্যাচ দেওয়া যাবে না");
   if (![1, 2, 3].includes(input.round)) throw new ExamError("রাউন্ড ১, ২ বা ৩ হতে হবে");
   const round = input.round as 1 | 2 | 3;
