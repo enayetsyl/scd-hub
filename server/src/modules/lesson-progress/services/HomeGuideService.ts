@@ -108,6 +108,7 @@ export interface HomeGuideImportResult {
 }
 
 const sameContent = (row: ISessionHomeGuide, g: HomeGuideInput): boolean =>
+  row.hiddenAt == null && // a hidden guide is never "unchanged": re-importing it must bring it back
   row.homeTimeMin === g.homeTimeMin &&
   String(row.planArtifactId ?? "") === (g.planArtifactId ?? "") &&
   JSON.stringify(row.steps.map((s) => s.textBn)) === JSON.stringify(g.steps) &&
@@ -152,6 +153,8 @@ export async function importSessionHomeGuides(
       row.classworkItems = g.classworkItems as never;
       row.homeTimeMin = g.homeTimeMin;
       row.version += 1;
+      row.hiddenAt = null; // a re-import un-hides the row (owner ruling 18 Dec 2026: hide, then replace)
+      row.hiddenBy = undefined;
       row.updatedBy = actor;
       await row.save();
     }
@@ -176,7 +179,7 @@ export async function guidesForSessions(
   if (!token || sessions.length === 0) return out;
   const wanted = sessions.filter((s) => /^\d+$/.test(s.chapter)).map((s) => ({ chapter: Number(s.chapter), sessionIndex: s.sessionIndex }));
   if (wanted.length === 0) return out;
-  const rows = await SessionHomeGuide.find({ classToken: token, subject, $or: wanted }).lean();
+  const rows = await SessionHomeGuide.find({ classToken: token, subject, hiddenAt: null, $or: wanted }).lean();
   for (const r of rows) {
     out.set(`${r.chapter}:${r.sessionIndex}`, {
       steps: r.steps.map((s) => s.textBn),

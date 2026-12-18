@@ -1110,6 +1110,7 @@ export async function listAssignablePlans(): Promise<AssignablePlanDTO[]> {
   const arts = (await ContentArtifact.find({
     docType: { $in: PLAN_DOC_TYPES },
     current: true,
+    retiredAt: null,
   })
     .select("docType subject classLevel address reviewStatus envelopeJson.payload.session_plan.period_index")
     .lean()) as unknown as Array<{
