@@ -13,7 +13,8 @@ import { Badge, Body, Button, Card, EmptyState, Muted, Screen } from "../../comp
 import { QueryGate } from "../../components/QueryGate";
 import { useAuth } from "../../auth/AuthContext";
 import { friendlyError } from "../../lib/errors";
-import { openStoredFile } from "../../lib/files";
+import { fileOpenErrorText, openStoredFile } from "../../lib/files";
+import { useToast } from "../../state/ToastContext";
 import { usePullRefresh } from "../../lib/useRefresh";
 import { classLevelLabel, subjectLabel } from "../../lib/labels";
 import type { BookLcTeacherStackParamList } from "../../navigation/types";
@@ -24,6 +25,7 @@ import { SectionTitle, useMsg, ymd } from "./blCommon";
 type Props = NativeStackScreenProps<BookLcTeacherStackParamList, "BookLcMyBooks">;
 
 export default function BookLcMyBooksScreen({ navigation }: Props): React.ReactElement {
+  const toast = useToast();
   const { can } = useAuth();
   const viewer = can("book_lifecycle:teacher_view");
   const reporter = can("book_lifecycle:report");
@@ -47,7 +49,7 @@ export default function BookLcMyBooksScreen({ navigation }: Props): React.ReactE
               </Muted>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
                 {b.teacherFileIds.map((f) => (
-                  <Button key={f} title={BL.openTeacherEdition} variant="secondary" onPress={() => void openStoredFile(f)} />
+                  <Button key={f} title={BL.openTeacherEdition} variant="secondary" onPress={() => void openStoredFile(f).catch((e) => toast.show(fileOpenErrorText(e), "danger"))} />
                 ))}
                 {reporter ? <Button title={BL.reportError} variant="ghost" onPress={() => navigation.navigate("BookLcReport", { bookId: b.bookId, titleBn: b.titleBn })} /> : null}
               </View>

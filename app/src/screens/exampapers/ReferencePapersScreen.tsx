@@ -17,7 +17,8 @@ import { QueryGate } from "../../components/QueryGate";
 import { useAuth } from "../../auth/AuthContext";
 import { useConfirm } from "../../state/ConfirmContext";
 import { usePullRefresh } from "../../lib/useRefresh";
-import { FileUploadError, openStoredFile, pickAndUploadReferencePaper } from "../../lib/files";
+import { FileUploadError, fileOpenErrorText, openStoredFile, pickAndUploadReferencePaper } from "../../lib/files";
+import { useToast } from "../../state/ToastContext";
 import { friendlyError } from "../../lib/errors";
 import { STR, bnNum, classLevelLabel } from "../../lib/labels";
 import type { ExamPapersStackParamList } from "../../navigation/types";
@@ -81,6 +82,7 @@ function UploadCard({ onDone }: { onDone: (m: { tone: "ok" | "danger"; text: str
 }
 
 export default function ReferencePapersScreen({ navigation }: Props): React.ReactElement {
+  const toast = useToast();
   const { can } = useAuth();
   const manage = can("exam_papers:manage_reference");
   const { confirmAction } = useConfirm();
@@ -181,7 +183,7 @@ export default function ReferencePapersScreen({ navigation }: Props): React.Reac
                   </View>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
                     {p.sourceFileId ? (
-                      <Button title={STR.epOpenOriginal} variant="secondary" onPress={() => void openStoredFile(p.sourceFileId!)} />
+                      <Button title={STR.epOpenOriginal} variant="secondary" onPress={() => void openStoredFile(p.sourceFileId!).catch((e) => toast.show(fileOpenErrorText(e), "danger"))} />
                     ) : null}
                     {manage ? <Button title={STR.epRefDelete} variant="danger" onPress={() => void remove(p)} /> : null}
                   </View>

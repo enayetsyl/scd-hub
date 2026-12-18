@@ -27,7 +27,8 @@ import { Badge, Body, Button, Card, Chip, ChipRow, EmptyState, Field, Muted, Scr
 import { QueryGate } from "../../components/QueryGate";
 import { useAuth } from "../../auth/AuthContext";
 import { friendlyError } from "../../lib/errors";
-import { openStoredFile } from "../../lib/files";
+import { fileOpenErrorText, openStoredFile } from "../../lib/files";
+import { useToast } from "../../state/ToastContext";
 import { pickBookLcFile, postBookLc } from "../../lib/bookLcFiles";
 import { bnNum } from "../../lib/labels";
 import type { BookLcStackParamList } from "../../navigation/types";
@@ -38,6 +39,7 @@ import { Line, SectionTitle, dateArg, useMsg, ymd } from "./blCommon";
 type Props = NativeStackScreenProps<BookLcStackParamList, "BookLcRelease">;
 
 export default function BookLcReleaseScreen({ route }: Props): React.ReactElement {
+  const toast = useToast();
   const { bookId } = route.params;
   const { can } = useAuth();
   const release = can("book_lifecycle:release");
@@ -126,7 +128,7 @@ export default function BookLcReleaseScreen({ route }: Props): React.ReactElemen
             {r.distributedAt ? <Line label={BL.tellTeachers} value={ymd(r.distributedAt)} /> : null}
             <ChipRow>
               {r.files.map((f) => (
-                <Chip key={`${f.edition}-${f.kind}`} label={`${BOOK_EDITION_LABELS_BN[f.edition as BookEdition] ?? f.edition} · ${(BL as Record<string, string>)[`fk_${f.kind}`] ?? f.kind}`} onPress={() => void openStoredFile(f.fileId)} />
+                <Chip key={`${f.edition}-${f.kind}`} label={`${BOOK_EDITION_LABELS_BN[f.edition as BookEdition] ?? f.edition} · ${(BL as Record<string, string>)[`fk_${f.kind}`] ?? f.kind}`} onPress={() => void openStoredFile(f.fileId).catch((e) => toast.show(fileOpenErrorText(e), "danger"))} />
               ))}
             </ChipRow>
             {release && r.status !== "superseded" ? (
