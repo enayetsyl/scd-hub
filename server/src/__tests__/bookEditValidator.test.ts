@@ -148,6 +148,16 @@ describe("VR-10 characters", () => {
     expect(codes((await edit(d, "ch-001", [{ op: "replace", before: "1টি", after: "<b>একটি</b>", refs: [f.code] }])).findings)).toEqual(["VR-10"]);
     expect(codes((await edit(d, "ch-001", [{ op: "replace", before: "calm today.", after: "calm, see https://example.test.", refs: [f.code] }])).findings)).toEqual(["VR-10"]);
   });
+
+  it("pass: superscript and subscript characters (powers, formulas)", async () => {
+    const id = await book();
+    const f = await item(P(), id, "direct_fix");
+    const d = await openEditDraft(P(), id, { source: "mcp", feedback: [f.code] });
+    for (const after of ["a⁵⁶", "x²y", "10⁻³", "H₂O", "2ⁿ⁺¹"]) {
+      expect(codes((await edit(d, "ch-001", [{ op: "replace", before: "1টি", after, refs: [f.code] }])).findings)).toEqual([]);
+    }
+    expect(codes((await edit(d, "ch-001", [{ op: "replace", before: "1টি", after: "a⁵\u0007", refs: [f.code] }])).findings)).toEqual(["VR-10"]);
+  });
 });
 
 describe("VR-11 size", () => {
