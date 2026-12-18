@@ -613,6 +613,7 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   EXAM_SCRIPT_BATCH_CANCELLED: { bn: "খাতার ব্যাচ ফিরিয়ে নিয়েছেন", en: "Took a batch of scripts back", group: "EXAM" },
   EXAM_SCRIPT_BATCH_SUBMITTED: { bn: "খাতার ব্যাচের নম্বর জমা দিয়েছেন", en: "Submitted a batch of scripts", group: "EXAM" },
   EXAM_SCRIPT_BATCH_RETURNED: { bn: "খাতা অফিসে ফেরত দিয়েছেন", en: "Handed a batch of scripts back", group: "EXAM" },
+  EXAM_SCRIPT_BATCH_REMINDED: { bn: "খাতার ব্যাচের জন্য মনে করিয়েছেন", en: "Reminded the holder of a script batch", group: "EXAM" },
   EXAM_SCRIPT_BATCH_RECEIVED: { bn: "খাতা ফেরত গ্রহণ করেছেন", en: "Received a batch of scripts back", group: "EXAM" },
   EXAM_SCRIPT_RECEIVER_SET: { bn: "খাতা গ্রহণকারী ঠিক করেছেন", en: "Set who receives returned scripts", group: "EXAM" },
   EXAM_CUSTODY_RECEIVER_CHANGED: { bn: "হস্তান্তরের গ্রহণকারী বদলানো হয়েছে", en: "Changed a handover receiver", group: "EXAM" },

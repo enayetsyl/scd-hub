@@ -413,6 +413,42 @@ export interface ScriptBoardRowT {
   readyToTabulate: boolean;
   workLeft: boolean;
   nextRound: number | null;
+  phase: string;
+  phaseSince: string | null;
+  blockedReason: string | null;
+  batches: ScriptBoardBatchT[];
+}
+
+export interface ScriptBoardBatchT {
+  batchId: string;
+  round: number;
+  teacherUserId: string;
+  teacherName: string | null;
+  students: number;
+  saved: number;
+  status: string;
+  stage: string;
+  left: string | null;
+  returnRecorded: boolean;
+  issuedAt: string;
+  daysHeld: number;
+}
+
+export interface ScriptTeacherBatchT extends ScriptBoardBatchT {
+  paperId: string;
+  classId: string;
+  className: string | null;
+  classLevel: number | null;
+  subject: string;
+}
+
+export interface ScriptTeacherLoadT {
+  teacherUserId: string;
+  teacherName: string | null;
+  open: ScriptTeacherBatchT[];
+  atOffice: ScriptTeacherBatchT[];
+  done: ScriptTeacherBatchT[];
+  leftCounts: { left: string; count: number }[];
 }
 
 export const EXAM_SCRIPT_BOARD_QUERY = gql<{ examScriptBoard: ScriptBoardRowT[] }, { examId: string }>`
@@ -421,6 +457,28 @@ export const EXAM_SCRIPT_BOARD_QUERY = gql<{ examScriptBoard: ScriptBoardRowT[] 
       paperId classId className classLevel subject students
       rounds { round assigned accepted saved handedIn scriptsBack notGivenOut }
       openDifferences custodyOk custodyIssues tabulated readyToTabulate workLeft nextRound
+      phase phaseSince blockedReason
+      batches { batchId round teacherUserId teacherName students saved status stage left returnRecorded issuedAt daysHeld }
     }
+  }
+`;
+
+const TEACHER_BATCH_FIELDS = `batchId paperId classId className classLevel subject round students saved status stage left returnRecorded issuedAt daysHeld`;
+
+export const EXAM_SCRIPTS_BY_TEACHER_QUERY = gql<{ examScriptsByTeacher: ScriptTeacherLoadT[] }, { examId: string }>`
+  query ExamScriptsByTeacher($examId: String!) {
+    examScriptsByTeacher(examId: $examId) {
+      teacherUserId teacherName
+      open { ${TEACHER_BATCH_FIELDS} }
+      atOffice { ${TEACHER_BATCH_FIELDS} }
+      done { ${TEACHER_BATCH_FIELDS} }
+      leftCounts { left count }
+    }
+  }
+`;
+
+export const REMIND_EXAM_SCRIPT_BATCH = gql<{ remindExamScriptBatch: boolean }, { batchId: string }>`
+  mutation RemindExamScriptBatch($batchId: String!) {
+    remindExamScriptBatch(batchId: $batchId)
   }
 `;
