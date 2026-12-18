@@ -33,6 +33,9 @@ export interface ISessionHomeGuide extends Document {
   /** 1 on first load; +1 each time a re-import changes the content. */
   version: number;
   updatedBy: Types.ObjectId;
+  /** Hidden from guardians when set (owner ruling 18 Dec 2026); `null` = live. A re-import clears it. */
+  hiddenAt?: Date | null;
+  hiddenBy?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -52,6 +55,8 @@ const SessionHomeGuideSchema = new Schema<ISessionHomeGuide>(
     homeTimeMin: { type: Number, required: true, min: 1 },
     version: { type: Number, required: true, default: 1 },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    hiddenAt: { type: Date, default: null },
+    hiddenBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true },
 );
