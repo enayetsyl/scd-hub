@@ -359,13 +359,15 @@ export async function setExamStatus(
   return exam;
 }
 
-/** The oral marks a subject carries: the syllabus oral rows' total, else the viva paper's full marks, else null. */
-async function oralMaxFor(examId: Types.ObjectId, classId: string, subject: string): Promise<number | null> {
-  const syl = await ExamSyllabus.findOne({ examId, classId: new Types.ObjectId(classId), subject }, { marks: 1 }).lean();
+/** The oral marks a subject carries (the syllabus oral rows' total, else the viva paper's full marks, else null)
+ *  and the paper total its syllabus gives (`fullMarks`, default 100). */
+async function oralInfoFor(examId: Types.ObjectId, classId: string, subject: string): Promise<{ oral: number; total: number } | null> {
+  const syl = await ExamSyllabus.findOne({ examId, classId: new Types.ObjectId(classId), subject }, { marks: 1, fullMarks: 1 }).lean();
+  const total = syl?.fullMarks ?? EXAM_PAPER_COMPONENT_TOTAL;
   const rows = oralRows((syl?.marks ?? []) as Parameters<typeof oralRows>[0]);
-  if (rows.length) return Math.round(rows.reduce((a, r) => a + r.total, 0) * 2) / 2;
+  if (rows.length) return { oral: Math.round(rows.reduce((a, r) => a + r.total, 0) * 2) / 2, total };
   const viva = await VivaPaper.findOne({ examId, classId: new Types.ObjectId(classId), subject }, { fullMarks: 1 }).lean();
-  return viva?.fullMarks ?? null;
+  return viva ? { oral: viva.fullMarks, total } : null;
 }
 
 export interface SetupPapersResult {
@@ -398,7 +400,11 @@ export async function setupExamPapersFromRoutine(examId: string, actorId: string
   const wanted = new Map<string, { classId: string; subject: string; dateKey: string; written: boolean; oral: boolean; writtenDate: string | null; oralDate: string | null }>();
   let skipped = 0;
   for (const slot of routine.slots) {
-    if (!ROUTINE_SUBJECTS.includes(slot.subject as never)) { skipped++; continue; }
+    if (!ROUTINE_SUBJECTS.includes(slot.subject as never)) {
+      // Only an unusable WRITTEN slot is reported; an unknown-subject oral slot was never counted (it makes no paper either way).
+      if (slot.kind === "WRITTEN") skipped++;
+      continue;
+    }
     const key = `${slot.classId.toString()}|${slot.subject}`;
     const w = wanted.get(key) ?? { classId: slot.classId.toString(), subject: slot.subject, dateKey: slot.dateKey, written: false, oral: false, writtenDate: null, oralDate: null };
     // The paper's date is the earliest WRITTEN sitting; an oral-only subject keeps its oral date.
@@ -425,20 +431,23 @@ export async function setupExamPapersFromRoutine(examId: string, actorId: string
     }
     const level = levels.get(w.classId);
     if (level === null || level === undefined) { skipped++; continue; }
-    const oralMax = w.oral ? await oralMaxFor(exam._id, w.classId, w.subject) : null;
+    const oralInfo = w.oral ? await oralInfoFor(exam._id, w.classId, w.subject) : null;
+    const oralMax = oralInfo?.oral ?? null;
     if (w.oral && oralMax === null && !w.written) { skipped++; continue; }
     let shape = defaultPaperShape(level, w.subject);
     if (!w.written && oralMax !== null) {
       shape = { components: [{ component: "ORAL", maxMarks: oralMax }], paperFullMarks: oralMax };
     } else if (oralMax !== null) {
-      const fin = shape.components.find((c) => c.component === "FINAL")!;
-      if (fin.maxMarks - oralMax > 0) {
-        const finalMax = fin.maxMarks - oralMax;
-        shape = {
-          components: shape.components.map((c) => (c.component === "FINAL" ? { ...c, maxMarks: finalMax } : c)).concat({ component: "ORAL", maxMarks: oralMax }),
-          paperFullMarks: finalMax,
-        };
-      }
+      // The paper total is the syllabus's own full marks (Nursery Arabic = 50, else 100):
+      // FINAL = total - oral - CT - ADAB, so the paper still sums to its syllabus total.
+      const total = oralInfo?.total ?? EXAM_PAPER_COMPONENT_TOTAL;
+      const fixed = shape.components.filter((c) => c.component !== "FINAL").reduce((a, c) => a + c.maxMarks, 0);
+      const finalMax = total - oralMax - fixed;
+      if (!(finalMax > 0)) { skipped++; continue; } // reported, never silently dropped
+      shape = {
+        components: shape.components.map((c) => (c.component === "FINAL" ? { ...c, maxMarks: finalMax } : c)).concat({ component: "ORAL", maxMarks: oralMax }),
+        paperFullMarks: finalMax,
+      };
     }
     // MK-2: the scripts are marked out of the question paper's written total, when there is one.
     const scale = w.written

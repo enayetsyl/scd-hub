@@ -227,7 +227,12 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
     const res = await applyVivaPull({ paperId });
     setBusy(false);
     if (res.error) return setError(friendlyError(res.error));
-    setOk(`${bnNum(res.data?.applyExamVivaPull ?? 0)} ${STR.exOralPulled}`);
+    const r = res.data?.applyExamVivaPull;
+    setOk(
+      r
+        ? `${STR.exOralPulledP} ${bnNum(r.written)} · ${STR.exOralAbsentP} ${bnNum(r.absent)} · ${STR.exOralBlankP} ${bnNum(r.blank)} · ${STR.exOralIncompleteP} ${bnNum(r.incomplete)}`
+        : STR.exOralPulled,
+    );
     refetchMarks({ requestPolicy: "network-only" });
   }
 

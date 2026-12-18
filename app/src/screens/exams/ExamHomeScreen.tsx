@@ -29,6 +29,7 @@ import {
   STR,
   bnNum,
   examTermLabel,
+  examComponentLabel,
   examStatusLabel,
   examDutyRoleLabel,
   routineSubjectLabel,
@@ -297,7 +298,7 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
                     ) : (
                       <>
                         {STR.exFullMarks}: {bnNum(p.paperFullMarks)} ·{" "}
-                        {p.components.map((c) => `${c.component} ${bnNum(c.maxMarks)}`).join(" + ")}
+                        {p.components.map((c) => `${examComponentLabel(c.component)} ${bnNum(c.maxMarks)}`).join(" + ")}
                       </>
                     )}
                   </Muted>

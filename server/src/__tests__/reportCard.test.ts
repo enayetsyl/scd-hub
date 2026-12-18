@@ -211,3 +211,53 @@ describe("F. edges", () => {
     expect(round2(14 / 3)).toBe(4.67); // Abida Chowdhury's printed 4.67
   });
 });
+
+// ===========================================================================
+// G. Oral (viva) subjects — Nursery & KG (owner 18 Dec 2026)
+// ===========================================================================
+
+import { buildReportCardMarkdown } from "../modules/exams/services/ReportCardSheetService";
+import type { ReportCard } from "../modules/exams/services/ReportCardService";
+
+describe("G. 50-mark and ORAL-only subjects", () => {
+  test("a 50-mark subject (Arabic 40 written + 10 oral) is graded on ITS OWN total", () => {
+    // 45/50 = 90% -> A+, not 45% -> C: the percent must use the paper's own full marks.
+    const r = computeSubjectRow({ subject: "ARABIC", obtained: 45, fullMarks: 50 }, scale);
+    expect(r.percent).toBe(90);
+    expect(r.letter).toBe("A_PLUS");
+    expect(computeSubjectRow({ subject: "ARABIC", obtained: 19, fullMarks: 50 }, scale).letter).toBe("F"); // 38%
+  });
+
+  test("an ORAL-only subject (Quran 50) counts like any other row in the totals", () => {
+    const rows = [
+      computeSubjectRow({ subject: "BAN", obtained: 85, fullMarks: 100 }, scale),
+      computeSubjectRow({ subject: "QURAN", obtained: 40, fullMarks: 50 }, scale), // 80% -> A+
+    ];
+    expect(rows[1]!.letter).toBe("A_PLUS");
+    const t = computeTotals(rows, scale);
+    expect(t.totalObtained).toBe(125);
+    expect(t.totalFullMarks).toBe(150);
+    expect(t.gpa).toBe(5);
+  });
+
+  test("the printed sheet gets an Oral column; a subject without that part shows a dash", () => {
+    const base = (subject: string, obtained: number, fullMarks: number) => computeSubjectRow({ subject, obtained, fullMarks }, scale);
+    const card = {
+      examName: "Annual 2026", session: "2026", term: "ANNUAL", examId: "e", publishedAt: null, comment: null,
+      profile: { schoolName: "S", branch: "B", shift: "Day" },
+      student: { id: "s", schoolId: "N-1", name: "Kid", classLevel: -1 },
+      gradeScale: scale,
+      rows: [
+        { ...base("Arabic", 45, 50), paperId: "p1", cells: [{ component: "FINAL", value: 36, absent: false }, { component: "ORAL", value: 9, absent: false }] },
+        { ...base("Quran", 40, 50), paperId: "p2", cells: [{ component: "ORAL", value: 40, absent: false }] },
+        { ...base("Bangla", 90, 100), paperId: "p3", cells: [{ component: "FINAL", value: 90, absent: false }] },
+      ],
+      totals: computeTotals([base("Arabic", 45, 50), base("Quran", 40, 50), base("Bangla", 90, 100)], scale),
+    } as unknown as ReportCard;
+    const md = buildReportCardMarkdown(card);
+    expect(md).toContain("| Subject | Full Marks | Semester Final | Oral | Obtained |");
+    expect(md).toContain("| Arabic | 50 | 36 | 9 | 45 |");
+    expect(md).toContain("| Quran | 50 | — | 40 | 40 |");
+    expect(md).toContain("| Bangla | 100 | 90 | — | 90 |");
+  });
+});

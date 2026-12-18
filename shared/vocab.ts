@@ -5258,7 +5258,7 @@ export const EXAM_TERM_LABELS_EN: Record<ExamTerm, string> = {
  *  (D-#531): the source sheet writes "ক্লাস টেস্ট 10" and "আখলাক 10" as rows 7-8 of
  *  Nursery Arabic's মানবন্টন, which are not question items but the CT and Adab
  *  components. Tagging the row ties the syllabus handed to a parent to the report
- *  card issued to the same parent — Σ rows = 100 = Σ ExamPaper.components. */
+ *  card issued to the same parent — Σ rows = the syllabus total (100, or 50 for Nursery Arabic) = Σ ExamPaper.components. */
 export const EXAM_COMPONENTS = ["CT", "ADAB", "FINAL", "ORAL"] as const;
 export type ExamComponent = (typeof EXAM_COMPONENTS)[number];
 

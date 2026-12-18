@@ -209,6 +209,44 @@ describe("setupExamPapersFromRoutine", () => {
       expect(comps("QURAN", CL_KG)).toEqual([{ component: "ORAL", maxMarks: 100 }]);
     });
 
+    test("Nursery Arabic: the syllabus total is 50, so the paper is FINAL 40 + ORAL 10 (not 90 + 10)", async () => {
+      mockRoutines.length = 0;
+      mockRoutines.push({
+        _id: { toString: () => "d1" },
+        examId: { toString: () => EXAM },
+        slots: [slot(CL_NUR, "ARABIC", "2026-12-03"), slot(CL_NUR, "ARABIC", "2026-12-01", "ORAL")],
+      });
+      mockSyllabi.push({
+        _id: { toString: () => "sa" }, examId: { toString: () => EXAM }, classId: { toString: () => CL_NUR }, subject: "ARABIC", fullMarks: 50,
+        marks: [{ label: "ক্লাস টেস্ট", total: 10 }, { label: "মৌখিক", itemType: "oral", total: 10 }],
+      });
+      const r = await ES.setupExamPapersFromRoutine(EXAM, ACTOR);
+      expect(r).toEqual({ created: 1, kept: 0, skipped: 0 });
+      expect(comps("ARABIC")).toEqual([{ component: "FINAL", maxMarks: 40 }, { component: "ORAL", maxMarks: 10 }]);
+      expect(mockPapers.find((p) => p.subject === "ARABIC")!.paperFullMarks).toBe(40);
+    });
+
+    test("an oral that leaves FINAL at zero or less is reported in skipped, not silently dropped", async () => {
+      mockRoutines.length = 0;
+      mockRoutines.push({
+        _id: { toString: () => "d1" },
+        examId: { toString: () => EXAM },
+        slots: [slot(CL_NUR, "BAN", "2026-12-03"), slot(CL_NUR, "BAN", "2026-12-01", "ORAL")],
+      });
+      mockSyllabi.length = 0;
+      mockSyllabi.push({ _id: { toString: () => "sb" }, examId: { toString: () => EXAM }, classId: { toString: () => CL_NUR }, subject: "BAN", fullMarks: 10, marks: [{ label: "মৌখিক", itemType: "oral", total: 10 }] });
+      const r = await ES.setupExamPapersFromRoutine(EXAM, ACTOR);
+      expect(r).toEqual({ created: 0, kept: 0, skipped: 1 });
+      expect(mockPapers).toHaveLength(0);
+    });
+
+    test("an oral slot for a non-routine subject does not inflate skipped", async () => {
+      mockRoutines.length = 0;
+      mockRoutines.push({ _id: { toString: () => "d1" }, examId: { toString: () => EXAM }, slots: [slot(CL_NUR, "NOPE", "2026-12-01", "ORAL"), slot(CL_NUR, "BAN", "2026-12-02")] });
+      const r = await ES.setupExamPapersFromRoutine(EXAM, ACTOR);
+      expect(r).toEqual({ created: 1, kept: 0, skipped: 0 });
+    });
+
     test("an oral-only slot with no known oral marks makes no paper (reported)", async () => {
       mockVivas.length = 0;
       const r = await ES.setupExamPapersFromRoutine(EXAM, ACTOR);

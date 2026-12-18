@@ -18,10 +18,10 @@
  *   2-component  KG, C3 Maths       ADAB/10 + FINAL/90
  *   3-component  everything else    CT/10 + ADAB/10 + FINAL/80
  *
- * The ONLY composition guard is `Σ maxMarks === EXAM_PAPER_COMPONENT_TOTAL` (100).
+ * The ONLY composition guard is `Σ maxMarks` is 100 — or 50 (Nursery Arabic = 40 written + 10 oral; Nursery Quran = 50 oral).
  * The shapes above are the 2026 HALF-YEARLY cards, not a rule: nothing in the code keys a
  * shape to a class, so the ANNUAL may give a Nursery paper CT/ADAB too — every subject
- * totals 100 in every class (D-#532), and that is the guard above.
+ * totals 100 in every class (D-#532) — 50 for Nursery Arabic — and that is the guard above.
  *
  * `paperFullMarks` is what the physical script was marked out of (the scans show 80, 100,
  * 200). The FINAL component's converted value is DERIVED on read via `convertMark`, never

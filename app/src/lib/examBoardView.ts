@@ -19,6 +19,8 @@ const phaseLabels = (): Record<string, string> => ({
   BLOCKED: STR.sbpBlocked,
   READY: STR.sbpReady,
   TABULATED: STR.sbpTab,
+  ORAL_NOT_PULLED: STR.sbpOralNot,
+  ORAL_PULLED: STR.sbpOralDone,
 });
 
 const PHASE_TONE: Record<string, PhaseTone> = {
@@ -33,6 +35,8 @@ const PHASE_TONE: Record<string, PhaseTone> = {
   BLOCKED: "danger",
   READY: "ok",
   TABULATED: "ok",
+  ORAL_NOT_PULLED: "warn",
+  ORAL_PULLED: "ok",
 };
 
 export const phaseLabel = (phase: string): string => phaseLabels()[phase] ?? phase;
