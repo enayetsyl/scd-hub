@@ -22,6 +22,8 @@ import {
   SUBMIT_EXAM_RESULTS,
   APPROVE_EXAM_RESULTS,
 } from "../../graphql/operations";
+import { EXAM_SCRIPT_BOARD_QUERY } from "../../graphql/examScriptBatches";
+import { nowLine, problemsOf } from "../../lib/examBoardView";
 import { Screen, Card, Body, Muted, Button, Badge, Chip, Loader, Notice, Divider } from "../../components/ui";
 import {
   STR,
@@ -56,6 +58,8 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
   // every teacher (exam_routine:view) may open it read-only and search a student (3 Dec 2026).
   const canSeatPlan = can("exam_routine:manage") || can("exam_routine:view");
   // EF-2: papers from the routine, checker/rechecker per paper, recheck mode.
+  // The paper tracker (খাতার অবস্থা): who holds which paper's scripts — the exam office (exam_results:assign).
+  const canBoard = can("exam_results:assign");
   const canPaperDuties = can("exam_results:assign") || can("exam_results:settings");
   // EF-3: scan every script before it is archived (the class-test scan desk's permission).
   const canScanScripts = can("class_test_script:scan");
@@ -80,6 +84,16 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
     pause: !examId || !canView,
   });
   const duties = dutiesQ.data?.myExamDuties ?? [];
+
+  const [boardQ] = useQuery({
+    query: EXAM_SCRIPT_BOARD_QUERY,
+    variables: { examId: examId ?? "" },
+    pause: !examId || !canBoard,
+  });
+  const boardRows = boardQ.data?.examScriptBoard ?? [];
+  const boardByPaper = useMemo(() => new Map(boardRows.map((r) => [r.paperId, r])), [boardRows]);
+  const boardLeft = boardRows.filter((r) => r.workLeft).length;
+  const boardProblems = boardRows.filter((r) => problemsOf(r).length > 0).length;
 
   const [pendingQ] = useQuery({ query: MY_PENDING_CUSTODY_QUERY, pause: !canAcknowledge });
   const pendingCount = pendingQ.data?.myPendingCustodyAcknowledgements?.length ?? 0;
@@ -134,6 +148,27 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
     <Screen scroll>
       {ok ? <Notice message={ok} tone="ok" /> : null}
       {error ? <Notice message={error} tone="danger" /> : null}
+
+      {/* The paper tracker card, for the exam office: where every paper stands, at the very top. */}
+      {exam && canBoard ? (
+        <Card>
+          <Body style={{ fontWeight: "700", fontSize: 18 }}>{STR.sbdHomeTitle}</Body>
+          {boardQ.fetching && !boardQ.data ? (
+            <Loader label={STR.loading} />
+          ) : (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
+              <Badge text={`${STR.sbdHomeLeft}: ${bnNum(boardLeft)}`} tone={boardLeft > 0 ? "warn" : "ok"} />
+              <Badge text={`${STR.sbdHomeProblems}: ${bnNum(boardProblems)}`} tone={boardProblems > 0 ? "danger" : "ok"} />
+            </View>
+          )}
+          <View style={{ marginTop: space(3) }}>
+            <Button
+              title={STR.sbdHomeOpen}
+              onPress={() => navigation.navigate("ExamScriptBoard", { examId: exam.id, title: exam.name })}
+            />
+          </View>
+        </Card>
+      ) : null}
 
       {/* Custody inbox first — an unacknowledged handover blocks tabulation downstream,
           so it is the most time-critical thing on the screen. */}
@@ -255,9 +290,19 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
                     />
                   </View>
                   <Muted>
-                    {STR.exFullMarks}: {bnNum(p.paperFullMarks)} ·{" "}
-                    {p.components.map((c) => `${c.component} ${bnNum(c.maxMarks)}`).join(" + ")}
+                    {p.components.length === 1 && p.components[0].component === "FINAL" ? (
+                      // Only the FINAL component: no "FINAL 100" breakdown, just the full marks.
+                      <>{STR.exFullMarksShort} {bnNum(p.paperFullMarks)}</>
+                    ) : (
+                      <>
+                        {STR.exFullMarks}: {bnNum(p.paperFullMarks)} ·{" "}
+                        {p.components.map((c) => `${c.component} ${bnNum(c.maxMarks)}`).join(" + ")}
+                      </>
+                    )}
                   </Muted>
+                  {canBoard && boardByPaper.get(p.id) ? (
+                    <Muted>{nowLine(boardByPaper.get(p.id)!)}</Muted>
+                  ) : null}
                   {roles.length ? (
                     <Muted>{roles.map((r) => examDutyRoleLabel(r)).join(" · ")}</Muted>
                   ) : null}
@@ -284,6 +329,15 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
                             paperId: p.id,
                             title: routineSubjectLabel(p.subject),
                           })
+                        }
+                      />
+                    ) : null}
+                    {canBoard && boardByPaper.get(p.id) ? (
+                      <Button
+                        title={STR.sbdHomeTitle}
+                        variant="ghost"
+                        onPress={() =>
+                          navigation.navigate("ExamScriptBoard", { examId: p.examId, paperId: p.id, title: exam?.name ?? "" })
                         }
                       />
                     ) : null}
