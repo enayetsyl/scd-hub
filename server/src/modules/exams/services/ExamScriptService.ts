@@ -8,6 +8,7 @@
  * Guardians never see exam scripts. The resolver gates permissions; this service trusts the actor.
  */
 import { Types } from "mongoose";
+import { isOralOnly } from "../examDefaults";
 import { ROSTER_CLASS_LABELS_BN, ROUTINE_SUBJECT_LABELS_BN, type RosterClassLevel } from "@scd/shared";
 import { ExamPaper, type IExamPaper } from "../models/ExamPaper";
 import { ExamScript, type IExamScript } from "../models/ExamScript";
@@ -178,7 +179,7 @@ async function archivedPaperIds(paperIds: Types.ObjectId[]): Promise<Set<string>
 export async function scanQueue(examId: string): Promise<ExamScriptPaperRow[]> {
   if (!Types.ObjectId.isValid(examId)) throw new ExamScriptError("পরীক্ষাটি পাওয়া যায়নি");
   const examOid = new Types.ObjectId(examId);
-  const papers = await ExamPaper.find({ examId: examOid });
+  const papers = (await ExamPaper.find({ examId: examOid })).filter((p) => !isOralOnly(p));
   if (papers.length === 0) return [];
   const classOids = [...new Set(papers.map((p) => p.classId.toString()))].map((id) => new Types.ObjectId(id));
   const [info, students, scripts, archived] = await Promise.all([

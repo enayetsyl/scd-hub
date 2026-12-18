@@ -27,6 +27,8 @@ import { ExamError } from "./ExamService";
 import { questionListsFor } from "./ExamPaperQuestionService";
 import { validateParts, isHalfStep, HALF_RULE_BN, type MarkPartInput } from "../examPaperQuestions";
 import { effectiveCtAggregation } from "./ExamService";
+import { VivaPaper, type IVivaPaper } from "../../viva/models/VivaPaper";
+import { vivaChildTotals } from "../../viva/services/VivaService";
 
 /** The scale a component's `rawMark` is ENTERED on.
  *  FINAL is entered against the physical script's own full marks; CT/ADAB are already on
@@ -129,6 +131,8 @@ export async function enterMarks(
     if (!rosterIds.has(e.studentId)) {
       throw new ExamError("শিক্ষার্থী এই শ্রেণির তালিকায় নেই");
     }
+    // ORAL comes only from the locked viva paper (applyVivaPull) — never typed into the grid.
+    if (e.component === "ORAL") throw new ExamError("মৌখিক নম্বর মৌখিক পরীক্ষার পাতা থেকে আসে — এখানে লেখা যাবে না");
     let parts: MarkPartInput[] = [];
     let rawFromParts: number | undefined;
     if (e.parts?.length) {
@@ -308,6 +312,79 @@ export async function applyCtPull(paperId: string, actorId: string): Promise<num
     meta: { examId: paper.examId.toString(), subject: paper.subject, written, proposed: proposals.length },
   });
   return written;
+}
+
+// ---------------------------------------------------------------------------
+// Oral (viva) pull — Nursery & KG (owner 18 Dec 2026)
+// ---------------------------------------------------------------------------
+
+export interface VivaPullResult {
+  written: number;
+  /** Children with no oral marks at all (not absent) — left blank, never zeroed. */
+  skippedBlank: number;
+}
+
+async function pullFromVivaPaper(paper: IExamPaper, viva: IVivaPaper, actorId: string): Promise<VivaPullResult> {
+  if (paper.tabulatedAt) throw new ExamError("সংকলিত বিষয়পত্রে নম্বর বদলানো যাবে না");
+  const max = entryScaleFor(paper, "ORAL");
+  if (max === null) throw new ExamError("এই বিষয়পত্রে মৌখিক অংশ নেই");
+  if (!viva.lockedAt) throw new ExamError("মৌখিক পরীক্ষার নম্বর এখনও লক করা হয়নি");
+  if (Math.abs(viva.fullMarks - max) > 0.001) {
+    throw new ExamError(`মৌখিকের পূর্ণমান মিলছে না (মৌখিক পাতায় ${viva.fullMarks}, বিষয়পত্রে ${max})`);
+  }
+
+  const { rows } = await vivaChildTotals(viva._id);
+  const roster = new Set((await Student.find({ classId: paper.classId, active: true })).map((s) => s._id.toString()));
+  let written = 0;
+  let skippedBlank = 0;
+  for (const r of rows) {
+    if (!roster.has(r.studentId)) continue;
+    if (!r.absent && !r.touched) { skippedBlank++; continue; }
+    const key = { paperId: paper._id, studentId: new Types.ObjectId(r.studentId), component: "ORAL" as const };
+    const patch = {
+      examId: paper.examId,
+      status: r.absent ? ("ABSENT" as const) : ("PRESENT" as const),
+      ...(r.absent ? {} : { rawMark: Math.min(max, r.total) }),
+      parts: [],
+      source: "VIVA" as const,
+      enteredBy: new Types.ObjectId(actorId),
+      enteredAt: new Date(),
+    };
+    const existing = await ExamMark.findOne(key);
+    if (existing) {
+      // Idempotent overwrite: the locked viva paper is the single source for ORAL.
+      await ExamMark.findByIdAndUpdate(existing._id, { $set: patch, $unset: r.absent ? { rawMark: 1 } : {} }, { new: true });
+    } else {
+      await ExamMark.create({ ...key, ...patch });
+    }
+    written++;
+  }
+
+  await writeAudit({
+    eventKind: "EXAM_ORAL_PULLED",
+    actorId,
+    targetId: paper._id,
+    targetKind: "ExamPaper",
+    meta: { examId: paper.examId.toString(), subject: paper.subject, written, skippedBlank },
+  });
+  return { written, skippedBlank };
+}
+
+/** Carry a LOCKED viva paper's marks into the same exam's ORAL component (matched by exam + class + subject). */
+export async function applyVivaPull(paperId: string, actorId: string): Promise<VivaPullResult> {
+  const paper = await ExamPaper.findById(paperId);
+  if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
+  if (!paper.components.some((c) => c.component === "ORAL")) throw new ExamError("এই বিষয়পত্রে মৌখিক অংশ নেই");
+  const viva = await VivaPaper.findOne({ examId: paper.examId, classId: paper.classId, subject: paper.subject });
+  if (!viva) throw new ExamError("এই বিষয়ের মৌখিক পরীক্ষার পাতা পাওয়া যায়নি");
+  return pullFromVivaPaper(paper, viva, actorId);
+}
+
+/** The lock hook: pull when the matching exam paper exists and has an ORAL component; otherwise do nothing. */
+export async function applyVivaPullForVivaPaper(viva: IVivaPaper, actorId: string): Promise<VivaPullResult | null> {
+  const paper = await ExamPaper.findOne({ examId: viva.examId, classId: viva.classId, subject: viva.subject });
+  if (!paper || !paper.components.some((c) => c.component === "ORAL")) return null;
+  return pullFromVivaPaper(paper, viva, actorId);
 }
 
 // ---------------------------------------------------------------------------

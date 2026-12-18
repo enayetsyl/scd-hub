@@ -26,6 +26,7 @@ import { User } from "../../foundation/models/User";
 import { RoutineSlot } from "../../routine/models/RoutineSlot";
 import { writeAudit } from "../../platform/services/AuditService";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
+import { oralRows, type OralSyllabusRow } from "../../exams/examDefaults";
 import { VivaPaper, type IVivaPaper, type IVivaItem, type IVivaSet } from "../models/VivaPaper";
 import { VivaMark, type IVivaMark } from "../models/VivaMark";
 import { WorksheetPicture } from "../../worksheets/models/WorksheetPicture";
@@ -159,19 +160,8 @@ export interface VivaSheetShape {
 
 // ── Syllabus → seed questions ─────────────────────────────────────────────────
 
-interface SyllabusRow {
-  label: string;
-  itemType?: string | null;
-  count?: number | null;
-  marksEach?: number | null;
-  total: number;
-}
-
-/** The oral rows of a syllabus mark table (D-#1080): itemType "oral", or a row labelled
- *  মৌখিক / Oral whose type was left blank (Nursery English's row 9 on prod). */
-export function oralRows<T extends SyllabusRow>(rows: T[]): T[] {
-  return rows.filter((r) => r.itemType === "oral" || (!r.itemType && /মৌখিক|\boral\b/i.test(r.label)));
-}
+export { oralRows };
+type SyllabusRow = OralSyllabusRow;
 
 /** Seed questions from oral rows: `count × marksEach` → `count` questions. */
 export function seedItems(rows: SyllabusRow[]): Omit<IVivaItem, "key">[] {
@@ -370,6 +360,19 @@ function rowTotal(p: IVivaPaper, m: IVivaMark | undefined): { total: number; don
   }
   if (m.absent) return { total: 0, done: false, filled, touched };
   return { total: Math.round(total * 2) / 2, done: filled === items.length && items.length > 0, filled, touched };
+}
+
+/** One child's oral result for the exam join (applyVivaPull): `absent`, or the total on their own set.
+ *  `touched` = any tap — a child with no taps and not absent is left blank by the pull, never zeroed. */
+export async function vivaChildTotals(paperId: Types.ObjectId): Promise<{ paper: IVivaPaper | null; rows: { studentId: string; absent: boolean; touched: boolean; total: number }[] }> {
+  const paper = await VivaPaper.findById(paperId);
+  if (!paper) return { paper: null, rows: [] };
+  const marks = (await marksOf([paper._id])).get(String(paper._id));
+  const rows = [...(marks?.entries() ?? [])].map(([studentId, m]) => {
+    const t = rowTotal(paper, m);
+    return { studentId, absent: !!m.absent, touched: t.touched, total: t.total };
+  });
+  return { paper, rows };
 }
 
 async function marksOf(paperIds: Types.ObjectId[]): Promise<Map<string, Map<string, IVivaMark>>> {
@@ -869,6 +872,16 @@ export async function lockVivaPaper(ctx: AppContext, paperId: string, lock: bool
     targetKind: "VivaPaper",
     meta: { classId: String(p.classId), subject: p.subject, dateKey: p.dateKey },
   });
+  // Best effort: carry the locked oral marks into the exam paper's ORAL component, if there is one.
+  // Never blocks the lock; a dynamic import keeps the exams <-> viva modules from importing in a ring.
+  if (lock) {
+    try {
+      const { applyVivaPullForVivaPaper } = await import("../../exams/services/ExamMarkService");
+      await applyVivaPullForVivaPaper(p, ctx.auth!.userId);
+    } catch (err) {
+      console.warn("[viva] auto oral pull skipped:", err instanceof Error ? err.message : err);
+    }
+  }
   return (await vivaSheet(ctx, paperId)).paper;
 }
 

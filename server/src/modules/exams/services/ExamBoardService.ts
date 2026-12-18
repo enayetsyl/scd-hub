@@ -9,6 +9,7 @@
  * with the tabulation gate.
  */
 import { Types } from "mongoose";
+import { isOralOnly } from "../examDefaults";
 import { Exam } from "../models/Exam";
 import { ExamPaper, type IExamPaper } from "../models/ExamPaper";
 import { ExamMark, type IExamMark } from "../models/ExamMark";
@@ -317,7 +318,8 @@ export async function examScriptBoard(examId: string): Promise<BoardRow[]> {
   if (!exam) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
   const eid = new Types.ObjectId(examId);
 
-  const papers = await ExamPaper.find({ examId: eid });
+  // An ORAL-only paper (Quran) has no scripts: it never shows on the script board.
+  const papers = (await ExamPaper.find({ examId: eid })).filter((p) => !isOralOnly(p));
   if (!papers.length) return [];
   const classIds = [...new Set(papers.map((p) => idStr(p.classId)))];
 
