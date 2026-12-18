@@ -12,9 +12,14 @@ import { ARABIC_RE } from "./markdown";
 
 const EXTRA = new Set([0x2018, 0x2019, 0x201c, 0x201d, 0x2026, 0x2022, 0x00a0]);
 
+/** Superscript/subscript characters for powers and formulas (VR-10, D-#1618 follow-up). */
+const SUPSUB = new Set(
+  [..."⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱˣʸᵃᵇᶜᵈᵉᶠᵍʰʲᵏˡᵐᵒᵖʳˢᵗᵘᵛʷᶻ₀₁₂₃₄₅₆₇₈₉"].map((c) => c.codePointAt(0)!),
+);
+
 function allowed(ch: string): boolean {
   const cp = ch.codePointAt(0)!;
-  return isAllowedCodepoint(cp) || EXTRA.has(cp) || ARABIC_RE.test(ch);
+  return isAllowedCodepoint(cp) || EXTRA.has(cp) || SUPSUB.has(cp) || ARABIC_RE.test(ch);
 }
 
 const URL_RE = /\bhttps?:\/\/|\bwww\.[a-z0-9-]+\.|\]\((?!media\/)[^)]*\)/gi;
