@@ -42,7 +42,7 @@ export default function BookLcDraftScreen({ navigation, route }: Props): React.R
   const [summary, setSummary] = useState("");
   const d = q.data?.bookLcDraft;
   useEffect(() => {
-    if (d && !rows.length && d.changes.length) setRows(d.changes.map((c) => ({ chapterKey: c.chapterKey, where: c.where, beforeExcerpt: c.beforeExcerpt, afterExcerpt: c.afterExcerpt, reason: c.reason, refs: c.refs.join(", ") })));
+    if (d && !rows.length && d.changes?.length) setRows(d.changes.map((c) => ({ chapterKey: c.chapterKey ?? "", where: c.where ?? "", beforeExcerpt: c.beforeExcerpt ?? "", afterExcerpt: c.afterExcerpt ?? "", reason: c.reason ?? "", refs: (c.refs ?? []).join(", ") })));
   }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
   const after = (res: { error?: Parameters<typeof friendlyError>[0] }): void => {
     if (res.error) setMsg({ tone: "danger", text: friendlyError(res.error) });
@@ -97,7 +97,7 @@ export default function BookLcDraftScreen({ navigation, route }: Props): React.R
                   {c.findings.map((f, i) => (
                     <Notice key={i} tone={f.level === "blocking" ? "danger" : "warn"} message={`${f.code}: ${f.messageBn}`} />
                   ))}
-                  {c.notApplied.length ? <Muted>{`${BL.notApplied}: ${c.notApplied.map((n) => `${n.code} (${n.textBn})`).join("; ")}`}</Muted> : null}
+                  {c.notApplied?.length ? <Muted>{`${BL.notApplied}: ${c.notApplied.map((n) => (n.textBn ? `${n.code ?? ""} (${n.textBn})` : n.code ?? "")).join("; ")}`}</Muted> : null}
                   {c.unexplained.map((u) => (
                     <View key={u.index} style={{ marginVertical: space(1) }}>
                       <Notice tone="warn" message={`${BL.unexplainedHunk}: «${u.beforeText.slice(0, 120)}» → «${u.afterText.slice(0, 120)}»`} />

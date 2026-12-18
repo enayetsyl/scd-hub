@@ -25,7 +25,7 @@ import { pageRef } from "../../../pageRef";
 import { pageOf, queryPage } from "../../../lib/paging";
 import { namesOf } from "../services/names";
 import { SchoolBook, type ISchoolBook } from "../models/SchoolBook";
-import { BookVersion, type IBookVersion } from "../models/BookVersion";
+import { BookVersion, type IBookVersion, type BookChange } from "../models/BookVersion";
 import { BookMemoRound, type IBookMemoRound } from "../models/BookMemoRound";
 import { BookFeedback, BookDecision, BookRuleSet, BookInstruction, type IBookFeedback, type IBookDecision, type IBookRuleSet, type IBookInstruction } from "../models/BookFeedback";
 import { BookEditDraft, type IBookEditDraft } from "../models/BookEditDraft";
@@ -38,6 +38,25 @@ import * as V from "../services/versionService";
 import * as R from "../services/roundService";
 import * as F from "../services/feedbackService";
 import { BOBC } from "./shapes";
+
+/**
+ * One change row, field by field. Never spread `{ ...c }`: on a hydrated (non-lean) document `c` is a
+ * Mongoose subdocument whose fields live on the prototype, so a spread copies only `$__`/`_doc` and
+ * every field reads back null (GlitchTip #69 — the S11 screen crashed on `refs.join`).
+ */
+function changeRow(c: BookChange) {
+  return {
+    chapterKey: c.chapterKey ?? "",
+    where: c.where ?? "",
+    page: c.page ?? null,
+    beforeExcerpt: c.beforeExcerpt ?? "",
+    afterExcerpt: c.afterExcerpt ?? "",
+    reason: c.reason ?? "",
+    refs: [...(c.refs ?? [])],
+    route: c.route ?? "",
+    sacred: !!c.sacred,
+  };
+}
 
 const auth = (ctx: AppContext) => {
   assertBookPlane();
@@ -172,7 +191,7 @@ const VersionRef = builder.objectRef<VersionShape>("BookLcVersion").implement({
       type: [BOBC.ChapterRef],
       resolve: (s) => [...s.v.chapters].sort((a, b) => a.order - b.order).map((c) => ({ key: c.key, title: c.title, order: c.order, chars: c.chars, sha: c.textSha256 })),
     }),
-    changes: t.field({ type: [BOBC.ChangeRef], resolve: (s) => s.v.changes.map((c) => ({ ...c, page: c.page ?? null, sacred: !!c.sacred })) }),
+    changes: t.field({ type: [BOBC.ChangeRef], resolve: (s) => s.v.changes.map(changeRow) }),
     statusHistory: t.field({
       type: [BOBC.StatusRowRef],
       resolve: (s) => s.v.statusHistory.map((h) => ({ status: h.status, at: iso(h.at)!, note: h.note ?? null, byName: s.names.get(h.by?.toString() ?? "") ?? null })),
@@ -377,10 +396,10 @@ const DraftRef = builder.objectRef<DraftShape>("BookLcDraft").implement({
             opsCount: c.opsCount,
             findings: c.findings.map((f) => ({ code: f.code, level: f.level, messageBn: f.messageBn })),
             unexplained: c.unexplained.map((u) => ({ index: u.index, beforeText: u.beforeText, afterText: u.afterText, runHash: u.runHash ?? null, acked: !!u.ack?.at })),
-            notApplied: c.notApplied.map((n) => ({ code: n.ref, textBn: n.reasonBn })),
+            notApplied: c.notApplied.map((n) => ({ code: n.ref ?? "", textBn: n.reasonBn ?? "" })),
           })),
     }),
-    changes: t.field({ type: [BOBC.ChangeRef], resolve: (s) => s.d.changes.map((c) => ({ ...c, page: c.page ?? null, sacred: !!c.sacred })) }),
+    changes: t.field({ type: [BOBC.ChangeRef], resolve: (s) => s.d.changes.map(changeRow) }),
     blocking: t.field({ type: [BOBC.FindingRef], resolve: (s) => s.d.validatorReport.blocking.map((f) => ({ code: f.code, level: f.level, messageBn: f.messageBn })) }),
     warnings: t.field({ type: [BOBC.FindingRef], resolve: (s) => s.d.validatorReport.warnings.map((f) => ({ code: f.code, level: f.level, messageBn: f.messageBn })) }),
     acceptedVersionId: t.string({ nullable: true, resolve: (s) => s.d.acceptedVersionId?.toString() ?? null }),
