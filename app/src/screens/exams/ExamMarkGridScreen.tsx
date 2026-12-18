@@ -23,6 +23,7 @@ import {
   EXAM_CT_PROPOSALS_QUERY,
   ENTER_EXAM_MARKS,
   APPLY_EXAM_CT_PULL,
+  APPLY_EXAM_VIVA_PULL,
   EXAM_PAPER_ROSTER_QUERY,
 } from "../../graphql/operations";
 import { MY_EXAM_SCRIPT_BATCHES_QUERY } from "../../graphql/examScriptBatches";
@@ -74,6 +75,7 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
   }, [marks]);
 
   const hasCt = !!paper?.components.some((c) => c.component === "CT");
+  const hasOral = !!paper?.components.some((c) => c.component === "ORAL");
   const [proposalsQ] = useQuery({
     query: EXAM_CT_PROPOSALS_QUERY,
     variables: { paperId },
@@ -87,6 +89,7 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
 
   const [, enterMarks] = useMutation(ENTER_EXAM_MARKS);
   const [, applyPull] = useMutation(APPLY_EXAM_CT_PULL);
+  const [, applyVivaPull] = useMutation(APPLY_EXAM_VIVA_PULL);
 
   const [openId, setOpenId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -144,6 +147,7 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
   }
 
   const openRangeErrors = (paper?.components ?? [])
+    .filter((c) => c.component !== "ORAL")
     .map((c) => rangeErrorFor(c.component, draft[c.component] ?? ""))
     .filter((e): e is string => e !== null);
 
@@ -159,6 +163,8 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
     const absentComponents: string[] = [];
 
     for (const c of paper.components) {
+      // ORAL is read-only here: it only ever comes from the locked oral-exam sheet.
+      if (c.component === "ORAL") continue;
       const isAbsent = absent[c.component] === true;
       const raw = (draft[c.component] ?? "").trim();
       if (isAbsent) {
@@ -216,6 +222,15 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
     refetchMarks({ requestPolicy: "network-only" });
   }
 
+  async function onPullOral(): Promise<void> {
+    setError(null); setOk(null); setBusy(true);
+    const res = await applyVivaPull({ paperId });
+    setBusy(false);
+    if (res.error) return setError(friendlyError(res.error));
+    setOk(`${bnNum(res.data?.applyExamVivaPull ?? 0)} ${STR.exOralPulled}`);
+    refetchMarks({ requestPolicy: "network-only" });
+  }
+
   if (papersQ.fetching || studentsQ.fetching) {
     return (
       <Screen>
@@ -255,6 +270,16 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
       {ok ? <Notice message={ok} tone="ok" /> : null}
       {error ? <Notice message={error} tone="danger" /> : null}
 
+      {hasOral ? (
+        <Card>
+          <Body style={{ fontWeight: "700" }}>{STR.exPullOral}</Body>
+          <Muted>{STR.exOralHint}</Muted>
+          <View style={{ marginTop: space(2) }}>
+            <Button title={STR.exPullOral} variant="secondary" onPress={onPullOral} loading={busy} disabled={busy || !!paper.tabulatedAt} />
+          </View>
+        </Card>
+      ) : null}
+
       {hasCt ? (
         <Card>
           <Body style={{ fontWeight: "700" }}>{STR.exPullCt}</Body>
@@ -263,7 +288,7 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
             <Button title={STR.exPullCt} variant="secondary" onPress={onPullCt} loading={busy} disabled={busy || !!paper.tabulatedAt} />
           </View>
         </Card>
-      ) : (
+      ) : hasOral && paper.components.length === 1 ? null : (
         <Card>
           <Muted>{STR.exNoCtComponent}</Muted>
         </Card>
@@ -288,10 +313,10 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
                       key={c.component}
                       text={
                         !m
-                          ? `${c.component} —`
+                          ? `${c.component === "ORAL" ? examComponentLabel(c.component) : c.component} —`
                           : m.status === "ABSENT"
-                            ? `${c.component} ${STR.exAbsent}`
-                            : `${c.component} ${bnNum(m.componentValue)}`
+                            ? `${c.component === "ORAL" ? examComponentLabel(c.component) : c.component} ${STR.exAbsent}`
+                            : `${c.component === "ORAL" ? examComponentLabel(c.component) : c.component} ${bnNum(m.componentValue)}`
                       }
                       tone={!m ? "muted" : m.status === "ABSENT" ? "warn" : "ok"}
                     />
@@ -306,7 +331,7 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
                   title={STR.exEnterMarks}
                   variant="secondary"
                   onPress={() => openStudent(s.id)}
-                  disabled={!!paper.tabulatedAt}
+                  disabled={!!paper.tabulatedAt || (hasOral && paper.components.length === 1)}
                 />
                 {/* The card is the natural next question from a marked row ("what does
                     this add up to?"), and without this the screen was unreachable. */}
@@ -325,6 +350,15 @@ export default function ExamMarkGridScreen({ route, navigation }: Props): React.
             ) : (
               <View style={{ marginTop: space(2) }}>
                 {paper.components.map((c) => {
+                  if (c.component === "ORAL") {
+                    return (
+                      <View key={c.component} style={{ marginTop: space(2) }}>
+                        <Divider />
+                        <Body style={{ fontWeight: "700", marginTop: space(2) }}>{examComponentLabel(c.component)}</Body>
+                        <Muted>{STR.exOralFromViva}</Muted>
+                      </View>
+                    );
+                  }
                   const scale = scaleFor(c.component);
                   const preview = previewFor(c.component, draft[c.component] ?? "");
                   const isAbsent = absent[c.component] === true;

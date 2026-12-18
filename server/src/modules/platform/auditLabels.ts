@@ -594,6 +594,7 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   EXAM_DUTY_ASSIGNED: { bn: "পরীক্ষার দায়িত্ব দিয়েছেন", en: "Assigned an exam duty", group: "EXAM" },
   EXAM_DUTY_REVOKED: { bn: "পরীক্ষার দায়িত্ব বাদ দিয়েছেন", en: "Removed an exam duty", group: "EXAM" },
   EXAM_MARKS_ENTERED: { bn: "খাতার নম্বর দিয়েছেন", en: "Entered exam marks", group: "EXAM" },
+  EXAM_ORAL_PULLED: { bn: "মৌখিক নম্বর পরীক্ষায় এনেছেন", en: "Pulled oral (viva) marks into an exam", group: "EXAM" },
   EXAM_CT_PULLED: { bn: "ক্লাস টেস্টের নম্বর পরীক্ষায় এনেছেন", en: "Pulled class-test marks into an exam", group: "EXAM" },
   EXAM_RECHECK_ENTERED: { bn: "খাতা রিচেক করে নম্বর দিয়েছেন", en: "Entered recheck marks", group: "EXAM" },
   EXAM_DIVERGENCE_RESOLVED: { bn: "চেক ও রিচেকের নম্বরের পার্থক্য মিটিয়েছেন", en: "Settled a checker/rechecker difference", group: "EXAM" },

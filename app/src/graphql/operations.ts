@@ -10463,6 +10463,12 @@ export const APPLY_EXAM_CT_PULL = gql<{ applyExamCtPull: number }, { paperId: st
   }
 `;
 
+export const APPLY_EXAM_VIVA_PULL = gql<{ applyExamVivaPull: number }, { paperId: string }>`
+  mutation ApplyExamVivaPull($paperId: String!) {
+    applyExamVivaPull(paperId: $paperId)
+  }
+`;
+
 // --- EX-4 recheck ----------------------------------------------------------
 
 export interface ExamRecheckRowT {

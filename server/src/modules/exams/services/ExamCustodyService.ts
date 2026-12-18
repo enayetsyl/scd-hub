@@ -14,6 +14,7 @@
  * because a stored total is one more thing that can silently disagree with its own history.
  */
 import { Types } from "mongoose";
+import { isOralOnly } from "../examDefaults";
 import { CUSTODY_STAGES } from "@scd/shared";
 import type { CustodyStage, CustodyItemKind } from "@scd/shared";
 import { ExamCustodyEvent, type IExamCustodyEnvelope, type IExamCustodyEvent } from "../models/ExamCustodyEvent";
@@ -81,6 +82,7 @@ export async function recordHandover(
     if (paper.examId.toString() !== exam._id.toString()) {
       throw new ExamError("বিষয়পত্রটি এই পরীক্ষার নয়");
     }
+    if (isOralOnly(paper)) throw new ExamError("মৌখিক-শুধু বিষয়পত্রে খাতা নেই — হস্তান্তর নথিভুক্ত করা যাবে না");
     paperId = paper._id;
   }
 

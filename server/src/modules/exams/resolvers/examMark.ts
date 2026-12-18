@@ -16,6 +16,7 @@ import {
   enterMarks,
   proposeCtMarks,
   applyCtPull,
+  applyVivaPull,
   marksForPaper,
   componentValueOf,
   entryScaleFor,
@@ -397,6 +398,21 @@ builder.mutationField("applyExamCtPull", (t) =>
       await assertMarker(ctx, args.paperId);
       try {
         return await applyCtPull(args.paperId, ctx.auth!.userId);
+      } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+builder.mutationField("applyExamVivaPull", (t) =>
+  t.int({
+    description:
+      "Carry a LOCKED viva (oral) paper's marks into this exam paper's ORAL component, for every child. " +
+      "Overwrites earlier pulled values (idempotent); a child with no oral marks stays blank. Returns rows written.",
+    authScopes: { hasAnyPermission: ["exam_results:assign", "exam_results:edit_all"] },
+    args: { paperId: t.arg.string({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      try {
+        return (await applyVivaPull(args.paperId, ctx.auth!.userId)).written;
       } catch (err) { rethrow(err); }
     },
   }),

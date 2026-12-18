@@ -99,6 +99,13 @@ beforeEach(() => {
 // ===========================================================================
 
 describe("A. validateComponents — composition is PER PAPER (D-#376)", () => {
+  test("a 50-mark paper is allowed (Nursery Arabic 40 + 10 oral; Quran 50 all oral); other totals are not", () => {
+    expect(() => ES.validateComponents([{ component: "FINAL", maxMarks: 40 }, { component: "ORAL", maxMarks: 10 }])).not.toThrow();
+    expect(() => ES.validateComponents([{ component: "ORAL", maxMarks: 50 }])).not.toThrow();
+    expect(() => ES.validateComponents([{ component: "ORAL", maxMarks: 100 }])).not.toThrow();
+    expect(() => ES.validateComponents([{ component: "FINAL", maxMarks: 40 }, { component: "ORAL", maxMarks: 15 }])).toThrow(/১০০|100/);
+  });
+
   test("the standard 3-component shape is valid", () => {
     expect(() => ES.validateComponents(STANDARD)).not.toThrow();
   });
