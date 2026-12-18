@@ -109,7 +109,7 @@ type CheckedBatch = { paper: IExamPaper; round: 1 | 2 | 3; studentIds: string[] 
 async function validateBatch(input: CreateBatchInput, actorId: string): Promise<CheckedBatch> {
   const paper = await ExamPaper.findById(input.paperId);
   if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
-  if (isOralOnly(paper)) throw new ExamError("মৌখিক-শুধু বিষয়পত্রে খাতা নেই — ব্যাচ দেওয়া যাবে না");
+  if (isOralOnly(paper)) throw new ExamError("শুধু-মৌখিক বিষয়পত্রে খাতা নেই — ব্যাচ দেওয়া যাবে না");
   if (paper.tabulatedAt) throw new ExamError("সংকলিত বিষয়পত্রে নতুন খাতার ব্যাচ দেওয়া যাবে না");
   if (![1, 2, 3].includes(input.round)) throw new ExamError("রাউন্ড ১, ২ বা ৩ হতে হবে");
   const round = input.round as 1 | 2 | 3;

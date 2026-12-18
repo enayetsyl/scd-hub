@@ -86,7 +86,7 @@ RowRef.implement({
     workLeft: t.exposeBoolean("workLeft"),
     nextRound: t.exposeInt("nextRound", { nullable: true }),
     phase: t.exposeString("phase", {
-      description: "NOT_GIVEN | R1_CHECKING | R2_CHECKING | R3_CHECKING | DIFFERENCES_OPEN | SCRIPTS_BACK_DUE | AWAITING_NEXT | REST_NOT_GIVEN | BLOCKED | READY | TABULATED",
+      description: "NOT_GIVEN | R1_CHECKING | R2_CHECKING | R3_CHECKING | DIFFERENCES_OPEN | SCRIPTS_BACK_DUE | AWAITING_NEXT | REST_NOT_GIVEN | BLOCKED | READY | TABULATED | ORAL_NOT_PULLED | ORAL_PULLED",
     }),
     phaseSince: t.string({ nullable: true, resolve: (r) => r.phaseSince?.toISOString() ?? null }),
     blockedReason: t.exposeString("blockedReason", { nullable: true }),

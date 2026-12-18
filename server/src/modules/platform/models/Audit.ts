@@ -481,7 +481,7 @@ export type AuditEventKind =
   | "EXAM_DUTY_ASSIGNED"          // invigilator/checker/rechecker/tabulator put on a paper (EX-2)
   | "EXAM_DUTY_REVOKED"           // a duty row removed (EX-2)
   | "EXAM_MARKS_ENTERED"          // a checker wrote/replaced marks on a paper (EX-3)
-  | "EXAM_ORAL_PULLED"            // ORAL component pulled from a locked viva paper (D-#oral)
+  | "EXAM_ORAL_PULLED"            // ORAL component pulled from a locked viva paper (owner 18 Dec 2026)
   | "EXAM_CT_PULLED"              // CT component pulled from the class-test tracker (EX-3, D-#378)
   | "EXAM_RECHECK_ENTERED"        // the rechecker wrote their INDEPENDENT figures (EX-4)
   | "EXAM_DIVERGENCE_RESOLVED"    // a checker/rechecker disagreement settled by a named person (EX-4)

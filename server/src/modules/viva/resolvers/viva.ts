@@ -119,6 +119,7 @@ PaperRef.implement({
     examiners: t.field({ type: [ExaminerRef], resolve: (p) => p.examiners }),
     frozen: t.exposeBoolean("frozen"),
     lockedAt: t.string({ nullable: true, resolve: (p) => p.lockedAt }),
+    pullWarning: t.string({ nullable: true, resolve: (p) => p.pullWarning }),
     progress: t.field({ type: ProgressRef, resolve: (p) => p.progress }),
   }),
 });

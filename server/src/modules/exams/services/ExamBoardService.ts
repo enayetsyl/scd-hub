@@ -65,6 +65,9 @@ export const BOARD_PHASES = [
   "BLOCKED",
   "READY",
   "TABULATED",
+  // ORAL-only papers (Quran): no scripts, so no rounds — only "oral not pulled yet" / "oral marks pulled".
+  "ORAL_NOT_PULLED",
+  "ORAL_PULLED",
 ] as const;
 export type BoardPhase = (typeof BOARD_PHASES)[number];
 
@@ -233,6 +236,31 @@ export function computeBoardRow(input: BoardRowInput): BoardRow {
   });
   const ready = !tabulated && readiness.ready;
 
+  if (isOralOnly(paper)) {
+    // No script, no custody, no rounds: the only work is getting the locked viva marks in.
+    const phase: BoardPhase = tabulated ? "TABULATED" : ready ? "ORAL_PULLED" : "ORAL_NOT_PULLED";
+    return {
+      paperId: idStr(paper._id),
+      classId: idStr(paper.classId),
+      className: input.className,
+      classLevel: input.classLevel,
+      subject: paper.subject,
+      students: sectionRoster.size,
+      rounds: [1, 2, 3].map((round) => ({ round, assigned: 0, accepted: 0, saved: 0, handedIn: 0, scriptsBack: 0, notGivenOut: 0 })),
+      openDifferences: 0,
+      custodyOk: true,
+      custodyIssues: 0,
+      tabulated,
+      readyToTabulate: ready,
+      workLeft: !tabulated && !ready,
+      nextRound: null,
+      phase,
+      phaseSince: null,
+      blockedReason: phase === "ORAL_NOT_PULLED" ? (readiness.missingMarks > 0 ? `${readiness.missingMarks}টি মৌখিক নম্বর এখনও আসেনি` : null) : null,
+      batches: [],
+    };
+  }
+
   // What "খাতা দিন" opens on: the first check while students are still unassigned, else the second check
   // for students whose first check is handed in and who are not yet in a round-2 batch.
   const r1Done = new Set(
@@ -318,8 +346,8 @@ export async function examScriptBoard(examId: string): Promise<BoardRow[]> {
   if (!exam) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
   const eid = new Types.ObjectId(examId);
 
-  // An ORAL-only paper (Quran) has no scripts: it never shows on the script board.
-  const papers = (await ExamPaper.find({ examId: eid })).filter((p) => !isOralOnly(p));
+  // ORAL-only papers stay on the board with their own phase: they block submitExamResults until tabulated.
+  const papers = await ExamPaper.find({ examId: eid });
   if (!papers.length) return [];
   const classIds = [...new Set(papers.map((p) => idStr(p.classId)))];
 

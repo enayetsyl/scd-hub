@@ -7,7 +7,7 @@ const mockPapers: Row[] = [];
 const mockMarks: Row[] = [];
 const mockStudents: Row[] = [];
 const mockVivas: Row[] = [];
-let mockVivaRows: Array<{ studentId: string; absent: boolean; touched: boolean; total: number }> = [];
+let mockVivaRows: Array<{ studentId: string; absent: boolean; touched: boolean; done: boolean; total: number }> = [];
 let mockSeq = 0;
 const mockAudits: Array<Record<string, unknown>> = [];
 
@@ -25,6 +25,11 @@ function makeModel(store: Row[], prefix: string) {
     },
     find: (q: Record<string, unknown> = {}) => Promise.resolve(store.filter((r) => matches(r, q))),
     findOne: (q: Record<string, unknown> = {}) => Promise.resolve(store.find((r) => matches(r, q)) ?? null),
+    deleteOne: (q: Record<string, unknown>) => {
+      const i = store.findIndex((r) => matches(r, q));
+      if (i >= 0) store.splice(i, 1);
+      return Promise.resolve({ deletedCount: i >= 0 ? 1 : 0 });
+    },
     findById: (id: unknown) => Promise.resolve(store.find((r) => r._id.toString() === idOf(id)) ?? null),
     findByIdAndUpdate: (id: unknown, upd: { $set: Record<string, unknown>; $unset?: Record<string, 1> }) => {
       const row = store.find((r) => r._id.toString() === idOf(id));
@@ -54,6 +59,7 @@ jest.mock("../modules/platform/services/AuditService", () => ({
 }));
 
 import * as MS from "../modules/exams/services/ExamMarkService";
+import * as RS from "../modules/exams/services/ExamRecheckService";
 import { ExamError } from "../modules/exams/services/ExamService";
 import { isOralOnly } from "../modules/exams/examDefaults";
 
@@ -81,9 +87,9 @@ beforeEach(() => {
     { _id: oid(S3), classId: oid(CLASS), active: true },
   );
   mockVivaRows = [
-    { studentId: S1, absent: false, touched: true, total: 8.5 },
-    { studentId: S2, absent: true, touched: false, total: 0 },
-    { studentId: S3, absent: false, touched: false, total: 0 },
+    { studentId: S1, absent: false, touched: true, done: true, total: 8.5 },
+    { studentId: S2, absent: true, touched: false, done: false, total: 0 },
+    { studentId: S3, absent: false, touched: false, done: false, total: 0 },
   ];
 });
 
@@ -116,7 +122,7 @@ describe("applyVivaPull", () => {
     seedPaper(FINAL_ORAL);
     seedViva();
     const r = await MS.applyVivaPull(PAPER, ACTOR);
-    expect(r).toEqual({ written: 2, skippedBlank: 1 });
+    expect(r).toEqual({ written: 1, absent: 1, blank: 1, incomplete: 0 });
     const m1 = mockMarks.find((m) => idOf(m.studentId) === S1)!;
     expect(m1).toMatchObject({ component: "ORAL", status: "PRESENT", rawMark: 8.5, source: "VIVA" });
     const m2 = mockMarks.find((m) => idOf(m.studentId) === S2)!;
@@ -124,6 +130,38 @@ describe("applyVivaPull", () => {
     expect(m2.rawMark).toBeUndefined();
     expect(mockMarks.some((m) => idOf(m.studentId) === S3)).toBe(false);
     expect(mockAudits.some((a) => a.eventKind === "EXAM_ORAL_PULLED")).toBe(true);
+  });
+
+  test("an incomplete child (some questions marked, not all) is NOT written — it stays blank so tabulation flags it", async () => {
+    seedPaper(FINAL_ORAL);
+    seedViva();
+    mockVivaRows[0] = { studentId: S1, absent: false, touched: true, done: false, total: 4 };
+    const r = await MS.applyVivaPull(PAPER, ACTOR);
+    expect(r).toEqual({ written: 0, absent: 1, blank: 1, incomplete: 1 });
+    expect(mockMarks.some((m) => idOf(m.studentId) === S1)).toBe(false);
+    expect(mockAudits.find((a) => a.eventKind === "EXAM_ORAL_PULLED")!.meta).toMatchObject({ incomplete: 1 });
+  });
+
+  test("a value pulled earlier is removed when the child later turns incomplete", async () => {
+    seedPaper(FINAL_ORAL);
+    seedViva();
+    await MS.applyVivaPull(PAPER, ACTOR);
+    mockVivaRows[0] = { studentId: S1, absent: false, touched: true, done: false, total: 4 };
+    await MS.applyVivaPull(PAPER, ACTOR);
+    expect(mockMarks.some((m) => idOf(m.studentId) === S1)).toBe(false);
+  });
+
+  test("a re-pull wipes recheck / resolution / override fields left on the row", async () => {
+    seedPaper(FINAL_ORAL);
+    seedViva();
+    await MS.applyVivaPull(PAPER, ACTOR);
+    Object.assign(mockMarks.find((m) => idOf(m.studentId) === S1)!, {
+      recheckStatus: "PRESENT", recheckRawMark: 3, resolvedStatus: "PRESENT", resolvedRawMark: 2, resolvedAt: new Date(), overrideReason: "x",
+    });
+    await MS.applyVivaPull(PAPER, ACTOR);
+    const m = mockMarks.find((x) => idOf(x.studentId) === S1)!;
+    for (const k of ["recheckStatus", "recheckRawMark", "resolvedStatus", "resolvedRawMark", "resolvedAt", "overrideReason"]) expect(m[k]).toBeUndefined();
+    expect(m.rawMark).toBe(8.5);
   });
 
   test("is idempotent and overwrites an earlier pulled value", async () => {
@@ -154,18 +192,38 @@ describe("applyVivaPull", () => {
   test("an ORAL-only paper (Quran) pulls the same way", async () => {
     seedPaper([{ component: "ORAL", maxMarks: 50 }], { subject: "QURAN", paperFullMarks: 50 });
     seedViva({ subject: "QURAN", fullMarks: 50 });
-    mockVivaRows = [{ studentId: S1, absent: false, touched: true, total: 47 }];
+    mockVivaRows = [{ studentId: S1, absent: false, touched: true, done: true, total: 47 }];
     expect((await MS.applyVivaPull(PAPER, ACTOR)).written).toBe(1);
   });
 
   test("the lock hook pulls when the exam paper has ORAL and does nothing otherwise", async () => {
     seedPaper(FINAL_ORAL);
     const viva = { examId: oid(EXAM), classId: oid(CLASS), subject: "BAN", fullMarks: 10, lockedAt: new Date(), _id: oid("v1") };
-    expect((await MS.applyVivaPullForVivaPaper(viva as never, ACTOR))?.written).toBe(2);
+    expect((await MS.applyVivaPullForVivaPaper(viva as never, ACTOR))?.written).toBe(1);
     mockPapers.length = 0;
     mockMarks.length = 0;
     seedPaper([{ component: "FINAL", maxMarks: 100 }]);
     expect(await MS.applyVivaPullForVivaPaper(viva as never, ACTOR)).toBeNull();
     expect(mockMarks).toHaveLength(0);
+  });
+});
+
+describe("ORAL has no recheck back door", () => {
+  test("entering, confirming or resolving a recheck on ORAL is refused", async () => {
+    seedPaper(FINAL_ORAL);
+    await expect(RS.enterRecheckMarks(PAPER, [{ studentId: S1, component: "ORAL", status: "PRESENT", rawMark: 3 }], ACTOR)).rejects.toThrow(/মৌখিক/);
+    await expect(RS.confirmRecheckMatches(PAPER, [{ studentId: S1, component: "ORAL" }], ACTOR)).rejects.toThrow(/মৌখিক/);
+    await expect(RS.resolveDivergence(PAPER, S1, "ORAL", "PRESENT", 3, ACTOR)).rejects.toThrow(/মৌখিক/);
+  });
+
+  test("the recheck worksheet leaves ORAL rows out", async () => {
+    seedPaper(FINAL_ORAL);
+    await MS.applyVivaPull(PAPER, ACTOR).catch(() => undefined);
+    mockMarks.push(
+      { _id: oid("m1"), paperId: oid(PAPER), studentId: oid(S1), component: "ORAL", status: "PRESENT", rawMark: 5 },
+      { _id: oid("m2"), paperId: oid(PAPER), studentId: oid(S1), component: "FINAL", status: "PRESENT", rawMark: 50 },
+    );
+    const rows = await RS.recheckWorksheet(PAPER);
+    expect(rows.map((r) => r.component)).toEqual(["FINAL"]);
   });
 });

@@ -319,10 +319,21 @@ export async function applyCtPull(paperId: string, actorId: string): Promise<num
 // ---------------------------------------------------------------------------
 
 export interface VivaPullResult {
+  /** PRESENT rows written. */
   written: number;
+  /** ABSENT rows written. */
+  absent: number;
   /** Children with no oral marks at all (not absent) — left blank, never zeroed. */
-  skippedBlank: number;
+  blank: number;
+  /** Children with some but not all questions marked — NOT written (treated as blank so tabulation flags them). */
+  incomplete: number;
 }
+
+const ORAL_CLEAR = {
+  recheckStatus: 1, recheckRawMark: 1, recheckBy: 1, recheckAt: 1,
+  resolvedStatus: 1, resolvedRawMark: 1, resolvedBy: 1, resolvedAt: 1,
+  overrideReason: 1, checks: 1, decisions: 1,
+} as const;
 
 async function pullFromVivaPaper(paper: IExamPaper, viva: IVivaPaper, actorId: string): Promise<VivaPullResult> {
   if (paper.tabulatedAt) throw new ExamError("সংকলিত বিষয়পত্রে নম্বর বদলানো যাবে না");
@@ -335,12 +346,18 @@ async function pullFromVivaPaper(paper: IExamPaper, viva: IVivaPaper, actorId: s
 
   const { rows } = await vivaChildTotals(viva._id);
   const roster = new Set((await Student.find({ classId: paper.classId, active: true })).map((s) => s._id.toString()));
-  let written = 0;
-  let skippedBlank = 0;
+  const out: VivaPullResult = { written: 0, absent: 0, blank: 0, incomplete: 0 };
   for (const r of rows) {
     if (!roster.has(r.studentId)) continue;
-    if (!r.absent && !r.touched) { skippedBlank++; continue; }
     const key = { paperId: paper._id, studentId: new Types.ObjectId(r.studentId), component: "ORAL" as const };
+    const existing = await ExamMark.findOne(key);
+    const incomplete = !r.absent && r.touched && !r.done;
+    if (!r.absent && (!r.touched || incomplete)) {
+      if (incomplete) out.incomplete++; else out.blank++;
+      // A value pulled earlier (before an unlock + edit) must not outlive its source.
+      if (existing && existing.source === "VIVA") await ExamMark.deleteOne({ _id: existing._id });
+      continue;
+    }
     const patch = {
       examId: paper.examId,
       status: r.absent ? ("ABSENT" as const) : ("PRESENT" as const),
@@ -350,14 +367,14 @@ async function pullFromVivaPaper(paper: IExamPaper, viva: IVivaPaper, actorId: s
       enteredBy: new Types.ObjectId(actorId),
       enteredAt: new Date(),
     };
-    const existing = await ExamMark.findOne(key);
     if (existing) {
       // Idempotent overwrite: the locked viva paper is the single source for ORAL.
-      await ExamMark.findByIdAndUpdate(existing._id, { $set: patch, $unset: r.absent ? { rawMark: 1 } : {} }, { new: true });
+      // A fresh pull also wipes anything a recheck / script-check / manual override left on the row.
+      await ExamMark.findByIdAndUpdate(existing._id, { $set: patch, $unset: { ...(r.absent ? { rawMark: 1 } : {}), ...ORAL_CLEAR } }, { new: true });
     } else {
       await ExamMark.create({ ...key, ...patch });
     }
-    written++;
+    if (r.absent) out.absent++; else out.written++;
   }
 
   await writeAudit({
@@ -365,9 +382,9 @@ async function pullFromVivaPaper(paper: IExamPaper, viva: IVivaPaper, actorId: s
     actorId,
     targetId: paper._id,
     targetKind: "ExamPaper",
-    meta: { examId: paper.examId.toString(), subject: paper.subject, written, skippedBlank },
+    meta: { examId: paper.examId.toString(), subject: paper.subject, ...out },
   });
-  return { written, skippedBlank };
+  return out;
 }
 
 /** Carry a LOCKED viva paper's marks into the same exam's ORAL component (matched by exam + class + subject). */

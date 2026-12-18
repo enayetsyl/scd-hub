@@ -17,6 +17,7 @@ import {
   proposeCtMarks,
   applyCtPull,
   applyVivaPull,
+  type VivaPullResult,
   marksForPaper,
   componentValueOf,
   entryScaleFor,
@@ -403,16 +404,29 @@ builder.mutationField("applyExamCtPull", (t) =>
   }),
 );
 
+const VivaPullRef = builder.objectRef<VivaPullResult>("ExamVivaPullResult");
+VivaPullRef.implement({
+  description: "What an oral pull did: rows written / absent, and the children left blank or incomplete (not written).",
+  fields: (t) => ({
+    written: t.exposeInt("written"),
+    absent: t.exposeInt("absent"),
+    blank: t.exposeInt("blank"),
+    incomplete: t.exposeInt("incomplete"),
+  }),
+});
+
 builder.mutationField("applyExamVivaPull", (t) =>
-  t.int({
+  t.field({
+    type: VivaPullRef,
     description:
       "Carry a LOCKED viva (oral) paper's marks into this exam paper's ORAL component, for every child. " +
-      "Overwrites earlier pulled values (idempotent); a child with no oral marks stays blank. Returns rows written.",
-    authScopes: { hasAnyPermission: ["exam_results:assign", "exam_results:edit_all"] },
+      "Overwrites earlier pulled values (idempotent); a child with no — or only partial — oral marks stays blank (not written).",
+    authScopes: { hasAnyPermission: ["exam_results:enter_marks", "exam_results:edit_all"] },
     args: { paperId: t.arg.string({ required: true }) },
     resolve: async (_root, args, ctx) => {
+      await assertMarker(ctx, args.paperId);
       try {
-        return (await applyVivaPull(args.paperId, ctx.auth!.userId)).written;
+        return await applyVivaPull(args.paperId, ctx.auth!.userId);
       } catch (err) { rethrow(err); }
     },
   }),

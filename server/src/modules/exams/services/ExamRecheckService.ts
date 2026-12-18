@@ -77,7 +77,7 @@ export async function recheckWorksheet(paperId: string, revealAll = false): Prom
   const verify = examRecheckMode(await Exam.findById(paper.examId)) === "VERIFY";
   const marks = await ExamMark.find({ paperId: new Types.ObjectId(paperId) });
 
-  return marks.map((m) => {
+  return marks.filter((m) => m.component !== "ORAL").map((m) => {
     const answered = m.recheckStatus !== undefined && m.recheckStatus !== null;
     const reveal = revealAll || verify || answered;
     return {
@@ -106,6 +106,7 @@ export async function enterRecheckMarks(
 
   let written = 0;
   for (const e of entries) {
+    if (e.component === "ORAL") throw new ExamError("মৌখিক নম্বরের রিচেক হয় না — মৌখিক পরীক্ষার পাতা থেকে আসে");
     const scale = entryScaleFor(paper, e.component);
     if (scale === null) throw new ExamError(`এই বিষয়পত্রে ${e.component} অংশ নেই`);
     if (e.status === "PRESENT") {
@@ -168,6 +169,7 @@ export async function confirmRecheckMatches(
 
   let confirmed = 0;
   for (const r of rows) {
+    if (r.component === "ORAL") throw new ExamError("মৌখিক নম্বরের রিচেক হয় না — মৌখিক পরীক্ষার পাতা থেকে আসে");
     const row = await ExamMark.findOne({
       paperId: paper._id,
       studentId: new Types.ObjectId(r.studentId),
@@ -241,6 +243,7 @@ export async function resolveDivergence(
   if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
   if (paper.tabulatedAt) throw new ExamError("সংকলিত বিষয়পত্র আর বদলানো যাবে না");
 
+  if (component === "ORAL") throw new ExamError("মৌখিক নম্বরের রিচেক হয় না — মৌখিক পরীক্ষার পাতা থেকে আসে");
   const scale = entryScaleFor(paper, component);
   if (scale === null) throw new ExamError(`এই বিষয়পত্রে ${component} অংশ নেই`);
   if (status === "PRESENT") {

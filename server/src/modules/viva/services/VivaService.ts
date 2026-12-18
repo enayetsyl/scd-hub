@@ -123,6 +123,8 @@ export interface VivaPaperShape {
   /** Any mark entered or set drawn — questions can no longer change (D-#1081, D-#1275). */
   frozen: boolean;
   lockedAt: string | null;
+  /** Set only on the result of a LOCK: the automatic oral pull into the exam result did not complete (and why). */
+  pullWarning: string | null;
   progress: VivaProgressShape;
 }
 
@@ -364,13 +366,13 @@ function rowTotal(p: IVivaPaper, m: IVivaMark | undefined): { total: number; don
 
 /** One child's oral result for the exam join (applyVivaPull): `absent`, or the total on their own set.
  *  `touched` = any tap — a child with no taps and not absent is left blank by the pull, never zeroed. */
-export async function vivaChildTotals(paperId: Types.ObjectId): Promise<{ paper: IVivaPaper | null; rows: { studentId: string; absent: boolean; touched: boolean; total: number }[] }> {
+export async function vivaChildTotals(paperId: Types.ObjectId): Promise<{ paper: IVivaPaper | null; rows: { studentId: string; absent: boolean; touched: boolean; done: boolean; total: number }[] }> {
   const paper = await VivaPaper.findById(paperId);
   if (!paper) return { paper: null, rows: [] };
   const marks = (await marksOf([paper._id])).get(String(paper._id));
   const rows = [...(marks?.entries() ?? [])].map(([studentId, m]) => {
     const t = rowTotal(paper, m);
-    return { studentId, absent: !!m.absent, touched: t.touched, total: t.total };
+    return { studentId, absent: !!m.absent, touched: t.touched, done: t.done, total: t.total };
   });
   return { paper, rows };
 }
@@ -441,6 +443,7 @@ function shapePaper(p: IVivaPaper, c: Ctx, marks: Map<string, IVivaMark> | undef
     })),
     frozen,
     lockedAt: p.lockedAt ? p.lockedAt.toISOString() : null,
+    pullWarning: null,
     progress,
   };
 }
@@ -874,15 +877,19 @@ export async function lockVivaPaper(ctx: AppContext, paperId: string, lock: bool
   });
   // Best effort: carry the locked oral marks into the exam paper's ORAL component, if there is one.
   // Never blocks the lock; a dynamic import keeps the exams <-> viva modules from importing in a ring.
+  let pullWarning: string | null = null;
   if (lock) {
     try {
       const { applyVivaPullForVivaPaper } = await import("../../exams/services/ExamMarkService");
-      await applyVivaPullForVivaPaper(p, ctx.auth!.userId);
+      const r = await applyVivaPullForVivaPaper(p, ctx.auth!.userId);
+      if (r && r.incomplete > 0) pullWarning = `${r.incomplete}টি শিশুর মৌখিক নম্বর অসম্পূর্ণ — পরীক্ষার ফলে আনা হয়নি।`;
     } catch (err) {
       console.warn("[viva] auto oral pull skipped:", err instanceof Error ? err.message : err);
+      pullWarning = `লক হয়েছে, কিন্তু পরীক্ষার ফলে মৌখিক নম্বর আনা যায়নি: ${err instanceof Error ? err.message : "অজানা সমস্যা"} — পরীক্ষার নম্বর-পাতা থেকে "মৌখিক নম্বর আনুন" চাপুন।`;
     }
   }
-  return (await vivaSheet(ctx, paperId)).paper;
+  const shape = (await vivaSheet(ctx, paperId)).paper;
+  return { ...shape, pullWarning };
 }
 
 /** Today's key in Dhaka (the app's Today card filters by it). */

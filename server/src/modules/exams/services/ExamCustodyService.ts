@@ -82,7 +82,7 @@ export async function recordHandover(
     if (paper.examId.toString() !== exam._id.toString()) {
       throw new ExamError("বিষয়পত্রটি এই পরীক্ষার নয়");
     }
-    if (isOralOnly(paper)) throw new ExamError("মৌখিক-শুধু বিষয়পত্রে খাতা নেই — হস্তান্তর নথিভুক্ত করা যাবে না");
+    if (isOralOnly(paper)) throw new ExamError("শুধু-মৌখিক বিষয়পত্রে খাতা নেই — হস্তান্তর নথিভুক্ত করা যাবে না");
     paperId = paper._id;
   }
 
