@@ -1,32 +1,43 @@
 /**
- * ExamScriptBoardScreen (MK-5) — "খাতা দেখার অবস্থা": the Office board of an exam. One row per
- * class-subject paper with, per check round, how many students' scripts are given / accepted /
- * saved / handed in / back, who is not yet given out, the open differences, the script-count
- * balance and whether the paper can be tabulated. One query (`examScriptBoard`) fills the page.
+ * ExamScriptBoardScreen — "খাতা দেখার অবস্থা", the exam paper tracker (owner ask 18 Dec 2026: "কার কাছে কোন
+ * খাতা"). Three tabs over the same exam: by subject (every paper with ONE phase chip and who holds it),
+ * by teacher (what each teacher holds and what is left for them), and problems (open differences, script
+ * counts that do not match, batches held more than 3 days). Tapping a paper opens its detail with every
+ * live batch and the actions: give out (the paper's খাতা বণ্টন), take back, remind the holder.
  *
- * Needs `exam_results:assign` or `exam_results:settings` (the server is the gate). A row opens the
- * paper's খাতা বণ্টন screen (batch list, "খাতা দিন", the differences list).
+ * Needs `exam_results:assign` or `exam_results:settings` (the server is the gate; remind is `assign`).
+ * Two queries fill it: `examScriptBoard` (subject + problems tabs) and `examScriptsByTeacher` (teacher tab).
  */
 import React, { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { useQuery } from "urql";
+import { useMutation, useQuery } from "urql";
 import { CURRENT_EXAM_ID_QUERY, EXAMS_QUERY } from "../../graphql/operations";
-import { EXAM_SCRIPT_BOARD_QUERY, type ScriptBoardRowT } from "../../graphql/examScriptBatches";
-import { Badge, Body, Button, Card, Chip, Divider, Loader, Muted, Notice, Screen } from "../../components/ui";
+import {
+  CANCEL_EXAM_SCRIPT_BATCH,
+  EXAM_SCRIPTS_BY_TEACHER_QUERY,
+  EXAM_SCRIPT_BOARD_QUERY,
+  REMIND_EXAM_SCRIPT_BATCH,
+  type ScriptBoardBatchT,
+  type ScriptBoardRowT,
+} from "../../graphql/examScriptBatches";
+import { Badge, Body, Button, Card, Chip, Divider, Field, Loader, Muted, Notice, Screen } from "../../components/ui";
 import { useAuth } from "../../auth/AuthContext";
 import { friendlyError } from "../../lib/errors";
 import { STR, bnNum, examTermLabel, routineSubjectLabel } from "../../lib/labels";
+import { LATE_DAYS, heldBatches, holderText, leftLabel, matchesSearch, phaseLabel, phaseTone, problemsOf, roundShort, type ProblemKind } from "../../lib/examBoardView";
 import { space } from "../../theme/tokens";
 import type { ExamsStackParamList } from "../../navigation/types";
 
 type Props = NativeStackScreenProps<ExamsStackParamList, "ExamScriptBoard">;
 
-const roundLabel = (r: number): string => (r === 1 ? STR.sbtRound1 : r === 2 ? STR.sbtRound2 : STR.sbtRound3);
+type Tab = "SUBJECT" | "TEACHER" | "PROBLEMS";
 
 export default function ExamScriptBoardScreen({ route, navigation }: Props): React.ReactElement {
   const { can } = useAuth();
   const allowed = can("exam_results:assign") || can("exam_results:settings");
+  /** Give out / take back / remind are `exam_results:assign` actions (the server checks too). */
+  const canAct = can("exam_results:assign");
 
   const [examsQ] = useQuery({ query: EXAMS_QUERY, variables: { academicYearId: null } });
   const exams = examsQ.data?.exams ?? [];
@@ -34,28 +45,71 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
   const [selectedExam, setSelectedExam] = useState<string | null>(null);
   const examId = selectedExam ?? route.params?.examId ?? curQ.data?.currentExamId ?? exams[0]?.id ?? null;
 
-  const [boardQ] = useQuery({
+  const [tab, setTab] = useState<Tab>("SUBJECT");
+  const [boardQ, refetchBoard] = useQuery({
     query: EXAM_SCRIPT_BOARD_QUERY,
     variables: { examId: examId ?? "" },
     pause: !examId || !allowed,
     requestPolicy: "cache-and-network",
   });
   const rows = boardQ.data?.examScriptBoard ?? [];
+  const [teacherQ, refetchTeacher] = useQuery({
+    query: EXAM_SCRIPTS_BY_TEACHER_QUERY,
+    variables: { examId: examId ?? "" },
+    pause: !examId || !allowed || tab !== "TEACHER",
+    requestPolicy: "cache-and-network",
+  });
+  const teachers = teacherQ.data?.examScriptsByTeacher ?? [];
 
-  const [classFilter, setClassFilter] = useState<string | null>(null);
-  const [subjectFilter, setSubjectFilter] = useState<string | null>(null);
+  const [, cancelBatch] = useMutation(CANCEL_EXAM_SCRIPT_BATCH);
+  const [, remindBatch] = useMutation(REMIND_EXAM_SCRIPT_BATCH);
+
+  const [search, setSearch] = useState("");
   const [workLeftOnly, setWorkLeftOnly] = useState(false);
+  const [openPaperId, setOpenPaperId] = useState<string | null>(route.params?.paperId ?? null);
+  const [cancelId, setCancelId] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
 
-  const classes = useMemo(() => {
-    const m = new Map<string, { id: string; name: string; level: number }>();
-    for (const r of rows) if (!m.has(r.classId)) m.set(r.classId, { id: r.classId, name: r.className ?? "—", level: r.classLevel ?? 99 });
-    return [...m.values()].sort((a, b) => a.level - b.level);
-  }, [rows]);
-  const subjects = useMemo(() => [...new Set(rows.map((r) => r.subject))].sort(), [rows]);
-
-  const shown = rows.filter(
-    (r) => (!classFilter || r.classId === classFilter) && (!subjectFilter || r.subject === subjectFilter) && (!workLeftOnly || r.workLeft),
+  const subjectName = (r: ScriptBoardRowT): string => routineSubjectLabel(r.subject, r.classLevel);
+  const shown = useMemo(
+    () =>
+      rows.filter(
+        (r) =>
+          matchesSearch(r, search, subjectName) &&
+          (!workLeftOnly || r.workLeft) &&
+          (tab !== "PROBLEMS" || problemsOf(r).length > 0),
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, search, workLeftOnly, tab],
   );
+
+  function refresh(): void {
+    refetchBoard({ requestPolicy: "network-only" });
+    if (tab === "TEACHER") refetchTeacher({ requestPolicy: "network-only" });
+  }
+
+  async function onRemind(batchId: string): Promise<void> {
+    setError(null); setOk(null); setBusy(true);
+    const res = await remindBatch({ batchId });
+    setBusy(false);
+    if (res.error) return setError(friendlyError(res.error));
+    setOk(res.data?.remindExamScriptBatch ? STR.sbdReminded : STR.sbdRemindedToday);
+  }
+
+  async function onTakeBack(batchId: string): Promise<void> {
+    setError(null); setOk(null); setBusy(true);
+    const res = await cancelBatch({ batchId, reason });
+    setBusy(false);
+    if (res.error) return setError(friendlyError(res.error));
+    setCancelId(null); setReason("");
+    refresh();
+  }
+
+  const openBatches = (r: ScriptBoardRowT): void =>
+    navigation.navigate("ExamScriptBatches", { examId: examId ?? undefined, paperId: r.paperId, round: r.nextRound ?? undefined });
 
   if (!allowed) {
     return (
@@ -72,9 +126,26 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
     );
   }
 
+  const takeBackBox = (b: ScriptBoardBatchT): React.ReactElement =>
+    cancelId === b.batchId ? (
+      <View style={{ marginTop: space(2) }}>
+        <Field label={STR.sbtReason} value={reason} onChangeText={setReason} />
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
+          <Button title={STR.sbtTakeBackNow} variant="secondary" onPress={() => onTakeBack(b.batchId)} loading={busy} disabled={busy || !reason.trim()} />
+          <Button title={STR.cancel} variant="ghost" onPress={() => { setCancelId(null); setReason(""); }} />
+        </View>
+      </View>
+    ) : (
+      <View style={{ marginTop: space(2) }}>
+        <Button title={STR.sbtTakeBack} variant="ghost" onPress={() => { setCancelId(b.batchId); setReason(""); }} />
+      </View>
+    );
+
   return (
     <Screen scroll>
       {boardQ.error ? <Notice message={friendlyError(boardQ.error)} tone="danger" /> : null}
+      {error ? <Notice message={error} tone="danger" /> : null}
+      {ok ? <Notice message={ok} tone="ok" /> : null}
       <Muted>{STR.sbdIntro}</Muted>
 
       {exams.length > 1 ? (
@@ -85,47 +156,88 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
                 key={e.id}
                 label={`${e.name} · ${examTermLabel(e.term)}`}
                 selected={e.id === examId}
-                onPress={() => { setSelectedExam(e.id); setClassFilter(null); setSubjectFilter(null); }}
+                onPress={() => { setSelectedExam(e.id); setOpenPaperId(null); }}
               />
             ))}
           </View>
         </Card>
       ) : null}
 
-      <Card>
-        <Body style={{ fontWeight: "700" }}>{STR.sbdFilterClass}</Body>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
-          <Chip label={STR.sbdAll} selected={classFilter === null} onPress={() => setClassFilter(null)} />
-          {classes.map((c) => (
-            <Chip key={c.id} label={c.name} selected={classFilter === c.id} onPress={() => setClassFilter(c.id)} />
-          ))}
-        </View>
-        <Body style={{ fontWeight: "700", marginTop: space(3) }}>{STR.sbdFilterSubject}</Body>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
-          <Chip label={STR.sbdAll} selected={subjectFilter === null} onPress={() => setSubjectFilter(null)} />
-          {subjects.map((s) => (
-            <Chip key={s} label={routineSubjectLabel(s)} selected={subjectFilter === s} onPress={() => setSubjectFilter(s)} />
-          ))}
-        </View>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(3) }}>
-          <Chip label={STR.sbdWorkLeft} selected={workLeftOnly} onPress={() => setWorkLeftOnly((v) => !v)} />
-        </View>
-      </Card>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
+        <Chip label={STR.sbdTabSubject} selected={tab === "SUBJECT"} onPress={() => setTab("SUBJECT")} />
+        <Chip label={STR.sbdTabTeacher} selected={tab === "TEACHER"} onPress={() => setTab("TEACHER")} />
+        <Chip label={`${STR.sbdTabProblems}${rows.some((r) => problemsOf(r).length) ? ` (${bnNum(rows.filter((r) => problemsOf(r).length).length)})` : ""}`} selected={tab === "PROBLEMS"} onPress={() => setTab("PROBLEMS")} />
+      </View>
 
-      {rows.length === 0 ? (
+      {tab !== "TEACHER" ? (
+        <Card>
+          <Field label={STR.sbdSearch} value={search} onChangeText={setSearch} placeholder={STR.sbdSearch} />
+          {tab === "SUBJECT" ? (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(3) }}>
+              <Chip label={STR.sbdWorkLeftOnly} selected={workLeftOnly} onPress={() => setWorkLeftOnly((v) => !v)} />
+            </View>
+          ) : null}
+        </Card>
+      ) : null}
+
+      {tab === "TEACHER" ? (
+        teacherQ.fetching && !teacherQ.data ? (
+          <Loader label={STR.loading} />
+        ) : teachers.length === 0 ? (
+          <Muted>{STR.sbdNoTeachers}</Muted>
+        ) : (
+          teachers.map((t) => (
+            <Card key={t.teacherUserId}>
+              <Body style={{ fontWeight: "700" }}>{t.teacherName ?? "—"}</Body>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
+                {t.leftCounts.map((c) => (
+                  <Badge key={c.left} text={`${leftLabel(c.left)}: ${bnNum(c.count)}`} tone="warn" />
+                ))}
+                {t.open.length === 0 ? <Badge text={STR.sbdDoneBatches} tone="ok" /> : null}
+              </View>
+              {t.open.map((b) => (
+                <View key={b.batchId} style={{ marginTop: space(3) }}>
+                  <Divider />
+                  <Body style={{ fontWeight: "600", marginTop: space(2) }}>
+                    {b.className ?? "—"} · {routineSubjectLabel(b.subject, b.classLevel)} · {roundShort(b.round)}
+                  </Body>
+                  <Muted>
+                    {leftLabel(b.left)} · {bnNum(b.saved)}/{bnNum(b.students)} · {bnNum(b.daysHeld)} {STR.sbdDays} {STR.sbdHeldFor}
+                  </Muted>
+                  {canAct ? (
+                    <View style={{ marginTop: space(2), alignSelf: "flex-start" }}>
+                      <Button title={STR.sbdRemind} variant="secondary" onPress={() => onRemind(b.batchId)} disabled={busy} />
+                    </View>
+                  ) : null}
+                </View>
+              ))}
+              {t.done.length > 0 ? (
+                <Muted style={{ marginTop: space(3) }}>
+                  {STR.sbdDoneBatches}: {t.done.map((b) => `${b.className ?? "—"} ${routineSubjectLabel(b.subject, b.classLevel)}`).join(", ")}
+                </Muted>
+              ) : null}
+            </Card>
+          ))
+        )
+      ) : rows.length === 0 ? (
         <Muted>{STR.sbdNone}</Muted>
       ) : shown.length === 0 ? (
-        <Muted>{STR.sbdNoMatch}</Muted>
+        <Muted>{tab === "PROBLEMS" ? STR.sbdNoProblems : STR.sbdNoMatch}</Muted>
       ) : (
         <>
           <Muted>{bnNum(shown.length)}{STR.sbdCount}</Muted>
           {shown.map((r) => (
-            <BoardCard
+            <PaperCard
               key={r.paperId}
               row={r}
-              onOpen={() =>
-                navigation.navigate("ExamScriptBatches", { examId: examId ?? undefined, paperId: r.paperId, round: r.nextRound ?? undefined })
-              }
+              expanded={openPaperId === r.paperId}
+              showProblems={tab === "PROBLEMS"}
+              canAct={canAct}
+              busy={busy}
+              onToggle={() => setOpenPaperId((cur) => (cur === r.paperId ? null : r.paperId))}
+              onOpenBatches={() => openBatches(r)}
+              onRemind={onRemind}
+              takeBackBox={takeBackBox}
             />
           ))}
         </>
@@ -134,48 +246,71 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
   );
 }
 
-function BoardCard({ row, onOpen }: { row: ScriptBoardRowT; onOpen: () => void }): React.ReactElement {
+function problemText(kind: ProblemKind, row: ScriptBoardRowT): string {
+  if (kind === "DIFFERENCES") return `${bnNum(row.openDifferences)} ${STR.sbdDiffs}`;
+  if (kind === "CUSTODY") return STR.sbdCustodyBad;
+  return `${STR.sbdLateHold} (${bnNum(LATE_DAYS)}+ ${STR.sbdDays})`;
+}
+
+interface PaperCardProps {
+  row: ScriptBoardRowT;
+  expanded: boolean;
+  showProblems: boolean;
+  canAct: boolean;
+  busy: boolean;
+  onToggle: () => void;
+  onOpenBatches: () => void;
+  onRemind: (batchId: string) => void;
+  takeBackBox: (b: ScriptBoardBatchT) => React.ReactElement;
+}
+
+function PaperCard({ row, expanded, showProblems, canAct, busy, onToggle, onOpenBatches, onRemind, takeBackBox }: PaperCardProps): React.ReactElement {
   const title = `${row.className ?? "—"} · ${routineSubjectLabel(row.subject, row.classLevel)}`;
-  // Round 3 is "on request": show it only once Office has opened it.
-  const rounds = row.rounds.filter((r) => r.round < 3 || r.assigned > 0);
+  const held = heldBatches(row);
+  const problems = problemsOf(row);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onOpen}>
-      <Card>
+    <Card>
+      <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onToggle}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space(2) }}>
           <Body style={{ flexShrink: 1, fontWeight: "700" }}>{title}</Body>
-          {row.tabulated ? (
-            <Badge text={STR.sbdTabulated} tone="muted" />
-          ) : row.readyToTabulate ? (
-            <Badge text={STR.sbdReady} tone="ok" />
-          ) : null}
+          <Badge text={phaseLabel(row.phase)} tone={phaseTone(row.phase)} />
         </View>
         <Muted>{bnNum(row.students)} {STR.sbdStudents}</Muted>
-
-        {rounds.map((r, i) => (
-          <View key={r.round}>
-            {i > 0 ? <Divider /> : null}
-            <View style={{ marginTop: space(2) }}>
-              <Body style={{ fontWeight: "600" }}>{roundLabel(r.round)}</Body>
-              <Muted>
-                {STR.sbdAssigned} {bnNum(r.assigned)} · {STR.sbdAccepted} {bnNum(r.accepted)} · {STR.sbdSaved} {bnNum(r.saved)} ·{" "}
-                {STR.sbdHandedIn} {bnNum(r.handedIn)} · {STR.sbdBack} {bnNum(r.scriptsBack)}
-              </Muted>
-              {r.notGivenOut > 0 && !row.tabulated ? (
-                <Muted>{STR.sbdNotGiven}: {bnNum(r.notGivenOut)}</Muted>
-              ) : null}
-            </View>
-          </View>
+        {(held.length ? held : row.batches).map((b) => (
+          <Muted key={b.batchId}>{holderText(b)}</Muted>
         ))}
+        {showProblems || problems.length > 0 ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
+            {problems.map((k) => (
+              <Badge key={k} text={problemText(k, row)} tone={k === "LATE" ? "warn" : "danger"} />
+            ))}
+          </View>
+        ) : null}
+      </Pressable>
 
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(3) }}>
-          {row.openDifferences > 0 ? <Badge text={`${bnNum(row.openDifferences)} ${STR.sbdDiffs}`} tone="warn" /> : null}
-          <Badge text={row.custodyOk ? STR.sbdCustodyOk : STR.sbdCustodyBad} tone={row.custodyOk ? "ok" : "danger"} />
+      {expanded ? (
+        <View style={{ marginTop: space(3) }}>
+          <Divider />
+          {row.batches.length === 0 ? <Muted style={{ marginTop: space(2) }}>{STR.sbpNotGiven}</Muted> : null}
+          {row.batches.map((b) => (
+            <View key={b.batchId} style={{ marginTop: space(3) }}>
+              <Body style={{ fontWeight: "600" }}>{roundShort(b.round)} · {b.teacherName ?? "—"}</Body>
+              <Muted>
+                {bnNum(b.saved)}/{bnNum(b.students)} · {b.left ? leftLabel(b.left) : STR.sbdDoneBatches} · {bnNum(b.daysHeld)} {STR.sbdDays}
+              </Muted>
+              {canAct && b.left ? (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
+                  <Button title={STR.sbdRemind} variant="secondary" onPress={() => onRemind(b.batchId)} disabled={busy} />
+                </View>
+              ) : null}
+              {canAct && (b.status === "ISSUED" || b.status === "ACCEPTED") ? takeBackBox(b) : null}
+            </View>
+          ))}
+          <View style={{ marginTop: space(3), alignSelf: "flex-start" }}>
+            <Button title={row.nextRound ? STR.sbdGive : STR.sbdOpenPaper} variant="secondary" onPress={onOpenBatches} />
+          </View>
         </View>
-
-        <View style={{ marginTop: space(3), alignSelf: "flex-start" }}>
-          <Button title={row.nextRound ? STR.sbdGive : STR.sbdOpen} variant="secondary" onPress={onOpen} />
-        </View>
-      </Card>
-    </Pressable>
+      ) : null}
+    </Card>
   );
 }

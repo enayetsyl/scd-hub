@@ -15,6 +15,8 @@ import { ExamMark, type IExamMark } from "../models/ExamMark";
 import { ExamScriptBatch, SCRIPT_BATCH_OPEN, type IExamScriptBatch } from "../models/ExamScriptBatch";
 import { ExamCustodyEvent, type IExamCustodyEvent } from "../models/ExamCustodyEvent";
 import { Student } from "../../foundation/models/Student";
+import { User } from "../../foundation/models/User";
+import { personName } from "../../../lib/personName";
 import { Class } from "../../foundation/models/Class";
 import { AcademicYear } from "../../foundation/models/AcademicYear";
 import { ExamPaperDraft } from "../../exam-papers/models/ExamPaperDraft";
@@ -49,6 +51,43 @@ export interface BoardRound {
   notGivenOut: number;
 }
 
+/** Where a paper is in its life (owner ask 18 Dec 2026: "কার কাছে কোন খাতা"). Bangla labels live in the app. */
+export const BOARD_PHASES = [
+  "NOT_GIVEN",
+  "R1_CHECKING",
+  "R2_CHECKING",
+  "R3_CHECKING",
+  "DIFFERENCES_OPEN",
+  "SCRIPTS_BACK_DUE",
+  "AWAITING_NEXT",
+  "READY",
+  "TABULATED",
+] as const;
+export type BoardPhase = (typeof BOARD_PHASES)[number];
+
+/** What the holder of one batch has done so far. */
+export type BatchStage = "GIVEN" | "ACCEPTED" | "SAVING" | "HANDED_IN" | "BACK";
+
+/** What is left for the holder of a batch (null once the scripts are back with Office). */
+export type BatchLeft = "ACCEPT" | "ENTER_MARKS" | "CHECK" | "HAND_IN" | "RETURN_SCRIPTS";
+
+/** One live batch: who holds how many scripts of which paper, and where it stands. */
+export interface BoardBatch {
+  batchId: string;
+  round: number;
+  teacherUserId: string;
+  teacherName: string | null;
+  students: number;
+  /** Students whose marks (round 1) / check (round 2/3) are saved. */
+  saved: number;
+  status: string;
+  stage: BatchStage;
+  left: BatchLeft | null;
+  issuedAt: Date;
+  /** Whole days since the batch was given (stops counting once it is back with Office). */
+  daysHeld: number;
+}
+
 export interface BoardRow {
   paperId: string;
   classId: string;
@@ -66,6 +105,11 @@ export interface BoardRow {
   workLeft: boolean;
   /** The round "খাতা দিন" should open on, or null when nothing is left to give out. */
   nextRound: number | null;
+  phase: BoardPhase;
+  /** When the paper entered its phase (oldest hold for a checking phase), or null. */
+  phaseSince: Date | null;
+  /** Every live batch of the paper, oldest first. */
+  batches: BoardBatch[];
 }
 
 export interface BoardRowInput {
@@ -81,6 +125,42 @@ export interface BoardRowInput {
   questionKeys: QuestionKeys;
   className: string | null;
   classLevel: number | null;
+  /** Teacher user id -> display name (one batched read in the caller). */
+  teacherNames?: ReadonlyMap<string, string>;
+  /** "Now", injectable so the days-held count is testable. */
+  now?: Date;
+}
+
+const DAY_MS = 86_400_000;
+
+/** Pure: the single phase of a paper, from the facts the builder already computed. */
+export function phaseOf(f: {
+  tabulated: boolean;
+  ready: boolean;
+  batches: readonly Pick<IExamScriptBatch, "round" | "status" | "issuedAt" | "submittedAt" | "returnedAt">[];
+  openDifferences: number;
+  custodyIssues: number;
+  nextRound: number | null;
+}): { phase: BoardPhase; since: Date | null } {
+  if (f.tabulated) return { phase: "TABULATED", since: null };
+  if (f.ready) return { phase: "READY", since: null };
+  if (!f.batches.length) return { phase: "NOT_GIVEN", since: null };
+  const oldest = (dates: Array<Date | undefined>): Date | null => {
+    const ds = dates.filter((d): d is Date => !!d).map((d) => d.getTime());
+    return ds.length ? new Date(Math.min(...ds)) : null;
+  };
+  for (const round of [3, 2, 1] as const) {
+    const held = f.batches.filter((b) => b.round === round && (b.status === "ISSUED" || b.status === "ACCEPTED"));
+    if (held.length) return { phase: `R${round}_CHECKING` as BoardPhase, since: oldest(held.map((b) => b.issuedAt)) };
+  }
+  if (f.openDifferences > 0) {
+    const latest = f.batches.filter((b) => b.round > 1).map((b) => (b.returnedAt ?? b.submittedAt)?.getTime() ?? 0);
+    return { phase: "DIFFERENCES_OPEN", since: latest.length && Math.max(...latest) ? new Date(Math.max(...latest)) : null };
+  }
+  const handedIn = f.batches.filter((b) => b.status === "SUBMITTED");
+  if (handedIn.length) return { phase: "SCRIPTS_BACK_DUE", since: oldest(handedIn.map((b) => b.submittedAt)) };
+  if (f.nextRound !== null) return { phase: f.batches.some((b) => b.round === 1) ? "AWAITING_NEXT" : "NOT_GIVEN", since: null };
+  return { phase: f.custodyIssues > 0 ? "SCRIPTS_BACK_DUE" : "AWAITING_NEXT", since: null };
 }
 
 /** Pure: one paper's board row from its already-fetched rows. */
@@ -94,21 +174,25 @@ export function computeBoardRow(input: BoardRowInput): BoardRow {
   );
   const finalMarks = marks.filter((m) => m.component === "FINAL");
 
+  const savedOf = (b: IExamScriptBatch): Set<string> => {
+    const out = new Set<string>();
+    if (b.status === "ISSUED") return out;
+    const inBatch = new Set(b.studentIds.map(idStr));
+    for (const m of finalMarks) {
+      if (!inBatch.has(idStr(m.studentId))) continue;
+      const ok = b.round > 1 ? !!savedCheck(m, b) : markIsSaved(m, b.issuedAt, input.questionKeys);
+      if (ok) out.add(idStr(m.studentId));
+    }
+    return out;
+  };
+
   const rounds: BoardRound[] = [1, 2, 3].map((round) => {
     const inRound = batches.filter((b) => b.round === round);
     const ids = (pick: (b: IExamScriptBatch) => boolean): Set<string> =>
       new Set(inRound.filter(pick).flatMap((b) => b.studentIds.map(idStr)));
     const assigned = ids(() => true);
     const saved = new Set<string>();
-    for (const b of inRound) {
-      if (b.status === "ISSUED") continue;
-      const inBatch = new Set(b.studentIds.map(idStr));
-      for (const m of finalMarks) {
-        if (!inBatch.has(idStr(m.studentId))) continue;
-        const ok = round > 1 ? !!savedCheck(m, b) : markIsSaved(m, b.issuedAt, input.questionKeys);
-        if (ok) saved.add(idStr(m.studentId));
-      }
-    }
+    for (const b of inRound) for (const sid of savedOf(b)) saved.add(sid);
     return {
       round,
       assigned: assigned.size,
@@ -148,6 +232,48 @@ export function computeBoardRow(input: BoardRowInput): BoardRow {
   const r2Free = [...r1Done].filter((s) => sectionRoster.has(s) && !r2Taken.has(s)).length;
   const nextRound = tabulated ? null : rounds[0].notGivenOut > 0 ? 1 : r2Free > 0 ? 2 : null;
 
+  const now = (input.now ?? new Date()).getTime();
+  const boardBatches: BoardBatch[] = [...batches]
+    .sort((a, b) => a.issuedAt.getTime() - b.issuedAt.getTime())
+    .map((b) => {
+      const n = b.studentIds.length;
+      const saved = savedOf(b).size;
+      const stage: BatchStage =
+        b.status === "RETURNED" ? "BACK" : b.status === "SUBMITTED" ? "HANDED_IN" : b.status === "ISSUED" ? "GIVEN" : saved > 0 ? "SAVING" : "ACCEPTED";
+      const left: BatchLeft | null =
+        b.status === "RETURNED"
+          ? null
+          : b.status === "SUBMITTED"
+            ? "RETURN_SCRIPTS"
+            : b.status === "ISSUED"
+              ? "ACCEPT"
+              : saved < n
+                ? b.round === 1 ? "ENTER_MARKS" : "CHECK"
+                : "HAND_IN";
+      const end = b.status === "RETURNED" ? (b.returnedAt ?? b.submittedAt)?.getTime() ?? now : now;
+      return {
+        batchId: idStr(b._id),
+        round: b.round,
+        teacherUserId: idStr(b.teacherUserId),
+        teacherName: input.teacherNames?.get(idStr(b.teacherUserId)) ?? null,
+        students: n,
+        saved,
+        status: b.status,
+        stage,
+        left,
+        issuedAt: b.issuedAt,
+        daysHeld: Math.max(0, Math.floor((end - b.issuedAt.getTime()) / DAY_MS)),
+      };
+    });
+  const { phase, since } = phaseOf({
+    tabulated,
+    ready,
+    batches,
+    openDifferences,
+    custodyIssues: custody.blockers.length,
+    nextRound,
+  });
+
   return {
     paperId: idStr(paper._id),
     classId: idStr(paper.classId),
@@ -163,6 +289,9 @@ export function computeBoardRow(input: BoardRowInput): BoardRow {
     readyToTabulate: ready,
     workLeft: !tabulated && !ready,
     nextRound,
+    phase,
+    phaseSince: since,
+    batches: boardBatches,
   };
 }
 
@@ -185,6 +314,9 @@ export async function examScriptBoard(examId: string): Promise<BoardRow[]> {
     AcademicYear.findById(exam.academicYearId),
   ]);
   const classById = new Map(classes.map((c) => [idStr(c._id), c]));
+  const teacherIds = [...new Set(batches.map((b) => idStr(b.teacherUserId)))];
+  const teachers = teacherIds.length ? await User.find({ _id: { $in: teacherIds } }) : [];
+  const teacherNames = new Map(teachers.map((u) => [idStr(u._id), personName(u as { name?: string; nameBn?: string })]));
 
   // The question-paper drafts of this exam's year + term, once (instead of one lookup per paper).
   const m = year?.label.match(/\d{4}/);
@@ -248,9 +380,79 @@ export async function examScriptBoard(examId: string): Promise<BoardRow[]> {
       questionKeys,
       className: cls?.nameBn ?? null,
       classLevel: cls?.level ?? null,
+      teacherNames,
     });
   });
   return rows.sort(
     (a, b) => (a.classLevel ?? 99) - (b.classLevel ?? 99) || (a.className ?? "").localeCompare(b.className ?? "") || a.subject.localeCompare(b.subject),
   );
+}
+
+// ---------------------------------------------------------------------------
+// "শিক্ষক অনুযায়ী": the same rows, grouped by who holds the scripts.
+// ---------------------------------------------------------------------------
+
+export interface TeacherBatch extends BoardBatch {
+  paperId: string;
+  classId: string;
+  className: string | null;
+  classLevel: number | null;
+  subject: string;
+}
+
+export interface TeacherLoad {
+  teacherUserId: string;
+  teacherName: string | null;
+  /** Batches still with the teacher (not back at Office), oldest first. */
+  open: TeacherBatch[];
+  /** Batches already back at Office. */
+  done: TeacherBatch[];
+  /** Per `left` code: how many open batches wait on it. */
+  leftCounts: Record<BatchLeft, number>;
+}
+
+/** Pure: group a board's live batches by teacher. Most-waiting teacher first; each list oldest first. */
+export function groupByTeacher(rows: readonly BoardRow[]): TeacherLoad[] {
+  const by = new Map<string, TeacherLoad>();
+  for (const r of rows) {
+    for (const b of r.batches) {
+      let t = by.get(b.teacherUserId);
+      if (!t) {
+        t = {
+          teacherUserId: b.teacherUserId,
+          teacherName: b.teacherName,
+          open: [],
+          done: [],
+          leftCounts: { ACCEPT: 0, ENTER_MARKS: 0, CHECK: 0, HAND_IN: 0, RETURN_SCRIPTS: 0 },
+        };
+        by.set(b.teacherUserId, t);
+      }
+      const tb: TeacherBatch = {
+        ...b,
+        paperId: r.paperId,
+        classId: r.classId,
+        className: r.className,
+        classLevel: r.classLevel,
+        subject: r.subject,
+      };
+      if (b.left) {
+        t.open.push(tb);
+        t.leftCounts[b.left] += 1;
+      } else t.done.push(tb);
+    }
+  }
+  const oldestFirst = (a: TeacherBatch, b: TeacherBatch): number => a.issuedAt.getTime() - b.issuedAt.getTime();
+  const out = [...by.values()];
+  for (const t of out) {
+    t.open.sort(oldestFirst);
+    t.done.sort(oldestFirst);
+  }
+  return out.sort(
+    (a, b) => b.open.length - a.open.length || (a.teacherName ?? "").localeCompare(b.teacherName ?? ""),
+  );
+}
+
+/** The by-teacher view of one exam (one board read, then grouped). */
+export async function examScriptsByTeacher(examId: string): Promise<TeacherLoad[]> {
+  return groupByTeacher(await examScriptBoard(examId));
 }

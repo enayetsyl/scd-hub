@@ -38,6 +38,41 @@ import { bnNum } from "../../../lib/bnNum";
 /** Where a "batch submitted" notice opens: the Office screen খাতা বণ্টন (SCHOOL_NOTICE; vocab untouched). */
 export const SCRIPT_BATCH_SCREEN_TARGET = "ExamsTab/ExamScriptBatches";
 
+/** Where a "please finish" reminder opens: the teacher's own screen. */
+export const SCRIPT_BATCH_REMIND_TARGET = "ExamsTab/MyExamScriptBatches";
+
+/**
+ * Office nudges the holder of a live batch. One notice per batch per calendar day (dedupe key);
+ * returns false when the holder was already reminded today. A batch back at Office or taken back
+ * has nothing to remind about.
+ */
+export async function remindScriptBatch(batchId: string, now: Date = new Date()): Promise<boolean> {
+  if (!batchId || !Types.ObjectId.isValid(batchId)) throw new ExamError("খাতার ব্যাচ পাওয়া যায়নি");
+  const batch = await ExamScriptBatch.findById(batchId);
+  if (!batch) throw new ExamError("খাতার ব্যাচ পাওয়া যায়নি");
+  if (batch.status === "RETURNED" || batch.status === "CANCELLED") {
+    throw new ExamError("এই ব্যাচের খাতা অফিসে ফেরত এসেছে — মনে করানোর কিছু নেই");
+  }
+  const n = batch.studentIds.length;
+  const what =
+    batch.status === "SUBMITTED"
+      ? "জমা দেওয়া খাতা অফিসে ফেরত দিন"
+      : batch.status === "ISSUED"
+        ? "খাতা গ্রহণ করুন"
+        : batch.round === 1
+          ? "নম্বর তুলে জমা দিন"
+          : "চেক শেষ করে জমা দিন";
+  const res = await emit({
+    recipientUserId: idStr(batch.teacherUserId),
+    kind: "SCHOOL_NOTICE",
+    titleBn: "খাতার কাজ বাকি আছে",
+    bodyBn: `${bnNum(n)}টি খাতা আপনার কাছে আছে — ${what}।`,
+    refs: { screenTarget: SCRIPT_BATCH_REMIND_TARGET },
+    dedupeKey: `exam-script-batch-remind:${idStr(batch._id)}:${now.toISOString().slice(0, 10)}`,
+  });
+  return res.created;
+}
+
 export interface CreateBatchInput {
   paperId: string;
   round: number;
