@@ -18,7 +18,7 @@ import {
   type ImportFile,
   type BatchItemVerdict,
 } from "../services/ContentService";
-import { ContentArtifact } from "../models/ContentArtifact";
+import { ContentArtifact, hideRetiredPlans } from "../models/ContentArtifact";
 import { User } from "../../foundation/models/User";
 import { ForbiddenError } from "../../../middleware/authz";
 import type { AppContext } from "../../../context";
@@ -332,6 +332,7 @@ builder.queryField("contentArtifacts", (t) =>
       if (args.curationTag) filter.curationTag = args.curationTag;
       if (args.reviewStatus) filter.reviewStatus = args.reviewStatus;
       applyMixedDocTypeGate(filter as Record<string, unknown>, ctx.auth);
+      hideRetiredPlans(filter as Record<string, unknown>);
 
       // Scope (J1.6 / D-#257): lesson_plans:view_all sees everything; a TEACHER sees content
       // covered by a routine teaching/proxy or supervisory grant (subject + class). Scope
@@ -455,6 +456,7 @@ builder.queryField("contentTree", (t) =>
       if (args.subject) filter.subject = args.subject;
       if (args.classLevel != null) filter.classLevel = args.classLevel;
       applyMixedDocTypeGate(filter as Record<string, unknown>, ctx.auth);
+      hideRetiredPlans(filter as Record<string, unknown>);
 
       // The sort is done in JS, NOT in Mongo — deliberately. Sorting in the database on
       // `envelopeJson.payload.session_plan.period_index` (a path inside a Mixed blob) can
@@ -587,6 +589,7 @@ builder.queryField("contentTreePage", (t) =>
       if (args.classLevel != null) filter.classLevel = args.classLevel;
       if (args.curationTag) filter.curationTag = args.curationTag;
       applyMixedDocTypeGate(filter as Record<string, unknown>, ctx.auth);
+      hideRetiredPlans(filter as Record<string, unknown>);
 
       // Same projection + JS sort as contentTree (see the 32 MB sort note there).
       const docs = (await ContentArtifact.find(filter)
