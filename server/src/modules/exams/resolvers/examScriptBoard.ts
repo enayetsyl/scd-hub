@@ -59,8 +59,9 @@ BatchRef.implement({
     stage: t.exposeString("stage", { description: "GIVEN | ACCEPTED | SAVING | HANDED_IN | BACK" }),
     left: t.exposeString("left", {
       nullable: true,
-      description: "ACCEPT | ENTER_MARKS | CHECK | HAND_IN | RETURN_SCRIPTS; null once the scripts are back with Office.",
+      description: "ACCEPT | ENTER_MARKS | CHECK | HAND_IN | RETURN_SCRIPTS | RECEIVE (Office's job); null once the scripts are back with Office.",
     }),
+    returnRecorded: t.exposeBoolean("returnRecorded"),
     issuedAt: t.string({ resolve: (b) => b.issuedAt.toISOString() }),
     daysHeld: t.exposeInt("daysHeld"),
   }),
@@ -85,9 +86,10 @@ RowRef.implement({
     workLeft: t.exposeBoolean("workLeft"),
     nextRound: t.exposeInt("nextRound", { nullable: true }),
     phase: t.exposeString("phase", {
-      description: "NOT_GIVEN | R1_CHECKING | R2_CHECKING | R3_CHECKING | DIFFERENCES_OPEN | SCRIPTS_BACK_DUE | AWAITING_NEXT | READY | TABULATED",
+      description: "NOT_GIVEN | R1_CHECKING | R2_CHECKING | R3_CHECKING | DIFFERENCES_OPEN | SCRIPTS_BACK_DUE | AWAITING_NEXT | REST_NOT_GIVEN | BLOCKED | READY | TABULATED",
     }),
     phaseSince: t.string({ nullable: true, resolve: (r) => r.phaseSince?.toISOString() ?? null }),
+    blockedReason: t.exposeString("blockedReason", { nullable: true }),
     batches: t.field({ type: [BatchRef], resolve: (r) => r.batches }),
   }),
 });
@@ -108,6 +110,7 @@ TeacherBatchRef.implement({
     status: t.exposeString("status"),
     stage: t.exposeString("stage"),
     left: t.exposeString("left", { nullable: true }),
+    returnRecorded: t.exposeBoolean("returnRecorded"),
     issuedAt: t.string({ resolve: (b) => b.issuedAt.toISOString() }),
     daysHeld: t.exposeInt("daysHeld"),
   }),
@@ -125,6 +128,7 @@ TeacherRef.implement({
     teacherUserId: t.exposeString("teacherUserId"),
     teacherName: t.exposeString("teacherName", { nullable: true }),
     open: t.field({ type: [TeacherBatchRef], resolve: (l) => l.open }),
+    atOffice: t.field({ type: [TeacherBatchRef], resolve: (l) => l.atOffice }),
     done: t.field({ type: [TeacherBatchRef], resolve: (l) => l.done }),
     leftCounts: t.field({
       type: [LeftCountRef],
@@ -183,7 +187,7 @@ builder.mutationField("remindExamScriptBatch", (t) =>
     resolve: async (_root, args, ctx) => {
       assertBoardReader(ctx);
       try {
-        return await remindScriptBatch(args.batchId);
+        return await remindScriptBatch(args.batchId, ctx.auth!.userId);
       } catch (err) {
         if (err instanceof ExamError) throw new ForbiddenError(err.message);
         throw err;

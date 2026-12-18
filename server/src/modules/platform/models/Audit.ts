@@ -497,6 +497,7 @@ export type AuditEventKind =
   | "EXAM_SCRIPT_BATCH_SUBMITTED"   // the teacher finished and submitted a batch of scripts (MK-3)
   | "EXAM_SCRIPT_BATCH_RETURNED"    // the teacher handed the scripts back to Office (MK-3)
   | "EXAM_SCRIPT_BATCH_RECEIVED"    // Office counted the scripts back in (MK-3)
+  | "EXAM_SCRIPT_BATCH_REMINDED"    // Office nudged the holder of a live batch (paper tracker)
   | "EXAM_SCRIPT_RECEIVER_SET"      // Office/Principal named who receives returned scripts for an exam
   | "EXAM_CUSTODY_RECEIVER_CHANGED" // a pending handover was re-pointed to another receiver (data fix)
   | "EXAM_SCRIPT_CHECK_SAVED"      // a 2nd/3rd-check teacher saved one student's ticks/crosses (MK-4) — meta.round/crosses

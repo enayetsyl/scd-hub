@@ -60,6 +60,8 @@ export const BOARD_PHASES = [
   "DIFFERENCES_OPEN",
   "SCRIPTS_BACK_DUE",
   "AWAITING_NEXT",
+  "REST_NOT_GIVEN",
+  "BLOCKED",
   "READY",
   "TABULATED",
 ] as const;
@@ -68,8 +70,9 @@ export type BoardPhase = (typeof BOARD_PHASES)[number];
 /** What the holder of one batch has done so far. */
 export type BatchStage = "GIVEN" | "ACCEPTED" | "SAVING" | "HANDED_IN" | "BACK";
 
-/** What is left for the holder of a batch (null once the scripts are back with Office). */
-export type BatchLeft = "ACCEPT" | "ENTER_MARKS" | "CHECK" | "HAND_IN" | "RETURN_SCRIPTS";
+/** What is left for a batch (null once the scripts are back with Office). RECEIVE is OFFICE's job: the teacher
+ *  has recorded the return and Office has not yet counted the scripts in; it is never held against the teacher. */
+export type BatchLeft = "ACCEPT" | "ENTER_MARKS" | "CHECK" | "HAND_IN" | "RETURN_SCRIPTS" | "RECEIVE";
 
 /** One live batch: who holds how many scripts of which paper, and where it stands. */
 export interface BoardBatch {
@@ -83,6 +86,8 @@ export interface BoardBatch {
   status: string;
   stage: BatchStage;
   left: BatchLeft | null;
+  /** The teacher has recorded handing the scripts back (Office's receive is next). */
+  returnRecorded: boolean;
   issuedAt: Date;
   /** Whole days since the batch was given (stops counting once it is back with Office). */
   daysHeld: number;
@@ -108,6 +113,8 @@ export interface BoardRow {
   phase: BoardPhase;
   /** When the paper entered its phase (oldest hold for a checking phase), or null. */
   phaseSince: Date | null;
+  /** Why a not-ready paper is stuck when nobody holds anything (phase BLOCKED), else null. */
+  blockedReason: string | null;
   /** Every live batch of the paper, oldest first. */
   batches: BoardBatch[];
 }
@@ -139,7 +146,6 @@ export function phaseOf(f: {
   ready: boolean;
   batches: readonly Pick<IExamScriptBatch, "round" | "status" | "issuedAt" | "submittedAt" | "returnedAt">[];
   openDifferences: number;
-  custodyIssues: number;
   nextRound: number | null;
 }): { phase: BoardPhase; since: Date | null } {
   if (f.tabulated) return { phase: "TABULATED", since: null };
@@ -157,10 +163,13 @@ export function phaseOf(f: {
     const latest = f.batches.filter((b) => b.round > 1).map((b) => (b.returnedAt ?? b.submittedAt)?.getTime() ?? 0);
     return { phase: "DIFFERENCES_OPEN", since: latest.length && Math.max(...latest) ? new Date(Math.max(...latest)) : null };
   }
+  // Scripts really still out (handed in by marks, not yet counted back at Office).
   const handedIn = f.batches.filter((b) => b.status === "SUBMITTED");
   if (handedIn.length) return { phase: "SCRIPTS_BACK_DUE", since: oldest(handedIn.map((b) => b.submittedAt)) };
-  if (f.nextRound !== null) return { phase: f.batches.some((b) => b.round === 1) ? "AWAITING_NEXT" : "NOT_GIVEN", since: null };
-  return { phase: f.custodyIssues > 0 ? "SCRIPTS_BACK_DUE" : "AWAITING_NEXT", since: null };
+  if (f.nextRound === 1) return { phase: "REST_NOT_GIVEN", since: null };
+  if (f.nextRound === 2) return { phase: "AWAITING_NEXT", since: null };
+  // Not ready, nothing held, nothing to give out: something else (question-paper count, disputed count, missing marks…).
+  return { phase: "BLOCKED", since: null };
 }
 
 /** Pure: one paper's board row from its already-fetched rows. */
@@ -244,7 +253,7 @@ export function computeBoardRow(input: BoardRowInput): BoardRow {
         b.status === "RETURNED"
           ? null
           : b.status === "SUBMITTED"
-            ? "RETURN_SCRIPTS"
+            ? b.returnCustodyEventId ? "RECEIVE" : "RETURN_SCRIPTS"
             : b.status === "ISSUED"
               ? "ACCEPT"
               : saved < n
@@ -261,6 +270,7 @@ export function computeBoardRow(input: BoardRowInput): BoardRow {
         status: b.status,
         stage,
         left,
+        returnRecorded: !!b.returnCustodyEventId,
         issuedAt: b.issuedAt,
         daysHeld: Math.max(0, Math.floor((end - b.issuedAt.getTime()) / DAY_MS)),
       };
@@ -270,9 +280,14 @@ export function computeBoardRow(input: BoardRowInput): BoardRow {
     ready,
     batches,
     openDifferences,
-    custodyIssues: custody.blockers.length,
     nextRound,
   });
+  const blockers = [
+    ...custody.blockers,
+    ...readiness.scriptCheckBlockers,
+    ...(readiness.missingMarks > 0 ? [`${readiness.missingMarks}টি নম্বর এখনও দেওয়া হয়নি`] : []),
+  ];
+  const blockedReason = phase === "BLOCKED" ? blockers.join("; ") || null : null;
 
   return {
     paperId: idStr(paper._id),
@@ -291,6 +306,7 @@ export function computeBoardRow(input: BoardRowInput): BoardRow {
     nextRound,
     phase,
     phaseSince: since,
+    blockedReason,
     batches: boardBatches,
   };
 }
@@ -405,10 +421,12 @@ export interface TeacherLoad {
   teacherName: string | null;
   /** Batches still with the teacher (not back at Office), oldest first. */
   open: TeacherBatch[];
+  /** Batches the teacher handed back whose receipt Office has not recorded yet — Office's job, not the teacher's. */
+  atOffice: TeacherBatch[];
   /** Batches already back at Office. */
   done: TeacherBatch[];
-  /** Per `left` code: how many open batches wait on it. */
-  leftCounts: Record<BatchLeft, number>;
+  /** Per `left` code: how many open batches wait on the teacher for it (RECEIVE is never counted). */
+  leftCounts: Record<Exclude<BatchLeft, "RECEIVE">, number>;
 }
 
 /** Pure: group a board's live batches by teacher. Most-waiting teacher first; each list oldest first. */
@@ -422,6 +440,7 @@ export function groupByTeacher(rows: readonly BoardRow[]): TeacherLoad[] {
           teacherUserId: b.teacherUserId,
           teacherName: b.teacherName,
           open: [],
+          atOffice: [],
           done: [],
           leftCounts: { ACCEPT: 0, ENTER_MARKS: 0, CHECK: 0, HAND_IN: 0, RETURN_SCRIPTS: 0 },
         };
@@ -435,7 +454,8 @@ export function groupByTeacher(rows: readonly BoardRow[]): TeacherLoad[] {
         classLevel: r.classLevel,
         subject: r.subject,
       };
-      if (b.left) {
+      if (b.left === "RECEIVE") t.atOffice.push(tb);
+      else if (b.left) {
         t.open.push(tb);
         t.leftCounts[b.left] += 1;
       } else t.done.push(tb);
@@ -445,6 +465,7 @@ export function groupByTeacher(rows: readonly BoardRow[]): TeacherLoad[] {
   const out = [...by.values()];
   for (const t of out) {
     t.open.sort(oldestFirst);
+    t.atOffice.sort(oldestFirst);
     t.done.sort(oldestFirst);
   }
   return out.sort(

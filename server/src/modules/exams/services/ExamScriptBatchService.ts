@@ -34,24 +34,26 @@ import { questionListsFor, type QuestionKeys } from "./ExamPaperQuestionService"
 import { checkSavedStudentIds, checksSavedFor } from "./ExamCheckService";
 import { emit } from "../../notifications/services/NotificationService";
 import { bnNum } from "../../../lib/bnNum";
+import { dhakaDayKey } from "../../../lib/dhakaDay";
+import { MY_SCRIPTS_SCREEN_TARGET } from "./ExamScriptGroupService";
 
 /** Where a "batch submitted" notice opens: the Office screen খাতা বণ্টন (SCHOOL_NOTICE; vocab untouched). */
 export const SCRIPT_BATCH_SCREEN_TARGET = "ExamsTab/ExamScriptBatches";
 
-/** Where a "please finish" reminder opens: the teacher's own screen. */
-export const SCRIPT_BATCH_REMIND_TARGET = "ExamsTab/MyExamScriptBatches";
-
 /**
  * Office nudges the holder of a live batch. One notice per batch per calendar day (dedupe key);
- * returns false when the holder was already reminded today. A batch back at Office or taken back
- * has nothing to remind about.
+ * returns false when the holder was already reminded today (Dhaka day). A batch back at Office, taken
+ * back, or whose return the teacher already recorded (Office's receive is next) has nothing to remind.
  */
-export async function remindScriptBatch(batchId: string, now: Date = new Date()): Promise<boolean> {
+export async function remindScriptBatch(batchId: string, actorId?: string, now: Date = new Date()): Promise<boolean> {
   if (!batchId || !Types.ObjectId.isValid(batchId)) throw new ExamError("খাতার ব্যাচ পাওয়া যায়নি");
   const batch = await ExamScriptBatch.findById(batchId);
   if (!batch) throw new ExamError("খাতার ব্যাচ পাওয়া যায়নি");
   if (batch.status === "RETURNED" || batch.status === "CANCELLED") {
     throw new ExamError("এই ব্যাচের খাতা অফিসে ফেরত এসেছে — মনে করানোর কিছু নেই");
+  }
+  if (batch.returnCustodyEventId) {
+    throw new ExamError("শিক্ষক খাতা ফেরত দিয়েছেন — এখন অফিসের গ্রহণ বাকি, মনে করানোর কিছু নেই");
   }
   const n = batch.studentIds.length;
   const what =
@@ -67,9 +69,18 @@ export async function remindScriptBatch(batchId: string, now: Date = new Date())
     kind: "SCHOOL_NOTICE",
     titleBn: "খাতার কাজ বাকি আছে",
     bodyBn: `${bnNum(n)}টি খাতা আপনার কাছে আছে — ${what}।`,
-    refs: { screenTarget: SCRIPT_BATCH_REMIND_TARGET },
-    dedupeKey: `exam-script-batch-remind:${idStr(batch._id)}:${now.toISOString().slice(0, 10)}`,
+    refs: { screenTarget: MY_SCRIPTS_SCREEN_TARGET },
+    dedupeKey: `exam-script-batch-remind:${idStr(batch._id)}:${dhakaDayKey(now)}`,
   });
+  if (res.created) {
+    await writeAudit({
+      eventKind: "EXAM_SCRIPT_BATCH_REMINDED",
+      actorId: actorId ?? idStr(batch.issuedBy),
+      targetId: batch._id,
+      targetKind: "ExamScriptBatch",
+      meta: { examId: idStr(batch.examId), paperId: idStr(batch.paperId), round: batch.round, teacherUserId: idStr(batch.teacherUserId) },
+    });
+  }
   return res.created;
 }
 

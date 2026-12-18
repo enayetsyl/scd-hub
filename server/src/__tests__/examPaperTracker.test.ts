@@ -104,6 +104,53 @@ describe("board phase", () => {
   });
 });
 
+describe("phase: the fall-through branches", () => {
+  it("round 1 partly given, the rest not: REST_NOT_GIVEN (not 'next check')", () => {
+    const row = computeBoardRow(input({ batches: [batch(1, "RETURNED", ["s1", "s2"])], marks: [mark("s1"), mark("s2")] }));
+    expect(row.nextRound).toBe(1);
+    expect(row.phase).toBe("REST_NOT_GIVEN");
+  });
+  it("everything back, nothing to give, not ready (script count off): BLOCKED with the blocker text, never SCRIPTS_BACK_DUE", () => {
+    const ev = (stage: string, n: number) => ({ stage, status: "ACKNOWLEDGED", declaredCount: n, countedCount: n }) as never;
+    const row = computeBoardRow(
+      input({
+        batches: [batch(1, "RETURNED", STUDENTS), batch(2, "RETURNED", STUDENTS, { issuedAt: D(6) })],
+        marks: STUDENTS.map((s) => mark(s, { checks: [ok] })),
+        custodyEvents: [ev("CHECK_ISSUE", 4), ev("CHECK_RETURN", 3)],
+      }),
+    );
+    expect(row.custodyIssues).toBe(1);
+    expect(row.phase).toBe("BLOCKED");
+    expect(row.blockedReason).toBeTruthy();
+  });
+  it("BLOCKED also covers missing marks with nothing held", () => {
+    const row = computeBoardRow(
+      input({ batches: [batch(1, "RETURNED", STUDENTS), batch(2, "RETURNED", STUDENTS, { issuedAt: D(6) })], marks: [] }),
+    );
+    expect(row.phase).toBe("BLOCKED");
+    expect(row.blockedReason).toContain("নম্বর");
+  });
+  it("a non-blocked phase carries no blockedReason", () => {
+    expect(computeBoardRow(input({})).blockedReason).toBeNull();
+  });
+});
+
+describe("RECEIVE: the teacher returned the scripts, Office has yet to count them in", () => {
+  const returned = () => batch(1, "SUBMITTED", STUDENTS, { returnCustodyEventId: "ev1" });
+  it("is left=RECEIVE with returnRecorded, and the paper phase is still SCRIPTS_BACK_DUE", () => {
+    const row = computeBoardRow(input({ batches: [returned()], marks: STUDENTS.map((s) => mark(s)) }));
+    expect(row.batches[0]).toMatchObject({ left: "RECEIVE", returnRecorded: true, stage: "HANDED_IN" });
+    expect(row.phase).toBe("SCRIPTS_BACK_DUE");
+  });
+  it("is not held against the teacher: no leftCounts, listed under atOffice", () => {
+    const row = computeBoardRow(input({ batches: [returned()], marks: STUDENTS.map((s) => mark(s)) }));
+    const [t] = groupByTeacher([row]);
+    expect(t.open).toHaveLength(0);
+    expect(t.atOffice).toHaveLength(1);
+    expect(Object.values(t.leftCounts).every((n) => n === 0)).toBe(true);
+  });
+});
+
 describe("groupByTeacher", () => {
   it("groups live batches per teacher, open first-oldest, done apart, busiest teacher first", () => {
     const a = computeBoardRow(
