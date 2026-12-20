@@ -224,6 +224,13 @@ export function computeBoardRow(input: BoardRowInput): BoardRow {
 
   const studentsPresent = finalMarks.filter((m) => (m.resolvedStatus ?? m.status) === "PRESENT").length;
   const custody = reconcileCustody(custodyEvents, studentsPresent);
+  // Board-only view: a check round still out with its batch open (not yet RETURNED) is work in progress, not a
+  // mismatch. Readiness (tabulation gate) keeps the strict `custody` above.
+  const isOut = (b: IExamScriptBatch) => b.status === "ISSUED" || b.status === "ACCEPTED" || b.status === "SUBMITTED";
+  const boardCustody = reconcileCustody(custodyEvents, studentsPresent, {
+    check: batches.some((b) => b.round === 1 && isOut(b)),
+    recheck: batches.some((b) => b.round > 1 && isOut(b)),
+  });
 
   const tabulated = !!paper.tabulatedAt;
   const readiness = readinessOf({
@@ -327,8 +334,8 @@ export function computeBoardRow(input: BoardRowInput): BoardRow {
     students: sectionRoster.size,
     rounds,
     openDifferences,
-    custodyOk: custody.balanced,
-    custodyIssues: custody.blockers.length,
+    custodyOk: boardCustody.balanced,
+    custodyIssues: boardCustody.blockers.length,
     tabulated,
     readyToTabulate: ready,
     workLeft: !tabulated && !ready,
