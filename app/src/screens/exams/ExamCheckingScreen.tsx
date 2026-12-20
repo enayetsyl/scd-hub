@@ -28,6 +28,7 @@ import type { ExamsStackParamList } from "../../navigation/types";
 import { ExamHomeBody } from "./ExamHomeScreen";
 import { ExamScriptBoardBody } from "./ExamScriptBoardScreen";
 import { ExamCheckingSetup } from "./ExamCheckingSetup";
+import { ScriptsTab } from "./checking/ScriptsTab";
 
 type Props = NativeStackScreenProps<ExamsStackParamList, "ExamChecking">;
 
@@ -116,17 +117,7 @@ export default function ExamCheckingScreen({ route, navigation }: Props): React.
       {tab === "overview" ? (
         <ExamHomeBody mode="overview" examId={examId} onOpenScripts={(p) => goTab("scripts", p)} />
       ) : tab === "scripts" ? (
-        <>
-          {access.act ? (
-            <View style={{ alignSelf: "flex-start" }}>
-              <Button
-                title={STR.ecGiveOut}
-                onPress={() => navigation.navigate("ExamScriptBatches", { examId: examId ?? undefined })}
-              />
-            </View>
-          ) : null}
-          <ExamScriptBoardBody examId={examId} view="scripts" paperId={paperId} />
-        </>
+        <ScriptsTab examId={examId} access={access} paperId={paperId} />
       ) : tab === "checks" ? (
         <ExamScriptBoardBody examId={examId} view="checks" />
       ) : tab === "results" ? (
