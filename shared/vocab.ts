@@ -6354,13 +6354,15 @@ export const MARK_ENTRY_STATUS_LABELS_EN: Record<MarkEntryStatus, string> = {
 /** Grade letters. Codes are identifier-safe; DISPLAY carries the printed glyph. The
  *  point/percent BANDS are NOT here — they are stored per `Exam` so a future year can
  *  re-band without a code change (D-#377). */
-export const GRADE_LETTERS = ["A_PLUS", "A", "A_MINUS", "B", "C", "F"] as const;
+export const GRADE_LETTERS = ["A_PLUS", "A", "A_MINUS", "B", "C", "D", "F"] as const;
 export type GradeLetter = (typeof GRADE_LETTERS)[number];
 export const GRADE_LETTER_DISPLAY: Record<GradeLetter, string> = {
-  A_PLUS: "A+", A: "A", A_MINUS: "A-", B: "B", C: "C", F: "F",
+  A_PLUS: "A+", A: "A", A_MINUS: "A-", B: "B", C: "C", D: "D", F: "F",
 };
 
-/** The default scale printed on every 2026 card. Seeded onto a new `Exam`; editable
+/** The default scale (the standard Bangladesh one). Owner ruling 20 Dec 2026: the pass
+ *  mark is 33%, so D (33–39.99, point 1) is a PASS and F is 0–32.99. Cards printed earlier in
+ *  2026 had no D (F was 0–39.99); those stay as stored on their Exam. Seeded onto a new `Exam`; editable
  *  per exam thereafter. `maxPercent` is inclusive. */
 export const DEFAULT_GRADE_SCALE = [
   { letter: "A_PLUS",  point: 5,   minPercent: 80, maxPercent: 100 },
@@ -6368,7 +6370,8 @@ export const DEFAULT_GRADE_SCALE = [
   { letter: "A_MINUS", point: 3.5, minPercent: 60, maxPercent: 69.99 },
   { letter: "B",       point: 3,   minPercent: 50, maxPercent: 59.99 },
   { letter: "C",       point: 2,   minPercent: 40, maxPercent: 49.99 },
-  { letter: "F",       point: 0,   minPercent: 0,  maxPercent: 39.99 },
+  { letter: "D",       point: 1,   minPercent: 33, maxPercent: 39.99 },
+  { letter: "F",       point: 0,   minPercent: 0,  maxPercent: 32.99 },
 ] as const satisfies readonly { letter: GradeLetter; point: number; minPercent: number; maxPercent: number }[];
 
 /** How the CT component is pulled from the class-test tracker. BOTH ship (D-#378) —
