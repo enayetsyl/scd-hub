@@ -234,6 +234,32 @@ export async function differencesForPaper(paperId: string): Promise<Difference[]
   return rows.flatMap((m) => differencesOf(idStr(m.studentId), m, countable));
 }
 
+/** One paper's differences plus who did the 1st check of each student (the round-1 batch's teacher). */
+export interface PaperDifferences {
+  paper: IExamPaper;
+  diffs: Difference[];
+  /** studentId → the user who held the student's round-1 batch. */
+  firstByUserId: Map<string, string>;
+}
+
+/**
+ * Every difference of every paper of an exam (the Checks tab's one list). Loops `differencesForPaper`;
+ * papers with no difference are left out. Read-only.
+ */
+export async function differencesForExam(examId: string): Promise<PaperDifferences[]> {
+  const papers = await ExamPaper.find({ examId: new Types.ObjectId(examId) });
+  const out: PaperDifferences[] = [];
+  for (const paper of papers) {
+    const diffs = await differencesForPaper(paper._id.toString());
+    if (!diffs.length) continue;
+    const first = await ExamScriptBatch.find({ paperId: paper._id, round: 1, status: { $in: OPEN } });
+    const firstByUserId = new Map<string, string>();
+    for (const b of first) for (const st of b.studentIds) firstByUserId.set(idStr(st), idStr(b.teacherUserId));
+    out.push({ paper, diffs, firstByUserId });
+  }
+  return out;
+}
+
 export interface DecideInput {
   paperId: string;
   studentId: string;

@@ -468,6 +468,26 @@ describe("differences and decisions", () => {
     expect(markOf(1).rawMark).toBe(70);
   });
 
+  test("exam-wide list: every paper's differences, with who did the 1st check and who made each cross", async () => {
+    const r2 = await withCross();
+    await BS.submitScriptBatch(r2._id.toString(), T2);
+    const g = await CK.differencesForExam(EXAM);
+    expect(g).toHaveLength(1);
+    expect(g[0].paper._id.toString()).toBe(PAPER);
+    expect(g[0].diffs[0]).toMatchObject({ studentId: S(1), key: "q1", open: true, decidedByUserId: null });
+    expect(g[0].diffs[0].checks).toEqual([expect.objectContaining({ round: 2, mark: 25, byUserId: T2 })]);
+    expect(g[0].firstByUserId.get(S(1))).toBe(T1);
+    await CK.decideDifference({ paperId: PAPER, studentId: S(1), key: "q1", mark: 25 }, OFFICE);
+    const after = await CK.differencesForExam(EXAM);
+    expect(after[0].diffs[0]).toMatchObject({ open: false, decidedByUserId: OFFICE });
+  });
+
+  test("exam-wide list: an exam with no difference is empty; another exam's papers are not mixed in", async () => {
+    await round1([1]);
+    expect(await CK.differencesForExam(EXAM)).toEqual([]);
+    expect(await CK.differencesForExam("0000000000000000000000d9")).toEqual([]);
+  });
+
   test("decide: the part and rawMark change, the decision is stored, the old figures go to the audit row", async () => {
     const r2 = await withCross();
     await BS.submitScriptBatch(r2._id.toString(), T2);
