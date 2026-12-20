@@ -26,7 +26,6 @@ import { checkingAccess, resolveTab, type CheckTab } from "../../lib/examCheckin
 import { space } from "../../theme/tokens";
 import type { ExamsStackParamList } from "../../navigation/types";
 import { ExamHomeBody } from "./ExamHomeScreen";
-import { ExamScriptBoardBody } from "./ExamScriptBoardScreen";
 import { ExamCheckingSetup } from "./ExamCheckingSetup";
 import { ChecksTab } from "./checking/ChecksTab";
 import { ExamResultsTab } from "./checking/ResultsTab";
