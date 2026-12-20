@@ -205,6 +205,7 @@ const NEW_STAFF_LEAVES = [
   "AdminTab:AdminWatch",
   "SyllabusTab:ExamDutyRoster", // D-#1660
   "SyllabusTab:MyExamDuty",
+  "ExamsTab:ExamHome", // exam UX job B: নম্বর ও ফলাফল is back for people with neither exam_results:assign nor :supervise (noneOf)
   "ExamsTab:ExamChecking", // exam UX job A: খাতা দেখা ও নম্বর (exam_results:assign / supervise) — replaces 4 Office entries
   "ExamsTab:ExamSeatPlan", // owner 29 Nov 2026: the exam seat plan in the sidebar (exam_routine:manage)
   "ExamsTab:MyExamScriptBatches", // MK-2: a teacher's own script batches (exam_custody:acknowledge)
@@ -214,7 +215,7 @@ const NEW_STAFF_LEAVES = [
 // "AdminTab:" (its gate is now split into the four section rows, whose union is the old gate plus routine:edit_calendar —
 // asserted below); "AdminTab:YearChange" lives in Admin ③ (the Admin hub card) now.
 // Exam UX job A (20 Dec 2026): the four Office exam entries became tabs of "ExamsTab:ExamChecking".
-const GONE = ["AdminTab:YearChange", "AdminTab:", "ExamsTab:", "ExamsTab:ExamHome", "ExamsTab:ExamScriptBatches", "ExamsTab:ExamScriptBoard", "ExamsTab:ExamPaperDuties"];
+const GONE = ["AdminTab:YearChange", "AdminTab:", "ExamsTab:", "ExamsTab:ExamScriptBatches", "ExamsTab:ExamScriptBoard", "ExamsTab:ExamPaperDuties"];
 
 function gatesOf(l: Leaf): Record<string, unknown> {
   const o: Record<string, unknown> = { l: l.labelKey };

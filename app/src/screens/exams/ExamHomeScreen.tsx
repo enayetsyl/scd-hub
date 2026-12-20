@@ -368,7 +368,9 @@ export function ExamHomeBody({ mode, examId: examIdProp, onOpenScripts }: ExamHo
                         }
                       />
                     ) : null}
-                    {mode !== "overview" && (canManage || roles.some((r) => ["RECHECKER", "TABULATOR", "MARK_RECHECKER"].includes(r))) ? (
+                    {mode !== "overview" &&
+                    !boardByPaper.get(p.id)?.batches.length /* a paper checked by bundles is locked from its paper page, not here */ &&
+                    (canManage || roles.some((r) => ["RECHECKER", "TABULATOR", "MARK_RECHECKER"].includes(r))) ? (
                       <Button
                         title={STR.exRecheckTitle}
                         variant="secondary"

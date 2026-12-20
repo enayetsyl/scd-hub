@@ -58,6 +58,7 @@ describe("পরীক্ষা sidebar group (D-#1652)", () => {
       'screen: "ReferencePapers", perms: ["exam_papers:view_reference", "exam_papers:manage_reference"]',
       'route: "QuranExamTab", labelKey: "qxNav", icon: "🕋", perms: ["quran_exam:view", "quran_exam:manage", "quran_exam:examine"]',
       'route: "VivaTab", labelKey: "vivaNav", icon: "🗣️", perms: ["viva:view", "viva:manage", "viva:examine"]',
+      'route: "ExamsTab", labelKey: "exNavResults", icon: "🧾", screen: "ExamHome", perms: ["exam_results:view", "exam_custody:view"], noneOf: ["exam_results:assign", "exam_results:supervise"]',
       'route: "ExamsTab", labelKey: "ecNav", icon: "🧾", screen: "ExamChecking", perms: ["exam_results:assign", "exam_results:supervise"]',
       'screen: "ScholarshipHome", perms: ["scholarship_practice:view"]',
       'screen: "ScholarshipTopics",\n        perms: ["scholarship_practice:settings"],\n        allOf: ["scholarship_practice:view"]',
@@ -81,9 +82,12 @@ describe("পরীক্ষা sidebar group (D-#1652)", () => {
 
   test("staff: the old Office entries are gone from the sidebar (exam UX job A) — they are tabs of খাতা দেখা ও নম্বর", () => {
     const body = groupBody(STAFF, "exGroup");
-    for (const screen of ["ExamScriptBatches", "ExamScriptBoard", "ExamPaperDuties", "ExamHome"]) {
+    for (const screen of ["ExamScriptBatches", "ExamScriptBoard", "ExamPaperDuties"]) {
       expect(body).not.toContain(`screen: "${screen}"`);
     }
+    // the old hub stays ONLY for people without the new area (job B): exactly one ExamHome leaf, hidden for assign / supervise
+    expect(body.split('screen: "ExamHome"').length - 1).toBe(1);
+    expect(body).toContain('noneOf: ["exam_results:assign", "exam_results:supervise"]');
     expect(body.split('screen: "ExamChecking"').length - 1).toBe(1);
     // teachers keep আমার খাতা
     expect(body).toContain('screen: "MyExamScriptBatches"');

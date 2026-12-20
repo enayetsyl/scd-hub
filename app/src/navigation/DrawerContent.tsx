@@ -85,6 +85,8 @@ type NavLeaf = {
   screen?: string;
   perms?: string[];
   allOf?: string[];
+  /** Hidden for anyone who holds ANY of these (the plain-teacher entry of an area the coordinators have a tab version of). */
+  noneOf?: string[];
   hidden?: boolean;
   /** GH-4: shown only while the school's lesson-progress switch is on (guardian entries). */
   needsLessonProgress?: boolean;
@@ -177,6 +179,9 @@ const STAFF_NAV: NavSection[] = [
       { route: "QuranExamTab", labelKey: "qxNav", icon: "🕋", perms: ["quran_exam:view", "quran_exam:manage", "quran_exam:examine"] },
       // Nursery & KG oral exam (D-#1080): papers, examiners, live marks — one tab for Office and examiners.
       { route: "VivaTab", labelKey: "vivaNav", icon: "🗣️", perms: ["viva:view", "viva:manage", "viva:examine"] },
+      // Exam UX job B (lead fix): the old "নম্বর ও ফলাফল" hub stays for plain teachers (their papers + report cards);
+      // anyone who has the area below (assign / supervise) does not see it.
+      { route: "ExamsTab", labelKey: "exNavResults", icon: "🧾", screen: "ExamHome", perms: ["exam_results:view", "exam_custody:view"], noneOf: ["exam_results:assign", "exam_results:supervise"] },
       // Exam UX job A (owner 20 Dec 2026): "খাতা দেখা ও নম্বর" — Overview / Scripts / Checks / Results / Setup in one
       // area for the Principal, Office (exam_results:assign) and a read-only supervisor (exam_results:supervise).
       // It replaced "নম্বর ও ফলাফল", "খাতা দেখার অবস্থা", "খাতা বণ্টন" and "বিষয়পত্রের দায়িত্ব"; their routes redirect here.
@@ -625,7 +630,8 @@ export default function DrawerContent(props: DrawerContentComponentProps): React
       (!leaf.needsSupportSwitch || supportOn) &&
       present.has(leaf.route) &&
       (!leaf.perms || leaf.perms.some(can) || (!!leaf.orViewAs && !!viewAs)) &&
-      (leaf.allOf ?? []).every(can),
+      (leaf.allOf ?? []).every(can) &&
+      !(leaf.noneOf ?? []).some(can),
     [present, can, lessonProgressOn, supportOn, viewAs],
   );
   const focusedTab = props.state.routes[props.state.index];
