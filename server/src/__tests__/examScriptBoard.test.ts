@@ -132,6 +132,33 @@ describe("computeBoardRow", () => {
     expect(good.custodyOk).toBe(true);
   });
 
+  describe("custody on the board while a check round is still out", () => {
+    const ev = (stage: string, n: number, status = "ACKNOWLEDGED") => ({ stage, status, declaredCount: n, countedCount: n }) as never;
+    const r1Back = batch(1, "RETURNED", STUDENTS);
+    const r1Events = [ev("CHECK_ISSUE", 4), ev("CHECK_RETURN", 4)];
+
+    it("round 1 back + round 2 still out (12 out, 0 back) is not a custody problem", () => {
+      const r2 = batch(2, "ACCEPTED", STUDENTS, { issuedAt: D(6) });
+      const row = computeBoardRow(input({ batches: [r1Back, r2], custodyEvents: [...r1Events, ev("RECHECK_ISSUE", 4)] }));
+      expect(row.custodyOk).toBe(true);
+      expect(row.custodyIssues).toBe(0);
+    });
+
+    it("a disputed handover is still a custody problem", () => {
+      const r2 = batch(2, "ACCEPTED", STUDENTS, { issuedAt: D(6) });
+      const row = computeBoardRow(input({ batches: [r1Back, r2], custodyEvents: [...r1Events, ev("RECHECK_ISSUE", 4, "DISPUTED")] }));
+      expect(row.custodyOk).toBe(false);
+      expect(row.custodyIssues).toBeGreaterThan(0);
+    });
+
+    it("a leg fully RETURNED with 3 back of 4 out is a custody problem", () => {
+      const r2 = batch(2, "RETURNED", STUDENTS, { issuedAt: D(6), submittedAt: D(8) });
+      const row = computeBoardRow(input({ batches: [r1Back, r2], custodyEvents: [...r1Events, ev("RECHECK_ISSUE", 4), ev("RECHECK_RETURN", 3)] }));
+      expect(row.custodyOk).toBe(false);
+      expect(row.custodyIssues).toBe(1);
+    });
+  });
+
   it("a tabulated paper is never 'ready' and has no work left", () => {
     const row = computeBoardRow(input({ paper: paper({ tabulatedAt: D(10) }) }));
     expect(row).toMatchObject({ tabulated: true, readyToTabulate: false, workLeft: false, nextRound: null });

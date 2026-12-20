@@ -68,6 +68,10 @@ export function holderText(b: ScriptBoardBatchT): string {
 export const heldBatches = (row: ScriptBoardRowT): ScriptBoardBatchT[] =>
   row.batches.filter((b) => b.left !== null && b.left !== "RECEIVE");
 
+/** Closed-card lines: one per batch, oldest round first (১ম, ২য়, ৩য়) — finished rounds stay beside the ones still out. */
+export const cardBatches = (row: ScriptBoardRowT): ScriptBoardBatchT[] =>
+  [...row.batches].sort((a, b) => a.round - b.round);
+
 /** The one-line "এখন: ২য় দেখা — রহিম" for a paper (phase + the names of who holds it). */
 export function nowLine(row: ScriptBoardRowT): string {
   const names = [...new Set(heldBatches(row).map((b) => b.teacherName).filter((n): n is string => !!n))];
