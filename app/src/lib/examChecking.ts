@@ -91,3 +91,31 @@ export function passMarkOf(bands: Array<{ point: number; minPercent: number }>):
   const passing = bands.filter((b) => b.point > 0).map((b) => b.minPercent);
   return passing.length ? Math.min(...passing) : null;
 }
+
+export interface NoScriptDuty {
+  paperId: string;
+  role: "CHECKER" | "RECHECKER";
+}
+
+/**
+ * "খাতা ছাড়া নম্বর": the papers where this teacher is checker / rechecker but holds no script bundle for
+ * it (and the paper is not locked) — their marks are entered on the old totals / recheck screens.
+ */
+export function marksWithoutScripts(
+  duties: Array<{ paperId: string | null; role: string }>,
+  bundlePaperIds: ReadonlySet<string>,
+  papers: Array<{ id: string; tabulatedAt?: string | null }>,
+): NoScriptDuty[] {
+  const open = new Set(papers.filter((p) => !p.tabulatedAt).map((p) => p.id));
+  const seen = new Set<string>();
+  const out: NoScriptDuty[] = [];
+  for (const d of duties) {
+    if (!d.paperId || (d.role !== "CHECKER" && d.role !== "RECHECKER")) continue;
+    if (bundlePaperIds.has(d.paperId) || !open.has(d.paperId)) continue;
+    const key = `${d.paperId}|${d.role}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ paperId: d.paperId, role: d.role });
+  }
+  return out;
+}

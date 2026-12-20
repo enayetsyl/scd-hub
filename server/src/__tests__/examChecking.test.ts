@@ -13,6 +13,7 @@ const lib = require("../../../app/src/lib/examChecking") as {
   classChipsOf: (rows: Row[], keep?: string | null) => Array<{ classId: string; label: string; count: number }>;
   subjectRowsOf: (rows: Row[], classId: string | null, keep?: string | null) => Row[];
   paperTitle: (c: string | null | undefined, s: string) => string;
+  marksWithoutScripts: (d: Array<{ paperId: string | null; role: string }>, b: ReadonlySet<string>, p: Array<{ id: string; tabulatedAt?: string | null }>) => Array<{ paperId: string; role: string }>;
   passMarkOf: (b: Array<{ point: number; minPercent: number }>) => number | null;
 };
 
@@ -87,5 +88,21 @@ describe("grade scale", () => {
   test("pass mark is the lowest percent that still earns a point", () => {
     expect(lib.passMarkOf([{ point: 5, minPercent: 80 }, { point: 1, minPercent: 33 }, { point: 0, minPercent: 0 }])).toBe(33);
     expect(lib.passMarkOf([{ point: 0, minPercent: 0 }])).toBeNull();
+  });
+});
+
+describe("খাতা ছাড়া নম্বর (marks without a bundle)", () => {
+  const papers = [{ id: "a" }, { id: "b" }, { id: "c", tabulatedAt: "2026-12-19" }, { id: "d" }];
+  test("checker/rechecker duties on open papers with no bundle of mine", () => {
+    const duties = [
+      { paperId: "a", role: "CHECKER" }, { paperId: "a", role: "CHECKER" },
+      { paperId: "b", role: "RECHECKER" }, { paperId: "c", role: "CHECKER" },
+      { paperId: "d", role: "TABULATOR" }, { paperId: null, role: "CHECKER" },
+    ];
+    expect(lib.marksWithoutScripts(duties, new Set(), papers)).toEqual([{ paperId: "a", role: "CHECKER" }, { paperId: "b", role: "RECHECKER" }]);
+  });
+  test("a paper I hold a bundle for is left out; none = empty (section hidden)", () => {
+    const duties = [{ paperId: "a", role: "CHECKER" }];
+    expect(lib.marksWithoutScripts(duties, new Set(["a"]), papers)).toEqual([]);
   });
 });
