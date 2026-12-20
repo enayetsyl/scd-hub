@@ -29,6 +29,7 @@ import { ExamHomeBody } from "./ExamHomeScreen";
 import { ExamScriptBoardBody } from "./ExamScriptBoardScreen";
 import { ExamCheckingSetup } from "./ExamCheckingSetup";
 import { ChecksTab } from "./checking/ChecksTab";
+import { ExamResultsTab } from "./checking/ResultsTab";
 
 type Props = NativeStackScreenProps<ExamsStackParamList, "ExamChecking">;
 
@@ -131,7 +132,7 @@ export default function ExamCheckingScreen({ route, navigation }: Props): React.
       ) : tab === "checks" ? (
         <ChecksTab examId={examId} access={access} />
       ) : tab === "results" ? (
-        <ExamHomeBody mode="results" examId={examId} />
+        <ExamResultsTab examId={examId} exam={exam} goTab={goTab} />
       ) : (
         <ExamCheckingSetup examId={examId} exam={exam} />
       )}

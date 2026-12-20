@@ -185,6 +185,7 @@ import "./modules/exams/resolvers/examAssignment";
 import "./modules/exams/resolvers/examMark";
 import "./modules/exams/resolvers/examRecheck";
 import "./modules/exams/resolvers/examReportCard";
+import "./modules/exams/resolvers/examResultsOverview";
 import "./modules/exams/resolvers/examCustody";
 import "./modules/exams/resolvers/examEnvelope";
 import "./modules/exams/resolvers/examScriptBatch";
