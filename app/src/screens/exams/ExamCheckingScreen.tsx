@@ -31,6 +31,7 @@ import { ExamCheckingSetup } from "./ExamCheckingSetup";
 import { ChecksTab } from "./checking/ChecksTab";
 import { ExamResultsTab } from "./checking/ResultsTab";
 import { ScriptsTab } from "./checking/ScriptsTab";
+import OverviewTab from "./checking/OverviewTab";
 
 type Props = NativeStackScreenProps<ExamsStackParamList, "ExamChecking">;
 
@@ -117,7 +118,7 @@ export default function ExamCheckingScreen({ route, navigation }: Props): React.
       {!access.act ? <Notice message={STR.ecReadOnly} tone="info" /> : null}
 
       {tab === "overview" ? (
-        <ExamHomeBody mode="overview" examId={examId} onOpenScripts={(p) => goTab("scripts", p)} />
+        <OverviewTab examId={examId} paperId={paperId} access={access} goTab={goTab} />
       ) : tab === "scripts" ? (
         <ScriptsTab examId={examId} access={access} paperId={paperId} />
       ) : tab === "checks" ? (
