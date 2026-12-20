@@ -561,6 +561,12 @@ export type ExamsStackParamList = {
   ExamScriptBatches: { examId?: string; paperId?: string; round?: number; title?: string } | undefined;
   /** MK-5: the Office board of every paper's script-check state. */
   ExamScriptBoard: { examId?: string; paperId?: string; title?: string } | undefined;
+  /** Exam UX job A: the "খাতা দেখা ও নম্বর" area — five tabs over one exam. Every param optional. */
+  ExamChecking: { tab?: "overview" | "scripts" | "checks" | "results" | "setup"; examId?: string; paperId?: string } | undefined;
+  /** Setup tab: who counts the scripts teachers hand back (setExamScriptReceiver). */
+  ExamScriptReceiver: { examId: string };
+  /** Setup tab: the exam's grade scale (read-only table). */
+  ExamGradeScale: { examId: string };
   MyExamScriptBatches: undefined;
   ExamScriptGroupGive: { examId?: string } | undefined;
   /** MK-3: per-question marking of one accepted batch. */

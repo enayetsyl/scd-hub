@@ -5,14 +5,19 @@
  * counts that do not match, batches held more than 3 days). Tapping a paper opens its detail with every
  * live batch and the actions: give out (the paper's খাতা বণ্টন), take back, remind the holder.
  *
- * Needs `exam_results:assign` or `exam_results:settings` (the server is the gate; remind is `assign`).
+ * Needs `exam_results:assign` or `exam_results:supervise` (the server is the gate; remind / give out / take back
+ * are `assign` only — a supervisor sees the same lists with no action buttons).
  * Two queries fill it: `examScriptBoard` (subject + problems tabs) and `examScriptsByTeacher` (teacher tab).
+ *
+ * Exam UX job A (20 Dec 2026): this is no longer a sidebar screen. It is the BODY of two tabs of
+ * "খাতা দেখা ও নম্বর" (ExamCheckingScreen): "খাতা কার কাছে" (by teacher / by subject) and "চেক ও অমিল"
+ * (the problems list). The old `ExamScriptBoard` route is kept and redirects to the Scripts tab.
  */
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
-import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp, NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useMutation, useQuery } from "urql";
-import { CURRENT_EXAM_ID_QUERY, EXAMS_QUERY } from "../../graphql/operations";
 import {
   CANCEL_EXAM_SCRIPT_BATCH,
   EXAM_SCRIPTS_BY_TEACHER_QUERY,
@@ -24,7 +29,7 @@ import {
 import { Badge, Body, Button, Card, Chip, Divider, Field, Loader, Muted, Notice, Screen } from "../../components/ui";
 import { useAuth } from "../../auth/AuthContext";
 import { friendlyError } from "../../lib/errors";
-import { STR, bnNum, examTermLabel, routineSubjectLabel } from "../../lib/labels";
+import { STR, bnNum, routineSubjectLabel } from "../../lib/labels";
 import { cardBatches, holderText, leftLabel, matchesSearch, phaseLabel, phaseTone, problemsOf, roundShort, type ProblemKind } from "../../lib/examBoardView";
 import { space } from "../../theme/tokens";
 import type { ExamsStackParamList } from "../../navigation/types";
@@ -33,19 +38,37 @@ type Props = NativeStackScreenProps<ExamsStackParamList, "ExamScriptBoard">;
 
 type Tab = "SUBJECT" | "TEACHER" | "PROBLEMS";
 
+/** The old "খাতা দেখার অবস্থা" sidebar route: opens the Scripts tab of খাতা দেখা ও নম্বর. */
 export default function ExamScriptBoardScreen({ route, navigation }: Props): React.ReactElement {
+  const examId = route.params?.examId;
+  const paperId = route.params?.paperId;
+  useEffect(() => {
+    navigation.replace("ExamChecking", { tab: "scripts", examId, paperId });
+  }, [navigation, examId, paperId]);
+  return (
+    <Screen>
+      <Loader label={STR.loading} />
+    </Screen>
+  );
+}
+
+export interface ExamScriptBoardBodyProps {
+  examId: string | null;
+  /** "scripts" = by teacher / by subject; "checks" = the papers with a problem (mismatch, count, late). */
+  view: "scripts" | "checks";
+  /** Opened from a paper row: show just that paper (expanded) until "show all". */
+  paperId?: string | null;
+}
+
+export function ExamScriptBoardBody({ examId, view, paperId }: ExamScriptBoardBodyProps): React.ReactElement {
+  const navigation = useNavigation<NativeStackNavigationProp<ExamsStackParamList>>();
   const { can } = useAuth();
-  const allowed = can("exam_results:assign") || can("exam_results:settings");
   /** Give out / take back / remind are `exam_results:assign` actions (the server checks too). */
   const canAct = can("exam_results:assign");
+  const allowed = canAct || can("exam_results:supervise");
 
-  const [examsQ] = useQuery({ query: EXAMS_QUERY, variables: { academicYearId: null } });
-  const exams = examsQ.data?.exams ?? [];
-  const [curQ] = useQuery({ query: CURRENT_EXAM_ID_QUERY });
-  const [selectedExam, setSelectedExam] = useState<string | null>(null);
-  const examId = selectedExam ?? route.params?.examId ?? curQ.data?.currentExamId ?? exams[0]?.id ?? null;
-
-  const [tab, setTab] = useState<Tab>("SUBJECT");
+  const [tab, setTab] = useState<Tab>(view === "checks" ? "PROBLEMS" : "TEACHER");
+  useEffect(() => { setTab(view === "checks" ? "PROBLEMS" : "TEACHER"); }, [view]);
   const [boardQ, refetchBoard] = useQuery({
     query: EXAM_SCRIPT_BOARD_QUERY,
     variables: { examId: examId ?? "" },
@@ -66,9 +89,10 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
 
   const [search, setSearch] = useState("");
   const [workLeftOnly, setWorkLeftOnly] = useState(false);
-  const [openPaperId, setOpenPaperId] = useState<string | null>(route.params?.paperId ?? null);
-  /** Arriving from a paper card on the Exam home: show just that paper (expanded) until "show all". */
-  const [onlyPaperId, setOnlyPaperId] = useState<string | null>(route.params?.paperId ?? null);
+  const [openPaperId, setOpenPaperId] = useState<string | null>(paperId ?? null);
+  /** Arriving from a paper card on the Overview tab: show just that paper (expanded) until "show all". */
+  const [onlyPaperId, setOnlyPaperId] = useState<string | null>(paperId ?? null);
+  useEffect(() => { setOpenPaperId(paperId ?? null); setOnlyPaperId(paperId ?? null); }, [paperId, examId]);
   /** Remind feedback, shown next to the batch it is about. */
   const [notes, setNotes] = useState<Record<string, { text: string; ok: boolean }>>({});
   const [cancelId, setCancelId] = useState<string | null>(null);
@@ -116,20 +140,9 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
   const openBatches = (r: ScriptBoardRowT): void =>
     navigation.navigate("ExamScriptBatches", { examId: examId ?? undefined, paperId: r.paperId, round: r.nextRound ?? undefined });
 
-  if (!allowed) {
-    return (
-      <Screen>
-        <Notice message={STR.noPermission} tone="danger" />
-      </Screen>
-    );
-  }
-  if ((examsQ.fetching && !examsQ.data) || (boardQ.fetching && !boardQ.data)) {
-    return (
-      <Screen>
-        <Loader label={STR.loading} />
-      </Screen>
-    );
-  }
+  if (!allowed) return <Notice message={STR.noPermission} tone="danger" />;
+  if (!examId) return <Muted>{STR.exNoExams}</Muted>;
+  if (boardQ.fetching && !boardQ.data) return <Loader label={STR.loading} />;
 
   const takeBackBox = (b: ScriptBoardBatchT): React.ReactElement =>
     cancelId === b.batchId ? (
@@ -147,32 +160,18 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
     );
 
   return (
-    <Screen scroll>
+    <>
       {boardQ.error ? <Notice message={friendlyError(boardQ.error)} tone="danger" /> : null}
       {error ? <Notice message={error} tone="danger" /> : null}
       {ok ? <Notice message={ok} tone="ok" /> : null}
-      <Muted>{STR.sbdIntro}</Muted>
+      <Muted>{view === "checks" ? STR.ecChecksIntro : STR.sbdIntro}</Muted>
 
-      {exams.length > 1 ? (
-        <Card>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
-            {exams.map((e) => (
-              <Chip
-                key={e.id}
-                label={`${e.name} · ${examTermLabel(e.term)}`}
-                selected={e.id === examId}
-                onPress={() => { setSelectedExam(e.id); setOpenPaperId(null); setOnlyPaperId(null); }}
-              />
-            ))}
-          </View>
-        </Card>
+      {view === "scripts" ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
+          <Chip label={STR.sbdTabTeacher} selected={tab === "TEACHER"} onPress={() => setTab("TEACHER")} />
+          <Chip label={STR.sbdTabSubject} selected={tab === "SUBJECT"} onPress={() => setTab("SUBJECT")} />
+        </View>
       ) : null}
-
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
-        <Chip label={STR.sbdTabSubject} selected={tab === "SUBJECT"} onPress={() => setTab("SUBJECT")} />
-        <Chip label={STR.sbdTabTeacher} selected={tab === "TEACHER"} onPress={() => setTab("TEACHER")} />
-        <Chip label={`${STR.sbdTabProblems}${rows.some((r) => problemsOf(r).length) ? ` (${bnNum(rows.filter((r) => problemsOf(r).length).length)})` : ""}`} selected={tab === "PROBLEMS"} onPress={() => setTab("PROBLEMS")} />
-      </View>
 
       {tab !== "TEACHER" ? (
         <Card>
@@ -254,6 +253,7 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
               busy={busy}
               onToggle={() => setOpenPaperId((cur) => (cur === r.paperId ? null : r.paperId))}
               onOpenBatches={() => openBatches(r)}
+              onOpenDiffs={() => navigation.navigate("ExamCheckDifferences", { paperId: r.paperId })}
               onRemind={onRemind}
               notes={notes}
               takeBackBox={takeBackBox}
@@ -261,7 +261,7 @@ export default function ExamScriptBoardScreen({ route, navigation }: Props): Rea
           ))}
         </>
       )}
-    </Screen>
+    </>
   );
 }
 
@@ -281,12 +281,13 @@ interface PaperCardProps {
   busy: boolean;
   onToggle: () => void;
   onOpenBatches: () => void;
+  onOpenDiffs: () => void;
   onRemind: (batchId: string) => void;
   notes: Record<string, { text: string; ok: boolean }>;
   takeBackBox: (b: ScriptBoardBatchT) => React.ReactElement;
 }
 
-function PaperCard({ row, expanded, showProblems, canAct, busy, onToggle, onOpenBatches, onRemind, notes, takeBackBox }: PaperCardProps): React.ReactElement {
+function PaperCard({ row, expanded, showProblems, canAct, busy, onToggle, onOpenBatches, onOpenDiffs, onRemind, notes, takeBackBox }: PaperCardProps): React.ReactElement {
   const title = `${row.className ?? "—"} · ${routineSubjectLabel(row.subject, row.classLevel)}`;
   const problems = problemsOf(row);
   return (
@@ -335,9 +336,16 @@ function PaperCard({ row, expanded, showProblems, canAct, busy, onToggle, onOpen
               {canAct && (b.status === "ISSUED" || b.status === "ACCEPTED") ? takeBackBox(b) : null}
             </View>
           ))}
-          <View style={{ marginTop: space(3), alignSelf: "flex-start" }}>
-            <Button title={row.nextRound ? STR.sbdGive : STR.sbdOpenPaper} variant="secondary" onPress={onOpenBatches} />
-          </View>
+          {canAct && row.openDifferences > 0 ? (
+            <View style={{ marginTop: space(3), alignSelf: "flex-start" }}>
+              <Button title={STR.sbtDiffs} variant="secondary" onPress={onOpenDiffs} />
+            </View>
+          ) : null}
+          {canAct ? (
+            <View style={{ marginTop: space(3), alignSelf: "flex-start" }}>
+              <Button title={row.nextRound ? STR.sbdGive : STR.sbdOpenPaper} variant="secondary" onPress={onOpenBatches} />
+            </View>
+          ) : null}
         </View>
       ) : null}
     </Card>

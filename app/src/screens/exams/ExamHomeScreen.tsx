@@ -1,6 +1,10 @@
 /**
  * ExamHomeScreen — the exam hub (EX-1..EX-9, docs/prd-exams.md).
  *
+ * Exam UX job A (20 Dec 2026): for the Principal, Office and a supervisor this route now redirects to the
+ * "খাতা দেখা ও নম্বর" area (ExamChecking), and the content below (`ExamHomeBody`) fills its Overview and
+ * Results tabs. A teacher still gets this screen as it was ("my duties"), with their own papers.
+ *
  * Takes NO route params, and is registered FIRST in the stack, so it is the stack's
  * initial route. A param-requiring screen in that position crashes the whole tab on
  * mount and neither tsc nor the web export catches it.
@@ -9,11 +13,13 @@
  *   · a TEACHER sees "my duties" — the papers they must check, recheck or tabulate;
  *   · Office/Principal additionally see every paper and the publish controls.
  */
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
-import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp, NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useQuery, useMutation } from "urql";
 import {
+  CLASSES_QUERY,
   CURRENT_EXAM_ID_QUERY,
   EXAMS_QUERY,
   EXAM_PAPERS_QUERY,
@@ -24,6 +30,7 @@ import {
 } from "../../graphql/operations";
 import { EXAM_SCRIPT_BOARD_QUERY } from "../../graphql/examScriptBatches";
 import { nowLine, problemsOf } from "../../lib/examBoardView";
+import { checkingAccess, paperTitle } from "../../lib/examChecking";
 import { Screen, Card, Body, Muted, Button, Badge, Chip, Loader, Notice, Divider } from "../../components/ui";
 import {
   STR,
@@ -43,6 +50,37 @@ import type { ExamsStackParamList } from "../../navigation/types";
 type Props = NativeStackScreenProps<ExamsStackParamList, "ExamHome">;
 
 export default function ExamHomeScreen({ navigation }: Props): React.ReactElement {
+  const { can } = useAuth();
+  const area = checkingAccess(can).area;
+  useEffect(() => {
+    if (area) navigation.replace("ExamChecking", { tab: "overview" });
+  }, [area, navigation]);
+  if (area) {
+    return (
+      <Screen>
+        <Loader label={STR.loading} />
+      </Screen>
+    );
+  }
+  return (
+    <Screen scroll>
+      <ExamHomeBody mode="full" />
+    </Screen>
+  );
+}
+
+export interface ExamHomeBodyProps {
+  /** "full" = the whole old hub (a teacher's screen); "overview" / "results" = a tab of খাতা দেখা ও নম্বর. */
+  mode: "full" | "overview" | "results";
+  /** Set by the tabbed area, which owns the exam picker; undefined = pick on this screen. */
+  examId?: string | null;
+  /** Overview: jump to the Scripts tab (optionally on one paper). */
+  onOpenScripts?: (paperId?: string) => void;
+}
+
+export function ExamHomeBody({ mode, examId: examIdProp, onOpenScripts }: ExamHomeBodyProps): React.ReactElement {
+  const navigation = useNavigation<NativeStackNavigationProp<ExamsStackParamList>>();
+  const tabbed = mode !== "full";
   // The server stays the gate; hiding a control the role cannot use just avoids a
   // pointless round-trip to a Bangla denial.
   const { can } = useAuth();
@@ -60,7 +98,7 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
   const canSeatPlan = can("exam_routine:manage") || can("exam_routine:view");
   // EF-2: papers from the routine, checker/rechecker per paper, recheck mode.
   // The paper tracker (খাতার অবস্থা): who holds which paper's scripts — the exam office (exam_results:assign).
-  const canBoard = can("exam_results:assign");
+  const canBoard = can("exam_results:assign") || can("exam_results:supervise");
   const canPaperDuties = can("exam_results:assign") || can("exam_results:settings");
   // EF-3: scan every script before it is archived (the class-test scan desk's permission).
   const canScanScripts = can("class_test_script:scan");
@@ -69,8 +107,21 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
   const exams = examsQ.data?.exams ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [curQ] = useQuery({ query: CURRENT_EXAM_ID_QUERY });
-  const examId = selectedId ?? curQ.data?.currentExamId ?? exams[0]?.id ?? null;
+  const examId = tabbed ? examIdProp ?? null : selectedId ?? curQ.data?.currentExamId ?? exams[0]?.id ?? null;
   const exam = exams.find((e) => e.id === examId) ?? null;
+  // The class is printed on every paper name ("তৃতীয় শ্রেণি · ইংরেজি").
+  const [classesQ] = useQuery({
+    query: CLASSES_QUERY,
+    variables: { academicYearId: exam?.academicYearId ?? "" },
+    pause: !exam,
+  });
+  const classById = useMemo(() => {
+    const m = new Map<string, { name: string; level: number }>();
+    for (const c of classesQ.data?.classes ?? []) m.set(c.id, { name: c.nameBn, level: c.level });
+    return m;
+  }, [classesQ.data]);
+  const paperName = (p: { classId: string; subject: string }): string =>
+    paperTitle(classById.get(p.classId)?.name, routineSubjectLabel(p.subject, classById.get(p.classId)?.level));
 
   const [papersQ] = useQuery({
     query: EXAM_PAPERS_QUERY,
@@ -137,21 +188,15 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
     refetchExams({ requestPolicy: "network-only" });
   }
 
-  if (examsQ.fetching) {
-    return (
-      <Screen>
-        <Loader label={STR.loading} />
-      </Screen>
-    );
-  }
+  if (examsQ.fetching) return <Loader label={STR.loading} />;
 
   return (
-    <Screen scroll>
+    <>
       {ok ? <Notice message={ok} tone="ok" /> : null}
       {error ? <Notice message={error} tone="danger" /> : null}
 
       {/* The paper tracker card, for the exam office: where every paper stands, at the very top. */}
-      {exam && canBoard ? (
+      {exam && canBoard && mode !== "results" ? (
         <Card>
           <Body style={{ fontWeight: "700", fontSize: 18 }}>{STR.sbdHomeTitle}</Body>
           {boardQ.fetching && !boardQ.data ? (
@@ -166,8 +211,8 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
           )}
           <View style={{ marginTop: space(3) }}>
             <Button
-              title={STR.sbdHomeOpen}
-              onPress={() => navigation.navigate("ExamScriptBoard", { examId: exam.id, title: exam.name })}
+              title={tabbed ? STR.ecOpenScripts : STR.sbdHomeOpen}
+              onPress={() => (onOpenScripts ? onOpenScripts() : navigation.navigate("ExamChecking", { tab: "scripts", examId: exam.id }))}
             />
           </View>
         </Card>
@@ -175,7 +220,7 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
 
       {/* Custody inbox first — an unacknowledged handover blocks tabulation downstream,
           so it is the most time-critical thing on the screen. */}
-      {pendingCount > 0 ? (
+      {pendingCount > 0 && mode !== "results" ? (
         <Card>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
             <Body style={{ flexShrink: 1, fontWeight: "700" }}>{STR.exWaitingOnYou}</Body>
@@ -192,7 +237,7 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
         </Card>
       ) : null}
 
-      {exams.length === 0 ? (
+      {tabbed ? null : exams.length === 0 ? (
         <Card>
           <Muted>{STR.exNoExams}</Muted>
         </Card>
@@ -220,7 +265,7 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
         </Card>
       )}
 
-      {exam && canSeatPlan ? (
+      {!tabbed && exam && canSeatPlan ? (
         <Card>
           <Button
             title={STR.espEntry}
@@ -230,7 +275,7 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
         </Card>
       ) : null}
 
-      {exam && canPaperDuties ? (
+      {!tabbed && exam && canPaperDuties ? (
         <Card>
           <Button
             title={STR.epdEntry}
@@ -246,7 +291,7 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
         </Card>
       ) : null}
 
-      {exam && canScanScripts ? (
+      {!tabbed && exam && canScanScripts ? (
         <Card>
           <Button
             title={STR.escEntry}
@@ -256,7 +301,7 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
         </Card>
       ) : null}
 
-      {exam && (canSubmit || canPublish) ? (
+      {exam && (canSubmit || canPublish) && mode !== "overview" ? (
         <Card>
           <Body style={{ fontWeight: "700" }}>{STR.exReportTitle}</Body>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
@@ -286,7 +331,7 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
                 {i > 0 ? <Divider /> : null}
                 <View style={{ marginTop: space(2) }}>
                   <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                    <Body style={{ flexShrink: 1, fontWeight: "700" }}>{routineSubjectLabel(p.subject)}</Body>
+                    <Body style={{ flexShrink: 1, fontWeight: "700" }}>{paperName(p)}</Body>
                     <Badge
                       text={p.tabulatedAt ? STR.exTabulated : STR.exNotTabulated}
                       tone={p.tabulatedAt ? "ok" : "muted"}
@@ -311,40 +356,42 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
                   ) : null}
 
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
-                    {(canManage || roles.includes("CHECKER")) && !p.tabulatedAt ? (
+                    {mode !== "overview" && (canManage || roles.includes("CHECKER")) && !p.tabulatedAt ? (
                       <Button
                         title={STR.exEnterMarks}
                         variant="secondary"
                         onPress={() =>
                           navigation.navigate("ExamMarkGrid", {
                             paperId: p.id,
-                            title: routineSubjectLabel(p.subject),
+                            title: paperName(p),
                           })
                         }
                       />
                     ) : null}
-                    {canManage || roles.some((r) => ["RECHECKER", "TABULATOR", "MARK_RECHECKER"].includes(r)) ? (
+                    {mode !== "overview" && (canManage || roles.some((r) => ["RECHECKER", "TABULATOR", "MARK_RECHECKER"].includes(r))) ? (
                       <Button
                         title={STR.exRecheckTitle}
                         variant="secondary"
                         onPress={() =>
                           navigation.navigate("ExamRecheck", {
                             paperId: p.id,
-                            title: routineSubjectLabel(p.subject),
+                            title: paperName(p),
                           })
                         }
                       />
                     ) : null}
-                    {canBoard && boardByPaper.get(p.id) ? (
+                    {canBoard && mode !== "results" && boardByPaper.get(p.id) ? (
                       <Button
-                        title={STR.sbdHomeTitle}
+                        title={STR.ecOpenScripts}
                         variant="ghost"
                         onPress={() =>
-                          navigation.navigate("ExamScriptBoard", { examId: p.examId, paperId: p.id, title: exam?.name ?? "" })
+                          onOpenScripts
+                            ? onOpenScripts(p.id)
+                            : navigation.navigate("ExamChecking", { tab: "scripts", examId: p.examId, paperId: p.id })
                         }
                       />
                     ) : null}
-                    {canCustody ? (
+                    {canCustody && mode !== "results" ? (
                       <Button
                         title={STR.exCustodyTitle}
                         variant="ghost"
@@ -352,7 +399,7 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
                           navigation.navigate("ExamCustody", {
                             examId: p.examId,
                             paperId: p.id,
-                            title: routineSubjectLabel(p.subject),
+                            title: paperName(p),
                           })
                         }
                       />
@@ -364,6 +411,6 @@ export default function ExamHomeScreen({ navigation }: Props): React.ReactElemen
           })
         )}
       </Card>
-    </Screen>
+    </>
   );
 }

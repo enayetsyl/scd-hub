@@ -301,6 +301,9 @@ import ExamSeatPlanScreen from "../screens/exams/ExamSeatPlanScreen";
 import ExamPaperDutiesScreen from "../screens/exams/ExamPaperDutiesScreen";
 import ExamScriptBatchesScreen from "../screens/exams/ExamScriptBatchesScreen";
 import ExamScriptBoardScreen from "../screens/exams/ExamScriptBoardScreen";
+import ExamCheckingScreen from "../screens/exams/ExamCheckingScreen";
+import ExamScriptReceiverScreen from "../screens/exams/ExamScriptReceiverScreen";
+import ExamGradeScaleScreen from "../screens/exams/ExamGradeScaleScreen";
 import ExamScriptGroupGiveScreen from "../screens/exams/ExamScriptGroupGiveScreen";
 import MyExamScriptBatchesScreen from "../screens/exams/MyExamScriptBatchesScreen";
 import ExamScriptMarkingScreen from "../screens/exams/ExamScriptMarkingScreen";
@@ -1265,6 +1268,9 @@ function ExamsNavigator(): React.ReactElement {
       {/* ExamHome takes NO params and MUST stay first — the initial route of a stack
           cannot require params or the tab crashes on mount (RN initial-route trap). */}
       <ExamsStack.Screen name="ExamHome" component={ExamHomeScreen} options={{ title: STR.exHomeTitle }} />
+      <ExamsStack.Screen name="ExamChecking" component={ExamCheckingScreen} options={{ title: STR.ecNav }} />
+      <ExamsStack.Screen name="ExamScriptReceiver" component={ExamScriptReceiverScreen} options={{ title: STR.ecSetReceiver }} />
+      <ExamsStack.Screen name="ExamGradeScale" component={ExamGradeScaleScreen} options={{ title: STR.ecSetGrades }} />
       <ExamsStack.Screen name="ExamSeatPlan" component={ExamSeatPlanScreen} options={{ title: STR.espTitle }} />
       <ExamsStack.Screen name="ExamPaperDuties" component={ExamPaperDutiesScreen} options={{ title: STR.epdTitle }} />
       <ExamsStack.Screen name="ExamScriptBatches" component={ExamScriptBatchesScreen} options={{ title: STR.sbtTitle }} />
