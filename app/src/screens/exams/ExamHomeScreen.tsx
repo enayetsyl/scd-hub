@@ -98,7 +98,8 @@ export function ExamHomeBody({ mode, examId: examIdProp, onOpenScripts }: ExamHo
   const canSeatPlan = can("exam_routine:manage") || can("exam_routine:view");
   // EF-2: papers from the routine, checker/rechecker per paper, recheck mode.
   // The paper tracker (খাতার অবস্থা): who holds which paper's scripts — the exam office (exam_results:assign).
-  const canBoard = can("exam_results:assign") || can("exam_results:supervise");
+  const canAssign = can("exam_results:assign");
+  const canBoard = canAssign || can("exam_results:supervise");
   const canPaperDuties = can("exam_results:assign") || can("exam_results:settings");
   // EF-3: scan every script before it is archived (the class-test scan desk's permission).
   const canScanScripts = can("class_test_script:scan");
@@ -369,7 +370,9 @@ export function ExamHomeBody({ mode, examId: examIdProp, onOpenScripts }: ExamHo
                       />
                     ) : null}
                     {mode !== "overview" &&
-                    !boardByPaper.get(p.id)?.batches.length /* a paper checked by bundles is locked from its paper page, not here */ &&
+                    // A bundled paper is locked from its Paper page — but only people holding `assign` can act there. Anyone else
+                    // (a supervisor who is also a rechecker/tabulator) keeps this button, or they would have no way left to lock it.
+                    !(canAssign && boardByPaper.get(p.id)?.batches.length) &&
                     (canManage || roles.some((r) => ["RECHECKER", "TABULATOR", "MARK_RECHECKER"].includes(r))) ? (
                       <Button
                         title={STR.exRecheckTitle}
