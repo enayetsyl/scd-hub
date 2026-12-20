@@ -276,6 +276,9 @@ async function studentsPresentFor(paperId: string): Promise<number> {
 export function reconcileCustody(
   events: readonly IExamCustodyEvent[],
   studentsPresent: number,
+  /** Board-only: legs whose batches are still out (not yet RETURNED). Their "out ≠ back" line is normal work in
+   *  progress, so it is skipped. Tabulation / publish gates never pass this, so they still block while scripts are out. */
+  legsInProgress: { check?: boolean; recheck?: boolean } = {},
 ): { tallies: StageTally[]; blockers: string[]; balanced: boolean } {
   const tallies: StageTally[] = CUSTODY_STAGES.map((stage) => {
     const rows = events.filter((e) => e.stage === stage && e.status !== "CANCELLED");
@@ -295,10 +298,11 @@ export function reconcileCustody(
   if (disputed > 0) blockers.push(`${disputed}টি হস্তান্তরে সংখ্যার গরমিল মীমাংসিত হয়নি`);
 
   // Scripts out must equal scripts back, at both marking legs.
-  for (const [issue, ret, label] of [
-    ["CHECK_ISSUE", "CHECK_RETURN", "চেক"],
-    ["RECHECK_ISSUE", "RECHECK_RETURN", "রিচেক"],
+  for (const [issue, ret, label, inProgress] of [
+    ["CHECK_ISSUE", "CHECK_RETURN", "চেক", legsInProgress.check],
+    ["RECHECK_ISSUE", "RECHECK_RETURN", "রিচেক", legsInProgress.recheck],
   ] as const) {
+    if (inProgress) continue;
     const out = by(issue).counted;
     const back = by(ret).counted;
     if (out > 0 && out !== back) {
