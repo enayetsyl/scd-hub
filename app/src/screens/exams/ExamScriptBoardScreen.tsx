@@ -25,7 +25,7 @@ import { Badge, Body, Button, Card, Chip, Divider, Field, Loader, Muted, Notice,
 import { useAuth } from "../../auth/AuthContext";
 import { friendlyError } from "../../lib/errors";
 import { STR, bnNum, examTermLabel, routineSubjectLabel } from "../../lib/labels";
-import { heldBatches, holderText, leftLabel, matchesSearch, phaseLabel, phaseTone, problemsOf, roundShort, type ProblemKind } from "../../lib/examBoardView";
+import { cardBatches, holderText, leftLabel, matchesSearch, phaseLabel, phaseTone, problemsOf, roundShort, type ProblemKind } from "../../lib/examBoardView";
 import { space } from "../../theme/tokens";
 import type { ExamsStackParamList } from "../../navigation/types";
 
@@ -288,7 +288,6 @@ interface PaperCardProps {
 
 function PaperCard({ row, expanded, showProblems, canAct, busy, onToggle, onOpenBatches, onRemind, notes, takeBackBox }: PaperCardProps): React.ReactElement {
   const title = `${row.className ?? "—"} · ${routineSubjectLabel(row.subject, row.classLevel)}`;
-  const held = heldBatches(row);
   const problems = problemsOf(row);
   return (
     <Card>
@@ -305,7 +304,7 @@ function PaperCard({ row, expanded, showProblems, canAct, busy, onToggle, onOpen
                 <Muted key={r.round}>{roundShort(r.round)}: {STR.sbdNotGiven}: {bnNum(r.notGivenOut)}</Muted>
               ))
           : null}
-        {(held.length ? held : row.batches).map((b) => (
+        {cardBatches(row).map((b) => (
           <Muted key={b.batchId}>{holderText(b)}</Muted>
         ))}
         {showProblems || problems.length > 0 ? (
