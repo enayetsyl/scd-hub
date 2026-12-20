@@ -176,19 +176,22 @@ export function ScriptsTab({ examId, access, paperId }: ScriptsTabProps): React.
       );
     }
     const isTake = panel.kind === "takeBack";
+    // Hand in: marks not yet saved are only left out when the person says so (never silently).
+    const unsaved = isTake ? 0 : Math.max(0, r.students - r.saved);
     return (
       <View style={{ marginTop: space(2) }}>
         <Muted>{isTake ? fill(STR.sctTakeBackAsk, { n: r.students, who }) : STR.sctHandInAsk}</Muted>
+        {unsaved > 0 ? <Notice message={fill(STR.sctUnsavedWarn, { n: bnNum(unsaved) })} tone="danger" /> : null}
         <Field label={STR.sbtReason} value={text} onChangeText={setText} />
         <PanelButtons
-          ok={isTake ? STR.sbtTakeBackNow : STR.sbtForceNow}
+          ok={isTake ? STR.sbtTakeBackNow : unsaved > 0 ? fill(STR.sctHandInLeave, { n: bnNum(unsaved) }) : STR.sbtForceNow}
           busy={busy}
           disabled={!text.trim()}
           onOk={() =>
             run(r.batchId, () =>
               isTake
                 ? cancel({ batchId: r.batchId, reason: text })
-                : force({ batchId: r.batchId, reason: text, leaveUnsaved: r.saved < r.students }),
+                : force({ batchId: r.batchId, reason: text, leaveUnsaved: unsaved > 0 }),
             )
           }
           onCancel={close}
