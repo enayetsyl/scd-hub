@@ -3,7 +3,8 @@
  * One query returns every paper of an exam with its per-round script counts, open differences,
  * custody state and tabulation readiness (computed in `ExamBoardService`, no per-paper queries).
  *
- * Gate: `exam_results:assign` (Office, Principal) — the same as the screens a row opens (খাতা বণ্টন, পার্থক্য).
+ * Gate: `exam_results:assign` (Office, Principal) — the same as the screens a row opens (খাতা বণ্টন, পার্থক্য) —
+ * or `exam_results:supervise` (a senior teacher who may read the board and the by-teacher list, never act).
  * Count fields are named for what they count (`handedIn`, `scriptsBack`) — never "return…" count names
  * (the support async-rewrite test keeps those words out of the schema).
  */
@@ -26,7 +27,7 @@ import { ExamError } from "../services/ExamService";
 /** Exported for the permission test. */
 export function assertBoardReader(ctx: Pick<AppContext, "auth">): void {
   if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
-  if (!callerHasPermission(ctx.auth, "exam_results:assign")) {
+  if (!callerHasPermission(ctx.auth, "exam_results:assign") && !callerHasPermission(ctx.auth, "exam_results:supervise")) {
     throw new ForbiddenError("খাতা দেখার অবস্থা অফিস বা প্রধান শিক্ষকের কাজ");
   }
 }
@@ -143,7 +144,7 @@ builder.queryField("examScriptBoard", (t) =>
     description:
       "MK-5: the Office board of one exam — per class-subject paper, the scripts at each step of every check round, " +
       "open differences, custody state and whether the paper can be tabulated. Office/Principal/exam manager.",
-    authScopes: { hasAnyPermission: ["exam_results:assign"] },
+    authScopes: { hasAnyPermission: ["exam_results:assign", "exam_results:supervise"] },
     args: { examId: t.arg.string({ required: true }) },
     resolve: async (_root, args, ctx) => {
       assertBoardReader(ctx);
@@ -163,7 +164,7 @@ builder.queryField("examScriptsByTeacher", (t) =>
     description:
       "The board grouped by teacher: each teacher's live batches (oldest first) and what is left for them. " +
       "Office/Principal/exam manager.",
-    authScopes: { hasAnyPermission: ["exam_results:assign"] },
+    authScopes: { hasAnyPermission: ["exam_results:assign", "exam_results:supervise"] },
     args: { examId: t.arg.string({ required: true }) },
     resolve: async (_root, args, ctx) => {
       assertBoardReader(ctx);

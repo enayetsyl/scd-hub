@@ -85,6 +85,8 @@ type NavLeaf = {
   screen?: string;
   perms?: string[];
   allOf?: string[];
+  /** Hidden for anyone who holds ANY of these (the plain-teacher entry of an area the coordinators have a tab version of). */
+  noneOf?: string[];
   hidden?: boolean;
   /** GH-4: shown only while the school's lesson-progress switch is on (guardian entries). */
   needsLessonProgress?: boolean;
@@ -160,12 +162,9 @@ const STAFF_NAV: NavSection[] = [
       { route: "SyllabusTab", labelKey: "exrNav", icon: "🗓️", screen: "ExamRoutine", perms: ["exam_routine:view", "exam_routine:manage", "exam_routine:publish"] },
       // D-#1660: exam duty roster — Office assigns and changes; every teacher sees their own.
       { route: "SyllabusTab", labelKey: "edNav", icon: "🧑", screen: "ExamDutyRoster", perms: ["exam_routine:manage"] },
-      { route: "ExamsTab", labelKey: "espEntry", icon: "🪑", screen: "ExamSeatPlan", perms: ["exam_routine:manage"] },
-      // MK-2: Office gives a paper's scripts to checkers; each teacher sees and accepts their own.
-      // D-#1720: who checks / rechecks each paper, one tap from the menu (it was only a hub button).
-      { route: "ExamsTab", labelKey: "epdTitle", icon: "🧑‍🏫", screen: "ExamPaperDuties", perms: ["exam_results:assign", "exam_results:settings"] },
-      { route: "ExamsTab", labelKey: "sbtNav", icon: "📦", screen: "ExamScriptBatches", perms: ["exam_results:assign"] },
-      { route: "ExamsTab", labelKey: "sbdNav", icon: "📊", screen: "ExamScriptBoard", perms: ["exam_results:assign"] },
+      { route: "ExamsTab", labelKey: "espEntry", icon: "🪑", screen: "ExamSeatPlan", perms: ["exam_routine:manage", "exam_routine:view"] },
+      // MK-2: each teacher sees and accepts their own bundles. The Office's give out / board / paper duties
+      // entries are now tabs of "খাতা দেখা ও নম্বর" (below). The ExamHome route still opens for a teacher.
       { route: "ExamsTab", labelKey: "sbtMyNav", icon: "📥", screen: "MyExamScriptBatches", perms: ["exam_custody:acknowledge"] },
       { route: "SyllabusTab", labelKey: "edMyNav", icon: "📌", screen: "MyExamDuty", perms: ["exam_routine:view"] },
       { route: "SyllabusTab", labelKey: "syRead", icon: "📋", screen: "SyllabusHome" },
@@ -180,9 +179,13 @@ const STAFF_NAV: NavSection[] = [
       { route: "QuranExamTab", labelKey: "qxNav", icon: "🕋", perms: ["quran_exam:view", "quran_exam:manage", "quran_exam:examine"] },
       // Nursery & KG oral exam (D-#1080): papers, examiners, live marks — one tab for Office and examiners.
       { route: "VivaTab", labelKey: "vivaNav", icon: "🗣️", perms: ["viva:view", "viva:manage", "viva:examine"] },
-      // Exams EX-1..EX-9 (D-#375–#382): marks, recheck, custody chain, report cards — one stack.
-      // D-#1720: always the exam hub — without a screen the tap reopened the last exam screen (looked dead).
-      { route: "ExamsTab", labelKey: "exNavResults", icon: "🧾", screen: "ExamHome", perms: ["exam_results:view", "exam_custody:view"] },
+      // Exam UX job B (lead fix): the old "নম্বর ও ফলাফল" hub stays for plain teachers (their papers + report cards);
+      // anyone who has the area below (assign / supervise) does not see it.
+      { route: "ExamsTab", labelKey: "exNavResults", icon: "🧾", screen: "ExamHome", perms: ["exam_results:view", "exam_custody:view"], noneOf: ["exam_results:assign", "exam_results:supervise"] },
+      // Exam UX job A (owner 20 Dec 2026): "খাতা দেখা ও নম্বর" — Overview / Scripts / Checks / Results / Setup in one
+      // area for the Principal, Office (exam_results:assign) and a read-only supervisor (exam_results:supervise).
+      // It replaced "নম্বর ও ফলাফল", "খাতা দেখার অবস্থা", "খাতা বণ্টন" and "বিষয়পত্রের দায়িত্ব"; their routes redirect here.
+      { route: "ExamsTab", labelKey: "ecNav", icon: "🧾", screen: "ExamChecking", perms: ["exam_results:assign", "exam_results:supervise"] },
       { route: "ScholarshipTab", labelKey: "scPapersNav", icon: "🎓", screen: "ScholarshipHome", perms: ["scholarship_practice:view"] },
       {
         route: "ScholarshipTab",
@@ -625,7 +628,8 @@ export default function DrawerContent(props: DrawerContentComponentProps): React
       (!leaf.needsSupportSwitch || supportOn) &&
       present.has(leaf.route) &&
       (!leaf.perms || leaf.perms.some(can) || (!!leaf.orViewAs && !!viewAs)) &&
-      (leaf.allOf ?? []).every(can),
+      (leaf.allOf ?? []).every(can) &&
+      !(leaf.noneOf ?? []).some(can),
     [present, can, lessonProgressOn, supportOn, viewAs],
   );
   const focusedTab = props.state.routes[props.state.index];

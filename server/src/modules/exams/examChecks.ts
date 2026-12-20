@@ -139,6 +139,8 @@ export interface DifferenceCheck {
   /** The checker's figure (whole or half); null for the absent question ("ছিল না / ছিল"). */
   mark: number | null;
   at: Date;
+  /** Who made this check (so Office sees whose number is whose). */
+  byUserId: string;
 }
 export interface Difference {
   studentId: string;
@@ -156,6 +158,8 @@ export interface Difference {
   /** Latest decision on this key (or the absent decision), if any. */
   decidedMark: number | null;
   decidedAt: Date | null;
+  /** Who made the latest decision on this key, if any. */
+  decidedByUserId: string | null;
   decidedKeptAbsent: boolean;
   /** True while a ✗ is newer than every decision covering it. */
   open: boolean;
@@ -190,9 +194,10 @@ export function differencesOf(
       standingMark: null,
       agreeRounds: checks.filter((c) => c.absentOk === true).map((c) => c.round),
       dismissed: false,
-      checks: absentCrosses.map((c) => ({ round: c.round, mark: null, at: c.at })),
+      checks: absentCrosses.map((c) => ({ round: c.round, mark: null, at: c.at, byUserId: String(c.byUserId) })),
       decidedMark: null,
       decidedAt: absentDecision?.at ?? null,
+      decidedByUserId: absentDecision ? String(absentDecision.byUserId) : null,
       decidedKeptAbsent: !!absentDecision && absentDecision.mark === undefined,
       open: !absentDecision || absentDecision.at.getTime() < newest,
     });
@@ -220,9 +225,11 @@ export function differencesOf(
         round: c.round,
         mark: c.items.find((i) => i.key === key && !i.ok)?.mark ?? null,
         at: c.at,
+        byUserId: String(c.byUserId),
       })),
       decidedMark: d?.mark ?? null,
       decidedAt: d?.at ?? null,
+      decidedByUserId: d ? String(d.byUserId) : null,
       decidedKeptAbsent: false,
       open: cover < newest,
     });

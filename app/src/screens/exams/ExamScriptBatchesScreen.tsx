@@ -1,6 +1,10 @@
 /**
  * ExamScriptBatchesScreen (MK-2) — "খাতা বণ্টন": Office/Principal give a teacher a batch of one
- * paper's scripts (tick the students, or "next 10" by ID), see every batch with its state, and
+ * paper's scripts. Exam UX job A: it is the Give out form opened from the Scripts tab of "খাতা দেখা ও নম্বর"
+ * (no sidebar entry any more; opened with no params — the old sidebar route — it redirects to that tab).
+ * The paper is picked with CLASS chips (only classes with scripts waiting, each with its count), then that
+ * class's SUBJECT chips; opened from a paper both are already picked. No dropdowns for class or subject.
+ * Paper (tick the students, or "next 10" by ID), see every batch with its state, and
  * take one back while no marks are saved for it.
  *
  * Needs `exam_results:assign`. The server is the gate; this screen just does not offer what the
@@ -12,7 +16,6 @@ import { View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useMutation, useQuery } from "urql";
 import {
-  CLASSES_QUERY,
   CURRENT_EXAM_ID_QUERY,
   EXAMS_QUERY,
   EXAM_ASSIGNMENTS_QUERY,
@@ -20,11 +23,13 @@ import {
   EXAM_PAPER_ROSTER_QUERY,
 } from "../../graphql/operations";
 import { EXAM_DUTY_STAFF_CANDIDATES } from "../../graphql/examDutiesSetup";
+import { classChipsOf, subjectRowsOf, waitingScripts } from "../../lib/examChecking";
 import {
   CANCEL_EXAM_SCRIPT_BATCH,
   CREATE_EXAM_SCRIPT_BATCH,
   FORCE_SUBMIT_EXAM_SCRIPT_BATCH,
   EXAM_SCRIPT_BATCHES_QUERY,
+  EXAM_SCRIPT_BOARD_QUERY,
   RECEIVE_EXAM_SCRIPT_BATCH,
   REFRESH_EXAM_PAPER_SCALES,
   type ScriptBatchT,
@@ -54,6 +59,22 @@ export function scriptBatchStatusLabel(status: string): string {
 }
 
 export default function ExamScriptBatchesScreen({ route, navigation }: Props): React.ReactElement {
+  // The old sidebar entry opened this screen with no params: send it to the Scripts tab instead.
+  const bare = !route.params;
+  useEffect(() => {
+    if (bare) navigation.replace("ExamChecking", { tab: "scripts" });
+  }, [bare, navigation]);
+  if (bare) {
+    return (
+      <Screen>
+        <Loader label={STR.loading} />
+      </Screen>
+    );
+  }
+  return <GiveOutForm route={route} navigation={navigation} />;
+}
+
+function GiveOutForm({ route, navigation }: Props): React.ReactElement {
   const { can } = useAuth();
   const canAssign = can("exam_results:assign");
   const canSettings = can("exam_results:settings");
@@ -67,20 +88,23 @@ export default function ExamScriptBatchesScreen({ route, navigation }: Props): R
 
   const [papersQ] = useQuery({ query: EXAM_PAPERS_QUERY, variables: { examId: examId ?? "" }, pause: !examId || !canAssign });
   const papers = papersQ.data?.examPapers ?? [];
-  const [classesQ] = useQuery({
-    query: CLASSES_QUERY,
-    variables: { academicYearId: exam?.academicYearId ?? "" },
-    pause: !exam,
+  // The Office board says which classes and papers still have scripts at the Office (the chips' source).
+  const [boardQ, refetchBoard] = useQuery({
+    query: EXAM_SCRIPT_BOARD_QUERY,
+    variables: { examId: examId ?? "" },
+    pause: !examId || !canAssign,
+    requestPolicy: "cache-and-network",
   });
-  const classById = useMemo(() => {
-    const m = new Map<string, { name: string; level: number }>();
-    for (const c of classesQ.data?.classes ?? []) m.set(c.id, { name: c.nameBn, level: c.level });
-    return m;
-  }, [classesQ.data]);
+  const boardRows = boardQ.data?.examScriptBoard ?? [];
 
   // MK-5: the Office board opens a paper straight on (and on the round that still has students to give out).
   const [paperId, setPaperId] = useState<string | null>(route.params?.paperId ?? null);
   const paper = papers.find((p) => p.id === paperId) ?? null;
+  const [pickedClass, setPickedClass] = useState<string | null>(null);
+  const paperRow = boardRows.find((r) => r.paperId === paperId) ?? null;
+  const classId = pickedClass ?? paperRow?.classId ?? null;
+  const classChips = useMemo(() => classChipsOf(boardRows, paperRow?.classId), [boardRows, paperRow?.classId]);
+  const subjectRows = useMemo(() => subjectRowsOf(boardRows, classId, paperId), [boardRows, classId, paperId]);
 
   const [batchesQ, refetchBatches] = useQuery({
     query: EXAM_SCRIPT_BATCHES_QUERY,
@@ -110,7 +134,7 @@ export default function ExamScriptBatchesScreen({ route, navigation }: Props): R
   const paramPaperId = route.params?.paperId ?? null;
   const paramRound = route.params?.round ?? null;
   useEffect(() => {
-    if (paramPaperId) setPaperId(paramPaperId);
+    if (paramPaperId) { setPaperId(paramPaperId); setPickedClass(null); }
     if (paramRound) setRound(paramRound);
     if (paramPaperId || paramRound) setTicked(new Set());
   }, [paramPaperId, paramRound]);
@@ -209,6 +233,7 @@ export default function ExamScriptBatchesScreen({ route, navigation }: Props): R
     setOk(`${STR.sbtGiven} · ${bnNum(chosen.length)}`);
     setTicked(new Set());
     refetchBatches({ requestPolicy: "network-only" });
+    refetchBoard({ requestPolicy: "network-only" });
   }
 
   async function onTakeBack(batchId: string): Promise<void> {
@@ -258,18 +283,13 @@ export default function ExamScriptBatchesScreen({ route, navigation }: Props): R
       </Screen>
     );
   }
-  if ((examsQ.fetching && !examsQ.data) || (papersQ.fetching && !papersQ.data)) {
+  if ((examsQ.fetching && !examsQ.data) || (papersQ.fetching && !papersQ.data) || (boardQ.fetching && !boardQ.data)) {
     return (
       <Screen>
         <Loader label={STR.loading} />
       </Screen>
     );
   }
-
-  const paperOptions = papers.map((p) => ({
-    label: `${classById.get(p.classId)?.name ?? ""} · ${routineSubjectLabel(p.subject, classById.get(p.classId)?.level)}`,
-    value: p.id,
-  }));
 
   return (
     <Screen scroll>
@@ -292,7 +312,7 @@ export default function ExamScriptBatchesScreen({ route, navigation }: Props): R
                 key={e.id}
                 label={`${e.name} · ${examTermLabel(e.term)}`}
                 selected={e.id === examId}
-                onPress={() => { setSelectedExam(e.id); setPaperId(null); setTicked(new Set()); }}
+                onPress={() => { setSelectedExam(e.id); setPaperId(null); setPickedClass(null); setTicked(new Set()); }}
               />
             ))}
           </View>
@@ -300,14 +320,43 @@ export default function ExamScriptBatchesScreen({ route, navigation }: Props): R
       ) : null}
 
       <Card>
-        <Select
-          label={STR.sbtPaper}
-          value={paperId}
-          options={paperOptions}
-          placeholder={STR.sbtPickPaper}
-          searchable
-          onChange={(v) => { setPaperId(v); setTicked(new Set()); }}
-        />
+        <Body style={{ fontWeight: "700" }}>{STR.gfClass}</Body>
+        {classChips.length === 0 ? (
+          <Muted style={{ marginTop: space(2) }}>{STR.gfNone}</Muted>
+        ) : (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
+            {classChips.map((c) => (
+              <Chip
+                key={c.classId}
+                label={`${c.label} (${bnNum(c.count)})`}
+                selected={c.classId === classId}
+                onPress={() => { setPickedClass(c.classId); setPaperId(null); setTicked(new Set()); }}
+              />
+            ))}
+          </View>
+        )}
+        {classId ? (
+          <View style={{ marginTop: space(3) }}>
+            <Body style={{ fontWeight: "700" }}>{STR.gfSubject}</Body>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
+              {subjectRows.map((r) => (
+                <Chip
+                  key={r.paperId}
+                  label={`${routineSubjectLabel(r.subject, r.classLevel)} (${bnNum(waitingScripts(r))})`}
+                  selected={r.paperId === paperId}
+                  onPress={() => {
+                    setPaperId(r.paperId);
+                    if (r.nextRound) setRound(r.nextRound);
+                    setTicked(new Set());
+                  }}
+                />
+              ))}
+            </View>
+            {!paperId ? <Muted style={{ marginTop: space(2) }}>{STR.gfPickSubject}</Muted> : null}
+          </View>
+        ) : (
+          <Muted style={{ marginTop: space(2) }}>{STR.gfPickClass}</Muted>
+        )}
         {canSettings ? (
           <View style={{ marginTop: space(2) }}>
             <Button title={STR.sbtRefreshScale} variant="ghost" onPress={onRefreshScales} disabled={busy} />

@@ -6,7 +6,7 @@
  * Opened from the exam hub with `examId` + `academicYearId` (the class names come from the year).
  * Needs `exam_results:assign` to pick people and `exam_results:settings` to create papers / set the mode.
  */
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useMutation, useQuery } from "urql";
@@ -36,7 +36,24 @@ import type { ExamsStackParamList } from "../../navigation/types";
 type Props = NativeStackScreenProps<ExamsStackParamList, "ExamPaperDuties">;
 type Duty = "CHECKER" | "RECHECKER";
 
-export default function ExamPaperDutiesScreen({ route }: Props): React.ReactElement {
+/** Exam UX job A: "বিষয়পত্রের দায়িত্ব" has no sidebar entry any more — it is a row of the Setup tab. The old
+ *  sidebar route (no params) redirects to that tab; the Setup rows open it with the exam. */
+export default function ExamPaperDutiesScreen({ route, navigation }: Props): React.ReactElement {
+  const bare = !route.params;
+  useEffect(() => {
+    if (bare) navigation.replace("ExamChecking", { tab: "setup" });
+  }, [bare, navigation]);
+  if (bare) {
+    return (
+      <Screen>
+        <Loader label={STR.loading} />
+      </Screen>
+    );
+  }
+  return <PaperDutiesForm route={route} navigation={navigation} />;
+}
+
+function PaperDutiesForm({ route }: Props): React.ReactElement {
   // From the exam hub the exam comes in the params; from the sidebar (D-#1720) there are none,
   // so the screen opens on the current exam (the same one the hub opens on).
   const params = route.params;

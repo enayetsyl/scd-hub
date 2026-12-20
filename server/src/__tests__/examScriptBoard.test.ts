@@ -185,6 +185,10 @@ describe("board permission gate", () => {
     expect(() => assertBoardReader(ctx("OFFICE"))).not.toThrow();
     expect(() => assertBoardReader(ctx("PRINCIPAL"))).not.toThrow();
   });
+  it("lets a supervisor (a teacher holding exam_results:supervise) read the board", () => {
+    const sup = { auth: { userId: "u", role: "TEACHER", grantedPermissions: ["exam_results:supervise"] } } as unknown as AppContext;
+    expect(() => assertBoardReader(sup)).not.toThrow();
+  });
   it("refuses a teacher and an anonymous caller", () => {
     expect(() => assertBoardReader(ctx("TEACHER"))).toThrow();
     expect(() => assertBoardReader({ auth: null } as unknown as AppContext)).toThrow();
