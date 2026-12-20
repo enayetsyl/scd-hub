@@ -54,8 +54,8 @@ export const leftLabel = (left: string | null): string => (left ? leftLabels()[l
 
 export const roundShort = (r: number): string => (r === 1 ? STR.sbdR1 : r === 2 ? STR.sbdR2 : STR.sbdR3);
 
-/** Days after which a held batch counts as a problem. */
-export const LATE_DAYS = 3;
+/** A bundle held MORE than this many days counts as late (owner 20 Dec 2026: more than 2 days). */
+export const LATE_DAYS = 2;
 
 /** "১ম: করিম ১২/১৫" — one batch's holder and progress. */
 export function holderText(b: ScriptBoardBatchT): string {
