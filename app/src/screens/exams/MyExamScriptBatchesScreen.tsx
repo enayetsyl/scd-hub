@@ -26,6 +26,7 @@ import { STR, bnNum, isoDateTimeLabel, routineSubjectLabel } from "../../lib/lab
 import { space } from "../../theme/tokens";
 import type { ExamsStackParamList } from "../../navigation/types";
 import { scriptBatchStatusLabel } from "./ExamScriptBatchesScreen";
+import { MarksWithoutScripts } from "./MarksWithoutScripts";
 
 type Props = NativeStackScreenProps<ExamsStackParamList, "MyExamScriptBatches">;
 
@@ -279,6 +280,7 @@ export default function MyExamScriptBatchesScreen({ navigation }: Props): React.
           </Card>
         ))
       )}
+      <MarksWithoutScripts bundlePaperIds={new Set(batches.map((b) => b.paperId))} />
     </Screen>
   );
 }

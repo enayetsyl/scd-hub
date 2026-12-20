@@ -10404,6 +10404,8 @@ export interface ExamT {
   ctAggregationBestN: number | null;
   /** EF-2: "VERIFY" | "BLIND" (null for a caller who does not see the marking cycle). */
   recheckMode: string | null;
+  /** Who counts the scripts teachers hand back (null = the Office login). Null for a caller outside the marking cycle. */
+  scriptReceiverUserId: string | null;
   publishedAt: string | null;
   publishedVersion: number | null;
   createdAt: string | null;
@@ -10412,7 +10414,7 @@ export interface ExamT {
 const EXAM_FIELDS = `
   id academicYearId term name status startDateKey endDateKey
   gradeScale { letter point minPercent maxPercent }
-  failRule ctAggregationMode ctAggregationBestN recheckMode publishedAt publishedVersion createdAt
+  failRule ctAggregationMode ctAggregationBestN recheckMode scriptReceiverUserId publishedAt publishedVersion createdAt
 `;
 
 export const EXAMS_QUERY = gql<{ exams: ExamT[] }, { academicYearId?: string | null }>`
@@ -11033,5 +11035,15 @@ export const CREATE_TELEGRAM_LINK = gql<{ createTelegramLink: { url: string; exp
 export const UNLINK_TELEGRAM = gql<{ unlinkTelegram: boolean }, Record<string, never>>`
   mutation UnlinkTelegram {
     unlinkTelegram
+  }
+`;
+
+// Exam UX job A: Setup → who receives returned scripts (exam_results:settings; the server checks the holder).
+export const SET_EXAM_SCRIPT_RECEIVER = gql<
+  { setExamScriptReceiver: { id: string; scriptReceiverUserId: string | null } },
+  { examId: string; userId?: string | null }
+>`
+  mutation SetExamScriptReceiver($examId: String!, $userId: String) {
+    setExamScriptReceiver(examId: $examId, userId: $userId) { id scriptReceiverUserId }
   }
 `;

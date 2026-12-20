@@ -87,7 +87,6 @@ const FROZEN_STAFF: Record<string, { l: string; p?: string[]; a?: string[]; h?: 
   "ExamPapersTab:ReferencePapers": {"l":"epRefNav","p":["exam_papers:view_reference","exam_papers:manage_reference"]},
   "QuranExamTab:": {"l":"qxNav","p":["quran_exam:view","quran_exam:manage","quran_exam:examine"]},
   "VivaTab:": {"l":"vivaNav","p":["viva:view","viva:manage","viva:examine"]},
-  "ExamsTab:": {"l":"exNavResults","p":["exam_results:view","exam_custody:view"]},
   "ScholarshipTab:ScholarshipHome": {"l":"scPapersNav","p":["scholarship_practice:view"]},
   "ScholarshipTab:ScholarshipTopics": {"l":"scTopicsNav","p":["scholarship_practice:settings"],"a":["scholarship_practice:view"]},
   "AiAssistTab:": {"l":"aasNav","p":["ai_assist:chat","ai_assist:read_all_chats"]},
@@ -206,18 +205,17 @@ const NEW_STAFF_LEAVES = [
   "AdminTab:AdminWatch",
   "SyllabusTab:ExamDutyRoster", // D-#1660
   "SyllabusTab:MyExamDuty",
+  "ExamsTab:ExamHome", // exam UX job B: নম্বর ও ফলাফল is back for people with neither exam_results:assign nor :supervise (noneOf)
+  "ExamsTab:ExamChecking", // exam UX job A: খাতা দেখা ও নম্বর (exam_results:assign / supervise) — replaces 4 Office entries
   "ExamsTab:ExamSeatPlan", // owner 29 Nov 2026: the exam seat plan in the sidebar (exam_routine:manage)
-  "ExamsTab:ExamScriptBatches", // MK-2: Office gives scripts to checkers (exam_results:assign)
-  "ExamsTab:ExamScriptBoard", // MK-5: Office board of every paper's script-check state (exam_results:assign / settings)
   "ExamsTab:MyExamScriptBatches", // MK-2: a teacher's own script batches (exam_custody:acknowledge)
-  "ExamsTab:ExamPaperDuties", // D-#1720: who checks / rechecks each paper (exam_results:assign / settings)
-  "ExamsTab:ExamHome", // D-#1720: নম্বর ও ফলাফল now names its screen (same gates as the old "ExamsTab:" leaf)
   "ReviewTab:ReviewCoverage", // owner 2 Dec 2026: the per-book review coverage board
   "TripTab:", // trip day mode (picnic planner) — trip:view
 ];
 // "AdminTab:" (its gate is now split into the four section rows, whose union is the old gate plus routine:edit_calendar —
 // asserted below); "AdminTab:YearChange" lives in Admin ③ (the Admin hub card) now.
-const GONE = ["AdminTab:YearChange", "AdminTab:", "ExamsTab:" /* D-#1720 → ExamsTab:ExamHome */];
+// Exam UX job A (20 Dec 2026): the four Office exam entries became tabs of "ExamsTab:ExamChecking".
+const GONE = ["AdminTab:YearChange", "AdminTab:", "ExamsTab:", "ExamsTab:ExamScriptBatches", "ExamsTab:ExamScriptBoard", "ExamsTab:ExamPaperDuties"];
 
 function gatesOf(l: Leaf): Record<string, unknown> {
   const o: Record<string, unknown> = { l: l.labelKey };
