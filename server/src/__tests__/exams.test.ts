@@ -153,11 +153,14 @@ describe("A2. validateGradeScale (D-#377)", () => {
     expect(() => ES.validateGradeScale([...scale, scale[0]])).toThrow(/একাধিকবার/);
   });
 
-  test("bandFor maps the printed boundaries — 80→A+, 79.99→A, 60→A-, 39→F", () => {
+  test("bandFor maps the printed boundaries — 80→A+, 79.99→A, 60→A-, 40→C, 33→D, 32.99→F", () => {
     expect(ES.bandFor(scale, 80).letter).toBe("A_PLUS");
     expect(ES.bandFor(scale, 79.99).letter).toBe("A");
     expect(ES.bandFor(scale, 60).letter).toBe("A_MINUS");
-    expect(ES.bandFor(scale, 39).letter).toBe("F");
+    expect(ES.bandFor(scale, 40).letter).toBe("C");
+    expect(ES.bandFor(scale, 39.99).letter).toBe("D");
+    expect(ES.bandFor(scale, 33).letter).toBe("D");
+    expect(ES.bandFor(scale, 32.99).letter).toBe("F");
     expect(ES.bandFor(scale, 0).letter).toBe("F");
   });
 });
@@ -200,7 +203,7 @@ describe("B. paper-scale conversion", () => {
 describe("C. createExam", () => {
   test("seeds the printed grade scale and audits", async () => {
     const exam = await ES.createExam(CTX, { academicYearId: YEAR, term: "HALF_YEARLY", name: "Half Yearly-Sylhet" });
-    expect(exam.gradeScale).toHaveLength(6);
+    expect(exam.gradeScale).toHaveLength(7);
     expect(exam.status).toBe("PLANNED");
     expect(exam.failRule).toBe("ANY_SUBJECT_F");
     expect(mockAudits.map((a) => a.eventKind)).toContain("EXAM_CREATED");

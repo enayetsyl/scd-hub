@@ -45,7 +45,8 @@ describe("A. the printed grade scale", () => {
     [69, "A_MINUS", 3.5], [60, "A_MINUS", 3.5],
     [59, "B", 3], [50, "B", 3],
     [49, "C", 2], [40, "C", 2],
-    [39, "F", 0], [0, "F", 0],
+    [39.99, "D", 1], [35, "D", 1], [33, "D", 1],
+    [32.99, "F", 0], [32, "F", 0], [0, "F", 0],
   ])("%i%% → %s (%s points)", (pct, letter, point) => {
     const b = bandFor(scale, pct as number);
     expect(b.letter).toBe(letter);
@@ -154,9 +155,33 @@ describe("D. letterForGpa bands by POINT", () => {
     [5, "A_PLUS"], [4.8, "A"], [4.6, "A"], [4, "A"],
     [3.9, "A_MINUS"], [3.5, "A_MINUS"],
     [3.17, "B"], [3, "B"],
-    [2, "C"], [0, "F"],
+    [2, "C"], [1.5, "D"], [1, "D"], [0.5, "F"], [0, "F"],
   ])("GPA %s → %s", (gpa, letter) => {
     expect(letterForGpa(scale, gpa as number)).toBe(letter);
+  });
+});
+
+describe("D2. D is a pass (pass mark 33, owner ruling 20 Dec 2026)", () => {
+  const row = (subject: string, pct: number) => {
+    const b = bandFor(scale, pct);
+    return { subject, obtained: pct, fullMarks: 100, letter: b.letter, point: b.point } as never;
+  };
+  test("35% → D, point 1, not failed; 32% → F, failed", () => {
+    expect(bandFor(scale, 35)).toMatchObject({ letter: "D", point: 1 });
+    expect(bandFor(scale, 32)).toMatchObject({ letter: "F", point: 0 });
+    const ok = computeTotals([row("Bangla", 35), row("English", 80)], scale);
+    expect(ok.failedBySubject).toBe(false);
+    expect(ok.failedSubjects).toEqual([]);
+    const bad = computeTotals([row("Bangla", 32), row("English", 80)], scale);
+    expect(bad.failedBySubject).toBe(true);
+    expect(bad.failedSubjects).toEqual(["Bangla"]);
+    expect(bad.letter).toBe("F");
+  });
+  test("GPA with one D is averaged, not zeroed", () => {
+    const t = computeTotals([row("Bangla", 35), row("English", 80), row("Math", 80), row("Sci", 80)], scale);
+    expect(t.failedBySubject).toBe(false);
+    expect(t.gpa).toBe(4); // (1+5+5+5)/4
+    expect(t.letter).toBe("A");
   });
 });
 
@@ -225,7 +250,7 @@ describe("G. 50-mark and ORAL-only subjects", () => {
     const r = computeSubjectRow({ subject: "ARABIC", obtained: 45, fullMarks: 50 }, scale);
     expect(r.percent).toBe(90);
     expect(r.letter).toBe("A_PLUS");
-    expect(computeSubjectRow({ subject: "ARABIC", obtained: 19, fullMarks: 50 }, scale).letter).toBe("F"); // 38%
+    expect(computeSubjectRow({ subject: "ARABIC", obtained: 15, fullMarks: 50 }, scale).letter).toBe("F"); // 30%
   });
 
   test("an ORAL-only subject (Quran 50) counts like any other row in the totals", () => {

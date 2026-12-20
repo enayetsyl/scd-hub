@@ -1085,10 +1085,10 @@ check("EXAM_COMPONENT_LABELS_EN total", total(V.EXAM_COMPONENT_LABELS_EN, V.EXAM
 check("MARK_ENTRY_STATUSES exact — PRESENT/ABSENT (per-COMPONENT, D-#377f)", eq(V.MARK_ENTRY_STATUSES, ["PRESENT","ABSENT"]));
 check("MARK_ENTRY_STATUS_LABELS_BN total", total(V.MARK_ENTRY_STATUS_LABELS_BN, V.MARK_ENTRY_STATUSES));
 check("MARK_ENTRY_STATUS_LABELS_EN total", total(V.MARK_ENTRY_STATUS_LABELS_EN, V.MARK_ENTRY_STATUSES));
-check("GRADE_LETTERS exact + display glyphs total", eq(V.GRADE_LETTERS, ["A_PLUS","A","A_MINUS","B","C","F"]) && total(V.GRADE_LETTER_DISPLAY, V.GRADE_LETTERS));
-check("DEFAULT_GRADE_SCALE covers every GRADE_LETTER exactly once, points 5/4/3.5/3/2/0 (§5.1)",
+check("GRADE_LETTERS exact + display glyphs total", eq(V.GRADE_LETTERS, ["A_PLUS","A","A_MINUS","B","C","D","F"]) && total(V.GRADE_LETTER_DISPLAY, V.GRADE_LETTERS));
+check("DEFAULT_GRADE_SCALE covers every GRADE_LETTER exactly once, points 5/4/3.5/3/2/1/0 (§5.1)",
   eq(V.DEFAULT_GRADE_SCALE.map((r) => r.letter), V.GRADE_LETTERS)
-  && eq(V.DEFAULT_GRADE_SCALE.map((r) => r.point), [5,4,3.5,3,2,0]));
+  && eq(V.DEFAULT_GRADE_SCALE.map((r) => r.point), [5,4,3.5,3,2,1,0]));
 check("DEFAULT_GRADE_SCALE bands are contiguous and cover 0..100 with no gap/overlap",
   V.DEFAULT_GRADE_SCALE.every((r) => r.minPercent <= r.maxPercent)
   && V.DEFAULT_GRADE_SCALE[0].maxPercent === 100
