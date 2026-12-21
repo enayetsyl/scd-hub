@@ -18,11 +18,12 @@
     "exam_results:settings"
   ],
   "screens": [
+    "ExamsTab/ExamChecking",
     "ExamsTab/ExamPaperDuties"
   ],
   "goTo": {
     "route": "ExamsTab",
-    "screen": "ExamHome"
+    "screen": "ExamChecking"
   },
   "sections": [
     {
