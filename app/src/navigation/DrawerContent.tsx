@@ -157,12 +157,17 @@ const STAFF_NAV: NavSection[] = [
     titleKey: "exGroup",
     icon: "📝",
     items: [
+      // Owner 21 Dec 2026: the two exam areas sit at the TOP of পরীক্ষা, and for the people who have them
+      // (assign / supervise) the five screens they open from their Setup tabs leave the sidebar (noneOf below):
+      // routine, exam duty, seat plan, exam management, question paper review. A plain teacher keeps every entry.
+      { route: "ExamsTab", labelKey: "xcNav", icon: "🏫", screen: "ExamCentre", perms: ["exam_results:assign", "exam_results:supervise", "exam_custody:hand_over"] },
+      { route: "ExamsTab", labelKey: "ecNav", icon: "🧾", screen: "ExamChecking", perms: ["exam_results:assign", "exam_results:supervise"] },
       { route: "ClassTestTab", labelKey: "tabClassTest", icon: "🧪" },
       // D-#883: the exam routine (general + Quran exam days).
-      { route: "SyllabusTab", labelKey: "exrNav", icon: "🗓️", screen: "ExamRoutine", perms: ["exam_routine:view", "exam_routine:manage", "exam_routine:publish"] },
+      { route: "SyllabusTab", labelKey: "exrNav", icon: "🗓️", screen: "ExamRoutine", perms: ["exam_routine:view", "exam_routine:manage", "exam_routine:publish"], noneOf: ["exam_results:assign", "exam_results:supervise"] },
       // D-#1660: exam duty roster — Office assigns and changes; every teacher sees their own.
-      { route: "SyllabusTab", labelKey: "edNav", icon: "🧑", screen: "ExamDutyRoster", perms: ["exam_routine:manage"] },
-      { route: "ExamsTab", labelKey: "espEntry", icon: "🪑", screen: "ExamSeatPlan", perms: ["exam_routine:manage", "exam_routine:view"] },
+      { route: "SyllabusTab", labelKey: "edNav", icon: "🧑", screen: "ExamDutyRoster", perms: ["exam_routine:manage"], noneOf: ["exam_results:assign", "exam_results:supervise"] },
+      { route: "ExamsTab", labelKey: "espEntry", icon: "🪑", screen: "ExamSeatPlan", perms: ["exam_routine:manage", "exam_routine:view"], noneOf: ["exam_results:assign", "exam_results:supervise"] },
       // MK-2: each teacher sees and accepts their own bundles. The Office's give out / board / paper duties
       // entries are now tabs of "খাতা দেখা ও নম্বর" (below). The ExamHome route still opens for a teacher.
       // Exam UX job C (owner 20 Dec 2026, 10d): the Principal, Office and a supervisor have no "আমার খাতা" - they use
@@ -172,9 +177,9 @@ const STAFF_NAV: NavSection[] = [
       { route: "SyllabusTab", labelKey: "syRead", icon: "📋", screen: "SyllabusHome" },
       { route: "SyllabusTab", labelKey: "syEntry", icon: "✍️", screen: "SyllabusEntry", perms: ["exam_syllabus:edit"] },
       { route: "SyllabusTab", labelKey: "syApprovalsNav", icon: "✅", screen: "SyllabusApprovals" },
-      { route: "SyllabusTab", labelKey: "syExamManage", icon: "🗓️", screen: "SyllabusExams", perms: ["exam_syllabus:settings"] },
+      { route: "SyllabusTab", labelKey: "syExamManage", icon: "🗓️", screen: "SyllabusExams", perms: ["exam_syllabus:settings"], noneOf: ["exam_results:assign", "exam_results:supervise"] },
       // D-#1031: draft papers — every staff member may be a reviewer (their list is just their own).
-      { route: "ExamPapersTab", labelKey: "epNav", icon: "📝", screen: "ExamPapersHome", perms: ["exam_papers:review", "exam_papers:view", "exam_papers:manage"] },
+      { route: "ExamPapersTab", labelKey: "epNav", icon: "📝", screen: "ExamPapersHome", perms: ["exam_papers:review", "exam_papers:view", "exam_papers:manage"], noneOf: ["exam_results:assign", "exam_results:supervise"] },
       // D-#1030: Mohammadpur's past papers (Office by default).
       { route: "ExamPapersTab", labelKey: "epRefNav", icon: "📂", screen: "ReferencePapers", perms: ["exam_papers:view_reference", "exam_papers:manage_reference"] },
       // Quran oral exam (D-#873): the Office's plan/monitor and the examiner's own duties share one tab.
@@ -186,11 +191,9 @@ const STAFF_NAV: NavSection[] = [
       { route: "ExamsTab", labelKey: "exNavResults", icon: "🧾", screen: "ExamHome", perms: ["exam_results:view", "exam_custody:view"], noneOf: ["exam_results:assign", "exam_results:supervise"] },
       // Exam UX job C (owner 20 Dec 2026): "পরীক্ষা কেন্দ্র" — the exam-day work (today's rooms, question papers out, scripts
       // in). The Principal / Office (assign) and a supervisor see every room; a plain teacher (an invigilator) sees only their own.
-      { route: "ExamsTab", labelKey: "xcNav", icon: "🏫", screen: "ExamCentre", perms: ["exam_results:assign", "exam_results:supervise", "exam_custody:hand_over"] },
       // Exam UX job A (owner 20 Dec 2026): "খাতা দেখা ও নম্বর" — Overview / Scripts / Checks / Results / Setup in one
       // area for the Principal, Office (exam_results:assign) and a read-only supervisor (exam_results:supervise).
       // It replaced "নম্বর ও ফলাফল", "খাতা দেখার অবস্থা", "খাতা বণ্টন" and "বিষয়পত্রের দায়িত্ব"; their routes redirect here.
-      { route: "ExamsTab", labelKey: "ecNav", icon: "🧾", screen: "ExamChecking", perms: ["exam_results:assign", "exam_results:supervise"] },
       { route: "ScholarshipTab", labelKey: "scPapersNav", icon: "🎓", screen: "ScholarshipHome", perms: ["scholarship_practice:view"] },
       {
         route: "ScholarshipTab",
