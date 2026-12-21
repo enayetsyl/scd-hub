@@ -25,6 +25,7 @@ import {
   type CheckT,
 } from "../../graphql/examScriptBatches";
 import { Badge, Body, Button, Card, Chip, Divider, Field, Loader, Muted, Notice, Screen } from "../../components/ui";
+import { computeCheckTotals, signedDiff, type CheckTotals } from "../../lib/checkTotals";
 import { friendlyError } from "../../lib/errors";
 import { STR, bnNum, routineSubjectLabel } from "../../lib/labels";
 import { cleanMarkText, isHalfMark, markNum } from "../../lib/markInput";
@@ -44,6 +45,19 @@ const earlierText = (c: CheckT, key: string): string => {
   if (!it) return "—";
   return it.ok ? "✓" : `✗ ${bnNum(it.mark ?? 0)}`;
 };
+
+/** The one-line totals summary, or null when nothing trustworthy can be shown. */
+function totalsText(t: CheckTotals | null): string | null {
+  if (!t) return null;
+  if (t.kind === "absent") {
+    return t.mine === null ? STR.ckTotAbsent : `${STR.ckTotAbsent} · ${STR.ckTotMine}: ${bnNum(t.mine)}`;
+  }
+  const first = `${STR.ckTotFirst}: ${bnNum(t.first ?? 0)}`;
+  if (t.mine === null || t.diff === null) return first;
+  return t.diff === 0
+    ? `${first} · ${STR.ckTotMine}: ${bnNum(t.mine)} · ${STR.ckTotNoDiff}`
+    : `${first} · ${STR.ckTotMine}: ${bnNum(t.mine)} (${signedDiff(t.diff, bnNum)})`;
+}
 
 export default function ExamScriptCheckScreen({ route, navigation }: Props): React.ReactElement {
   const { batchId } = route.params;
@@ -95,6 +109,22 @@ export default function ExamScriptCheckScreen({ route, navigation }: Props): Rea
 
   function figureOf(s: CheckStudentT, key: string): number | null {
     return s.figures.find((f) => f.key === key)?.mark ?? null;
+  }
+
+  /** Totals from the live card (open) or from the saved check (closed). */
+  function totalsFor(s: CheckStudentT, live: boolean): CheckTotals | null {
+    const keys = targetsOf(s).map((t) => t.key);
+    const items = live
+      ? keys.map((k) => ({ key: k, ok: rows[k]?.ok ?? true, mark: rows[k]?.mark ?? "" }))
+      : (s.mine?.items ?? []);
+    return computeCheckTotals({
+      status: s.status,
+      rawMark: s.rawMark,
+      figures: s.figures,
+      targetKeys: keys,
+      items,
+      absentOk: live ? absentOk : (s.mine?.absentOk ?? null),
+    });
   }
 
   function openStudent(s: CheckStudentT): void {
@@ -215,6 +245,9 @@ export default function ExamScriptCheckScreen({ route, navigation }: Props): Rea
       {batch.students.map((bs) => {
         const s = byId.get(bs.id);
         const isOpen = editable && !!s && openId === bs.id;
+        const tot = s && (isOpen || bs.saved) ? totalsFor(s, isOpen) : null;
+        const sumText = totalsText(tot);
+        const sumDiff = tot?.diff ?? 0;
         const crosses = s?.mine ? s.mine.items.filter((i) => !i.ok).length + (s.mine.absentOk === false ? 1 : 0) : 0;
         return (
           <Card key={bs.id}>
@@ -228,6 +261,16 @@ export default function ExamScriptCheckScreen({ route, navigation }: Props): Rea
                 tone={!bs.saved ? "warn" : crosses > 0 ? "danger" : "ok"}
               />
             </View>
+
+            {sumText && !isOpen ? (
+              sumDiff !== 0 ? (
+                <View style={{ marginTop: space(1), flexDirection: "row", flexWrap: "wrap" }}>
+                  <Badge text={sumText} tone="warn" />
+                </View>
+              ) : (
+                <Muted>{sumText}</Muted>
+              )
+            ) : null}
 
             {editable && !isOpen && s ? (
               <View style={{ marginTop: space(2) }}>
@@ -256,6 +299,7 @@ export default function ExamScriptCheckScreen({ route, navigation }: Props): Rea
                         : STR.mkNoQuestions}
                   </Muted>
                 ) : null}
+                {sumText ? <Body style={{ fontWeight: "700", marginTop: space(2) }}>{sumText}</Body> : null}
                 {s.status === null ? (
                   <Muted>{STR.ckNoFirst}</Muted>
                 ) : s.status === "ABSENT" ? (
