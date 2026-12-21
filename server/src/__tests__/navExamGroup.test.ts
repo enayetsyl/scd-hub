@@ -59,6 +59,7 @@ describe("পরীক্ষা sidebar group (D-#1652)", () => {
       'route: "QuranExamTab", labelKey: "qxNav", icon: "🕋", perms: ["quran_exam:view", "quran_exam:manage", "quran_exam:examine"]',
       'route: "VivaTab", labelKey: "vivaNav", icon: "🗣️", perms: ["viva:view", "viva:manage", "viva:examine"]',
       'route: "ExamsTab", labelKey: "exNavResults", icon: "🧾", screen: "ExamHome", perms: ["exam_results:view", "exam_custody:view"], noneOf: ["exam_results:assign", "exam_results:supervise"]',
+      'route: "ExamsTab", labelKey: "xcNav", icon: "🏫", screen: "ExamCentre", perms: ["exam_results:assign", "exam_results:supervise", "exam_custody:hand_over"]',
       'route: "ExamsTab", labelKey: "ecNav", icon: "🧾", screen: "ExamChecking", perms: ["exam_results:assign", "exam_results:supervise"]',
       'screen: "ScholarshipHome", perms: ["scholarship_practice:view"]',
       'screen: "ScholarshipTopics",\n        perms: ["scholarship_practice:settings"],\n        allOf: ["scholarship_practice:view"]',
@@ -89,8 +90,10 @@ describe("পরীক্ষা sidebar group (D-#1652)", () => {
     expect(body.split('screen: "ExamHome"').length - 1).toBe(1);
     expect(body).toContain('noneOf: ["exam_results:assign", "exam_results:supervise"]');
     expect(body.split('screen: "ExamChecking"').length - 1).toBe(1);
-    // teachers keep আমার খাতা
-    expect(body).toContain('screen: "MyExamScriptBatches"');
+    // plain teachers keep আমার খাতা; the Principal / Office / supervisor do not (owner 10d) - they have the checking area
+    expect(body).toContain('screen: "MyExamScriptBatches", perms: ["exam_custody:acknowledge"], noneOf: ["exam_results:assign", "exam_results:supervise"]');
+    // পরীক্ষা কেন্দ্র: once, before the checking area, for assign / supervise / any invigilator
+    expect(body.split('screen: "ExamCentre"').length - 1).toBe(1);
   });
 
   test("guardian: class tests, syllabus and routine leave the study group for the exam group", () => {

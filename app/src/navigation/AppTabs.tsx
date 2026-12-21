@@ -302,6 +302,7 @@ import ExamPaperDutiesScreen from "../screens/exams/ExamPaperDutiesScreen";
 import ExamScriptBatchesScreen from "../screens/exams/ExamScriptBatchesScreen";
 import ExamScriptBoardScreen from "../screens/exams/ExamScriptBoardScreen";
 import ExamCheckingScreen from "../screens/exams/ExamCheckingScreen";
+import ExamCentreScreen from "../screens/exams/ExamCentreScreen";
 import ExamScriptReceiverScreen from "../screens/exams/ExamScriptReceiverScreen";
 import ExamGradeScaleScreen from "../screens/exams/ExamGradeScaleScreen";
 import ExamScriptGroupGiveScreen from "../screens/exams/ExamScriptGroupGiveScreen";
@@ -1269,6 +1270,7 @@ function ExamsNavigator(): React.ReactElement {
           cannot require params or the tab crashes on mount (RN initial-route trap). */}
       <ExamsStack.Screen name="ExamHome" component={ExamHomeScreen} options={{ title: STR.exHomeTitle }} />
       <ExamsStack.Screen name="ExamChecking" component={ExamCheckingScreen} options={{ title: STR.ecNav }} />
+      <ExamsStack.Screen name="ExamCentre" component={ExamCentreScreen} options={{ title: STR.xcNav }} />
       <ExamsStack.Screen name="ExamScriptReceiver" component={ExamScriptReceiverScreen} options={{ title: STR.ecSetReceiver }} />
       <ExamsStack.Screen name="ExamGradeScale" component={ExamGradeScaleScreen} options={{ title: STR.ecSetGrades }} />
       <ExamsStack.Screen name="ExamSeatPlan" component={ExamSeatPlanScreen} options={{ title: STR.espTitle }} />
