@@ -1,5 +1,15 @@
 /** MK-4: second-check total + difference helper (app/src/lib/checkTotals.ts). Pure, no DB. */
-const { computeCheckTotals, signedDiff } = require("../../../app/src/lib/checkTotals") as typeof import("../../../app/src/lib/checkTotals");
+const { computeCheckTotals, signedDiff } = require("../../../app/src/lib/checkTotals") as {
+  computeCheckTotals: (inp: {
+    status: string | null;
+    rawMark: number | null;
+    figures: Array<{ key: string; mark: number }>;
+    targetKeys: string[];
+    items: Array<{ key: string; ok: boolean; mark: number | string | null | undefined }>;
+    absentOk: boolean | null;
+  }) => { kind: "present" | "absent"; first: number | null; mine: number | null; diff: number | null } | null;
+  signedDiff: (d: number, fmt: (n: number) => string) => string;
+};
 
 const figures = [{ key: "q1", mark: 5 }, { key: "q2", mark: 3 }, { key: "q3", mark: 4.5 }];
 const base = { status: "PRESENT", rawMark: 12.5, figures, targetKeys: ["q1", "q2", "q3"], absentOk: null };
