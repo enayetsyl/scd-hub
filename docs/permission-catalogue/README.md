@@ -135,7 +135,7 @@ Several of today's bypasses are template-aware (`isAdminStaff`, `actsAsRole`), w
 | Assessment & exams | `viva` | Oral exam (viva) | মৌখিক পরীক্ষা | 5 | content-questions-exams |
 | Assessment & exams | `exam_routine` | Exam routine | পরীক্ষার রুটিন | 3 | content-questions-exams |
 | Assessment & exams | `exam_results` | Exam marks & report cards | পরীক্ষার নম্বর ও রিপোর্ট কার্ড | 9 | content-questions-exams |
-| Assessment & exams | `exam_custody` | Exam script custody | খাতা ও প্রশ্নের হস্তান্তর | 3 | content-questions-exams |
+| Assessment & exams | `exam_custody` | Exam script custody | খাতা ও প্রশ্নের হস্তান্তর | 4 | content-questions-exams |
 | Assessment & exams | `mastery` | Learning mastery | শিখন-দক্ষতা | 8 | content-questions-exams |
 | Students & families | `students` | Students | শিক্ষার্থী | 3 | foundation-platform |
 | Students & families | `guardians` | Guardians | অভিভাবক | 4 | foundation-platform |
@@ -448,6 +448,7 @@ Creating the exam row itself stays `exam_syllabus:settings` (one exam record, SY
 | `exam_results:view` | View exam marks & report cards | পরীক্ষার নম্বর ও রিপোর্ট কার্ড দেখা | Exam workspace, papers, duties, marks, report cards and their PDF | on | on | | exam:read (July branch) |
 | `exam_results:settings` | Set up exam papers | বিষয়পত্রের অংশ ও পূর্ণমান ঠিক করা | Per-paper CT/Adab/Final split, script full marks, exam stage | — | on | | exam:manage (July branch) |
 | `exam_results:assign` | Assign exam duties | পরীক্ষার দায়িত্ব বণ্টন | Put an invigilator, checker, rechecker or tabulator on a paper; remove one | — | on | | exam:manage (July branch) |
+| `exam_results:supervise` | Watch exam checking | খাতা দেখা ও নম্বর তদারকি দেখা | Read-only খাতা দেখা ও নম্বর area (scripts held, days, late, checks, mismatches); no give out / remind / take back / decide (a supervisor is a senior teacher given this by a personal grant) | — | — | | new (exam UX job A) |
 | `exam_results:enter_marks` | Mark an assigned paper | দায়িত্বপ্রাপ্ত বিষয়পত্রে নম্বর দেওয়া | Checker marks + CT pull, independent recheck, settle a difference, tabulate — only on a paper the person is on duty for (ExamAssignment row, checked in the resolver) | on | — | | exam:mark (July branch) |
 | `exam_results:edit_all` | Work on any paper | যেকোনো বিষয়পত্রের নম্বরে কাজ করা | The same, on a paper without a duty (and ADAB without being the subject teacher) | — | on | | exam:manage bypass (July branch) |
 | `exam_results:reopen` | Re-open a tabulated paper | সংকলিত বিষয়পত্র আবার খোলা | Unlock a tabulated paper with a reason | — | on | | exam:manage (July branch) |
@@ -461,6 +462,7 @@ Creating the exam row itself stays `exam_syllabus:settings` (one exam record, SY
 | `exam_custody:view` | View the custody chain | খাতা ও প্রশ্নের হস্তান্তর দেখা | Handover log, per-paper balance, exceptions | on | on | | exam:read (July branch) |
 | `exam_custody:hand_over` | Record a handover | খাতা বা প্রশ্ন হস্তান্তর নথিভুক্ত করা | Record what was handed to whom with a count; cancel own unacknowledged handover (svc: only the giver cancels) | on | on | | exam:custody (July branch) |
 | `exam_custody:acknowledge` | Acknowledge a handover | হস্তান্তর গ্রহণ স্বীকার করা | Confirm or dispute the count of a handover addressed to me (svc: only the named receiver) | on | on | | exam:custody (July branch) |
+| `exam_custody:papers_out` | Record question papers handed out | পরীক্ষা কক্ষে প্রশ্নপত্র বিতরণ লেখা | Exam centre: how many question papers were handed out in a room and when — the room's own invigilator / sitting-duty teacher, or the Office for any room (svc); a supervisor (`exam_results:supervise`) only reads | on | on | | new (Exam centre) |
 
 #### `mastery` — শিখন-দক্ষতা
 Learning-outcome mastery tracker (`docs/prd-mastery.md`, D-#775–#787). Registered with M-0; `enter_results`, `create` and `approve` gate slices M-2..M-5 and are declared now so the role map is settled once. Today's permissions are already one-to-one (`mastery:read/enter/manage/approve`).

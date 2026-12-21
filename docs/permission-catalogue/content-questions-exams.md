@@ -457,6 +457,8 @@ App gates: stack `ExamPapersTab` on any of the five; drawer leaf প্রশ্
 | examCustodyEvents, examCustodyEventsPage, examCustodyBalance, examCustodyExceptions | `exam_custody:view` |
 | examCustodyRecipients, recordExamCustodyHandover, cancelExamCustodyHandover | `exam_custody:hand_over`; svc: only the giver cancels |
 | myPendingCustodyAcknowledgements, acknowledgeExamCustodyHandover | `exam_custody:acknowledge`; svc: only the named receiver |
+| examCentreDay (Exam centre, "পরীক্ষা কেন্দ্র") | hasAnyPermission(`exam_results:assign`, `exam_results:supervise`, `exam_custody:hand_over`); svc: assign/supervise see every room, anyone else only the rooms they invigilate or hold a sitting duty for (published plans) |
+| recordExamPapersOut | `exam_custody:papers_out`; svc: the room's own invigilator / duty teacher or `exam_results:assign`, never a supervisor, not before the exam day |
 
 The `exams` list (the exam picker) answers for `exam_syllabus:view`, or any `exam_results:view` / `exam_custody:view` holder (D-#1435); a guardian is unchanged.
 

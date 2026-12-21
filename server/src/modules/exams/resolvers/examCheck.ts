@@ -8,19 +8,26 @@
  *   · differences + decide        → `exam_results:assign` (Office, Principal).
  * Nothing here changes a mark except `decideExamCheckDifference`, and that is a named person's decision.
  */
+import { Types } from "mongoose";
 import { builder } from "../../../schema";
 import { ForbiddenError } from "../../../middleware/authz";
 import { callerHasPermission } from "@scd/shared";
 import type { AppContext } from "../../../context";
 import { ExamError } from "../services/ExamService";
 import { ExamPaper } from "../models/ExamPaper";
+import { ExamScriptBatch, SCRIPT_BATCH_OPEN } from "../models/ExamScriptBatch";
 import { Student } from "../../foundation/models/Student";
 import { personName } from "../../../lib/personName";
+import { User } from "../../foundation/models/User";
+import { Class } from "../../foundation/models/Class";
+import type { IExamPaper } from "../models/ExamPaper";
+import type { Difference } from "../examChecks";
 import { questionListsFor } from "../services/ExamPaperQuestionService";
 import {
   saveScriptCheck,
   checkSheet,
   differencesForPaper,
+  differencesForExam,
   decideDifference,
   type CheckSheet,
 } from "../services/ExamCheckService";
@@ -242,18 +249,21 @@ interface DiffView {
   standingMark: number | null;
   agreeRounds: number[];
   dismissed: boolean;
-  checks: Array<{ round: number; mark: number | null }>;
+  checks: Array<{ round: number; mark: number | null; byName: string | null }>;
+  firstByName: string | null;
   decidedMark: number | null;
   decidedAt: string | null;
+  decidedByName: string | null;
   keptAbsent: boolean;
   open: boolean;
 }
 
-const DiffCheckRef = builder.objectRef<{ round: number; mark: number | null }>("ExamDifferenceCheck");
+const DiffCheckRef = builder.objectRef<{ round: number; mark: number | null; byName: string | null }>("ExamDifferenceCheck");
 DiffCheckRef.implement({
   fields: (t) => ({
     round: t.exposeInt("round"),
     mark: t.float({ nullable: true, resolve: (v) => v.mark }),
+    byName: t.string({ nullable: true, description: "Who made this check.", resolve: (v) => v.byName }),
   }),
 });
 
@@ -274,12 +284,85 @@ DiffRef.implement({
     agreeRounds: t.field({ type: ["Int"], description: "Rounds whose check agreed (✓) on this question.", resolve: (v) => v.agreeRounds }),
     dismissed: t.exposeBoolean("dismissed"),
     checks: t.field({ type: [DiffCheckRef], resolve: (v) => v.checks }),
+    firstByName: t.string({ nullable: true, description: "Who did the 1st check of this student.", resolve: (v) => v.firstByName }),
     decidedMark: t.float({ nullable: true, resolve: (v) => v.decidedMark }),
     decidedAt: t.string({ nullable: true, resolve: (v) => v.decidedAt }),
+    decidedByName: t.string({ nullable: true, description: "Who decided it.", resolve: (v) => v.decidedByName }),
     keptAbsent: t.exposeBoolean("keptAbsent"),
     open: t.exposeBoolean("open"),
   }),
 });
+
+
+/** studentId → user id of the round-1 batch teacher (the 1st check). */
+async function firstCheckers(paper: IExamPaper): Promise<Map<string, string>> {
+  
+  const batches = await ExamScriptBatch.find({ paperId: paper._id, round: 1, status: { $in: [...SCRIPT_BATCH_OPEN] } });
+  const m = new Map<string, string>();
+  for (const b of batches) for (const st of b.studentIds) m.set(String(st), String(b.teacherUserId));
+  return m;
+}
+
+async function namesOf(userIds: Iterable<string>): Promise<Map<string, string>> {
+  const ids = [...new Set([...userIds].filter((x) => Types.ObjectId.isValid(x)))];
+  if (!ids.length) return new Map();
+  const users = await User.find({ _id: { $in: ids } }, { name: 1, nameBn: 1 }).lean();
+  return new Map(users.map((u) => [String(u._id), personName(u as { name?: string; nameBn?: string }, "—")]));
+}
+
+/** One paper's differences as rows: labels, full marks, student names, and the name of every checker / decider. */
+async function diffViews(paper: IExamPaper, diffs: Difference[], firstBy: Map<string, string>): Promise<DiffView[]> {
+  if (!diffs.length) return [];
+  // MK-6: an ARABIC paper's questions are per student, so labels/maxes are looked up per student.
+  const diffStudentIds = [...new Set(diffs.map((d) => d.studentId))];
+  const lists = await questionListsFor(paper, diffStudentIds);
+  const tByStudent = new Map<string, Map<string, { key: string; label: string; maxMarks: number }>>();
+  const tFor = (studentId: string) => {
+    let m = tByStudent.get(studentId);
+    if (!m) {
+      m = new Map(checkTargets(lists.forStudent(studentId).questions, paper.paperFullMarks).map((x) => [x.key, x]));
+      tByStudent.set(studentId, m);
+    }
+    return m;
+  };
+  const students = await Student.find({ _id: { $in: diffStudentIds } });
+  const sBy = new Map(students.map((s) => [s._id.toString(), s]));
+  const userIds: string[] = [];
+  for (const d of diffs) {
+    for (const c of d.checks) userIds.push(c.byUserId);
+    if (d.decidedByUserId) userIds.push(d.decidedByUserId);
+    const f = firstBy.get(d.studentId);
+    if (f) userIds.push(f);
+  }
+  const names = await namesOf(userIds);
+  const nm = (id: string | null | undefined): string | null => (id ? names.get(id) ?? null : null);
+  const rows: DiffView[] = diffs.map((d) => {
+    const st = sBy.get(d.studentId);
+    const tg = tFor(d.studentId).get(d.key);
+    return {
+      studentId: d.studentId,
+      schoolId: (st?.schoolId as string | undefined) ?? "",
+      name: st ? personName(st as { name?: string; nameBn?: string }) : "",
+      key: d.key,
+      label: d.key === ABSENT_KEY ? "উপস্থিতি" : tg?.label ?? d.key,
+      maxMarks: tg?.maxMarks ?? null,
+      firstMark: d.firstMark,
+      standingMark: d.standingMark,
+      agreeRounds: d.agreeRounds,
+      dismissed: d.dismissed,
+      checks: d.checks.map((c) => ({ round: c.round, mark: c.mark, byName: nm(c.byUserId) })),
+      firstByName: nm(firstBy.get(d.studentId)),
+      decidedMark: d.decidedMark,
+      decidedAt: d.decidedAt ? d.decidedAt.toISOString() : null,
+      decidedByName: nm(d.decidedByUserId),
+      keptAbsent: d.decidedKeptAbsent,
+      open: d.open,
+    };
+  });
+  return rows.sort(
+    (a, b) => Number(b.open) - Number(a.open) || Number(a.schoolId) - Number(b.schoolId) || a.key.localeCompare(b.key),
+  );
+}
 
 builder.queryField("examCheckDifferences", (t) =>
   t.field({
@@ -293,45 +376,75 @@ builder.queryField("examCheckDifferences", (t) =>
         const paper = await ExamPaper.findById(args.paperId);
         if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
         const diffs = await differencesForPaper(args.paperId);
-        if (!diffs.length) return [];
-        // MK-6: an ARABIC paper's questions are per student, so labels/maxes are looked up per student.
-        const diffStudentIds = [...new Set(diffs.map((d) => d.studentId))];
-        const lists = await questionListsFor(paper, diffStudentIds);
-        const tByStudent = new Map<string, Map<string, { key: string; label: string; maxMarks: number }>>();
-        const tFor = (studentId: string) => {
-          let m = tByStudent.get(studentId);
-          if (!m) {
-            m = new Map(checkTargets(lists.forStudent(studentId).questions, paper.paperFullMarks).map((x) => [x.key, x]));
-            tByStudent.set(studentId, m);
+        const firstBy = await firstCheckers(paper);
+        return await diffViews(paper, diffs, firstBy);
+      } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+interface ExamDiffRow extends DiffView {
+  paperId: string;
+  classId: string;
+  className: string | null;
+  classLevel: number | null;
+  subject: string;
+}
+
+const ExamDiffRef = builder.objectRef<ExamDiffRow>("ExamCheckDifferenceOfExam");
+ExamDiffRef.implement({
+  description: "One difference of the exam-wide list: the paper's class and subject, then the difference itself.",
+  fields: (t) => ({
+    paperId: t.exposeString("paperId"),
+    classId: t.exposeString("classId"),
+    className: t.string({ nullable: true, resolve: (v) => v.className }),
+    classLevel: t.int({ nullable: true, resolve: (v) => v.classLevel }),
+    subject: t.exposeString("subject"),
+    difference: t.field({ type: DiffRef, resolve: (v) => v }),
+  }),
+});
+
+builder.queryField("examCheckDifferencesForExam", (t) =>
+  t.field({
+    type: [ExamDiffRef],
+    description:
+      "Every difference of every paper of an exam in one list (the Checks tab), open ones first, then by class and subject. " +
+      "Read-only: Office / Principal (assign) and a supervisor (supervise). Deciding still needs `exam_results:assign`.",
+    authScopes: { hasAnyPermission: ["exam_results:assign", "exam_results:supervise"] },
+    args: { examId: t.arg.string({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
+      if (
+        !callerHasPermission(ctx.auth, "exam_results:assign") &&
+        !callerHasPermission(ctx.auth, "exam_results:supervise")
+      ) {
+        throw new ForbiddenError("চেকের পার্থক্য দেখার অনুমতি নেই");
+      }
+      if (!Types.ObjectId.isValid(args.examId)) return [];
+      try {
+        const groups = await differencesForExam(args.examId);
+        const classes = await Class.find({ _id: { $in: [...new Set(groups.map((g) => g.paper.classId.toString()))] } });
+        const cBy = new Map(classes.map((c) => [c._id.toString(), c]));
+        const out: ExamDiffRow[] = [];
+        for (const g of groups) {
+          const cls = cBy.get(g.paper.classId.toString());
+          const views = await diffViews(g.paper, g.diffs, g.firstByUserId);
+          for (const v of views) {
+            out.push({
+              ...v,
+              paperId: g.paper._id.toString(),
+              classId: g.paper.classId.toString(),
+              className: cls?.nameBn ?? null,
+              classLevel: cls?.level ?? null,
+              subject: g.paper.subject,
+            });
           }
-          return m;
-        };
-        const students = await Student.find({ _id: { $in: diffStudentIds } });
-        const sBy = new Map(students.map((s) => [s._id.toString(), s]));
-        const rows: DiffView[] = diffs.map((d) => {
-          const st = sBy.get(d.studentId);
-          const tg = tFor(d.studentId).get(d.key);
-          return {
-            studentId: d.studentId,
-            schoolId: (st?.schoolId as string | undefined) ?? "",
-            name: st ? personName(st as { name?: string; nameBn?: string }) : "",
-            key: d.key,
-            label: d.key === ABSENT_KEY ? "উপস্থিতি" : tg?.label ?? d.key,
-            maxMarks: tg?.maxMarks ?? null,
-            firstMark: d.firstMark,
-            standingMark: d.standingMark,
-            agreeRounds: d.agreeRounds,
-            dismissed: d.dismissed,
-            checks: d.checks.map((c) => ({ round: c.round, mark: c.mark })),
-            decidedMark: d.decidedMark,
-            decidedAt: d.decidedAt ? d.decidedAt.toISOString() : null,
-            keptAbsent: d.decidedKeptAbsent,
-            open: d.open,
-          };
-        });
-        return rows.sort(
+        }
+        return out.sort(
           (a, b) =>
             Number(b.open) - Number(a.open) ||
+            (a.classLevel ?? 999) - (b.classLevel ?? 999) ||
+            a.subject.localeCompare(b.subject) ||
             Number(a.schoolId) - Number(b.schoolId) ||
             a.key.localeCompare(b.key),
         );

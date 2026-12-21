@@ -315,6 +315,7 @@ export const FEATURE_CATALOGUE = {
       view: { en: "View exam marks & report cards", bn: "পরীক্ষার নম্বর ও রিপোর্ট কার্ড দেখা", desc: "Exam workspace, papers, duties, marks, report cards and their PDF", teacher: true, office: true, flags: [] },
       settings: { en: "Set up exam papers", bn: "বিষয়পত্রের অংশ ও পূর্ণমান ঠিক করা", desc: "Per-paper CT/Adab/Final split, script full marks, exam stage", teacher: false, office: true, flags: [] },
       assign: { en: "Assign exam duties", bn: "পরীক্ষার দায়িত্ব বণ্টন", desc: "Put an invigilator, checker, rechecker or tabulator on a paper; remove one", teacher: false, office: true, flags: [] },
+      supervise: { en: "Watch exam checking", bn: "খাতা দেখা ও নম্বর তদারকি দেখা", desc: "Read-only খাতা দেখা ও নম্বর area: who holds which scripts, days held, late bundles, checks and mismatches — no give out, remind, take back or decide", teacher: false, office: false, flags: [] },
       enter_marks: { en: "Mark an assigned paper", bn: "দায়িত্বপ্রাপ্ত বিষয়পত্রে নম্বর দেওয়া", desc: "Checker marks and CT pull, independent recheck, settle a difference, tabulate — only on a paper the person is on duty for", teacher: true, office: false, flags: [] },
       edit_all: { en: "Work on any paper", bn: "যেকোনো বিষয়পত্রের নম্বরে কাজ করা", desc: "Enter, recheck, settle or tabulate marks on a paper without a duty", teacher: false, office: true, flags: [] },
       reopen: { en: "Re-open a tabulated paper", bn: "সংকলিত বিষয়পত্র আবার খোলা", desc: "Unlock a tabulated paper with a reason", teacher: false, office: true, flags: [] },
@@ -332,6 +333,7 @@ export const FEATURE_CATALOGUE = {
       view: { en: "View the custody chain", bn: "খাতা ও প্রশ্নের হস্তান্তর দেখা", desc: "Handover log, per-paper balance, exceptions", teacher: true, office: true, flags: [] },
       hand_over: { en: "Record a handover", bn: "খাতা বা প্রশ্ন হস্তান্তর নথিভুক্ত করা", desc: "Record what was handed to whom with a count; cancel own unacknowledged handover", teacher: true, office: true, flags: [] },
       acknowledge: { en: "Acknowledge a handover", bn: "হস্তান্তর গ্রহণ স্বীকার করা", desc: "Confirm or dispute the count of a handover addressed to me", teacher: true, office: true, flags: [] },
+      papers_out: { en: "Record question papers handed out", bn: "পরীক্ষা কক্ষে প্রশ্নপত্র বিতরণ লেখা", desc: "Exam centre: how many question papers were handed out in a room and when — the room's own invigilator, or the Office for any room", teacher: true, office: true, flags: [] },
     },
   },
   // Exam paper bank (D-#1030–#1034, docs/prd-exam-paper-bank.md): another branch's past papers to
