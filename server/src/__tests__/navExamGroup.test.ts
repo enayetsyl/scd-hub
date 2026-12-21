@@ -45,22 +45,22 @@ describe("পরীক্ষা sidebar group (D-#1652)", () => {
   test("staff: every exam leaf is in the group, once, in the approved order, with its gate", () => {
     const body = groupBody(STAFF, "exGroup");
     const leaves = [
+      'route: "ExamsTab", labelKey: "xcNav", icon: "🏫", screen: "ExamCentre", perms: ["exam_results:assign", "exam_results:supervise", "exam_custody:hand_over"]',
+      'route: "ExamsTab", labelKey: "ecNav", icon: "🧾", screen: "ExamChecking", perms: ["exam_results:assign", "exam_results:supervise"]',
       'route: "ClassTestTab", labelKey: "tabClassTest"',
-      'screen: "ExamRoutine", perms: ["exam_routine:view", "exam_routine:manage", "exam_routine:publish"]',
-      'screen: "ExamDutyRoster", perms: ["exam_routine:manage"]',
+      'screen: "ExamRoutine", perms: ["exam_routine:view", "exam_routine:manage", "exam_routine:publish"], noneOf: ["exam_results:assign", "exam_results:supervise"]',
+      'screen: "ExamDutyRoster", perms: ["exam_routine:manage"], noneOf: ["exam_results:assign", "exam_results:supervise"]',
       'route: "ExamsTab", labelKey: "espEntry", icon: "🪑", screen: "ExamSeatPlan"',
       'screen: "MyExamDuty", perms: ["exam_routine:view"]',
       'labelKey: "syRead", icon: "📋", screen: "SyllabusHome" }',
       'screen: "SyllabusEntry", perms: ["exam_syllabus:edit"]',
       'labelKey: "syApprovalsNav", icon: "✅", screen: "SyllabusApprovals" }',
-      'screen: "SyllabusExams", perms: ["exam_syllabus:settings"]',
-      'screen: "ExamPapersHome", perms: ["exam_papers:review", "exam_papers:view", "exam_papers:manage"]',
+      'screen: "SyllabusExams", perms: ["exam_syllabus:settings"], noneOf: ["exam_results:assign", "exam_results:supervise"]',
+      'screen: "ExamPapersHome", perms: ["exam_papers:review", "exam_papers:view", "exam_papers:manage"], noneOf: ["exam_results:assign", "exam_results:supervise"]',
       'screen: "ReferencePapers", perms: ["exam_papers:view_reference", "exam_papers:manage_reference"]',
       'route: "QuranExamTab", labelKey: "qxNav", icon: "🕋", perms: ["quran_exam:view", "quran_exam:manage", "quran_exam:examine"]',
       'route: "VivaTab", labelKey: "vivaNav", icon: "🗣️", perms: ["viva:view", "viva:manage", "viva:examine"]',
       'route: "ExamsTab", labelKey: "exNavResults", icon: "🧾", screen: "ExamHome", perms: ["exam_results:view", "exam_custody:view"], noneOf: ["exam_results:assign", "exam_results:supervise"]',
-      'route: "ExamsTab", labelKey: "xcNav", icon: "🏫", screen: "ExamCentre", perms: ["exam_results:assign", "exam_results:supervise", "exam_custody:hand_over"]',
-      'route: "ExamsTab", labelKey: "ecNav", icon: "🧾", screen: "ExamChecking", perms: ["exam_results:assign", "exam_results:supervise"]',
       'screen: "ScholarshipHome", perms: ["scholarship_practice:view"]',
       'screen: "ScholarshipTopics",\n        perms: ["scholarship_practice:settings"],\n        allOf: ["scholarship_practice:view"]',
     ];
@@ -94,6 +94,22 @@ describe("পরীক্ষা sidebar group (D-#1652)", () => {
     expect(body).toContain('screen: "MyExamScriptBatches", perms: ["exam_custody:acknowledge"], noneOf: ["exam_results:assign", "exam_results:supervise"]');
     // পরীক্ষা কেন্দ্র: once, before the checking area, for assign / supervise / any invigilator
     expect(body.split('screen: "ExamCentre"').length - 1).toBe(1);
+  });
+
+  test("staff: the two exam areas are first; what their Setup tabs open is hidden for assign / supervise (owner 21 Dec 2026)", () => {
+    const body = groupBody(STAFF, "exGroup");
+    expect(body.indexOf('screen: "ExamCentre"')).toBeLessThan(body.indexOf('screen: "ExamChecking"'));
+    expect(body.indexOf('screen: "ExamChecking"')).toBeLessThan(body.indexOf('labelKey: "tabClassTest"'));
+    for (const screen of ["ExamRoutine", "ExamDutyRoster", "ExamSeatPlan", "SyllabusExams", "ExamPapersHome"]) {
+      const at = body.indexOf(`screen: "${screen}"`);
+      const line = body.slice(at, body.indexOf("\n", at));
+      expect(line).toContain('noneOf: ["exam_results:assign", "exam_results:supervise"]');
+    }
+    // the personal and syllabus entries stay for everyone
+    for (const screen of ["MyExamDuty", "SyllabusHome", "SyllabusEntry", "SyllabusApprovals", "ReferencePapers"]) {
+      const at = body.indexOf(`screen: "${screen}"`);
+      expect(body.slice(at, body.indexOf("\n", at))).not.toContain("noneOf");
+    }
   });
 
   test("guardian: class tests, syllabus and routine leave the study group for the exam group", () => {
