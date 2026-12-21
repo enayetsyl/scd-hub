@@ -27,7 +27,8 @@ export function BucketList<D, V extends object, Row extends { id: string }>({
 }: {
   query: TypedDocumentNode<D, V>;
   variables: Record<string, unknown>;
-  pick: (data: D) => Row[];
+  /** The rows from a page; the list field is nullable, so a fold the server refused reads as null. */
+  pick: (data: D) => Row[] | null | undefined;
   renderRow: (row: Row, reload: () => void) => React.ReactElement;
   /** Shown when the list is empty (default: "nothing here"). */
   emptyText?: string;
@@ -42,7 +43,8 @@ export function BucketList<D, V extends object, Row extends { id: string }>({
   });
   React.useEffect(() => {
     if (!data) return;
-    const page = pick(data);
+    // GlitchTip #96: a refused/failed fold arrives as data with the list null, not data == null.
+    const page = pick(data) ?? [];
     setLastSize(page.length);
     // The first page REPLACES the rows (a reload must drop rows that left the fold); later pages merge.
     if (offset === 0) {
@@ -92,7 +94,7 @@ export function BucketFold<D, V extends object, Row extends { id: string }>({
   variables: Record<string, unknown>;
   /** Bump to make an open fold reload (a decision was made elsewhere on the screen). */
   reloadKey: number;
-  pick: (data: D) => Row[];
+  pick: (data: D) => Row[] | null | undefined;
   renderRow: (row: Row, reload: () => void) => React.ReactElement;
 }): React.ReactElement {
   return (
