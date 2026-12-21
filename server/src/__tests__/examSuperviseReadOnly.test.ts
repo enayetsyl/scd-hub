@@ -28,6 +28,13 @@ describe("exam_results:supervise is read-only", () => {
     expect(withSupervise.sort()).toEqual(['queryField("examScriptBoard"', 'queryField("examScriptsByTeacher"']);
   });
 
+  test("the Exam centre read (examCentreDay) is the only other query that names it, and its mutation does not", () => {
+    const src = readFileSync(path.join(dir, "examCentre.ts"), "utf8");
+    const parts = src.split(/builder\.(?=mutationField\(|queryField\()/).slice(1);
+    const withSupervise = parts.filter((p) => p.includes("exam_results:supervise")).map((p) => p.slice(0, p.indexOf(",")));
+    expect(withSupervise).toEqual(['queryField("examCentreDay"']);
+  });
+
   test("a supervisor holds none of the action permissions", () => {
     const sup = { role: "TEACHER" as const, grantedPermissions: ["exam_results:supervise"] as never };
     for (const p of ["exam_results:assign", "exam_results:settings", "exam_results:edit_all", "exam_results:reopen", "exam_results:submit", "exam_results:publish", "exam_results:comment"]) {

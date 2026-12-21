@@ -165,7 +165,9 @@ const STAFF_NAV: NavSection[] = [
       { route: "ExamsTab", labelKey: "espEntry", icon: "🪑", screen: "ExamSeatPlan", perms: ["exam_routine:manage", "exam_routine:view"] },
       // MK-2: each teacher sees and accepts their own bundles. The Office's give out / board / paper duties
       // entries are now tabs of "খাতা দেখা ও নম্বর" (below). The ExamHome route still opens for a teacher.
-      { route: "ExamsTab", labelKey: "sbtMyNav", icon: "📥", screen: "MyExamScriptBatches", perms: ["exam_custody:acknowledge"] },
+      // Exam UX job C (owner 20 Dec 2026, 10d): the Principal, Office and a supervisor have no "আমার খাতা" - they use
+      // "খাতা দেখা ও নম্বর"; a plain teacher keeps it.
+      { route: "ExamsTab", labelKey: "sbtMyNav", icon: "📥", screen: "MyExamScriptBatches", perms: ["exam_custody:acknowledge"], noneOf: ["exam_results:assign", "exam_results:supervise"] },
       { route: "SyllabusTab", labelKey: "edMyNav", icon: "📌", screen: "MyExamDuty", perms: ["exam_routine:view"] },
       { route: "SyllabusTab", labelKey: "syRead", icon: "📋", screen: "SyllabusHome" },
       { route: "SyllabusTab", labelKey: "syEntry", icon: "✍️", screen: "SyllabusEntry", perms: ["exam_syllabus:edit"] },
@@ -182,6 +184,9 @@ const STAFF_NAV: NavSection[] = [
       // Exam UX job B (lead fix): the old "নম্বর ও ফলাফল" hub stays for plain teachers (their papers + report cards);
       // anyone who has the area below (assign / supervise) does not see it.
       { route: "ExamsTab", labelKey: "exNavResults", icon: "🧾", screen: "ExamHome", perms: ["exam_results:view", "exam_custody:view"], noneOf: ["exam_results:assign", "exam_results:supervise"] },
+      // Exam UX job C (owner 20 Dec 2026): "পরীক্ষা কেন্দ্র" — the exam-day work (today's rooms, question papers out, scripts
+      // in). The Principal / Office (assign) and a supervisor see every room; a plain teacher (an invigilator) sees only their own.
+      { route: "ExamsTab", labelKey: "xcNav", icon: "🏫", screen: "ExamCentre", perms: ["exam_results:assign", "exam_results:supervise", "exam_custody:hand_over"] },
       // Exam UX job A (owner 20 Dec 2026): "খাতা দেখা ও নম্বর" — Overview / Scripts / Checks / Results / Setup in one
       // area for the Principal, Office (exam_results:assign) and a read-only supervisor (exam_results:supervise).
       // It replaced "নম্বর ও ফলাফল", "খাতা দেখার অবস্থা", "খাতা বণ্টন" and "বিষয়পত্রের দায়িত্ব"; their routes redirect here.

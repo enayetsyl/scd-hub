@@ -95,7 +95,8 @@ function pick(events: IExamCustodyEvent[], planId: string, roomNo: number, stage
   return rows[rows.length - 1];
 }
 
-async function statusOfPlans(planIds: Types.ObjectId[], onlyInvigilator?: string): Promise<EnvelopeRoomStatusShape[]> {
+/** Exported for the Exam centre (ExamCentreService): the envelope chain of every room of the given plans. */
+export async function statusOfPlans(planIds: Types.ObjectId[], onlyInvigilator?: string): Promise<EnvelopeRoomStatusShape[]> {
   const plans = await ExamSeatPlan.find({ _id: { $in: planIds } });
   const events = await chainOf(planIds);
   const names = await nameMap(events.flatMap((e) => [e.fromUserId, e.toUserId]));

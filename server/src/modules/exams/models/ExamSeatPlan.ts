@@ -48,6 +48,17 @@ export interface ISeatComment {
   resolvedBy?: Types.ObjectId | null;
 }
 
+/** Question papers handed out to the students of one room on this day (Exam centre, "প্রশ্নপত্র বিতরণ"). */
+export interface IPapersOut {
+  roomNo: number;
+  count: number;
+  /** The invigilator who handed them out. */
+  byUserId: Types.ObjectId;
+  /** When (the exam day, Dhaka). */
+  at: Date;
+  recordedBy: Types.ObjectId;
+}
+
 export interface IExamSeatPlan extends Document {
   _id: Types.ObjectId;
   examId: Types.ObjectId;
@@ -59,6 +70,12 @@ export interface IExamSeatPlan extends Document {
   publishedBy?: Types.ObjectId | null;
   /** A senior teacher's check notes on this day (owner 29 Nov 2026). */
   comments: ISeatComment[];
+  /**
+   * Question papers handed out per room, kept beside `rooms` (not inside) so a re-import of the rooms never wipes it.
+   * One row per room number; recording again replaces it. Everything else of a room's day (envelope, scripts
+   * back) stays in ExamCustodyEvent.
+   */
+  papersOut: IPapersOut[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -93,6 +110,17 @@ const CommentSchema = new Schema<ISeatComment>({
   resolvedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
 });
 
+const PapersOutSchema = new Schema<IPapersOut>(
+  {
+    roomNo: { type: Number, required: true },
+    count: { type: Number, required: true, min: 0 },
+    byUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    at: { type: Date, required: true },
+    recordedBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
+  },
+  { _id: false },
+);
+
 const ExamSeatPlanSchema = new Schema<IExamSeatPlan>(
   {
     examId: { type: Schema.Types.ObjectId, ref: "Exam", required: true },
@@ -105,6 +133,7 @@ const ExamSeatPlanSchema = new Schema<IExamSeatPlan>(
     publishedAt: { type: Date, default: null },
     publishedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     comments: { type: [CommentSchema], default: [] },
+    papersOut: { type: [PapersOutSchema], default: [] },
   },
   { timestamps: true },
 );
