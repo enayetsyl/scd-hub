@@ -580,6 +580,7 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   EXAM_SEAT_PLAN_SWAPPED: { bn: "পরীক্ষার দুটি আসন বদলেছেন", en: "Swapped two exam seats", group: "EXAM" },
   EXAM_SEAT_PLAN_STAFF_SET: { bn: "পরীক্ষার কক্ষের শিক্ষক/সহায়তা বদলেছেন", en: "Changed exam room invigilator or support teacher", group: "EXAM" },
   EXAM_SEAT_ROOM_RENAMED: { bn: "পরীক্ষার কক্ষের নম্বর/নাম ঠিক করেছেন", en: "Corrected an exam room number or title", group: "EXAM" },
+  EXAM_PAPERS_OUT: { bn: "পরীক্ষার কক্ষে প্রশ্নপত্র বিতরণ লিখেছেন", en: "Recorded question papers handed out in an exam room", group: "EXAM" },
   EXAM_SEAT_PLAN_COMMENTED: { bn: "আসন পরিকল্পনায় মন্তব্য করেছেন/মিটিয়েছেন", en: "Commented on or resolved a note on an exam seat plan", group: "EXAM" },
   EXAM_SEAT_PLAN_PUBLISHED: { bn: "পরীক্ষার আসন পরিকল্পনা প্রকাশ/প্রত্যাহার করেছেন", en: "Published or withdrew an exam seat plan", group: "EXAM" },
   EXAM_SITTING_DUTY_ASSIGNED: { bn: "পরীক্ষার ডিউটি দিয়েছেন", en: "Assigned an exam duty", group: "EXAM" },

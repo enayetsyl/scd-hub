@@ -765,6 +765,8 @@ export async function renameExamRoom(
     p.markModified("rooms");
     // Comments pinned to the old number follow the room.
     for (const c of p.comments ?? []) if (c.roomNo === roomNo) c.roomNo = newNo;
+    // So does the room's "question papers handed out" record (Exam centre).
+    for (const o of p.papersOut ?? []) if (o.roomNo === roomNo) o.roomNo = newNo;
     await p.save();
   }
   await writeAudit({

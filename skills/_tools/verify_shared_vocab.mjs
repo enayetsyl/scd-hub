@@ -967,6 +967,8 @@ const ROLE_CHECK_DEFAULTS = {
     // assigned paper, send results on, and hand over / acknowledge scripts.
     "exam_results:view", "exam_results:enter_marks", "exam_results:submit",
     "exam_custody:view", "exam_custody:hand_over", "exam_custody:acknowledge",
+    // Exam-day area (D-#1732): the room's invigilator records question papers handed out.
+    "exam_custody:papers_out",
     // Student support profile (D-#1547/#1548): a current teacher reads the card and writes reports.
     // Narrowed per child by currentSupportReaders (§8.2); Office never holds these.
     "support_profile:view", "support_profile:report",
@@ -1040,7 +1042,9 @@ const ROLE_CHECK_DEFAULTS = {
     "exam_results:view", "exam_results:settings", "exam_results:assign", "exam_results:edit_all",
     "exam_results:reopen", "exam_results:comment", "exam_results:submit",
     // D-#1435: exam_results:publish left the Office template — approving and publishing results is the Principal's.
-    "exam_custody:view", "exam_custody:hand_over", "exam_custody:acknowledge"],
+    "exam_custody:view", "exam_custody:hand_over", "exam_custody:acknowledge",
+    // Exam-day area (D-#1732): the Office records question papers handed out for any room.
+    "exam_custody:papers_out"],
 };
 for (const role of ["TEACHER", "OFFICE"]) {
   const expanded = new Set();

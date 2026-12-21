@@ -204,6 +204,7 @@ const NEW_STAFF_LEAVES = [
   "SyllabusTab:ExamDutyRoster", // D-#1660
   "SyllabusTab:MyExamDuty",
   "ExamsTab:ExamHome", // exam UX job B: নম্বর ও ফলাফল is back for people with neither exam_results:assign nor :supervise (noneOf)
+  "ExamsTab:ExamCentre", // exam UX job C: পরীক্ষা কেন্দ্র — the exam-day area (assign / supervise / hand_over)
   "ExamsTab:ExamChecking", // exam UX job A: খাতা দেখা ও নম্বর (exam_results:assign / supervise) — replaces 4 Office entries
   "ExamsTab:ExamSeatPlan", // owner 29 Nov 2026: the exam seat plan in the sidebar (exam_routine:manage)
   "ExamsTab:MyExamScriptBatches", // MK-2: a teacher's own script batches (exam_custody:acknowledge)

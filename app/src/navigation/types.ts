@@ -554,6 +554,8 @@ export type ExamsStackParamList = {
   ExamScriptBoard: { examId?: string; paperId?: string; title?: string } | undefined;
   /** Exam UX job A: the "খাতা দেখা ও নম্বর" area — five tabs over one exam. Every param optional. */
   ExamChecking: { tab?: "overview" | "scripts" | "checks" | "results" | "setup"; examId?: string; paperId?: string } | undefined;
+  /** Exam centre ("পরীক্ষা কেন্দ্র"): the exam-day area — today / question papers / collect scripts / setup. Every param optional. */
+  ExamCentre: { tab?: "today" | "papers" | "collect" | "setup"; examId?: string; dateKey?: string } | undefined;
   /** Setup tab: who counts the scripts teachers hand back (setExamScriptReceiver). */
   ExamScriptReceiver: { examId: string };
   /** Setup tab: the exam's grade scale (read-only table). */

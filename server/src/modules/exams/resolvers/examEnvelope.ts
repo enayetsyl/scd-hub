@@ -58,7 +58,7 @@ StudentRef.implement({
   }),
 });
 
-const RoomRef = builder.objectRef<EnvelopeRoomStatusShape>("ExamEnvelopeHandoverRoom");
+export const RoomRef = builder.objectRef<EnvelopeRoomStatusShape>("ExamEnvelopeHandoverRoom");
 RoomRef.implement({
   description: "One exam room's envelope chain: given -> accepted -> scripts back -> accepted.",
   fields: (t) => ({

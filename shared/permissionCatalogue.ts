@@ -333,6 +333,7 @@ export const FEATURE_CATALOGUE = {
       view: { en: "View the custody chain", bn: "খাতা ও প্রশ্নের হস্তান্তর দেখা", desc: "Handover log, per-paper balance, exceptions", teacher: true, office: true, flags: [] },
       hand_over: { en: "Record a handover", bn: "খাতা বা প্রশ্ন হস্তান্তর নথিভুক্ত করা", desc: "Record what was handed to whom with a count; cancel own unacknowledged handover", teacher: true, office: true, flags: [] },
       acknowledge: { en: "Acknowledge a handover", bn: "হস্তান্তর গ্রহণ স্বীকার করা", desc: "Confirm or dispute the count of a handover addressed to me", teacher: true, office: true, flags: [] },
+      papers_out: { en: "Record question papers handed out", bn: "পরীক্ষা কক্ষে প্রশ্নপত্র বিতরণ লেখা", desc: "Exam centre: how many question papers were handed out in a room and when — the room's own invigilator, or the Office for any room", teacher: true, office: true, flags: [] },
     },
   },
   // Exam paper bank (D-#1030–#1034, docs/prd-exam-paper-bank.md): another branch's past papers to

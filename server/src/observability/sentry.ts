@@ -205,6 +205,8 @@ export const EXPECTED_ERROR_NAMES: ReadonlySet<string> = new Set([
   "ExamSeatPlanError",
   "ExamScriptError",
   "ExamPaperPdfError",
+  // Exam-day area পরীক্ষা কেন্দ্র (D-#1732): not your room, a future day, a bad count or time — a person's input.
+  "ExamCentreError",
   // Exam cycle EX-1..EX-9 (D-#375–#382): components not summing to 100, a locked paper, not on
   // duty, a custody count that does not balance — a person's input, never a fault.
   "ExamError",
