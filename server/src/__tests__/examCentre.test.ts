@@ -26,7 +26,17 @@ import { acknowledgeEnvelopeReturn, giveEnvelope, returnRoomScripts } from "../m
 import { examCentreDay, recordExamPapersOut, scriptsExpectedOf } from "../modules/exams/services/ExamCentreService";
 import { examSeatPlans, importExamSeatPlans, renameExamRoom } from "../modules/exams/services/ExamSeatPlanService";
 
-const lib = require("../../../app/src/lib/examCentre") as typeof import("../../../app/src/lib/examCentre");
+// Typed inline (not `typeof import`) so the server typecheck never pulls app files under its rootDir.
+const lib = require("../../../app/src/lib/examCentre") as {
+  centreAccess: (can: (p: string) => boolean) => any;
+  centreTiles: (rooms: any[]) => any;
+  defaultCentreDay: (...a: any[]) => any;
+  fullyCollected: (room: any) => boolean;
+  papersState: (room: any) => any;
+  resolveCentreTab: (...a: any[]) => any;
+  scriptsState: (room: any) => any;
+  timeSpan: (r: any) => string;
+};
 
 jest.setTimeout(120_000);
 

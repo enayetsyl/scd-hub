@@ -3,7 +3,21 @@
  * first, and the two status chips of a room (question papers handed out, scripts collected). No React, no urql —
  * the server tests load this file directly (see examCentre.test.ts).
  */
-import type { CentreRoomT } from "../graphql/examCentre";
+/**
+ * The room fields these helpers read. Declared here, not imported from ../graphql, so the server tests can load
+ * this file without pulling urql / app graphql files into the server typecheck (rootDir). `CentreRoomT` (graphql) fits it.
+ */
+export interface CentreRoomLike {
+  start: string;
+  end: string;
+  seated: number;
+  present: number;
+  absent: number;
+  papersNeeded: number;
+  scriptsExpected: number;
+  papersOut: { count: number } | null;
+  chain: { scriptsBack: { status: string; declared: number; counted: number | null } | null };
+}
 
 export type CentreTab = "today" | "papers" | "collect" | "setup";
 export const CENTRE_TABS: CentreTab[] = ["today", "papers", "collect", "setup"];
@@ -44,7 +58,7 @@ export function defaultCentreDay(days: string[], today: string): string {
 export type PapersState = { kind: "none" } | { kind: "ok" } | { kind: "extra"; n: number } | { kind: "short"; n: number };
 
 /** Question papers: not handed out / matches the seats / n extra / n short. */
-export function papersState(room: Pick<CentreRoomT, "papersOut" | "papersNeeded">): PapersState {
+export function papersState(room: Pick<CentreRoomLike, "papersOut" | "papersNeeded">): PapersState {
   if (!room.papersOut) return { kind: "none" };
   const d = room.papersOut.count - room.papersNeeded;
   return d === 0 ? { kind: "ok" } : d > 0 ? { kind: "extra", n: d } : { kind: "short", n: -d };
@@ -60,7 +74,7 @@ export type ScriptsState =
   | { kind: "disputed" };
 
 /** Scripts collected: judged on the Office's own count once there is one, else on what was handed in. */
-export function scriptsState(room: Pick<CentreRoomT, "chain" | "scriptsExpected">): ScriptsState {
+export function scriptsState(room: Pick<CentreRoomLike, "chain" | "scriptsExpected">): ScriptsState {
   const s = room.chain.scriptsBack;
   if (!s) return { kind: "none" };
   if (s.status === "DISPUTED") return { kind: "disputed" };
@@ -70,7 +84,7 @@ export function scriptsState(room: Pick<CentreRoomT, "chain" | "scriptsExpected"
 }
 
 /** A room whose scripts are all counted at the Office. */
-export const fullyCollected = (room: Pick<CentreRoomT, "chain" | "scriptsExpected">): boolean => scriptsState(room).kind === "done";
+export const fullyCollected = (room: Pick<CentreRoomLike, "chain" | "scriptsExpected">): boolean => scriptsState(room).kind === "done";
 
 export interface CentreTiles {
   rooms: number;
@@ -80,7 +94,7 @@ export interface CentreTiles {
   collected: number;
 }
 
-export function centreTiles(rooms: CentreRoomT[]): CentreTiles {
+export function centreTiles(rooms: CentreRoomLike[]): CentreTiles {
   return {
     rooms: rooms.length,
     seated: rooms.reduce((a, r) => a + r.seated, 0),
@@ -91,9 +105,9 @@ export function centreTiles(rooms: CentreRoomT[]): CentreTiles {
 }
 
 /** "10:00–12:00", or "" when the routine has no time for the room. */
-export const timeSpan = (r: Pick<CentreRoomT, "start" | "end">): string => (r.start ? (r.end ? `${r.start}–${r.end}` : r.start) : "");
+export const timeSpan = (r: Pick<CentreRoomLike, "start" | "end">): string => (r.start ? (r.end ? `${r.start}–${r.end}` : r.start) : "");
 
 /** Tab badge counts: rooms still without question papers / without all scripts counted. */
-export function centreBadges(rooms: CentreRoomT[]): { papers: number; collect: number } {
+export function centreBadges(rooms: CentreRoomLike[]): { papers: number; collect: number } {
   return { papers: rooms.filter((r) => !r.papersOut).length, collect: rooms.filter((r) => !fullyCollected(r)).length };
 }
