@@ -6,9 +6,12 @@
  * An "absent" difference asks whether the student sat the exam (the checker's marks then count) or
  * stays absent. A paper cannot be tabulated while one is open.
  *
+ * One student per page (owner 22 Dec 2026): only the current student's differences show; when the last one
+ * is decided that student drops out of "শুধু বাকি" and the next student appears. "সব" pages through all students.
+ *
  * Needs `exam_results:assign`; the server is the gate.
  */
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useMutation, useQuery } from "urql";
@@ -48,9 +51,20 @@ export default function ExamCheckDifferencesScreen({ route }: Props): React.Reac
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pos, setPos] = useState(0);
 
   const all = q.data?.examCheckDifferences ?? [];
-  const list = openOnly ? all.filter((d) => d.open) : all;
+  // Group by student, keeping the server's order; one student is shown at a time.
+  const students = useMemo(() => {
+    const src = openOnly ? all.filter((d) => d.open) : all;
+    const map = new Map<string, CheckDifferenceT[]>();
+    for (const d of src) map.set(d.studentId, [...(map.get(d.studentId) ?? []), d]);
+    return [...map.values()];
+  }, [all, openOnly]);
+  const at = Math.min(pos, Math.max(0, students.length - 1));
+  const list = students[at] ?? [];
+  const head = list[0];
+  const openHere = list.filter((d) => d.open).length;
 
   async function onDecide(d: CheckDifferenceT, vars: { mark?: number; present?: boolean; dismiss?: boolean }): Promise<void> {
     setError(null); setOk(null);
@@ -98,9 +112,27 @@ export default function ExamCheckDifferencesScreen({ route }: Props): React.Reac
       {q.error ? <Notice message={friendlyError(q.error)} tone="danger" /> : null}
 
       <View style={{ flexDirection: "row", gap: space(2) }}>
-        <Chip label={STR.dfOpenOnly} selected={openOnly} onPress={() => setOpenOnly(true)} />
-        <Chip label={STR.dfAll} selected={!openOnly} onPress={() => setOpenOnly(false)} />
+        <Chip label={STR.dfOpenOnly} selected={openOnly} onPress={() => { setOpenOnly(true); setPos(0); }} />
+        <Chip label={STR.dfAll} selected={!openOnly} onPress={() => { setOpenOnly(false); setPos(0); }} />
       </View>
+
+      {head ? (
+        <Card>
+          <Body style={{ fontWeight: "700" }}>{head.name}</Body>
+          <Muted>
+            {head.schoolId} · {STR.dfStudent} {bnNum(at + 1)} / {bnNum(students.length)} · {STR.dfOpenHere}: {bnNum(openHere)}
+          </Muted>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
+            <Button title={STR.dfPrevStudent} variant="secondary" onPress={() => { setOk(null); setPos(at - 1); }} disabled={busy || at === 0} />
+            <Button
+              title={STR.dfNextStudent}
+              variant="secondary"
+              onPress={() => { setOk(null); setPos(at + 1); }}
+              disabled={busy || at >= students.length - 1}
+            />
+          </View>
+        </Card>
+      ) : null}
 
       {list.length === 0 ? (
         <Card>
@@ -114,11 +146,10 @@ export default function ExamCheckDifferencesScreen({ route }: Props): React.Reac
             <Card key={k}>
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space(2) }}>
                 <View style={{ flexShrink: 1 }}>
-                  <Body style={{ fontWeight: "700" }}>{d.name}</Body>
-                  <Muted>
-                    {d.schoolId} · {d.key === "__total" ? STR.ckTotalBox : d.label}
+                  <Body style={{ fontWeight: "700" }}>
+                    {d.key === "__total" ? STR.ckTotalBox : d.label}
                     {d.maxMarks !== null ? ` (${bnNum(d.maxMarks)})` : ""}
-                  </Muted>
+                  </Body>
                 </View>
                 <Badge text={d.open ? STR.dfOpen : STR.dfDecided} tone={d.open ? "warn" : "ok"} />
               </View>
