@@ -2,7 +2,7 @@
  * reportCardTranscriptPdf — the printed "Academic Transcript" (owner 23 Dec 2026).
  *
  * One A4 page per student: decorative border, faint watermark, logo, title, student block,
- * grades reference, the results table, comment box and the signature line. English labels, as
+ * grades reference, the results table and the signature line. English labels, as
  * the cards the school already issues. A component a subject does not have prints "N/A"
  * (never blank); an absent one prints "Abs". Quran and Arabic show their marks but are not in
  * the GPA (see reportCardMath).
@@ -13,6 +13,7 @@ import PDFDocument from "pdfkit";
 import * as fs from "fs";
 import * as path from "path";
 import { GRADE_LETTER_DISPLAY, type GradeLetter } from "@scd/shared";
+import { roundMark } from "./reportCardMath";
 import type { ReportCard } from "./services/ReportCardService";
 
 // src/modules/exams → server/assets (the same assets dir pdfRenderer.ts finds its fonts in,
@@ -35,6 +36,22 @@ const COMPONENT_ORDER = ["CT", "ADAB", "ORAL", "FINAL"] as const;
 export const subjectNameEn = (code: string): string => SUBJECT_EN[code.toUpperCase()] ?? code;
 export const letterText = (l: string | null | undefined): string => (l ? GRADE_LETTER_DISPLAY[l as GradeLetter] ?? l : "");
 const num = (v: number | null | undefined): string => (v === null || v === undefined ? "" : String(Math.round(v * 100) / 100));
+/** Printed marks are whole numbers; subject totals arrive whole already (reportCardMath, D-#1734). */
+const mark = (v: number | null | undefined): string => (v === null || v === undefined ? "" : String(roundMark(v)));
+
+/**
+ * A row's component marks as whole numbers that still add up to its rounded total: when
+ * rounding each part on its own would miss it (17.5 + 60.5 = 78), the largest part takes the difference.
+ */
+function wholeParts(cells: ReportCard["rows"][number]["cells"], obtained: number | null): Map<string, number> {
+  const parts = cells.filter((c) => !c.absent && c.value !== null).map((c) => ({ key: c.component as string, exact: c.value as number, shown: roundMark(c.value as number) }));
+  const exactSum = parts.reduce((a, c) => a + c.exact, 0);
+  if (parts.length && obtained !== null && roundMark(exactSum) === roundMark(obtained)) {
+    const diff = roundMark(obtained) - parts.reduce((a, c) => a + c.shown, 0);
+    parts.reduce((a, c) => (c.exact > a.exact ? c : a)).shown += diff;
+  }
+  return new Map(parts.map((c) => [c.key, c.shown]));
+}
 
 export interface TranscriptRow {
   name: string;
@@ -65,7 +82,9 @@ export function buildTranscriptModel(card: ReportCard): TranscriptModel {
   };
   const ordered = card.rows.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r.subject) - rank(b.r.subject) || a.i - b.i).map((x) => x.r);
   const keys = COMPONENT_ORDER.filter((c) => ordered.some((r) => r.cells.some((x) => x.component === c)));
-  const rows: TranscriptRow[] = ordered.map((r) => ({
+  const rows: TranscriptRow[] = ordered.map((r) => {
+    const parts = wholeParts(r.cells, r.obtained);
+    return {
     name: subjectNameEn(r.subject),
     level: r.level ?? null,
     fullMarks: num(r.fullMarks),
@@ -73,13 +92,14 @@ export function buildTranscriptModel(card: ReportCard): TranscriptModel {
       const cell = r.cells.find((x) => x.component === k);
       if (!cell) return "N/A";
       if (cell.absent) return "Abs";
-      return cell.value === null ? "N/A" : num(cell.value);
+      return cell.value === null ? "N/A" : String(parts.get(k));
     }),
-    obtained: num(r.obtained),
-    highest: num(r.highest),
+    obtained: mark(r.obtained),
+    highest: mark(r.highest),
     point: num(r.point),
     letter: letterText(r.letter),
-  }));
+    };
+  });
   const failNote = card.totals.failedBySubject
     ? `GPA is 0.00 because of grade F in: ${card.totals.failedSubjects.map(subjectNameEn).join(", ")}.`
     : null;
@@ -89,7 +109,7 @@ export function buildTranscriptModel(card: ReportCard): TranscriptModel {
     rows,
     total: {
       fullMarks: num(card.totals.totalFullMarks),
-      obtained: num(card.totals.totalObtained),
+      obtained: mark(card.totals.totalObtained),
       gpa: card.totals.gpa.toFixed(2),
       letter: letterText(card.totals.letter),
     },
@@ -144,11 +164,14 @@ function drawPage(doc: PDFKit.PDFDocument, card: ReportCard, schoolLogo: boolean
   const width = W - mm(56);
   let y = mm(30);
 
-  // Logo + title + badge.
-  if (schoolLogo && fs.existsSync(WATERMARK_PNG)) doc.image(WATERMARK_PNG, left, y, { width: mm(28), height: mm(28) });
-  doc.font("Helvetica-Bold").fontSize(18).fillColor(INK).text(card.profile.schoolName, left + mm(34), y + mm(6), { width: width - mm(34), align: "center" });
+  // Logo at the left; title + badge centred on the PAGE, not on the space beside the logo
+  // (owner 23 Dec 2026). The title box keeps the logo's width free on both sides.
+  const logo = mm(24);
+  if (schoolLogo && fs.existsSync(WATERMARK_PNG)) doc.image(WATERMARK_PNG, left, y + mm(2), { width: logo, height: logo });
+  const titleX = left + logo + mm(3);
+  doc.font("Helvetica-Bold").fontSize(16).fillColor(INK).text(card.profile.schoolName, titleX, y + mm(6.5), { width: W - 2 * titleX, align: "center" });
   const badgeW = mm(40);
-  const badgeX = left + mm(34) + (width - mm(34) - badgeW) / 2;
+  const badgeX = (W - badgeW) / 2;
   const badgeY = y + mm(16);
   doc.save().roundedRect(badgeX, badgeY, badgeW, mm(6.5), 2).fillAndStroke("#1a5aa6", "#0d3d78").restore();
   doc.font("Helvetica-Bold").fontSize(10).fillColor("#ffffff").text("Academic Transcript", badgeX, badgeY + mm(1.6), { width: badgeW, align: "center" });
@@ -160,18 +183,25 @@ function drawPage(doc: PDFKit.PDFDocument, card: ReportCard, schoolLogo: boolean
   const keyW = mm(19);
   const valW = (siW - 2 * keyW) / 2;
   cell(doc, "Student Information", left, y, siW, rowH, { bold: true });
-  const info: [string, string, boolean, string, string][] = [
-    ["ID", card.student.schoolId, true, "Branch", card.profile.branch],
-    ["Name", card.student.name, true, "Shift", card.profile.shift],
-    ["Session", card.session, false, "Class", model.classLabel],
-  ];
-  info.forEach(([k1, v1, bold1, k2, v2], i) => {
-    const ry = y + rowH * (i + 1);
+  // No Shift on the printed card; the name has the full row so a long one stays inside its
+  // cell, and shrinks if it still does not fit on one line (owner 23 Dec 2026).
+  const pairRow = (ry: number, k1: string, v1: string, bold1: boolean, k2: string, v2: string) => {
     cell(doc, k1, left, ry, keyW, rowH, { bold: true, align: "left" });
     cell(doc, v1, left + keyW, ry, valW, rowH, { bold: bold1, size: bold1 ? 10 : 9, align: "left" });
     cell(doc, k2, left + keyW + valW, ry, keyW, rowH, { bold: true, align: "left" });
     cell(doc, v2, left + 2 * keyW + valW, ry, valW, rowH, { align: "left" });
-  });
+  };
+  pairRow(y + rowH, "ID", card.student.schoolId, true, "Branch", card.profile.branch);
+  const nameW = siW - keyW;
+  let nameSize = 10;
+  setFont(doc, card.student.name, true, nameSize);
+  while (nameSize > 6 && doc.widthOfString(card.student.name) > nameW - 8) {
+    nameSize -= 0.5;
+    doc.fontSize(nameSize);
+  }
+  cell(doc, "Name", left, y + rowH * 2, keyW, rowH, { bold: true, align: "left" });
+  cell(doc, card.student.name, left + keyW, y + rowH * 2, nameW, rowH, { bold: true, size: nameSize, align: "left" });
+  pairRow(y + rowH * 3, "Session", card.session, false, "Class", model.classLabel);
 
   const grW = mm(39);
   const grX = left + width - grW;
@@ -226,16 +256,8 @@ function drawPage(doc: PDFKit.PDFDocument, card: ReportCard, schoolLogo: boolean
     y = doc.y;
   }
 
-  // Comment box + signature.
-  y += mm(10);
-  const cmH = mm(24);
-  doc.lineWidth(1.6).strokeColor(INK).rect(left, y, width, cmH).stroke();
-  doc.font("Helvetica-Bold").fontSize(9).fillColor(INK).text("Comment from School:", left + mm(3), y + mm(2.5), { width: width - mm(6) });
-  if (card.comment) {
-    setFont(doc, card.comment, false, 9);
-    doc.text(card.comment, left + mm(3), doc.y + mm(1.5), { width: width - mm(6), height: cmH - mm(9) });
-  }
-  y += cmH + mm(16);
+  // Signature (no comment box on the printed card — owner 23 Dec 2026).
+  y += mm(30);
   const sigW = mm(45);
   const sigX = left + width - sigW - mm(2);
   doc.lineWidth(0.4).strokeColor(LINE).moveTo(sigX, y).lineTo(sigX + sigW, y).stroke();

@@ -25,6 +25,7 @@ import {
   computeSubjectRow,
   computeTotals,
   highestBySubject,
+  roundMark,
   type CardTotals,
   type GradeBandLike,
   type SubjectRow,
@@ -100,10 +101,10 @@ export function quranOf(
 ): OverviewQuran | null {
   if (!result || result.sittings === 0) return null;
   const letter =
-    result.mark !== null && result.fullMarks > 0 ? bandFor(scale, (result.mark / result.fullMarks) * 100).letter : null;
+    result.mark !== null && result.fullMarks > 0 ? bandFor(scale, (roundMark(result.mark) / result.fullMarks) * 100).letter : null;
   return {
     fullMarks: result.fullMarks,
-    mark: result.mark,
+    mark: result.mark === null ? null : roundMark(result.mark),
     absent: result.absent,
     letter,
     waiting: result.mark === null && !result.absent,

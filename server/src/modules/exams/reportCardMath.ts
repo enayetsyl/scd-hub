@@ -9,6 +9,10 @@
  * GPA = mean of the points of the GENERAL subjects only. An F in a general subject forces the
  * whole card to 0.00 / F; an F in Quran or Arabic never does. Quran and Arabic rows still
  * show their marks, point and letter, and their marks stay in the Total row.
+ *
+ * Owner ruling 23 Dec 2026 (D-#1734): a subject's total is a WHOLE number, .5 up, and the grade
+ * comes from that whole number (79.5 → 80 → A+). Total, highest and GPA follow from it. The
+ * component marks behind it stay as entered.
  */
 import type { GradeLetter } from "@scd/shared";
 
@@ -71,21 +75,28 @@ export function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-/** One subject row. `percent` is obtained/fullMarks — for a well-formed paper fullMarks is
+/** A mark as a whole number, .5 up. The epsilon absorbs float sums (17.7 + 61.8 = 79.49999…). */
+export function roundMark(n: number): number {
+  return Math.floor(n + 0.5 + 1e-9);
+}
+
+/** One subject row. `obtained` and `highest` become whole numbers here. `percent` is obtained/fullMarks — for a well-formed paper fullMarks is
  *  100, so the percentage and the obtained mark coincide, exactly as on the card. */
 export function computeSubjectRow(
   input: SubjectRowInput,
   scale: readonly GradeBandLike[],
   highest: number | null = null,
 ): SubjectRow {
-  const percent = input.fullMarks > 0 ? (input.obtained / input.fullMarks) * 100 : 0;
+  const obtained = roundMark(input.obtained);
+  const percent = input.fullMarks > 0 ? (obtained / input.fullMarks) * 100 : 0;
   const band = bandFor(scale, percent);
   return {
     ...input,
+    obtained,
     percent: round2(percent),
     point: band.point,
     letter: band.letter,
-    highest,
+    highest: highest === null ? null : roundMark(highest),
   };
 }
 
