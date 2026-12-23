@@ -20,6 +20,7 @@ import { holdersOf } from "../../access-control/services/holders";
 import { ExamError } from "./ExamService";
 import { Student } from "../../foundation/models/Student";
 import { GuardianLink } from "../../foundation/models/GuardianLink";
+import { Guardian } from "../../foundation/models/Guardian";
 
 async function notifyQuietly(fn: () => Promise<unknown>): Promise<void> {
   try {
@@ -108,16 +109,21 @@ export const examResultDedupeKey = (examId: string, studentId: string, guardianI
 export async function notifyGuardiansOfResults(exam: IExam): Promise<number> {
   const classIds = await ExamPaper.distinct("classId", { examId: exam._id });
   if (!classIds.length) return 0;
-  const students = await Student.find({ classId: { $in: classIds }, active: true }).select("_id name");
+  const students = await Student.find({ classId: { $in: classIds }, active: true }).select("_id name nameBn");
   if (!students.length) return 0;
   const links = await GuardianLink.find({ studentId: { $in: students.map((s) => s._id) }, active: { $ne: false } }).select(
     "guardianId studentId",
   );
-  const nameOf = new Map(students.map((s) => [s._id.toString(), s.name]));
+  const nameOf = new Map(students.map((s) => [s._id.toString(), s.nameBn?.trim() || s.name]));
+  // An inactive guardian account is not told (the link can outlive a closed account).
+  const activeGuardians = new Set(
+    (await Guardian.find({ _id: { $in: links.map((l) => l.guardianId) }, active: { $ne: false } }).select("_id")).map((g) => g._id.toString()),
+  );
   let sent = 0;
   for (const l of links) {
     const studentId = l.studentId.toString();
     const guardianId = l.guardianId.toString();
+    if (!activeGuardians.has(guardianId)) continue;
     try {
       const r = await emit({
         recipientGuardianId: guardianId,

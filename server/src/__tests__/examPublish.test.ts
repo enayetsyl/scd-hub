@@ -15,6 +15,7 @@ const mockAudits: Array<Record<string, unknown>> = [];
 const mockNotifications: Array<Record<string, unknown>> = [];
 const mockStudents: Row[] = [];
 const mockLinks: Row[] = [];
+const mockGuardians: Row[] = [];
 let mockEmitFail = false;
 
 const idOf = (rv: unknown) =>
@@ -60,6 +61,12 @@ jest.mock("../modules/exams/models/ExamPaper", () => ({ ExamPaper: makeModel(moc
 jest.mock("../modules/foundation/models/Student", () => ({
   Student: (() => {
     const m = makeModel(mockStudents, "st");
+    return { ...m, find: (q: Record<string, unknown> = {}) => Object.assign(m.find(q), { select: () => m.find(q) }) };
+  })(),
+}));
+jest.mock("../modules/foundation/models/Guardian", () => ({
+  Guardian: (() => {
+    const m = makeModel(mockGuardians, "gd");
     return { ...m, find: (q: Record<string, unknown> = {}) => Object.assign(m.find(q), { select: () => m.find(q) }) };
   })(),
 }));
@@ -129,7 +136,7 @@ const seedPaper = (tabulated: boolean) =>
   });
 
 beforeEach(() => {
-  [mockExams, mockPapers, mockUsers, mockStudents, mockLinks].forEach((s) => (s.length = 0));
+  [mockExams, mockPapers, mockUsers, mockStudents, mockLinks, mockGuardians].forEach((s) => (s.length = 0));
   mockEmitFail = false;
   mockAudits.length = 0;
   mockNotifications.length = 0;
@@ -211,10 +218,11 @@ describe("B2. guardians are told when results are published (owner 23 Dec 2026)"
   const seedClass = () => {
     mockPapers.push({ _id: id("pp-a"), examId: id(EXAM), classId: id("cls-1"), tabulatedAt: new Date() });
     mockStudents.push(
-      { _id: id("st-1"), name: "Kid One", classId: id("cls-1"), active: true },
+      { _id: id("st-1"), name: "Kid One", nameBn: "কিড ওয়ান", classId: id("cls-1"), active: true },
       { _id: id("st-2"), name: "Kid Two", classId: id("cls-1"), active: true },
       { _id: id("st-9"), name: "Other Class", classId: id("cls-9"), active: true },
     );
+    for (const g of ["g-1", "g-2", "g-3", "g-4"]) mockGuardians.push({ _id: id(g), active: true });
     mockLinks.push(
       { _id: id("l1"), studentId: id("st-1"), guardianId: id("g-1"), active: true },
       { _id: id("l2"), studentId: id("st-1"), guardianId: id("g-2"), active: true },
@@ -233,10 +241,22 @@ describe("B2. guardians are told when results are published (owner 23 Dec 2026)"
     expect(sent).toHaveLength(3); // g-1 x st-1, g-2 x st-1, g-1 x st-2; not the ended link, not another class
     const first = sent.find((n) => n.recipientGuardianId === "g-2")!;
     expect(first.titleBn).toBe("ফলাফল প্রকাশিত হয়েছে");
-    expect(first.bodyBn).toBe("Half Yearly-Sylhet — Kid One-এর ফলাফল দেখুন।");
+    expect(first.bodyBn).toBe("Half Yearly-Sylhet — কিড ওয়ান-এর ফলাফল দেখুন।");
     expect(first.refs).toEqual({ examId: EXAM, studentId: "st-1" });
     expect(sent.map((n) => n.recipientGuardianId)).not.toContain("g-3");
     expect(sent.map((n) => n.recipientGuardianId)).not.toContain("g-4");
+  });
+
+  test("an inactive guardian account is not told; the child's Bangla name is used, the English one when there is none", async () => {
+    seedExam({ submittedAt: new Date() });
+    seedClass();
+    mockGuardians.find((g) => g._id.toString() === "g-2")!.active = false;
+    await PS.approveExamResults(EXAM, ACTOR);
+    const to = results().map((n) => n.recipientGuardianId);
+    expect(to).not.toContain("g-2");
+    expect(to).toContain("g-1");
+    const two = results().find((n) => (n.refs as { studentId: string }).studentId === "st-2")!;
+    expect(two.bodyBn).toBe("Half Yearly-Sylhet — Kid Two-এর ফলাফল দেখুন।"); // no nameBn: falls back to name
   });
 
   test("a re-publish does not send again (dedupe per exam + child + guardian)", async () => {
