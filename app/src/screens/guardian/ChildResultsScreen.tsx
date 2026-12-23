@@ -42,8 +42,13 @@ export default function ChildResultsScreen({ route }: { route?: { params?: { stu
   });
   const cards = data?.guardianChildResults ?? [];
   const [pickedExam, setPickedExam] = React.useState<string | null>(null);
+  // A pick belongs to one child: switching child starts again from the notice's exam / the newest.
+  React.useEffect(() => {
+    setPickedExam(null);
+  }, [sid]);
   const examId = pickedExam ?? (deepExam && cards.some((c) => c.examId === deepExam) ? deepExam : cards[0]?.examId ?? null);
-  const card = cards.find((c) => c.examId === examId) ?? null;
+  // A picked exam this child has no card for never leaves the screen blank: show the newest.
+  const card = cards.find((c) => c.examId === examId) ?? cards[0] ?? null;
 
   return (
     <Screen padded={false}>
@@ -58,7 +63,7 @@ export default function ChildResultsScreen({ route }: { route?: { params?: { stu
         {cards.length > 1 ? (
           <ChipRow>
             {cards.map((c) => (
-              <Chip key={c.examId} label={c.examName} selected={c.examId === examId} onPress={() => setPickedExam(c.examId)} />
+              <Chip key={c.examId} label={c.examName} selected={c.examId === card?.examId} onPress={() => setPickedExam(c.examId)} />
             ))}
           </ChipRow>
         ) : null}

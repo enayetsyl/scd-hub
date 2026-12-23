@@ -14,7 +14,17 @@ const mockPapers: Row[] = [];
 const mockMarks: Row[] = [];
 const mockStudents: Row[] = [];
 let mockQuran: Array<Record<string, unknown>> = [];
+let mockPlan: { status: string; marksLockedAt: Date | null } | null = null;
 
+// The plan lookup honours the filter the service sends (status + locked), as Mongo would.
+jest.mock("../modules/quran-exam/models/QuranExamPlan", () => ({
+  QuranExamPlan: {
+    findOne: (q: { status?: string; marksLockedAt?: { $ne: null } }) => ({
+      select: async () =>
+        mockPlan && (!q.status || q.status === mockPlan.status) && (!q.marksLockedAt || mockPlan.marksLockedAt !== null) ? { _id: "plan" } : null,
+    }),
+  },
+}));
 jest.mock("../modules/exams/models/Exam", () => ({ Exam: { findById: async () => mockExam } }));
 jest.mock("../modules/exams/models/ExamPaper", () => ({ ExamPaper: { find: async () => mockPapers } }));
 jest.mock("../modules/exams/models/ExamMark", () => ({ ExamMark: { find: async () => mockMarks } }));
@@ -67,6 +77,7 @@ beforeEach(() => {
   for (const sid of ["s1", "s2", "s3", "s4"]) mockMarks.push(mark(sid, "p-ban", 90));
   mockMarks.push(mark("s1", "p-ara", 10)); // Arabic F for s1 — must not zero the GPA
   mockQuran = [];
+  mockPlan = { status: "PUBLISHED", marksLockedAt: new Date() };
 });
 
 describe("R4. Quran row from the Quran oral exam (Class 1-5)", () => {
@@ -123,5 +134,32 @@ describe("R4. Quran row from the Quran oral exam (Class 1-5)", () => {
     expect(card.totals.gpa).toBe(5); // Bangla 90 only
     expect(card.totals.totalObtained).toBe(90 + 10 + 5);
     expect(card.student.classLevel).toBe(4);
+  });
+});
+
+describe("R4 gate. only a PUBLISHED plan with locked marks reaches a card", () => {
+  test("a DRAFT plan gives no Quran row", async () => {
+    mockPlan = { status: "DRAFT", marksLockedAt: new Date() };
+    mockQuran = [q("s1", "Hifz 3", 30, 19)];
+    expect((await buildReportCard("ex1", "s1")).rows.some((r) => r.subject === "QURAN")).toBe(false);
+  });
+
+  test("a PUBLISHED plan whose marks are not locked gives no Quran row", async () => {
+    mockPlan = { status: "PUBLISHED", marksLockedAt: null };
+    mockQuran = [q("s1", "Hifz 3", 30, 19)];
+    expect((await buildReportCard("ex1", "s1")).rows.some((r) => r.subject === "QURAN")).toBe(false);
+  });
+
+  test("no plan at all gives no Quran row", async () => {
+    mockPlan = null;
+    mockQuran = [q("s1", "Hifz 3", 30, 19)];
+    expect((await buildReportCard("ex1", "s1")).rows.some((r) => r.subject === "QURAN")).toBe(false);
+  });
+
+  test("a sitting still scheduled (null mark, not absent) gives no row — Abs only when absent", async () => {
+    mockQuran = [q("s1", "Hifz 3", 30, null, false)];
+    const card = await buildReportCard("ex1", "s1");
+    expect(card.rows.some((r) => r.subject === "QURAN")).toBe(false);
+    expect(card.totals.totalFullMarks).toBe(200);
   });
 });
