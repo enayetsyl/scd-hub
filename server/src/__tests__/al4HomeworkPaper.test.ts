@@ -528,14 +528,15 @@ describe("AC-S1: today's substitute", () => {
       groupType: "section", groupId: new Types.ObjectId(sectionId), dayOfWeek: "SUN", periodNumber: 1, subject: "MATH", track: "general",
       teacherId: new Types.ObjectId(TEACHER_ID), effectiveFrom: new Date("2026-01-01"), active: true, createdBy: new Types.ObjectId(PRINCIPAL.userId),
     }]);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    // The school's day, whatever clock runs the test: between 00:00 and 06:00 in Dhaka UTC is a day behind.
+    const dhakaDay = new Date(Date.now() + 6 * 3600_000).toISOString().slice(0, 10);
+    const today = new Date(`${dhakaDay}T00:00:00+06:00`);
     await RoutineSubstitution.create({ slotId: slot!._id, date: today, coverTeacherId: new Types.ObjectId(SUB), absentTeacherId: new Types.ObjectId(TEACHER_ID), active: true, createdBy: new Types.ObjectId(PRINCIPAL.userId) });
     mockTeacher.mockResolvedValue(TEACHER_ID); // the subject teacher is the absent one
     const substitute = { userId: SUB, role: "TEACHER" as const };
     // a PAST paper (dated 2027-04-01) is out of reach even with an active cover today (item 6)
     await expect(paperDetail(paper.paperId, substitute)).rejects.toThrow(MasteryWorkError);
-    await MasteryPaper.updateOne({ _id: paper._id }, { $set: { date: new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`) } });
+    await MasteryPaper.updateOne({ _id: paper._id }, { $set: { date: new Date(`${dhakaDay}T00:00:00Z`) } });
     expect((await paperDetail(paper.paperId, substitute)).paper.paperId).toBe(paper.paperId); // reach: the paper of today
     await expect(paperDetail(paper.paperId, OTHER)).rejects.toThrow(MasteryWorkError); // another teacher: refused
     // an inactive substitution gives nothing; with the switch off the cover has no reach
