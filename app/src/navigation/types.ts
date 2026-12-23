@@ -314,6 +314,8 @@ export type GuardianHomeStackParamList = {
   /** LP-4 (D-#828): the classes the child missed while a lesson-plan session was taught. */
   /** GH-4: `studentId` = the notice's own child (optional only: this stack's param-less entry stays valid). */
   ChildMissedLessons: { studentId?: string } | undefined;
+  /** Published results (owner 23 Dec 2026). `studentId`/`examId`: the result notice opens that child and exam. */
+  ChildResults: { studentId?: string; examId?: string } | undefined;
 };
 export type GuardianHomeworkStackParamList = {
   // Optional deep-link params (D-#452 weekly digest): preselect the child and

@@ -32,6 +32,7 @@ import { LoadOlder } from "../../components/LoadOlder";
 import { ChildSwitcher } from "../../components/ChildSwitcher";
 import { useGuardianChild } from "../../state/GuardianChildContext";
 import { GuardianQuranExamCard } from "../../components/GuardianQuranExamCard";
+import { GuardianResultsCard } from "../../components/GuardianResultsCard";
 import { useRecordView } from "../../lib/useRecordView";
 import { countNewResults } from "../../lib/childClassTests";
 import { UpcomingClassTestsCard, ClassTestResultRow } from "../../components/ChildClassTestCards";
@@ -387,6 +388,8 @@ export default function GuardianHomeScreen({ route }: { route?: { params?: { stu
         <GuardianMeetingResultCard />
         {/* Quran oral exam (D-#877): the child's sittings from publish to the last day. */}
         <GuardianQuranExamCard studentId={selected?.studentId ?? null} />
+        {/* Published exam results (owner 23 Dec 2026): only when the child has one. */}
+        <GuardianResultsCard studentId={selected?.studentId ?? null} onOpen={() => nav.navigate("ChildResults")} />
 
         <QueryGate
           results={[

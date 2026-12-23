@@ -10746,9 +10746,12 @@ export interface ExamReportRowT {
   obtained: number;
   fullMarks: number;
   percent: number;
-  point: number;
-  letter: string;
+  /** Null only on an absent Quran-exam row (no grade). */
+  point: number | null;
+  letter: string | null;
   highest: number | null;
+  /** Quran level on a Quran-exam row ("Hifz 3", "Nazira"), else null. */
+  level: string | null;
 }
 
 export interface ExamReportTotalsT {
@@ -10779,7 +10782,7 @@ export interface ExamReportCardT {
 const REPORT_CARD_FIELDS = `
   examId examName term session studentId studentSchoolId studentName branch shift
   rows {
-    paperId subject obtained fullMarks percent point letter highest
+    paperId subject obtained fullMarks percent point letter highest level
     cells { component value absent }
   }
   totals { totalObtained totalFullMarks gpa letter failedBySubject failedSubjects }
@@ -10792,6 +10795,25 @@ export const EXAM_REPORT_CARD_QUERY = gql<
 >`
   query ExamReportCard($examId: String!, $studentId: String!) {
     examReportCard(examId: $examId, studentId: $studentId) { ${REPORT_CARD_FIELDS} }
+  }
+`;
+
+/** Guardian plane: the linked child's cards for every PUBLISHED exam, newest first. */
+export const GUARDIAN_CHILD_RESULTS_QUERY = gql<
+  { guardianChildResults: ExamReportCardT[] },
+  { studentId: string }
+>`
+  query GuardianChildResults($studentId: String!) {
+    guardianChildResults(studentId: $studentId) { ${REPORT_CARD_FIELDS} }
+  }
+`;
+
+export const GUARDIAN_RESULTS_AVAILABLE_QUERY = gql<
+  { guardianResultsAvailable: boolean },
+  { studentId: string }
+>`
+  query GuardianResultsAvailable($studentId: String!) {
+    guardianResultsAvailable(studentId: $studentId)
   }
 `;
 

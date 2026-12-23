@@ -14,9 +14,12 @@ import { ExamMark } from "../models/ExamMark";
 import { ExamReportComment } from "../models/ExamReportComment";
 import { Student } from "../../foundation/models/Student";
 import { AcademicYear } from "../../foundation/models/AcademicYear";
+import { Class } from "../../foundation/models/Class";
 import { componentValueOf } from "./ExamMarkService";
 import { ExamError } from "./ExamService";
 import { writeAudit } from "../../platform/services/AuditService";
+import { quranExamResults, type QuranExamStudentResultShape } from "../../quran-exam/services/QuranExamService";
+import type { GradeLetter } from "@scd/shared";
 import {
   computeSubjectRow,
   computeTotals,
@@ -47,9 +50,14 @@ export interface ComponentCell {
   absent: boolean;
 }
 
-export interface ReportSubjectRow extends SubjectRow {
+/** `point`/`letter` are null only for a Quran-exam row whose student was absent (no grade). */
+export interface ReportSubjectRow extends Omit<SubjectRow, "point" | "letter"> {
+  point: number | null;
+  letter: GradeLetter | null;
   paperId: string;
   cells: ComponentCell[];
+  /** Quran level of a Quran-exam row ("Hifz 1", "Nazira", "Qaida"); null for every other row. */
+  level?: string | null;
 }
 
 export interface ReportCard {
@@ -66,8 +74,53 @@ export interface ReportCard {
   publishedAt: string | null;
 }
 
-/** Build one student's card. Pure assembly on top of `reportCardMath`. */
-export async function buildReportCard(examId: string, studentId: string): Promise<ReportCard> {
+/** The Quran oral exam stores "Najera"; the cards print "Nazira" (owner 23 Dec 2026). */
+export const quranLevelLabel = (level: string): string => (level === "Najera" ? "Nazira" : level);
+
+/** Quran-exam results of one class, with each level's class maximum — ONE read per call. */
+export interface ClassQuranResults {
+  byStudent: Map<string, QuranExamStudentResultShape>;
+  highestByLevel: Map<string, number>;
+}
+
+export async function loadClassQuranResults(examId: string, classId: Types.ObjectId): Promise<ClassQuranResults> {
+  const empty: ClassQuranResults = { byStudent: new Map(), highestByLevel: new Map() };
+  let all: QuranExamStudentResultShape[];
+  try {
+    all = await quranExamResults(examId);
+  } catch {
+    return empty; // no Quran plan for this exam
+  }
+  if (!all.length) return empty;
+  const inClass = await Student.find({ _id: { $in: all.map((r) => r.studentId) }, classId }).select("_id");
+  const ids = new Set(inClass.map((s) => s._id.toString()));
+  for (const r of all) {
+    if (!ids.has(r.studentId)) continue;
+    empty.byStudent.set(r.studentId, r);
+    if (r.mark !== null && !r.absent) {
+      const cur = empty.highestByLevel.get(r.level);
+      if (cur === undefined || r.mark > cur) empty.highestByLevel.set(r.level, r.mark);
+    }
+  }
+  return empty;
+}
+
+/** The QURAN row of a student with no QURAN paper (Class 1–5), from the Quran oral exam. */
+function quranExamRow(r: QuranExamStudentResultShape, scale: GradeBandLike[], quran: ClassQuranResults): ReportSubjectRow {
+  const highest = quran.highestByLevel.get(r.level) ?? null;
+  const level = quranLevelLabel(r.level);
+  if (r.mark === null || r.absent) {
+    return {
+      subject: "QURAN", obtained: 0, fullMarks: r.fullMarks, percent: 0, point: null, letter: null, highest,
+      paperId: "", level, cells: [{ component: "ORAL", value: null, absent: true }],
+    };
+  }
+  const base = computeSubjectRow({ subject: "QURAN", obtained: r.mark, fullMarks: r.fullMarks }, scale, highest);
+  return { ...base, paperId: "", level, cells: [{ component: "ORAL", value: r.mark, absent: false }] };
+}
+
+/** Build one student's card. Pure assembly on top of `reportCardMath`. `quran` may be preloaded by a class bundle. */
+export async function buildReportCard(examId: string, studentId: string, quran?: ClassQuranResults): Promise<ReportCard> {
   const exam = await Exam.findById(examId);
   if (!exam) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
   const student = await Student.findById(studentId);
@@ -123,9 +176,17 @@ export async function buildReportCard(examId: string, studentId: string): Promis
     return { ...base, paperId: paper._id.toString(), cells };
   });
 
+  // R4: a student with no QURAN paper (Class 1–5) gets a row from the Quran oral exam, if sat.
+  if (!rows.some((r) => r.subject === "QURAN")) {
+    const q = quran ?? (await loadClassQuranResults(examId, student.classId));
+    const mine = q.byStudent.get(student._id.toString());
+    if (mine) rows.push(quranExamRow(mine, scale, q));
+  }
+
   const totals = computeTotals(rows, scale, exam.failRule);
   const commentRow = await ExamReportComment.findOne({ examId: exam._id, studentId: student._id });
   const year = await AcademicYear.findById(exam.academicYearId);
+  const cls = await Class.findById(student.classId).select("level");
 
   return {
     examId: exam._id.toString(),
@@ -136,7 +197,7 @@ export async function buildReportCard(examId: string, studentId: string): Promis
       id: student._id.toString(),
       schoolId: student.schoolId,
       name: student.name,
-      classLevel: null,
+      classLevel: cls?.level ?? null,
     },
     profile: SCHOOL_PROFILE,
     gradeScale: scale,
@@ -151,8 +212,9 @@ export async function buildReportCard(examId: string, studentId: string): Promis
 export async function buildClassReportCards(examId: string, classId: string): Promise<ReportCard[]> {
   const roster = await Student.find({ classId: new Types.ObjectId(classId), active: true });
   const cards: ReportCard[] = [];
+  const quran = await loadClassQuranResults(examId, new Types.ObjectId(classId));
   for (const s of roster) {
-    cards.push(await buildReportCard(examId, s._id.toString()));
+    cards.push(await buildReportCard(examId, s._id.toString(), quran));
   }
   // Printed order is by the school id shown in the ID column.
   return cards.sort((a, b) => a.student.schoolId.localeCompare(b.student.schoolId));

@@ -12,9 +12,8 @@ import type { Router, Request, Response } from "express";
 import { Router as createRouter } from "express";
 import { callerHasPermission } from "@scd/shared";
 import { buildContext } from "../../../context";
-import { markdownToPdf } from "../../../routes/pdfRenderer";
 import { buildReportCard, buildClassReportCards } from "../services/ReportCardService";
-import { buildReportCardMarkdown, buildClassBundleMarkdown } from "../services/ReportCardSheetService";
+import { renderTranscriptPdf } from "../reportCardTranscriptPdf";
 import { isGuardianVisible } from "../services/ExamPublishService";
 import { Exam } from "../models/Exam";
 import { assertGuardianOfStudent } from "../../../middleware/authz";
@@ -63,9 +62,7 @@ reportCardPdfRouter.get("/:examId/:studentId", async (req: Request, res: Respons
 
   try {
     const card = await buildReportCard(examId, studentId);
-    const pdf = await markdownToPdf(buildReportCardMarkdown(card), {
-      title: `${card.student.name} — ${card.examName}`,
-    });
+    const pdf = await renderTranscriptPdf([card], `${card.student.name} — ${card.examName}`);
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `inline; filename="report_card_${card.student.schoolId}.pdf"`);
     res.setHeader("Content-Length", pdf.byteLength);
@@ -97,9 +94,8 @@ reportCardPdfRouter.get("/:examId", async (req: Request, res: Response) => {
       res.status(404).json({ error: "এই শ্রেণিতে কোনো শিক্ষার্থী নেই" });
       return;
     }
-    const pdf = await markdownToPdf(buildClassBundleMarkdown(cards), {
-      title: `${cards[0].examName} — class bundle`,
-    });
+    // One page per student, sorted by school ID (buildClassReportCards).
+    const pdf = await renderTranscriptPdf(cards, `${cards[0].examName} — class bundle`);
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `inline; filename="report_cards_${classId}.pdf"`);
     res.setHeader("Content-Length", pdf.byteLength);
