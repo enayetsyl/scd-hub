@@ -547,6 +547,7 @@ import PopupComposeScreen from "../screens/popup/PopupComposeScreen";
 import PopupReportScreen from "../screens/popup/PopupReportScreen";
 import QuranExamSeenScreen from "../screens/popup/QuranExamSeenScreen";
 import ChildMissedLessonsScreen from "../screens/guardian/ChildMissedLessonsScreen";
+import ChildResultsScreen from "../screens/guardian/ChildResultsScreen";
 import ChildHomeworkScreen from "../screens/guardian/ChildHomeworkScreen";
 import ChildRoutineScreen from "../screens/guardian/ChildRoutineScreen";
 import { GuardianChildProvider } from "../state/GuardianChildContext";
@@ -1973,6 +1974,7 @@ function GuardianHomeNavigator(): React.ReactElement {
         <GuardianHomeStack.Screen name="ChildMastery" component={ChildMasteryScreen} options={{ title: STR.gpMsProgress }} />
         <GuardianHomeStack.Screen name="MyPopups" component={MyPopupsScreen} options={{ title: STR.ppMineTitle }} />
         <GuardianHomeStack.Screen name="ChildMissedLessons" component={ChildMissedLessonsScreen} options={{ title: STR.gpMissedLessons }} />
+        <GuardianHomeStack.Screen name="ChildResults" component={ChildResultsScreen} options={{ title: STR.gpResults }} />
       </GuardianHomeStack.Navigator>
     );
   }

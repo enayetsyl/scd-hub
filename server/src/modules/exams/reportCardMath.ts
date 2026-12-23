@@ -1,13 +1,14 @@
 /**
  * reportCardMath — the pure arithmetic of a report card (EX-5, D-#377).
  *
- * Every rule here was read off the generated 2026 cards and is asserted against them in
- * `reportCard.test.ts`. Nothing in this file touches the database, so the acceptance test
- * is a direct comparison with the paper the school actually issued.
+ * Nothing in this file touches the database, so the acceptance test is a direct comparison
+ * with the paper the school actually issued.
  *
- * The rule that surprises people: ONE subject at F forces the whole card to 0.00 / F,
- * regardless of total. Rehana Bint Mustafa prints 0.00 F at 552/800 on a single Maths F —
- * no total-based rule reproduces that, so it cannot be inferred later from the numbers.
+ * Owner ruling 23 Dec 2026 (replaces the old "every subject counts" rule the 2026 cards were
+ * first read with): Quran and Arabic are NOT counted in the GPA at all, for every class.
+ * GPA = mean of the points of the GENERAL subjects only. An F in a general subject forces the
+ * whole card to 0.00 / F; an F in Quran or Arabic never does. Quran and Arabic rows still
+ * show their marks, point and letter, and their marks stay in the Total row.
  */
 import type { GradeLetter } from "@scd/shared";
 
@@ -24,6 +25,20 @@ export interface SubjectRowInput {
   obtained: number;
   /** Σ of the paper's component maxima — 100 for a well-formed paper. */
   fullMarks: number;
+}
+
+/** Subjects kept out of the GPA (owner 23 Dec 2026). Their marks still count in the total. */
+export const SEPARATE_SUBJECTS: readonly string[] = ["QURAN", "ARABIC"];
+
+export const isSeparateSubject = (subject: string): boolean => SEPARATE_SUBJECTS.includes(subject.toUpperCase());
+
+/** What `computeTotals` needs of a row. `point`/`letter` are null for an absent Quran-exam row. */
+export interface TotalsRowInput {
+  subject: string;
+  obtained: number;
+  fullMarks: number;
+  point: number | null;
+  letter: string | null;
 }
 
 export interface SubjectRow extends SubjectRowInput {
@@ -77,22 +92,20 @@ export function computeSubjectRow(
 /**
  * Totals + GPA.
  *
- * GPA = arithmetic mean of the subject points, 2 dp. Verified against the cards:
- *   Musa   (5+5+5+4+5)/5   = 4.80
- *   Barakah(4+5+5+3.5+5)/5 = 4.50
- *   Afra   (4+4+5+3+3.5)/5 = 3.90
- *
- * ANY subject at F ⇒ gpa 0.00 and letter F, whatever the total.
+ * GPA = arithmetic mean of the GENERAL subjects' points (everything except Quran and Arabic),
+ * 2 dp. An F in a general subject ⇒ gpa 0.00 and letter F, whatever the total. The total
+ * includes every row, Quran and Arabic too.
  */
 export function computeTotals(
-  rows: readonly SubjectRow[],
+  rows: readonly TotalsRowInput[],
   scale: readonly GradeBandLike[],
   failRule: "ANY_SUBJECT_F" = "ANY_SUBJECT_F",
 ): CardTotals {
   const totalObtained = rows.reduce((s, r) => s + r.obtained, 0);
   const totalFullMarks = rows.reduce((s, r) => s + r.fullMarks, 0);
 
-  const failedSubjects = rows.filter((r) => r.letter === "F").map((r) => r.subject);
+  const general = rows.filter((r) => !isSeparateSubject(r.subject));
+  const failedSubjects = general.filter((r) => r.letter === "F").map((r) => r.subject);
   const failedBySubject = failRule === "ANY_SUBJECT_F" && failedSubjects.length > 0;
 
   if (!rows.length) {
@@ -103,7 +116,12 @@ export function computeTotals(
     return { totalObtained, totalFullMarks, gpa: 0, letter: "F", failedBySubject: true, failedSubjects };
   }
 
-  const gpa = round2(rows.reduce((s, r) => s + r.point, 0) / rows.length);
+  const counted = general.filter((r) => r.point !== null);
+  // No general subject to average (only Quran/Arabic on the card): nothing to grade.
+  if (!counted.length) {
+    return { totalObtained, totalFullMarks, gpa: 0, letter: "F", failedBySubject: false, failedSubjects: [] };
+  }
+  const gpa = round2(counted.reduce((s, r) => s + (r.point ?? 0), 0) / counted.length);
   // The overall letter bands the ROUNDED GPA on the same table (4.80→A, 3.90→A-, 3.17→B).
   const letter = letterForGpa(scale, gpa);
   return { totalObtained, totalFullMarks, gpa, letter, failedBySubject: false, failedSubjects: [] };

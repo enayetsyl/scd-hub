@@ -22,6 +22,7 @@ import { Screen, Card, Body, Muted, Button, Badge, Chip, Loader, Notice, Field, 
 import { STR, bnNum, routineSubjectLabel, examComponentLabel, gradeLetterLabel } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
 import { openPdf } from "../../lib/pdf";
+import { qxLevelLabel } from "../../lib/quranExam";
 import { useAuth } from "../../auth/AuthContext";
 import { space } from "../../theme/tokens";
 import type { ExamsStackParamList } from "../../navigation/types";
@@ -56,6 +57,11 @@ export default function ExamReportCardScreen({ route }: Props): React.ReactEleme
     setDraft(null);
     refetchCard({ requestPolicy: "network-only" });
   }
+
+  // The component columns of this card, in print order (union over every row).
+  const components = (["CT", "ADAB", "ORAL", "FINAL"] as const).filter((c) =>
+    (card?.rows ?? []).some((r) => r.cells.some((x) => x.component === c)),
+  );
 
   if (cardQ.fetching) {
     return (
@@ -95,26 +101,31 @@ export default function ExamReportCardScreen({ route }: Props): React.ReactEleme
 
       <Card>
         {card.rows.map((r, i) => (
-          <View key={r.paperId}>
+          <View key={`${r.paperId}|${r.subject}|${i}`}>
             {i > 0 ? <Divider /> : null}
             <View style={{ marginTop: space(2) }}>
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Body style={{ flexShrink: 1, fontWeight: "700" }}>{routineSubjectLabel(r.subject)}</Body>
-                <Badge text={gradeLetterLabel(r.letter)} tone={r.letter === "F" ? "danger" : "ok"} />
+                <Body style={{ flexShrink: 1, fontWeight: "700" }}>
+                  {routineSubjectLabel(r.subject)}
+                  {r.level ? ` (${qxLevelLabel(r.level)})` : ""}
+                </Body>
+                {r.letter ? <Badge text={gradeLetterLabel(r.letter)} tone={r.letter === "F" ? "danger" : "ok"} /> : <Muted>—</Muted>}
               </View>
-              {/* One line per component the paper actually has — a Nursery card shows no
-                  Adab column and a Class-3 Maths row shows no CT (D-#376). */}
+              {/* One entry per component column on this card; a component this subject does not
+                  have reads "N/A", never blank (e.g. Mathematics has no Oral). */}
               <Muted>
-                {r.cells
-                  .map((c) =>
-                    `${examComponentLabel(c.component)} ${c.absent ? STR.exAbsent : c.value === null ? "—" : bnNum(c.value)}`,
-                  )
+                {components
+                  .map((comp) => {
+                    const c = r.cells.find((x) => x.component === comp);
+                    const text = !c ? "N/A" : c.absent ? STR.exAbsent : c.value === null ? "N/A" : bnNum(c.value);
+                    return `${examComponentLabel(comp)} ${text}`;
+                  })
                   .join(" · ")}
               </Muted>
               <Muted>
                 {STR.exObtained}: {bnNum(r.obtained)}/{bnNum(r.fullMarks)}
-                {r.highest !== null ? ` · ${STR.exHighest}: ${bnNum(r.highest)}` : ""} ·{" "}
-                {STR.exGradePoint}: {bnNum(r.point)}
+                {r.highest !== null ? ` · ${STR.exHighest}: ${bnNum(r.highest)}` : ""}
+                {r.point !== null ? ` · ${STR.exGradePoint}: ${bnNum(r.point)}` : ""}
               </Muted>
             </View>
           </View>
