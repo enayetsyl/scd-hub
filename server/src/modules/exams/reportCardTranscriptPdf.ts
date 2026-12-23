@@ -1,8 +1,9 @@
 /**
  * reportCardTranscriptPdf — the printed "Academic Transcript" (owner 23 Dec 2026).
  *
- * One A4 page per student: decorative border, faint watermark, logo, title, student block,
- * grades reference, the results table and the signature line. English labels, as
+ * One A4 LANDSCAPE page per student, drawn to the owner's picture of 24 Dec 2026: guilloche
+ * border, faint watermark, navy logo over the school name, student block beside the grades
+ * reference, the results table and the signature line. English labels, as
  * the cards the school already issues. A component a subject does not have prints "N/A"
  * (never blank); an absent one prints "Abs". Quran and Arabic show their marks but are not in
  * the GPA (see reportCardMath).
@@ -13,7 +14,7 @@ import PDFDocument from "pdfkit";
 import * as fs from "fs";
 import * as path from "path";
 import { GRADE_LETTER_DISPLAY, type GradeLetter } from "@scd/shared";
-import { roundMark } from "./reportCardMath";
+import { bandFor, roundMark, subjectPassPercent } from "./reportCardMath";
 import type { ReportCard } from "./services/ReportCardService";
 
 // src/modules/exams → server/assets (the same assets dir pdfRenderer.ts finds its fonts in,
@@ -21,6 +22,7 @@ import type { ReportCard } from "./services/ReportCardService";
 const ASSET_DIR = path.resolve(__dirname, "../../../assets");
 const BORDER_PNG = path.join(ASSET_DIR, "report-card/border.png");
 const WATERMARK_PNG = path.join(ASSET_DIR, "report-card/watermark.png");
+const LOGO_PNG = path.join(ASSET_DIR, "report-card/logo-navy.png");
 const BENGALI_FONT_PATH = path.join(ASSET_DIR, "fonts/NotoSansBengali-Regular.ttf");
 
 export const SUBJECT_EN: Record<string, string> = {
@@ -68,11 +70,15 @@ export interface TranscriptRow {
 
 export interface TranscriptModel {
   classLabel: string;
+  /** "Annual" over the mark columns: the exam name without its year (Session shows the year). */
+  examLabel: string;
   components: { key: string; label: string }[];
   rows: TranscriptRow[];
   total: { fullMarks: string; obtained: string; gpa: string; letter: string };
   /** The line explaining a 0.00 GPA, or null. */
   failNote: string | null;
+  /** Explains a Quran F that the grades reference alone would call a pass, or null. */
+  passNote: string | null;
 }
 
 export function buildTranscriptModel(card: ReportCard): TranscriptModel {
@@ -103,7 +109,11 @@ export function buildTranscriptModel(card: ReportCard): TranscriptModel {
   const failNote = card.totals.failedBySubject
     ? `GPA is 0.00 because of grade F in: ${card.totals.failedSubjects.map(subjectNameEn).join(", ")}.`
     : null;
+  // Only when the subject's own pass mark made the F (43% reads as "C" in the reference table).
+  const ownPassF = ordered.find((r) => r.letter === "F" && bandFor(card.gradeScale, r.percent).letter !== "F");
+  const passNote = ownPassF ? `The pass mark for ${subjectNameEn(ownPassF.subject)} is ${subjectPassPercent(ownPassF.subject)}%.` : null;
   return {
+    examLabel: card.examName.replace(/\s*\d{4}$/, "") || card.examName,
     classLabel: card.student.classLevel === null ? "" : CLASS_EN[card.student.classLevel] ?? String(card.student.classLevel),
     components: keys.map((k) => ({ key: k, label: COMPONENT_EN[k] })),
     rows,
@@ -114,6 +124,7 @@ export function buildTranscriptModel(card: ReportCard): TranscriptModel {
       letter: letterText(card.totals.letter),
     },
     failNote,
+    passNote,
   };
 }
 
@@ -121,162 +132,186 @@ export function buildTranscriptModel(card: ReportCard): TranscriptModel {
 // Drawing
 // ---------------------------------------------------------------------------
 
-const MM = 72 / 25.4;
-const mm = (v: number) => v * MM;
-const INK = "#111111";
-const LINE = "#333333";
+// The page is laid out in the units of the owner's picture (2246 × 1588 = A4 landscape).
+const PAGE_W = 2246;
+const PAGE_H = 1588;
+const PT = 841.89 / PAGE_W;
+const u = (v: number) => v * PT;
 
+const NAVY = "#193b63";
+const SUBTITLE = "#647d98";
+const GOLD = "#b69a62";
+const INK = "#252b33";
+const GRID = "#ccd5e1";
+const TINT = "#edf2f7";
+
+const LEFT = 204;
+const RIGHT = 2040;
+const TABLE_TOP = 735;
+const SIGN_Y = 1369;
+
+type Weight = "Regular" | "Medium" | "SemiBold" | "Bold";
 const hasBengali = (t: string) => /[\u0980-\u09FF]/.test(t);
 
-function setFont(doc: PDFKit.PDFDocument, text: string, bold: boolean, size: number): void {
-  // Latin → built-in Helvetica; Bengali comment text → the bundled Noto (no bold face).
-  doc.font(hasBengali(text) ? "NotoBengali" : bold ? "Helvetica-Bold" : "Helvetica").fontSize(size);
+function setFont(doc: PDFKit.PDFDocument, text: string, weight: Weight, size: number): void {
+  // Latin → Inter; Bengali text → the bundled Noto (no bold face).
+  doc.font(hasBengali(text) ? "NotoBengali" : `Inter-${weight}`).fontSize(u(size));
 }
 
-/** Draw one cell: centred (or left) text, vertically centred in the box. */
-function cell(
-  doc: PDFKit.PDFDocument, text: string, x: number, y: number, w: number, h: number,
-  opts: { bold?: boolean; size?: number; align?: "left" | "center"; fill?: string } = {},
-): void {
-  if (opts.fill) doc.save().rect(x, y, w, h).fill(opts.fill).restore();
-  doc.lineWidth(0.4).strokeColor(LINE).rect(x, y, w, h).stroke();
+interface TextOpts { weight?: Weight; size?: number; align?: "left" | "center"; color?: string; pad?: number }
+
+/** One line of text inside a box, centred vertically; it shrinks when it would not fit the width. */
+function textIn(doc: PDFKit.PDFDocument, text: string, x: number, y: number, w: number, h: number, o: TextOpts = {}): void {
   if (!text) return;
-  const size = opts.size ?? 9;
-  setFont(doc, text, opts.bold ?? false, size);
-  const pad = 3;
-  const th = doc.heightOfString(text, { width: w - pad * 2 });
-  doc.fillColor(INK).text(text, x + pad, y + Math.max(1, (h - th) / 2), { width: w - pad * 2, align: opts.align ?? "center" });
+  const pad = o.pad ?? 4;
+  let size = o.size ?? 23.5;
+  setFont(doc, text, o.weight ?? "Regular", size);
+  while (size > 12 && doc.widthOfString(text) > u(w - pad * 2)) {
+    size -= 0.5;
+    doc.fontSize(u(size));
+  }
+  const tw = doc.widthOfString(text);
+  const tx = o.align === "left" ? u(x + pad) : u(x) + (u(w) - tw) / 2;
+  // Centre the CAPITALS in the box (Inter cap height 0.727 em), as in the picture.
+  doc.fillColor(o.color ?? INK).text(text, tx, u(y + h / 2 + size * 0.364), { lineBreak: false, baseline: "alphabetic" });
 }
 
-function drawPage(doc: PDFKit.PDFDocument, card: ReportCard, schoolLogo: boolean): void {
-  const model = buildTranscriptModel(card);
-  const W = doc.page.width;
-  const H = doc.page.height;
+/** A bordered cell with optional tint. */
+function cell(doc: PDFKit.PDFDocument, text: string, x: number, y: number, w: number, h: number, o: TextOpts & { fill?: string } = {}): void {
+  if (o.fill) doc.rect(u(x), u(y), u(w), u(h)).fill(o.fill);
+  doc.lineWidth(u(2)).strokeColor(GRID).rect(u(x), u(y), u(w), u(h)).stroke();
+  textIn(doc, text, x, y, w, h, o);
+}
 
-  // Decorative border (4 mm inset) and the faint watermark.
-  if (fs.existsSync(BORDER_PNG)) doc.image(BORDER_PNG, mm(4), mm(4), { width: W - mm(8), height: H - mm(8) });
+const LABEL: TextOpts & { fill?: string } = { weight: "SemiBold", color: NAVY, align: "left", pad: 16, fill: TINT };
+
+function band(doc: PDFKit.PDFDocument, text: string, x: number, w: number): void {
+  doc.rect(u(x - 1), u(469), u(w + 2), u(56)).fill(NAVY);
+  textIn(doc, text, x, 469, w, 56, { weight: "SemiBold", color: "#ffffff", size: 22.8 });
+}
+
+function rule(doc: PDFKit.PDFDocument, x1: number, x2: number, y: number, color: string, width: number): void {
+  doc.lineWidth(u(width)).strokeColor(color).moveTo(u(x1), u(y)).lineTo(u(x2), u(y)).stroke();
+}
+
+function drawHeader(doc: PDFKit.PDFDocument, card: ReportCard): void {
+  // The border art is portrait: turn it a quarter to frame the landscape page.
+  if (fs.existsSync(BORDER_PNG)) {
+    doc.save().translate(u(13), u(PAGE_H - 10)).rotate(-90)
+      .image(BORDER_PNG, 0, 0, { width: u(PAGE_H - 20), height: u(PAGE_W - 26) }).restore();
+  }
   if (fs.existsSync(WATERMARK_PNG)) {
-    const s = mm(150);
-    doc.save().opacity(0.09).image(WATERMARK_PNG, (W - s) / 2, H * 0.52 - s / 2, { width: s, height: s }).restore();
+    const s = 655;
+    doc.save().opacity(0.04).image(WATERMARK_PNG, u(PAGE_W / 2 - s / 2), u(951 - s / 2), { width: u(s), height: u(s) }).restore();
   }
+  if (fs.existsSync(LOGO_PNG)) doc.image(LOGO_PNG, u(PAGE_W / 2 - 60), u(164), { width: u(119), height: u(119) });
+  textIn(doc, card.profile.schoolName, LEFT, 300, RIGHT - LEFT, 64, { weight: "Bold", size: 54.4, color: NAVY });
+  const sub = "ACADEMIC TRANSCRIPT";
+  const gap = u(5);
+  setFont(doc, sub, "SemiBold", 25);
+  const subW = doc.widthOfString(sub) + gap * (sub.length - 1);
+  doc.fillColor(SUBTITLE).text(sub, u(PAGE_W / 2) - subW / 2, u(395), { lineBreak: false, baseline: "alphabetic", characterSpacing: gap });
+  rule(doc, LEFT, RIGHT, 420.5, GOLD, 2);
+}
 
-  const left = mm(28);
-  const width = W - mm(56);
-  let y = mm(30);
+function drawPage(doc: PDFKit.PDFDocument, card: ReportCard): void {
+  const model = buildTranscriptModel(card);
+  drawHeader(doc, card);
 
-  // Logo at the left; title + badge centred on the PAGE, not on the space beside the logo
-  // (owner 23 Dec 2026). The title box keeps the logo's width free on both sides.
-  const logo = mm(24);
-  if (schoolLogo && fs.existsSync(WATERMARK_PNG)) doc.image(WATERMARK_PNG, left, y + mm(2), { width: logo, height: logo });
-  const titleX = left + logo + mm(3);
-  doc.font("Helvetica-Bold").fontSize(16).fillColor(INK).text(card.profile.schoolName, titleX, y + mm(6.5), { width: W - 2 * titleX, align: "center" });
-  const badgeW = mm(40);
-  const badgeX = (W - badgeW) / 2;
-  const badgeY = y + mm(16);
-  doc.save().roundedRect(badgeX, badgeY, badgeW, mm(6.5), 2).fillAndStroke("#1a5aa6", "#0d3d78").restore();
-  doc.font("Helvetica-Bold").fontSize(10).fillColor("#ffffff").text("Academic Transcript", badgeX, badgeY + mm(1.6), { width: badgeW, align: "center" });
-  y += mm(28) + mm(9);
-
-  // Student information (left) and grades reference (right).
-  const siW = mm(108);
-  const rowH = mm(7);
-  const keyW = mm(19);
-  const valW = (siW - 2 * keyW) / 2;
-  cell(doc, "Student Information", left, y, siW, rowH, { bold: true });
-  // No Shift on the printed card; the name has the full row so a long one stays inside its
-  // cell, and shrinks if it still does not fit on one line (owner 23 Dec 2026).
-  const pairRow = (ry: number, k1: string, v1: string, bold1: boolean, k2: string, v2: string) => {
-    cell(doc, k1, left, ry, keyW, rowH, { bold: true, align: "left" });
-    cell(doc, v1, left + keyW, ry, valW, rowH, { bold: bold1, size: bold1 ? 10 : 9, align: "left" });
-    cell(doc, k2, left + keyW + valW, ry, keyW, rowH, { bold: true, align: "left" });
-    cell(doc, v2, left + 2 * keyW + valW, ry, valW, rowH, { align: "left" });
+  // Student information (left).
+  const value: TextOpts = { align: "left", pad: 16, weight: "Medium" };
+  const sx = [LEFT, 336, 632, 763, 1059];
+  band(doc, "Student Information", LEFT, sx[4] - LEFT);
+  cell(doc, "Name", sx[0], 525, sx[1] - sx[0], 59.5, LABEL);
+  cell(doc, card.student.name, sx[1], 525, sx[4] - sx[1], 59.5, { ...value, weight: "SemiBold" });
+  const pair = (y: number, k1: string, v1: string, k2: string, v2: string) => {
+    cell(doc, k1, sx[0], y, sx[1] - sx[0], 60, LABEL);
+    cell(doc, v1, sx[1], y, sx[2] - sx[1], 60, value);
+    cell(doc, k2, sx[2], y, sx[3] - sx[2], 60, LABEL);
+    cell(doc, v2, sx[3], y, sx[4] - sx[3], 60, value);
   };
-  pairRow(y + rowH, "ID", card.student.schoolId, true, "Branch", card.profile.branch);
-  const nameW = siW - keyW;
-  let nameSize = 10;
-  setFont(doc, card.student.name, true, nameSize);
-  while (nameSize > 6 && doc.widthOfString(card.student.name) > nameW - 8) {
-    nameSize -= 0.5;
-    doc.fontSize(nameSize);
-  }
-  cell(doc, "Name", left, y + rowH * 2, keyW, rowH, { bold: true, align: "left" });
-  cell(doc, card.student.name, left + keyW, y + rowH * 2, nameW, rowH, { bold: true, size: nameSize, align: "left" });
-  pairRow(y + rowH * 3, "Session", card.session, false, "Class", model.classLabel);
+  pair(584.5, "ID", card.student.schoolId, "Class", model.classLabel);
+  pair(644.5, "Session", card.session, "Branch", card.profile.branch);
 
-  const grW = mm(39);
-  const grX = left + width - grW;
-  const gh = mm(4.4);
-  const gcols = [grW * 0.28, grW * 0.26, grW * 0.46];
-  cell(doc, "Grades Reference", grX, y, grW, gh, { bold: true, size: 6.5 });
-  ["Grade", "Point", "Marks Range"].forEach((t, i) =>
-    cell(doc, t, grX + gcols.slice(0, i).reduce((a, b) => a + b, 0), y + gh, gcols[i], gh, { bold: true, size: 6.5 }));
-  card.gradeScale.forEach((g, i) => {
-    const gy = y + gh * (i + 2);
-    const vals = [letterText(g.letter), num(g.point), `${Math.round(g.minPercent)}\u2013${Math.floor(g.maxPercent)}%`];
-    vals.forEach((t, j) => cell(doc, t, grX + gcols.slice(0, j).reduce((a, b) => a + b, 0), gy, gcols[j], gh, { size: 6.5 }));
+  // Grades reference (right): one column per grade.
+  const gx = 1100;
+  const gk = 189;
+  const gw = (RIGHT - gx - gk) / Math.max(1, card.gradeScale.length);
+  band(doc, "Grades Reference", gx, RIGHT - gx);
+  const refs: [string, (g: ReportCard["gradeScale"][number]) => string][] = [
+    ["Grade", (g) => letterText(g.letter)],
+    ["Point", (g) => num(g.point)],
+    ["Marks Range", (g) => `${Math.round(g.minPercent)}\u2013${Math.floor(g.maxPercent)}%`],
+  ];
+  refs.forEach(([label, text], i) => {
+    const y = i === 0 ? 525 : 584.5 + (i - 1) * 60;
+    const h = i === 0 ? 59.5 : 60;
+    cell(doc, label, gx, y, gk, h, { ...LABEL, size: 21.8 });
+    card.gradeScale.forEach((g, j) => cell(doc, text(g), gx + gk + gw * j, y, gw, h, { size: 21.4 }));
   });
-  y += Math.max(rowH * 4, gh * (card.gradeScale.length + 2)) + mm(9);
 
-  // Results table.
-  const n = model.components.length;
-  const wFull = 36, wObt = 48, wHigh = 46, wPt = 34, wLet = 34;
-  const wComp = Math.min(52, (width - (wFull + wObt + wHigh + wPt + wLet) - 95) / Math.max(1, n));
-  const wSubj = width - (wFull + wObt + wHigh + wPt + wLet) - wComp * n;
-  const xs: number[] = [left];
-  const widths = [wSubj, wFull, ...model.components.map(() => wComp), wObt, wHigh, wPt, wLet];
-  widths.forEach((w, i) => xs.push(xs[i] + w));
-  const fs9 = n > 2 ? 8.5 : 9.5;
+  // Results table. The subject column takes what the mark columns leave.
+  const compW = (key: string) => (key === "FINAL" ? 218 : 182);
+  const fixed = [182, ...model.components.map((c) => compW(c.key)), 218, 218, 200, 200];
+  const squeeze = Math.min(1, (RIGHT - LEFT - 380) / fixed.reduce((a, b) => a + b, 0));
+  const marksW = fixed.map((w) => w * squeeze);
+  const widths = [RIGHT - LEFT - marksW.reduce((a, b) => a + b, 0), ...marksW];
+  const xs = widths.reduce<number[]>((acc, w) => [...acc, acc[acc.length - 1] + w], [LEFT]);
 
-  const h1 = mm(7);
-  const h2 = mm(10);
-  // Header: group row (exam name over the mark columns) + column row.
-  cell(doc, "Subject", xs[0], y, widths[0], h1 + h2, { bold: true, size: fs9, align: "left" });
-  cell(doc, "Full\nMarks", xs[1], y, widths[1], h1 + h2, { bold: true, size: fs9 });
-  cell(doc, card.examName, xs[2], y, xs[xs.length - 1] - xs[2], h1, { bold: true, size: fs9 });
-  const heads = [...model.components.map((c) => c.label.replace("Semester Final", "Semester\nFinal")), "Obtained\nMarks", "Highest\nMarks", "Grade\nPoint", "Grade\nLetter"];
-  heads.forEach((t, i) => cell(doc, t, xs[2 + i], y + h1, widths[2 + i], h2, { bold: true, size: fs9 }));
+  // Rows keep the picture's height while they fit; more subjects share the room above the signature.
+  const notes = [model.failNote, model.passNote].filter((n): n is string => n !== null);
+  const room = SIGN_Y - 80 - (notes.length ? 18 + notes.length * 30 : 0) - TABLE_TOP;
+  const natural = 138 + 63.5 * model.rows.length + 71;
+  const k = Math.min(1, room / natural);
+  const h1 = 58 * k;
+  const h2 = 80 * k;
+  const rowH = 63.5 * k;
+  const totalH = 71 * k;
+  let y = TABLE_TOP;
+
+  const head: TextOpts & { fill?: string } = { weight: "SemiBold", color: NAVY, fill: TINT };
+  const name: TextOpts = { align: "left", pad: 23 };
+  cell(doc, "Subject", xs[0], y, widths[0], h1 + h2, { ...head, ...name });
+  cell(doc, "Full Marks", xs[1], y, widths[1], h1 + h2, head);
+  cell(doc, model.examLabel, xs[2], y, RIGHT - xs[2], h1, head);
+  [...model.components.map((c) => c.label), "Obtained Marks", "Highest Marks", "Grade Point", "Grade Letter"]
+    .forEach((t, i) => cell(doc, t, xs[2 + i], y + h1, widths[2 + i], h2, head));
   y += h1 + h2;
 
-  const drawRow = (vals: string[], opts: { bold?: boolean; fill?: string; level?: string | null }) => {
-    const first = opts.level ? `${vals[0]} (${opts.level})` : vals[0];
-    setFont(doc, first, false, fs9);
-    const need = doc.heightOfString(first, { width: widths[0] - 6 });
-    const h = Math.max(mm(7), need + 7);
-    vals.forEach((t, i) => cell(doc, i === 0 ? first : t, xs[i], y, widths[i], h, { bold: opts.bold, fill: opts.fill, size: fs9, align: i === 0 ? "left" : "center" }));
-    y += h;
-  };
   for (const r of model.rows) {
-    drawRow([r.name, r.fullMarks, ...r.cells, r.obtained, r.highest, r.point, r.letter], { level: r.level });
+    const first = r.level ? `${r.name} (${r.level})` : r.name;
+    [first, r.fullMarks, ...r.cells, r.obtained, r.highest, r.point, r.letter]
+      .forEach((t, i) => cell(doc, t, xs[i], y, widths[i], rowH, i === 0 ? { ...name, weight: "Medium" } : { weight: "Medium" }));
+    y += rowH;
   }
-  drawRow(["Total/GPA", model.total.fullMarks, ...model.components.map(() => ""), model.total.obtained, "", model.total.gpa, model.total.letter], { bold: true, fill: "#f2f2f2" });
+  const t = model.total;
+  ["Total/GPA", t.fullMarks, ...model.components.map(() => ""), t.obtained, "", t.gpa, t.letter]
+    .forEach((v, i) => cell(doc, v, xs[i], y, widths[i], totalH, { weight: "Bold", fill: TINT, ...(i === 0 ? name : {}) }));
+  rule(doc, LEFT, RIGHT, y, NAVY, 3.5);
+  y += totalH;
+  rule(doc, LEFT, RIGHT, y, NAVY, 3.5);
 
-  if (model.failNote) {
-    y += mm(2);
-    doc.font("Helvetica").fontSize(8.5).fillColor("#333333").text(model.failNote, left, y, { width });
-    y = doc.y;
-  }
+  notes.forEach((n, i) => textIn(doc, n, LEFT, y + 14 + i * 30, RIGHT - LEFT, 30, { align: "left", pad: 0, size: 21, color: INK }));
 
   // Signature (no comment box on the printed card — owner 23 Dec 2026).
-  y += mm(30);
-  const sigW = mm(45);
-  const sigX = left + width - sigW - mm(2);
-  doc.lineWidth(0.4).strokeColor(LINE).moveTo(sigX, y).lineTo(sigX + sigW, y).stroke();
-  doc.font("Helvetica").fontSize(9).fillColor(INK).text("Principal's Signature", sigX, y + mm(1.5), { width: sigW, align: "center" });
+  rule(doc, 1604, RIGHT, SIGN_Y, INK, 2);
+  textIn(doc, "Principal's Signature", 1604, 1380, RIGHT - 1604, 40);
 }
 
 /** One page per card, in the order given (callers sort by school ID). */
 export async function renderTranscriptPdf(cards: readonly ReportCard[], title: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    const doc = new PDFDocument({ size: "A4", margin: 0, autoFirstPage: false, info: { Title: title, Creator: "SCD Hub" } });
+    const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: 0, autoFirstPage: false, info: { Title: title, Creator: "SCD Hub" } });
     doc.on("data", (c: Buffer) => chunks.push(c));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
     doc.registerFont("NotoBengali", BENGALI_FONT_PATH);
+    for (const w of ["Regular", "Medium", "SemiBold", "Bold"]) doc.registerFont(`Inter-${w}`, path.join(ASSET_DIR, `fonts/Inter-${w}.otf`));
     try {
       for (const card of cards) {
-        doc.addPage({ size: "A4", margin: 0 });
-        drawPage(doc, card, true);
+        doc.addPage({ size: "A4", layout: "landscape", margin: 0 });
+        drawPage(doc, card);
       }
       doc.end();
     } catch (err) {

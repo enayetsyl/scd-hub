@@ -13,6 +13,9 @@
  * Owner ruling 23 Dec 2026 (D-#1734): a subject's total is a WHOLE number, .5 up, and the grade
  * comes from that whole number (79.5 → 80 → A+). Total, highest and GPA follow from it. The
  * component marks behind it stay as entered.
+ *
+ * Owner ruling 24 Dec 2026: the pass mark for Quran is 50% (15 of 30, 25 of 50, 50 of 100). Below
+ * it the Quran grade is F; from 50% up the exam's own scale applies. Every other subject keeps the scale.
  */
 import type { GradeLetter } from "@scd/shared";
 
@@ -35,6 +38,11 @@ export interface SubjectRowInput {
 export const SEPARATE_SUBJECTS: readonly string[] = ["QURAN", "ARABIC"];
 
 export const isSeparateSubject = (subject: string): boolean => SEPARATE_SUBJECTS.includes(subject.toUpperCase());
+
+/** Subjects with a pass mark of their own, in percent of the subject's full marks. */
+const SUBJECT_PASS_PERCENT: Readonly<Record<string, number>> = { QURAN: 50 };
+
+export const subjectPassPercent = (subject: string): number | null => SUBJECT_PASS_PERCENT[subject.toUpperCase()] ?? null;
 
 /** What `computeTotals` needs of a row. `point`/`letter` are null for an absent Quran-exam row. */
 export interface TotalsRowInput {
@@ -70,6 +78,12 @@ export function bandFor(scale: readonly GradeBandLike[], percent: number): Grade
   return sorted.find((b) => percent >= b.minPercent) ?? sorted[sorted.length - 1];
 }
 
+/** `bandFor`, with the subject's own pass mark: below it, the scale's lowest band (F). */
+export function subjectBandFor(scale: readonly GradeBandLike[], subject: string, percent: number): GradeBandLike {
+  const pass = subjectPassPercent(subject);
+  return bandFor(scale, pass !== null && percent < pass ? 0 : percent);
+}
+
 /** Round to 2 dp the way the printed GPA column does (4.80, 4.67, 3.81). */
 export function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -89,7 +103,7 @@ export function computeSubjectRow(
 ): SubjectRow {
   const obtained = roundMark(input.obtained);
   const percent = input.fullMarks > 0 ? (obtained / input.fullMarks) * 100 : 0;
-  const band = bandFor(scale, percent);
+  const band = subjectBandFor(scale, input.subject, percent);
   return {
     ...input,
     obtained,

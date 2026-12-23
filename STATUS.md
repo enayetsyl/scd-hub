@@ -1,5 +1,6 @@
 # STATUS
 
+- 2026-12-24: **BUILT — certificate transcript + Quran pass mark 50% (D-#1735)**, branch `feat/transcript-certificate`. Server only, except two help lines in the app (they reach phones with the next OTA).
 - 2026-12-23: **BUILT — whole-number marks + transcript layout + phone PDF fix (D-#1734)**, branch `fix/transcript-center` → PR #1787 to dev. The phone part needs an OTA.
 - 2026-12-23: **BUILT — guardian results + report-card rules + transcript PDF (D-#1733)**, branch `feat/guardian-results` → PR to dev. Guardians open ফলাফল (home card, or the notice) for the published exam: Bangla table, GPA/grade, report card PDF; one notice per child and guardian when the Office publishes. Quran and Arabic are out of the GPA (any class); Class 1-5 get a Quran row from the Quran oral exam; N/A for a missing component; new one-page transcript PDF. Phones need an OTA for the new screen.
 - 2026-12-12: **BUILT — Picnic planner in the app + picnic-day changes (D-#1730)**, branch `feat/trip-module` → PR to dev. Office sets up the next picnic without Claude (create/copy, groups, people, warnings, program, RSVP from the pop-up); on the day supervisors/teachers move children, hand over groups, share vehicles, mark a child who left with a guardian. Deploy the server before the OTA.
