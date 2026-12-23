@@ -278,6 +278,7 @@ describe("F. edges", () => {
 // ===========================================================================
 
 import { buildTranscriptModel, renderTranscriptPdf } from "../modules/exams/reportCardTranscriptPdf";
+import { quranOf } from "../modules/exams/services/ExamResultsOverviewService";
 import type { ReportCard } from "../modules/exams/services/ReportCardService";
 
 describe("G. 50-mark and ORAL-only subjects", () => {
@@ -316,6 +317,21 @@ describe("G2. whole-number marks (D-#1734)", () => {
   });
   test("the GPA follows the rounded marks", () => {
     expect(computeTotals([row(79.5), row(75)], scale)).toMatchObject({ totalObtained: 155, gpa: 4.5 });
+  });
+});
+
+describe("G3. the Quran pass mark is 50% (owner 24 Dec 2026)", () => {
+  const letter = (subject: string, obtained: number, fullMarks: number) => computeSubjectRow({ subject, obtained, fullMarks }, scale).letter;
+  test.each<[number, number, string]>([[49, 100, "F"], [49.5, 100, "B"], [50, 100, "B"], [14, 30, "F"], [15, 30, "B"], [24, 50, "F"], [25, 50, "B"], [80, 100, "A_PLUS"]])(
+    "Quran %p of %p → %s", (o, f, l) => expect(letter("QURAN", o, f)).toBe(l));
+  test("its point is 0, and other subjects still pass at 33%", () => {
+    expect(computeSubjectRow({ subject: "QURAN", obtained: 43, fullMarks: 100 }, scale)).toMatchObject({ point: 0, percent: 43 });
+    expect(letter("ARABIC", 43, 100)).toBe("C");
+    expect(letter("BAN", 33, 100)).toBe("D");
+  });
+  test("the results overview grades the Quran exam the same way", () => {
+    const q = (mark: number, fullMarks: number) => quranOf({ mark, fullMarks, absent: false, sittings: 1 }, scale)!.letter;
+    expect([q(43, 100), q(14, 30), q(15, 30), q(50, 100)]).toEqual(["F", "F", "B", "B"]);
   });
 });
 
@@ -375,9 +391,20 @@ describe("H. transcript model", () => {
     expect(buildTranscriptModel(mkCard()).failNote).toBeNull();
   });
 
+  test("the exam name prints without its year; a Quran F between 33% and 50% is explained", () => {
+    expect(buildTranscriptModel(mkCard()).examLabel).toBe("Annual");
+    expect(buildTranscriptModel(mkCard()).passNote).toBeNull();
+    const c = mkCard();
+    c.rows[0] = { ...c.rows[0]!, ...base("QURAN", 14, 30) };
+    expect(buildTranscriptModel(c).passNote).toBe("The pass mark for Quran is 50%.");
+    c.rows[0] = { ...c.rows[0]!, ...base("QURAN", 5, 30) }; // an F on the common scale needs no note
+    expect(buildTranscriptModel(c).passNote).toBeNull();
+  });
+
   test("renders a PDF with one page per card", async () => {
     const pdf = await renderTranscriptPdf([mkCard(), mkCard()], "t");
     expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
     expect((pdf.toString("latin1").match(/\/Type \/Page\b/g) ?? []).length).toBe(2);
+    expect(pdf.toString("latin1")).toMatch(/\/MediaBox \[0 0 841\.89 595\.28\]/); // A4 landscape
   });
 });
