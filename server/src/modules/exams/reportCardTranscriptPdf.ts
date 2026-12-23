@@ -35,6 +35,23 @@ const COMPONENT_ORDER = ["CT", "ADAB", "ORAL", "FINAL"] as const;
 export const subjectNameEn = (code: string): string => SUBJECT_EN[code.toUpperCase()] ?? code;
 export const letterText = (l: string | null | undefined): string => (l ? GRADE_LETTER_DISPLAY[l as GradeLetter] ?? l : "");
 const num = (v: number | null | undefined): string => (v === null || v === undefined ? "" : String(Math.round(v * 100) / 100));
+/** Printed marks are whole numbers, .5 up (owner 23 Dec 2026). Grade, point and GPA are never recalculated from them. */
+const whole = (v: number): number => Math.floor(v + 0.5 + 1e-9);
+const mark = (v: number | null | undefined): string => (v === null || v === undefined ? "" : String(whole(v)));
+
+/**
+ * A row's component marks as whole numbers that still add up to its rounded total: when
+ * rounding each part on its own would miss it (17.5 + 60.5 = 78), the largest part takes the difference.
+ */
+function wholeParts(cells: ReportCard["rows"][number]["cells"], obtained: number | null): Map<string, number> {
+  const parts = cells.filter((c) => !c.absent && c.value !== null).map((c) => ({ key: c.component as string, exact: c.value as number, shown: whole(c.value as number) }));
+  const exactSum = parts.reduce((a, c) => a + c.exact, 0);
+  if (parts.length && obtained !== null && Math.abs(exactSum - obtained) < 0.01) {
+    const diff = whole(obtained) - parts.reduce((a, c) => a + c.shown, 0);
+    parts.reduce((a, c) => (c.exact > a.exact ? c : a)).shown += diff;
+  }
+  return new Map(parts.map((c) => [c.key, c.shown]));
+}
 
 export interface TranscriptRow {
   name: string;
@@ -65,7 +82,9 @@ export function buildTranscriptModel(card: ReportCard): TranscriptModel {
   };
   const ordered = card.rows.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r.subject) - rank(b.r.subject) || a.i - b.i).map((x) => x.r);
   const keys = COMPONENT_ORDER.filter((c) => ordered.some((r) => r.cells.some((x) => x.component === c)));
-  const rows: TranscriptRow[] = ordered.map((r) => ({
+  const rows: TranscriptRow[] = ordered.map((r) => {
+    const parts = wholeParts(r.cells, r.obtained);
+    return {
     name: subjectNameEn(r.subject),
     level: r.level ?? null,
     fullMarks: num(r.fullMarks),
@@ -73,13 +92,14 @@ export function buildTranscriptModel(card: ReportCard): TranscriptModel {
       const cell = r.cells.find((x) => x.component === k);
       if (!cell) return "N/A";
       if (cell.absent) return "Abs";
-      return cell.value === null ? "N/A" : num(cell.value);
+      return cell.value === null ? "N/A" : String(parts.get(k));
     }),
-    obtained: num(r.obtained),
-    highest: num(r.highest),
+    obtained: mark(r.obtained),
+    highest: mark(r.highest),
     point: num(r.point),
     letter: letterText(r.letter),
-  }));
+    };
+  });
   const failNote = card.totals.failedBySubject
     ? `GPA is 0.00 because of grade F in: ${card.totals.failedSubjects.map(subjectNameEn).join(", ")}.`
     : null;
@@ -89,7 +109,8 @@ export function buildTranscriptModel(card: ReportCard): TranscriptModel {
     rows,
     total: {
       fullMarks: num(card.totals.totalFullMarks),
-      obtained: num(card.totals.totalObtained),
+      // The sum of the printed rows, so the column adds up on paper.
+      obtained: String(card.rows.reduce((a, r) => a + (r.obtained === null ? 0 : whole(r.obtained)), 0)),
       gpa: card.totals.gpa.toFixed(2),
       letter: letterText(card.totals.letter),
     },

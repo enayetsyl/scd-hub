@@ -17,7 +17,8 @@ import { useGuardianChild } from "../../state/GuardianChildContext";
 import { STR, bnNum, routineSubjectLabel, gradeLetterLabel } from "../../lib/labels";
 import { qxLevelLabel } from "../../lib/quranExam";
 import { friendlyError } from "../../lib/errors";
-import { openPdf } from "../../lib/pdf";
+import { openLetterPdf } from "../../lib/pdf";
+import { useToast } from "../../state/ToastContext";
 import { space } from "../../theme/tokens";
 
 const SEPARATE = ["QURAN", "ARABIC"];
@@ -41,6 +42,7 @@ export default function ChildResultsScreen({ route }: { route?: { params?: { stu
     requestPolicy: "cache-and-network",
   });
   const cards = data?.guardianChildResults ?? [];
+  const toast = useToast();
   const [pickedExam, setPickedExam] = React.useState<string | null>(null);
   // A pick belongs to one child: switching child starts again from the notice's exam / the newest.
   React.useEffect(() => {
@@ -126,7 +128,7 @@ export default function ChildResultsScreen({ route }: { route?: { params?: { stu
               })}
             </Card>
 
-            <Button title={STR.gpResPdf} variant="secondary" onPress={() => openPdf(`/pdf/report-card/${card.examId}/${card.studentId}`)} />
+            <Button title={STR.gpResPdf} variant="secondary" onPress={() => void openLetterPdf(`/pdf/report-card/${card.examId}/${card.studentId}`).catch(() => toast.show(STR.errGeneric))} />
           </>
         ) : null}
       </ScrollView>
