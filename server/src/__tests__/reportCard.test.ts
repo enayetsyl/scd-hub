@@ -1,18 +1,10 @@
 /**
  * Exams EX-5 tests — report-card arithmetic (docs/prd-exams.md §5.1/§5.4/§5.5, D-#377).
  *
- * These are ACCEPTANCE tests: every expectation is a number printed on a real 2026
- * "Half Yearly-Sylhet" card supplied by the owner. If this file goes red, the engine no
- * longer reproduces the cards the school actually issued.
- *
- * Cards used (subject rows are Obtained marks as printed):
- *   Musa Bin Sadik      KG   89 97 94 76 96          → 452  4.80 A
- *   Wafiq Bin Hasan     KG   27 62 49 57 40          → 235  0.00 F   (Bangla F)
- *   Asila Adwa          KG   82 82 76 74 94          → 408  4.60 A
- *   Barakah Binte Habib KG   77 80 88 64 90          → 399  4.50 A
- *   Afra Ibnat Mariam   KG   76 78 84 58 64          → 360  3.90 A-
- *   Abdullah Mutammim   KG   40 67 49 71 64          → 291  3.00 B
- *   Rehana Bint Mustafa Five 78 87 73 28 55 46 95 90 → 552  0.00 F   (Maths F at 552/800)
+ * The marks below are Obtained marks as printed on the real 2026 "Half Yearly-Sylhet" cards
+ * (KG: Bangla, English, Math, Quran, Arabic; Five: 8 subjects). The GPA rule changed by owner
+ * ruling 23 Dec 2026: Quran and Arabic are NOT in the GPA, an F in either never zeroes it, and
+ * their marks stay in the Total. Totals (452, 408, ...) are unchanged; the GPAs are re-derived.
  */
 import {
   computeSubjectRow,
@@ -21,6 +13,7 @@ import {
   letterForGpa,
   highestBySubject,
   round2,
+  SEPARATE_SUBJECTS,
   type GradeBandLike,
 } from "../modules/exams/reportCardMath";
 import { DEFAULT_GRADE_SCALE } from "@scd/shared";
@@ -58,50 +51,50 @@ describe("A. the printed grade scale", () => {
 // B. Whole cards
 // ===========================================================================
 
-describe("B. real 2026 cards reproduce exactly", () => {
-  test("Musa Bin Sadik (KG) — 452 / 4.80 / A", () => {
+describe("B. real 2026 marks, GPA over the general subjects only", () => {
+  test("Musa Bin Sadik (KG) — total 452, GPA 5.00 / A+ (Quran 4 and Arabic 5 are not averaged)", () => {
     const rows = card(KG, [89, 97, 94, 76, 96]);
     expect(rows.map((r) => r.letter)).toEqual(["A_PLUS", "A_PLUS", "A_PLUS", "A", "A_PLUS"]);
     expect(rows.map((r) => r.point)).toEqual([5, 5, 5, 4, 5]);
     const t = computeTotals(rows, scale);
     expect(t.totalObtained).toBe(452);
     expect(t.totalFullMarks).toBe(500);
-    expect(t.gpa).toBe(4.8);
-    expect(t.letter).toBe("A");
+    expect(t.gpa).toBe(5); // the Quran A (4 points) would have made it 4.80 under the old rule
+    expect(t.letter).toBe("A_PLUS");
   });
 
-  test("Asila Adwa (KG) — 408 / 4.60 / A", () => {
+  test("Asila Adwa (KG) — 408 / (5+5+4)/3 = 4.67 / A", () => {
     const t = computeTotals(card(KG, [82, 82, 76, 74, 94]), scale);
     expect(t.totalObtained).toBe(408);
-    expect(t.gpa).toBe(4.6);
+    expect(t.gpa).toBe(4.67);
     expect(t.letter).toBe("A");
   });
 
-  test("Barakah Binte Habib (KG) — 399 / 4.50 / A (an A- subject in the mix)", () => {
+  test("Barakah Binte Habib (KG) — 399 / (4+5+5)/3 = 4.67 / A", () => {
     const rows = card(KG, [77, 80, 88, 64, 90]);
     expect(rows.map((r) => r.point)).toEqual([4, 5, 5, 3.5, 5]);
     const t = computeTotals(rows, scale);
     expect(t.totalObtained).toBe(399);
-    expect(t.gpa).toBe(4.5);
+    expect(t.gpa).toBe(4.67);
     expect(t.letter).toBe("A");
   });
 
-  test("Afra Ibnat Mariam (KG) — 360 / 3.90 / A-", () => {
+  test("Afra Ibnat Mariam (KG) — 360 / (4+4+5)/3 = 4.33 / A", () => {
     const rows = card(KG, [76, 78, 84, 58, 64]);
     expect(rows.map((r) => r.point)).toEqual([4, 4, 5, 3, 3.5]);
     const t = computeTotals(rows, scale);
     expect(t.totalObtained).toBe(360);
-    expect(t.gpa).toBe(3.9);
-    expect(t.letter).toBe("A_MINUS");
+    expect(t.gpa).toBe(4.33);
+    expect(t.letter).toBe("A");
   });
 
-  test("Abdullah Mutammim (KG) — 291 / 3.00 / B", () => {
+  test("Abdullah Mutammim (KG) — 291 / (2+3.5+2)/3 = 2.50 / C", () => {
     const rows = card(KG, [40, 67, 49, 71, 64]);
     expect(rows.map((r) => r.point)).toEqual([2, 3.5, 2, 4, 3.5]);
     const t = computeTotals(rows, scale);
     expect(t.totalObtained).toBe(291);
-    expect(t.gpa).toBe(3);
-    expect(t.letter).toBe("B");
+    expect(t.gpa).toBe(2.5);
+    expect(t.letter).toBe("C");
   });
 });
 
@@ -137,6 +130,49 @@ describe("C. a single F fails the whole card (D-#377d)", () => {
     const meanPoint = round2(rows.reduce((s, r) => s + r.point, 0) / rows.length);
     expect(meanPoint).toBeGreaterThan(3); // would have banded B or better
     expect(computeTotals(rows, scale).gpa).toBe(0);
+  });
+
+  test("an F in Quran never makes the GPA 0 (owner 23 Dec 2026)", () => {
+    const rows = card(KG, [89, 97, 94, 20, 96]); // Quran 20 → F
+    expect(rows[3].letter).toBe("F");
+    const t = computeTotals(rows, scale);
+    expect(t.failedBySubject).toBe(false);
+    expect(t.failedSubjects).toEqual([]);
+    expect(t.gpa).toBe(5);
+    expect(t.totalObtained).toBe(89 + 97 + 94 + 20 + 96); // the failed Quran marks stay in the total
+  });
+
+  test("an F in Arabic never makes the GPA 0", () => {
+    const t = computeTotals(card(KG, [89, 97, 94, 76, 10]), scale);
+    expect(t.failedBySubject).toBe(false);
+    expect(t.gpa).toBe(5);
+  });
+
+  test("an F in a general subject still zeroes it, even when Quran and Arabic are F too", () => {
+    const t = computeTotals(card(KG, [27, 97, 94, 10, 10]), scale);
+    expect(t.gpa).toBe(0);
+    expect(t.letter).toBe("F");
+    expect(t.failedSubjects).toEqual(["Bangla"]); // general subjects only
+  });
+
+  test("Quran and Arabic are not averaged; the SEPARATE list is exactly those two", () => {
+    expect([...SEPARATE_SUBJECTS]).toEqual(["QURAN", "ARABIC"]);
+    const withSeparate = computeTotals(card(["BAN", "QURAN", "ARABIC"], [60, 100, 100]), scale);
+    expect(withSeparate.gpa).toBe(3.5); // Bangla alone
+    expect(withSeparate.totalObtained).toBe(260);
+    expect(withSeparate.totalFullMarks).toBe(300);
+  });
+
+  test("an absent Quran-exam row (null point/letter) is fine: in the total at 0, never in the GPA", () => {
+    const rows = [
+      ...card(["BAN", "ENG"], [80, 90]),
+      { subject: "QURAN", obtained: 0, fullMarks: 30, point: null, letter: null },
+    ];
+    const t = computeTotals(rows, scale);
+    expect(t.gpa).toBe(5);
+    expect(t.totalObtained).toBe(170);
+    expect(t.totalFullMarks).toBe(230);
+    expect(t.failedBySubject).toBe(false);
   });
 
   test("no F ⇒ the fail rule stays silent", () => {
@@ -241,7 +277,7 @@ describe("F. edges", () => {
 // G. Oral (viva) subjects — Nursery & KG (owner 18 Dec 2026)
 // ===========================================================================
 
-import { buildReportCardMarkdown } from "../modules/exams/services/ReportCardSheetService";
+import { buildTranscriptModel, renderTranscriptPdf } from "../modules/exams/reportCardTranscriptPdf";
 import type { ReportCard } from "../modules/exams/services/ReportCardService";
 
 describe("G. 50-mark and ORAL-only subjects", () => {
@@ -253,7 +289,7 @@ describe("G. 50-mark and ORAL-only subjects", () => {
     expect(computeSubjectRow({ subject: "ARABIC", obtained: 15, fullMarks: 50 }, scale).letter).toBe("F"); // 30%
   });
 
-  test("an ORAL-only subject (Quran 50) counts like any other row in the totals", () => {
+  test("an ORAL-only Quran row is in the totals but not in the GPA", () => {
     const rows = [
       computeSubjectRow({ subject: "BAN", obtained: 85, fullMarks: 100 }, scale),
       computeSubjectRow({ subject: "QURAN", obtained: 40, fullMarks: 50 }, scale), // 80% -> A+
@@ -264,25 +300,57 @@ describe("G. 50-mark and ORAL-only subjects", () => {
     expect(t.totalFullMarks).toBe(150);
     expect(t.gpa).toBe(5);
   });
+});
 
-  test("the printed sheet gets an Oral column; a subject without that part shows a dash", () => {
-    const base = (subject: string, obtained: number, fullMarks: number) => computeSubjectRow({ subject, obtained, fullMarks }, scale);
-    const card = {
-      examName: "Annual 2026", session: "2026", term: "ANNUAL", examId: "e", publishedAt: null, comment: null,
-      profile: { schoolName: "S", branch: "B", shift: "Day" },
-      student: { id: "s", schoolId: "N-1", name: "Kid", classLevel: -1 },
-      gradeScale: scale,
-      rows: [
-        { ...base("Arabic", 45, 50), paperId: "p1", cells: [{ component: "FINAL", value: 36, absent: false }, { component: "ORAL", value: 9, absent: false }] },
-        { ...base("Quran", 40, 50), paperId: "p2", cells: [{ component: "ORAL", value: 40, absent: false }] },
-        { ...base("Bangla", 90, 100), paperId: "p3", cells: [{ component: "FINAL", value: 90, absent: false }] },
-      ],
-      totals: computeTotals([base("Arabic", 45, 50), base("Quran", 40, 50), base("Bangla", 90, 100)], scale),
-    } as unknown as ReportCard;
-    const md = buildReportCardMarkdown(card);
-    expect(md).toContain("| Subject | Full Marks | Semester Final | Oral | Obtained |");
-    expect(md).toContain("| Arabic | 50 | 36 | 9 | 45 |");
-    expect(md).toContain("| Quran | 50 | — | 40 | 40 |");
-    expect(md).toContain("| Bangla | 100 | 90 | — | 90 |");
+// ===========================================================================
+// H. The transcript page content (R5: N/A, never blank) and the PDF itself
+// ===========================================================================
+
+describe("H. transcript model", () => {
+  const base = (subject: string, obtained: number, fullMarks: number) => computeSubjectRow({ subject, obtained, fullMarks }, scale);
+  const mkCard = (): ReportCard => ({
+    examName: "Annual 2026", session: "2026", term: "ANNUAL", examId: "e", publishedAt: null, comment: null,
+    profile: { schoolName: "S", branch: "B", shift: "Day" },
+    student: { id: "s", schoolId: "0002", name: "Kid", classLevel: 4 },
+    gradeScale: scale,
+    rows: [
+      { ...base("QURAN", 19, 30), paperId: "", level: "Hifz 3", cells: [{ component: "ORAL", value: 19, absent: false }] },
+      { ...base("MATH", 75, 100), paperId: "p2", cells: [{ component: "FINAL", value: 75, absent: false }] },
+      { ...base("ARABIC", 45, 50), paperId: "p1", cells: [{ component: "FINAL", value: 36, absent: false }, { component: "ORAL", value: 9, absent: false }] },
+      { subject: "QURAN", obtained: 0, fullMarks: 100, percent: 0, point: null, letter: null, highest: 90, paperId: "", level: "Nazira", cells: [{ component: "ORAL", value: null, absent: true }] },
+    ],
+    totals: computeTotals([base("MATH", 75, 100), base("ARABIC", 45, 50), base("QURAN", 19, 30)], scale),
+  } as unknown as ReportCard);
+
+  test("columns follow the card; a component a subject lacks prints N/A, an absent one Abs", () => {
+    const m = buildTranscriptModel(mkCard());
+    expect(m.components.map((c) => c.label)).toEqual(["Oral", "Semester Final"]);
+    const byName = (n: string, i = 0) => m.rows.filter((r) => r.name === n)[i]!;
+    expect(byName("Mathematics").cells).toEqual(["N/A", "75"]); // Maths has no Oral
+    expect(byName("Arabic").cells).toEqual(["9", "36"]);
+    expect(byName("Quran").cells).toEqual(["19", "N/A"]);
+    expect(byName("Quran", 1).cells).toEqual(["Abs", "N/A"]);
+    expect(byName("Quran", 1).point).toBe(""); // absent: no point or letter
+    expect(m.rows.every((r) => r.cells.every((c) => c !== ""))).toBe(true);
+  });
+
+  test("Quran shows its level, rows print in the school's subject order, class is English", () => {
+    const m = buildTranscriptModel(mkCard());
+    expect(m.rows[0]!.name).toBe("Mathematics");
+    expect(m.rows.find((r) => r.name === "Quran")!.level).toBe("Hifz 3");
+    expect(m.classLabel).toBe("Four");
+  });
+
+  test("a 0.00 GPA names the failed general subjects", () => {
+    const c = mkCard();
+    c.totals = { totalObtained: 1, totalFullMarks: 2, gpa: 0, letter: "F", failedBySubject: true, failedSubjects: ["MATH"] };
+    expect(buildTranscriptModel(c).failNote).toMatch(/0\.00 because of grade F in: Mathematics/);
+    expect(buildTranscriptModel(mkCard()).failNote).toBeNull();
+  });
+
+  test("renders a PDF with one page per card", async () => {
+    const pdf = await renderTranscriptPdf([mkCard(), mkCard()], "t");
+    expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
+    expect((pdf.toString("latin1").match(/\/Type \/Page\b/g) ?? []).length).toBe(2);
   });
 });

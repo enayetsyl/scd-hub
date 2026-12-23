@@ -18,6 +18,7 @@ import {
   type ComponentCell,
 } from "../services/ReportCardService";
 import { ExamError } from "../services/ExamService";
+import { guardianChildResults, guardianResultsAvailable } from "../services/GuardianResultsService";
 import { COMMENT_SUGGESTIONS } from "../models/ExamReportComment";
 import type { CardTotals } from "../reportCardMath";
 
@@ -62,9 +63,10 @@ RowRef.implement({
     obtained: t.exposeFloat("obtained"),
     fullMarks: t.exposeFloat("fullMarks"),
     percent: t.exposeFloat("percent"),
-    point: t.exposeFloat("point"),
-    letter: t.exposeString("letter"),
+    point: t.float({ nullable: true, resolve: (r) => r.point }),
+    letter: t.string({ nullable: true, resolve: (r) => r.letter }),
     highest: t.float({ nullable: true, resolve: (r) => r.highest }),
+    level: t.string({ nullable: true, description: "Quran level on a Quran-exam row, else null.", resolve: (r) => r.level ?? null }),
   }),
 });
 
@@ -134,6 +136,35 @@ builder.queryField("examClassReportCards", (t) =>
       assertExamReader(ctx);
       try {
         return await buildClassReportCards(args.examId, args.classId);
+      } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+builder.queryField("guardianChildResults", (t) =>
+  t.field({
+    type: [ReportCardRef],
+    description:
+      "A linked child's report cards for every PUBLISHED exam, newest first (guardian plane). " +
+      "Unpublished exams never appear; there is no fee hold.",
+    authScopes: { hasPermission: "guardian:read_child" },
+    args: { studentId: t.arg.string({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      try {
+        return await guardianChildResults(ctx, args.studentId);
+      } catch (err) { rethrow(err); }
+    },
+  }),
+);
+
+builder.queryField("guardianResultsAvailable", (t) =>
+  t.boolean({
+    description: "Does the linked child have at least one published result? (the home card's switch)",
+    authScopes: { hasPermission: "guardian:read_child" },
+    args: { studentId: t.arg.string({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      try {
+        return await guardianResultsAvailable(ctx, args.studentId);
       } catch (err) { rethrow(err); }
     },
   }),
