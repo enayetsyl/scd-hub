@@ -13,6 +13,7 @@ import PDFDocument from "pdfkit";
 import * as fs from "fs";
 import * as path from "path";
 import { GRADE_LETTER_DISPLAY, type GradeLetter } from "@scd/shared";
+import { roundMark } from "./reportCardMath";
 import type { ReportCard } from "./services/ReportCardService";
 
 // src/modules/exams → server/assets (the same assets dir pdfRenderer.ts finds its fonts in,
@@ -35,19 +36,18 @@ const COMPONENT_ORDER = ["CT", "ADAB", "ORAL", "FINAL"] as const;
 export const subjectNameEn = (code: string): string => SUBJECT_EN[code.toUpperCase()] ?? code;
 export const letterText = (l: string | null | undefined): string => (l ? GRADE_LETTER_DISPLAY[l as GradeLetter] ?? l : "");
 const num = (v: number | null | undefined): string => (v === null || v === undefined ? "" : String(Math.round(v * 100) / 100));
-/** Printed marks are whole numbers, .5 up (owner 23 Dec 2026). Grade, point and GPA are never recalculated from them. */
-const whole = (v: number): number => Math.floor(v + 0.5 + 1e-9);
-const mark = (v: number | null | undefined): string => (v === null || v === undefined ? "" : String(whole(v)));
+/** Printed marks are whole numbers; subject totals arrive whole already (reportCardMath, D-#1734). */
+const mark = (v: number | null | undefined): string => (v === null || v === undefined ? "" : String(roundMark(v)));
 
 /**
  * A row's component marks as whole numbers that still add up to its rounded total: when
  * rounding each part on its own would miss it (17.5 + 60.5 = 78), the largest part takes the difference.
  */
 function wholeParts(cells: ReportCard["rows"][number]["cells"], obtained: number | null): Map<string, number> {
-  const parts = cells.filter((c) => !c.absent && c.value !== null).map((c) => ({ key: c.component as string, exact: c.value as number, shown: whole(c.value as number) }));
+  const parts = cells.filter((c) => !c.absent && c.value !== null).map((c) => ({ key: c.component as string, exact: c.value as number, shown: roundMark(c.value as number) }));
   const exactSum = parts.reduce((a, c) => a + c.exact, 0);
-  if (parts.length && obtained !== null && Math.abs(exactSum - obtained) < 0.01) {
-    const diff = whole(obtained) - parts.reduce((a, c) => a + c.shown, 0);
+  if (parts.length && obtained !== null && roundMark(exactSum) === roundMark(obtained)) {
+    const diff = roundMark(obtained) - parts.reduce((a, c) => a + c.shown, 0);
     parts.reduce((a, c) => (c.exact > a.exact ? c : a)).shown += diff;
   }
   return new Map(parts.map((c) => [c.key, c.shown]));
@@ -109,8 +109,7 @@ export function buildTranscriptModel(card: ReportCard): TranscriptModel {
     rows,
     total: {
       fullMarks: num(card.totals.totalFullMarks),
-      // The sum of the printed rows, so the column adds up on paper.
-      obtained: String(card.rows.reduce((a, r) => a + (r.obtained === null ? 0 : whole(r.obtained)), 0)),
+      obtained: mark(card.totals.totalObtained),
       gpa: card.totals.gpa.toFixed(2),
       letter: letterText(card.totals.letter),
     },
