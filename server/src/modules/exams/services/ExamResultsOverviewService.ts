@@ -21,7 +21,7 @@ import { componentValueOf } from "./ExamMarkService";
 import { ExamError } from "./ExamService";
 import { quranExamResults } from "../../quran-exam/services/QuranExamService";
 import {
-  bandFor,
+  subjectBandFor,
   computeSubjectRow,
   computeTotals,
   highestBySubject,
@@ -94,14 +94,14 @@ export interface ResultsOverview {
   students: OverviewStudent[];
 }
 
-/** Pass/fail letter of the Quran exam mark on the exam's own scale (read-only; not in the GPA). */
+/** Pass/fail letter of the Quran exam mark on the exam's own scale, with the Quran pass mark (read-only; not in the GPA). */
 export function quranOf(
   result: { mark: number | null; fullMarks: number; absent: boolean; sittings: number } | undefined,
   scale: readonly GradeBandLike[],
 ): OverviewQuran | null {
   if (!result || result.sittings === 0) return null;
   const letter =
-    result.mark !== null && result.fullMarks > 0 ? bandFor(scale, (roundMark(result.mark) / result.fullMarks) * 100).letter : null;
+    result.mark !== null && result.fullMarks > 0 ? subjectBandFor(scale, "QURAN", (roundMark(result.mark) / result.fullMarks) * 100).letter : null;
   return {
     fullMarks: result.fullMarks,
     mark: result.mark === null ? null : roundMark(result.mark),
