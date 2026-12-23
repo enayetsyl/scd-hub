@@ -128,7 +128,7 @@ export default function ChildResultsScreen({ route }: { route?: { params?: { stu
               })}
             </Card>
 
-            <Button title={STR.gpResPdf} variant="secondary" onPress={() => void openLetterPdf(`/pdf/report-card/${card.examId}/${card.studentId}`).catch(() => toast.show(STR.errGeneric))} />
+            <Button title={STR.gpResPdf} variant="secondary" onPress={() => void openLetterPdf(`/pdf/report-card/${card.examId}/${card.studentId}`).catch(() => toast.show(STR.errGeneric, "danger"))} />
           </>
         ) : null}
       </ScrollView>
