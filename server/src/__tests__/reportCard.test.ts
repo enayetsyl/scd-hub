@@ -341,6 +341,20 @@ describe("H. transcript model", () => {
     expect(m.classLabel).toBe("Four");
   });
 
+  test("printed marks are whole numbers that add up; the grade still comes from the exact mark", () => {
+    const c = mkCard();
+    c.rows = [
+      { ...base("MATH", 78, 100), highest: 97.5, paperId: "p1", cells: [{ component: "CT", value: 17.5, absent: false }, { component: "FINAL", value: 60.5, absent: false }] },
+      { ...base("ENG", 79.5, 100), highest: 90, paperId: "p2", cells: [{ component: "CT", value: 18, absent: false }, { component: "FINAL", value: 61.5, absent: false }] },
+      { ...base("SCI", 60.5, 100), highest: 90, paperId: "p3", cells: [{ component: "FINAL", value: 60.5, absent: false }] },
+    ] as unknown as ReportCard["rows"];
+    const m = buildTranscriptModel(c);
+    expect(m.rows.map((r) => [...r.cells, r.obtained])).toEqual([["18", "62", "80"], ["18", "60", "78"], ["N/A", "61", "61"]]);
+    expect(m.rows[1]!.highest).toBe("98");
+    expect(m.rows[0]!.letter).toBe("A"); // 79.5 prints as 80 but stays an A
+    expect(m.total.obtained).toBe("219"); // 78 + 80 + 61
+  });
+
   test("a 0.00 GPA names the failed general subjects", () => {
     const c = mkCard();
     c.totals = { totalObtained: 1, totalFullMarks: 2, gpa: 0, letter: "F", failedBySubject: true, failedSubjects: ["MATH"] };
