@@ -21,7 +21,7 @@ import {
 import { Screen, Card, Body, Muted, Button, Badge, Chip, Loader, Notice, Field, Divider } from "../../components/ui";
 import { STR, bnNum, routineSubjectLabel, examComponentLabel, gradeLetterLabel } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
-import { openPdf } from "../../lib/pdf";
+import { openLetterPdf } from "../../lib/pdf";
 import { qxLevelLabel } from "../../lib/quranExam";
 import { useAuth } from "../../auth/AuthContext";
 import { space } from "../../theme/tokens";
@@ -178,7 +178,7 @@ export default function ExamReportCardScreen({ route }: Props): React.ReactEleme
         <Button
           title={STR.exOpenPdf}
           variant="secondary"
-          onPress={() => openPdf(`/pdf/report-card/${examId}/${studentId}`)}
+          onPress={() => void openLetterPdf(`/pdf/report-card/${examId}/${studentId}`).catch(() => setError(STR.errGeneric))}
         />
       </Card>
     </Screen>

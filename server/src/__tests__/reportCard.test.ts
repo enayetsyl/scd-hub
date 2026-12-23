@@ -306,6 +306,19 @@ describe("G. 50-mark and ORAL-only subjects", () => {
 // H. The transcript page content (R5: N/A, never blank) and the PDF itself
 // ===========================================================================
 
+describe("G2. whole-number marks (D-#1734)", () => {
+  const row = (obtained: number, fullMarks = 100) => computeSubjectRow({ subject: "BAN", obtained, fullMarks }, scale, 92.5);
+  test("the grade comes from the rounded mark, .5 up", () => {
+    expect(row(79.5)).toMatchObject({ obtained: 80, percent: 80, letter: "A_PLUS", point: 5, highest: 93 });
+    expect(row(79.49).letter).toBe("A");
+    expect(row(32.5).letter).toBe("D"); // 33 passes
+    expect(row(39.5, 50).letter).toBe("A_PLUS"); // 40 of 50
+  });
+  test("the GPA follows the rounded marks", () => {
+    expect(computeTotals([row(79.5), row(75)], scale)).toMatchObject({ totalObtained: 155, gpa: 4.5 });
+  });
+});
+
 describe("H. transcript model", () => {
   const base = (subject: string, obtained: number, fullMarks: number) => computeSubjectRow({ subject, obtained, fullMarks }, scale);
   const mkCard = (): ReportCard => ({
@@ -339,6 +352,20 @@ describe("H. transcript model", () => {
     expect(m.rows[0]!.name).toBe("Mathematics");
     expect(m.rows.find((r) => r.name === "Quran")!.level).toBe("Hifz 3");
     expect(m.classLabel).toBe("Four");
+  });
+
+  test("printed marks are whole numbers that add up; the grade comes from the whole mark", () => {
+    const c = mkCard();
+    c.rows = [
+      { ...base("MATH", 78, 100), highest: 97.5, paperId: "p1", cells: [{ component: "CT", value: 17.5, absent: false }, { component: "FINAL", value: 60.5, absent: false }] },
+      { ...base("ENG", 79.5, 100), highest: 90, paperId: "p2", cells: [{ component: "CT", value: 18, absent: false }, { component: "FINAL", value: 61.5, absent: false }] },
+      { ...base("SCI", 60.5, 100), highest: 90, paperId: "p3", cells: [{ component: "FINAL", value: 60.5, absent: false }] },
+    ] as unknown as ReportCard["rows"];
+    const m = buildTranscriptModel(c);
+    expect(m.rows.map((r) => [...r.cells, r.obtained])).toEqual([["18", "62", "80"], ["18", "60", "78"], ["N/A", "61", "61"]]);
+    expect(m.rows[1]!.highest).toBe("98");
+    expect(m.rows[0]!.letter).toBe("A+"); // 79.5 → 80 → A+ (owner 23 Dec 2026)
+    expect(computeTotals(c.rows, scale).totalObtained).toBe(219); // 80 + 78 + 61
   });
 
   test("a 0.00 GPA names the failed general subjects", () => {
