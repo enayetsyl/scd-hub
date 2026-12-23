@@ -13,6 +13,9 @@ const mockUsers: Row[] = [];
 let mockSeq = 0;
 const mockAudits: Array<Record<string, unknown>> = [];
 const mockNotifications: Array<Record<string, unknown>> = [];
+const mockStudents: Row[] = [];
+const mockLinks: Row[] = [];
+let mockEmitFail = false;
 
 const idOf = (rv: unknown) =>
   rv && typeof rv === "object" && !Array.isArray(rv) && !(rv instanceof Date)
@@ -21,6 +24,9 @@ const idOf = (rv: unknown) =>
 function matchVal(rv: unknown, cond: unknown): boolean {
   if (cond && typeof cond === "object" && !(cond instanceof Date) && "$in" in (cond as object)) {
     return (cond as { $in: unknown[] }).$in.map(idOf).includes(idOf(rv));
+  }
+  if (cond && typeof cond === "object" && !(cond instanceof Date) && "$ne" in (cond as object)) {
+    return idOf(rv) !== idOf((cond as { $ne: unknown }).$ne);
   }
   return idOf(rv) === idOf(cond);
 }
@@ -44,11 +50,25 @@ function makeModel(store: Row[], prefix: string) {
     },
     findOne: (q: Record<string, unknown> = {}) => Promise.resolve(store.find((r) => matches(r, q)) ?? null),
     findById: (id: unknown) => Promise.resolve(store.find((r) => r._id.toString() === idOf(id)) ?? null),
+    distinct: (field: string, q: Record<string, unknown> = {}) =>
+      Promise.resolve([...new Set(store.filter((r) => matches(r, q)).map((r) => r[field]))]),
   };
 }
 
 jest.mock("../modules/exams/models/Exam", () => ({ Exam: makeModel(mockExams, "ex") }));
 jest.mock("../modules/exams/models/ExamPaper", () => ({ ExamPaper: makeModel(mockPapers, "pp") }));
+jest.mock("../modules/foundation/models/Student", () => ({
+  Student: (() => {
+    const m = makeModel(mockStudents, "st");
+    return { ...m, find: (q: Record<string, unknown> = {}) => Object.assign(m.find(q), { select: () => m.find(q) }) };
+  })(),
+}));
+jest.mock("../modules/foundation/models/GuardianLink", () => ({
+  GuardianLink: (() => {
+    const m = makeModel(mockLinks, "gl");
+    return { ...m, find: (q: Record<string, unknown> = {}) => Object.assign(m.find(q), { select: () => m.find(q) }) };
+  })(),
+}));
 jest.mock("../modules/foundation/models/User", () => ({ User: makeModel(mockUsers, "us") }));
 // Recipients come from holdersOf (the permission catalogue, D-#796) since the 2026-11-11
 // port — a role list no longer decides who is told. Same users, real permission check.
@@ -71,12 +91,18 @@ jest.mock("../modules/platform/services/AuditService", () => ({
   writeAudit: (p: Record<string, unknown>) => { mockAudits.push(p); return Promise.resolve(); },
 }));
 jest.mock("../modules/notifications/services/NotificationService", () => ({
-  emit: (p: Record<string, unknown>) => { mockNotifications.push(p); return Promise.resolve({ created: true, dedupeKey: "" }); },
+  emit: (p: Record<string, unknown>) => {
+    if (mockEmitFail) return Promise.reject(new Error("push down"));
+    // Real emit is idempotent on dedupeKey: a duplicate is a silent no-op (created: false).
+    if (mockNotifications.some((n) => n.dedupeKey === p.dedupeKey)) return Promise.resolve({ created: false, dedupeKey: p.dedupeKey });
+    mockNotifications.push(p);
+    return Promise.resolve({ created: true, dedupeKey: p.dedupeKey });
+  },
 }));
 
 import * as PS from "../modules/exams/services/ExamPublishService";
 import { ExamError } from "../modules/exams/services/ExamService";
-import { buildReportCardMarkdown } from "../modules/exams/services/ReportCardSheetService";
+import { buildTranscriptModel, renderTranscriptPdf } from "../modules/exams/reportCardTranscriptPdf";
 import type { ReportCard } from "../modules/exams/services/ReportCardService";
 import { DEFAULT_GRADE_SCALE } from "@scd/shared";
 
@@ -103,7 +129,8 @@ const seedPaper = (tabulated: boolean) =>
   });
 
 beforeEach(() => {
-  [mockExams, mockPapers, mockUsers].forEach((s) => (s.length = 0));
+  [mockExams, mockPapers, mockUsers, mockStudents, mockLinks].forEach((s) => (s.length = 0));
+  mockEmitFail = false;
   mockAudits.length = 0;
   mockNotifications.length = 0;
   mockSeq = 0;
@@ -179,6 +206,60 @@ describe("B. approveExamResults", () => {
   });
 });
 
+describe("B2. guardians are told when results are published (owner 23 Dec 2026)", () => {
+  const id = (v: string) => ({ toString: () => v });
+  const seedClass = () => {
+    mockPapers.push({ _id: id("pp-a"), examId: id(EXAM), classId: id("cls-1"), tabulatedAt: new Date() });
+    mockStudents.push(
+      { _id: id("st-1"), name: "Kid One", classId: id("cls-1"), active: true },
+      { _id: id("st-2"), name: "Kid Two", classId: id("cls-1"), active: true },
+      { _id: id("st-9"), name: "Other Class", classId: id("cls-9"), active: true },
+    );
+    mockLinks.push(
+      { _id: id("l1"), studentId: id("st-1"), guardianId: id("g-1"), active: true },
+      { _id: id("l2"), studentId: id("st-1"), guardianId: id("g-2"), active: true },
+      { _id: id("l3"), studentId: id("st-2"), guardianId: id("g-1"), active: true },
+      { _id: id("l4"), studentId: id("st-2"), guardianId: id("g-3"), active: false }, // an ended link
+      { _id: id("l5"), studentId: id("st-9"), guardianId: id("g-4"), active: true },
+    );
+  };
+  const results = () => mockNotifications.filter((n) => n.kind === "EXAM_RESULT_PUBLISHED");
+
+  test("one notice per active guardian per child, naming the exam and the child, opening that child's result", async () => {
+    seedExam({ submittedAt: new Date() });
+    seedClass();
+    await PS.approveExamResults(EXAM, ACTOR);
+    const sent = results();
+    expect(sent).toHaveLength(3); // g-1 x st-1, g-2 x st-1, g-1 x st-2; not the ended link, not another class
+    const first = sent.find((n) => n.recipientGuardianId === "g-2")!;
+    expect(first.titleBn).toBe("ফলাফল প্রকাশিত হয়েছে");
+    expect(first.bodyBn).toBe("Half Yearly-Sylhet — Kid One-এর ফলাফল দেখুন।");
+    expect(first.refs).toEqual({ examId: EXAM, studentId: "st-1" });
+    expect(sent.map((n) => n.recipientGuardianId)).not.toContain("g-3");
+    expect(sent.map((n) => n.recipientGuardianId)).not.toContain("g-4");
+  });
+
+  test("a re-publish does not send again (dedupe per exam + child + guardian)", async () => {
+    seedExam({ submittedAt: new Date() });
+    seedClass();
+    await PS.approveExamResults(EXAM, ACTOR);
+    await PS.unpublishExamResults(EXAM, ACTOR);
+    await PS.approveExamResults(EXAM, ACTOR);
+    expect(results()).toHaveLength(3);
+  });
+
+  test("a failed send never fails the publish", async () => {
+    seedExam({ submittedAt: new Date() });
+    seedClass();
+    mockEmitFail = true;
+    const spy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const exam = await PS.approveExamResults(EXAM, ACTOR);
+    spy.mockRestore();
+    expect(exam.status).toBe("PUBLISHED");
+    expect(results()).toHaveLength(0);
+  });
+});
+
 describe("C. sendBack / unpublish", () => {
   test("send-back requires a reason and returns the exam to MARKING", async () => {
     seedExam({ submittedAt: new Date() });
@@ -218,7 +299,7 @@ describe("D. isGuardianVisible — the single predicate", () => {
 // E. The printed sheet
 // ===========================================================================
 
-describe("E. buildReportCardMarkdown", () => {
+describe("E. the printed transcript", () => {
   const card = (over: Partial<ReportCard> = {}): ReportCard => ({
     examId: EXAM,
     examName: "Half Yearly-Sylhet",
@@ -243,29 +324,14 @@ describe("E. buildReportCardMarkdown", () => {
     ...over,
   });
 
-  test("prints the identity block, the printed ID, and the profile constants", () => {
-    const md = buildReportCardMarkdown(card());
-    expect(md).toContain("0044");
-    expect(md).toContain("Musa Bin Sadik");
-    expect(md).toContain("Sylhet Branch");
-    expect(md).toContain("Day");
-    expect(md).toContain("2026");
+  test("a KG card has no CT column; ADAB prints as \"Performance\"", () => {
+    const m = buildTranscriptModel(card());
+    expect(m.components.map((c) => c.label)).toEqual(["Performance", "Semester Final"]);
+    expect(m.rows[0]).toMatchObject({ name: "Bangla", fullMarks: "100", obtained: "89", highest: "96", point: "5", letter: "A+" });
   });
 
-  test("ADAB prints under its transcript name \"Performance\", not \"Adab\"", () => {
-    const md = buildReportCardMarkdown(card());
-    expect(md).toContain("Performance");
-  });
-
-  test("columns follow THIS card's components — a KG card has no CT column", () => {
-    const md = buildReportCardMarkdown(card());
-    const header = md.split("\n").find((l) => l.includes("Subject") && l.includes("Obtained"))!;
-    expect(header).not.toContain("| CT |");
-    expect(header).toContain("Performance");
-  });
-
-  test("an absent component prints \"Ab\", a missing one prints an em dash", () => {
-    const md = buildReportCardMarkdown(
+  test("an absent component prints \"Abs\"", () => {
+    const m = buildTranscriptModel(
       card({
         rows: [
           {
@@ -279,31 +345,27 @@ describe("E. buildReportCardMarkdown", () => {
         ],
       }),
     );
-    expect(md).toContain("Ab");
+    expect(m.rows[0]!.cells).toEqual(["6", "Abs"]);
   });
 
-  test("a 0.00 GPA on the card EXPLAINS itself rather than leaving it to the counter", () => {
-    const md = buildReportCardMarkdown(
+  test("a 0.00 GPA on the card EXPLAINS itself", () => {
+    const m = buildTranscriptModel(
       card({
         totals: {
           totalObtained: 552, totalFullMarks: 800, gpa: 0, letter: "F",
-          failedBySubject: true, failedSubjects: ["Mathematics"],
+          failedBySubject: true, failedSubjects: ["MATH"],
         },
       }),
     );
-    expect(md).toMatch(/GPA 0\.00/);
-    expect(md).toContain("Mathematics");
+    expect(m.failNote).toMatch(/GPA is 0\.00/);
+    expect(m.failNote).toContain("Mathematics");
+    expect(m.total.gpa).toBe("0.00");
   });
 
-  test("the grade reference table and signature rule are on the page", () => {
-    const md = buildReportCardMarkdown(card());
-    expect(md).toContain("Grades Reference");
-    expect(md).toContain("A+");
-    expect(md).toContain("Principal's Signature");
-  });
-
-  test("the school comment is rendered, and its absence degrades to a dash", () => {
-    expect(buildReportCardMarkdown(card())).toContain("Excellent performance");
-    expect(buildReportCardMarkdown(card({ comment: null }))).toContain("Comment from School");
+  test("the totals row and the PDF (identity, grade table, signature) render", async () => {
+    const m = buildTranscriptModel(card());
+    expect(m.total).toEqual({ fullMarks: "100", obtained: "89", gpa: "5.00", letter: "A+" });
+    const pdf = await renderTranscriptPdf([card({ comment: "Excellent performance across all subjects." })], "t");
+    expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
   });
 });

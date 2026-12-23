@@ -402,11 +402,19 @@ export function notificationTarget(
       return refs?.examId
         ? { tab: "ExamsTab", screen: "ExamCustody", params: { examId: refs.examId } }
         : { tab: "ExamsTab", screen: "ExamHome" };
-    // EX-9: a card set waiting on approval, or results published — the exam hub. A guardian
-    // has no exam-results screen (nothing here is shown to guardians beyond the published PDF).
+    // EX-9: a card set waiting on approval, or results published — the exam hub.
     case "EXAM_RESULT_SUBMITTED":
-    case "EXAM_RESULT_PUBLISHED":
       return guardian ? null : { tab: "ExamsTab", screen: "ExamHome" };
+    // Results published: a guardian lands on that child's result screen (the notice carries the
+    // child and the exam); staff on the exam hub.
+    case "EXAM_RESULT_PUBLISHED":
+      return guardian
+        ? {
+            tab: "GuardianHomeTab",
+            screen: "ChildResults",
+            params: refs?.studentId ? { studentId: refs.studentId, ...(refs.examId ? { examId: refs.examId } : {}) } : undefined,
+          }
+        : { tab: "ExamsTab", screen: "ExamHome" };
 
     case "STAFF_LEAVE_SUBMITTED":
       // The notification exists to get someone to DECIDE. Without this case it fell to

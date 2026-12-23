@@ -18,6 +18,8 @@ import { writeAudit } from "../../platform/services/AuditService";
 import { emit } from "../../notifications/services/NotificationService";
 import { holdersOf } from "../../access-control/services/holders";
 import { ExamError } from "./ExamService";
+import { Student } from "../../foundation/models/Student";
+import { GuardianLink } from "../../foundation/models/GuardianLink";
 
 async function notifyQuietly(fn: () => Promise<unknown>): Promise<void> {
   try {
@@ -92,7 +94,45 @@ export async function approveExamResults(examId: string, actorId: string): Promi
     targetKind: "Exam",
     meta: { publishedVersion: exam.publishedVersion },
   });
+  // Never let a failed send fail the publish (the exam is already saved and visible).
+  await notifyQuietly(() => notifyGuardiansOfResults(exam));
   return exam;
+}
+
+/** Dedupe per exam + child + guardian: a re-publish (corrected card) does not send again. */
+export const examResultDedupeKey = (examId: string, studentId: string, guardianId: string) =>
+  `exam-result-published:${examId}:${studentId}:${guardianId}`;
+
+/** ONE app notification to every active guardian of each student who has a card in this exam
+ *  (a student of a class with papers). The tap opens that child's result screen. */
+export async function notifyGuardiansOfResults(exam: IExam): Promise<number> {
+  const classIds = await ExamPaper.distinct("classId", { examId: exam._id });
+  if (!classIds.length) return 0;
+  const students = await Student.find({ classId: { $in: classIds }, active: true }).select("_id name");
+  if (!students.length) return 0;
+  const links = await GuardianLink.find({ studentId: { $in: students.map((s) => s._id) }, active: { $ne: false } }).select(
+    "guardianId studentId",
+  );
+  const nameOf = new Map(students.map((s) => [s._id.toString(), s.name]));
+  let sent = 0;
+  for (const l of links) {
+    const studentId = l.studentId.toString();
+    const guardianId = l.guardianId.toString();
+    try {
+      const r = await emit({
+        recipientGuardianId: guardianId,
+        kind: "EXAM_RESULT_PUBLISHED",
+        titleBn: "ফলাফল প্রকাশিত হয়েছে",
+        bodyBn: `${exam.name} — ${nameOf.get(studentId) ?? ""}-এর ফলাফল দেখুন।`,
+        refs: { examId: exam._id.toString(), studentId },
+        dedupeKey: examResultDedupeKey(exam._id.toString(), studentId, guardianId),
+      });
+      if (r.created) sent++;
+    } catch (err) {
+      console.error("[ExamPublish] result notice failed for one guardian (ignored):", err); // one bad send never stops the rest
+    }
+  }
+  return sent;
 }
 
 /** Send the card set back with a REQUIRED reason; the exam returns to MARKING. */

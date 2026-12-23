@@ -9,6 +9,7 @@ const LEVEL_KEYS: Record<string, "qxLvHifz3" | "qxLvHifz1" | "qxLvAmmapara" | "q
   "Hifz 1": "qxLvHifz1",
   Ammapara: "qxLvAmmapara",
   Najera: "qxLvNajera",
+  Nazira: "qxLvNajera", // the report card prints the level as "Nazira"
   Qaida: "qxLvQaida",
 };
 
