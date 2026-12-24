@@ -14,6 +14,7 @@
 import { Types } from "mongoose";
 import { Exam, type IExam } from "../models/Exam";
 import { ExamPaper } from "../models/ExamPaper";
+import { ExamMark } from "../models/ExamMark";
 import { writeAudit } from "../../platform/services/AuditService";
 import { emit } from "../../notifications/services/NotificationService";
 import { holdersOf } from "../../access-control/services/holders";
@@ -105,11 +106,13 @@ export const examResultDedupeKey = (examId: string, studentId: string, guardianI
   `exam-result-published:${examId}:${studentId}:${guardianId}`;
 
 /** ONE app notification to every active guardian of each student who has a card in this exam
- *  (a student of a class with papers). The tap opens that child's result screen. */
+ *  (a student of a class with papers, or with marks on them: the class changes with the year). The tap opens that child's result screen. */
 export async function notifyGuardiansOfResults(exam: IExam): Promise<number> {
   const classIds = await ExamPaper.distinct("classId", { examId: exam._id });
   if (!classIds.length) return 0;
-  const students = await Student.find({ classId: { $in: classIds }, active: true }).select("_id name nameBn");
+  const paperIds = await ExamPaper.distinct("_id", { examId: exam._id });
+  const markedIds = await ExamMark.distinct("studentId", { paperId: { $in: paperIds } });
+  const students = await Student.find({ active: true, $or: [{ classId: { $in: classIds } }, { _id: { $in: markedIds } }] }).select("_id name nameBn");
   if (!students.length) return 0;
   const links = await GuardianLink.find({ studentId: { $in: students.map((s) => s._id) }, active: { $ne: false } }).select(
     "guardianId studentId",
