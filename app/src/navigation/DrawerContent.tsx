@@ -189,6 +189,8 @@ const STAFF_NAV: NavSection[] = [
       // Exam UX job B (lead fix): the old "নম্বর ও ফলাফল" hub stays for plain teachers (their papers + report cards);
       // anyone who has the area below (assign / supervise) does not see it.
       { route: "ExamsTab", labelKey: "exNavResults", icon: "🧾", screen: "ExamHome", perms: ["exam_results:view", "exam_custody:view"], noneOf: ["exam_results:assign", "exam_results:supervise"] },
+      // Owner 24 Dec 2026: every teacher reads any student's PUBLISHED result. Assign holders have the Results tab instead.
+      { route: "ExamsTab", labelKey: "srNav", icon: "🎓", screen: "ExamStudentResults", perms: ["exam_results:view"], noneOf: ["exam_results:assign"] },
       // Exam UX job C (owner 20 Dec 2026): "পরীক্ষা কেন্দ্র" — the exam-day work (today's rooms, question papers out, scripts
       // in). The Principal / Office (assign) and a supervisor see every room; a plain teacher (an invigilator) sees only their own.
       // Exam UX job A (owner 20 Dec 2026): "খাতা দেখা ও নম্বর" — Overview / Scripts / Checks / Results / Setup in one

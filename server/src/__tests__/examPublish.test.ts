@@ -16,6 +16,7 @@ const mockNotifications: Array<Record<string, unknown>> = [];
 const mockStudents: Row[] = [];
 const mockLinks: Row[] = [];
 const mockGuardians: Row[] = [];
+const mockMarks: Row[] = [];
 let mockEmitFail = false;
 
 const idOf = (rv: unknown) =>
@@ -31,8 +32,8 @@ function matchVal(rv: unknown, cond: unknown): boolean {
   }
   return idOf(rv) === idOf(cond);
 }
-const matches = (r: Row, q: Record<string, unknown>) =>
-  Object.entries(q).every(([k, v]) => matchVal(r[k], v));
+const matches = (r: Row, q: Record<string, unknown>): boolean =>
+  Object.entries(q).every(([k, v]) => (k === "$or" ? (v as Record<string, unknown>[]).some((x) => matches(r, x)) : matchVal(r[k], v)));
 
 function makeModel(store: Row[], prefix: string) {
   return {
@@ -58,6 +59,7 @@ function makeModel(store: Row[], prefix: string) {
 
 jest.mock("../modules/exams/models/Exam", () => ({ Exam: makeModel(mockExams, "ex") }));
 jest.mock("../modules/exams/models/ExamPaper", () => ({ ExamPaper: makeModel(mockPapers, "pp") }));
+jest.mock("../modules/exams/models/ExamMark", () => ({ ExamMark: makeModel(mockMarks, "mk") }));
 jest.mock("../modules/foundation/models/Student", () => ({
   Student: (() => {
     const m = makeModel(mockStudents, "st");
@@ -136,7 +138,7 @@ const seedPaper = (tabulated: boolean) =>
   });
 
 beforeEach(() => {
-  [mockExams, mockPapers, mockUsers, mockStudents, mockLinks, mockGuardians].forEach((s) => (s.length = 0));
+  [mockExams, mockPapers, mockUsers, mockStudents, mockLinks, mockGuardians, mockMarks].forEach((s) => (s.length = 0));
   mockEmitFail = false;
   mockAudits.length = 0;
   mockNotifications.length = 0;
@@ -264,6 +266,15 @@ describe("B2. guardians are told when results are published (owner 23 Dec 2026)"
     seedClass();
     await PS.approveExamResults(EXAM, ACTOR);
     await PS.unpublishExamResults(EXAM, ACTOR);
+    await PS.approveExamResults(EXAM, ACTOR);
+    expect(results()).toHaveLength(3);
+  });
+
+  test("published after the year change: a child already in next year's class still counts, by their marks", async () => {
+    seedExam({ submittedAt: new Date() });
+    seedClass();
+    mockStudents.find((s) => s._id.toString() === "st-1")!.classId = id("cls-next");
+    mockMarks.push({ _id: id("mk-1"), studentId: id("st-1"), paperId: id("pp-a") });
     await PS.approveExamResults(EXAM, ACTOR);
     expect(results()).toHaveLength(3);
   });

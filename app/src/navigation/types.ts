@@ -555,6 +555,8 @@ export type ExamsStackParamList = {
   ExamRecheck: { paperId: string; title?: string };
   ExamCustody: { examId: string; paperId?: string; title?: string };
   ExamReportCard: { examId: string; studentId: string; title?: string };
+  /** Published results of every class, for any staff member with exam_results:view. No params (sidebar and pop-up target). */
+  ExamStudentResults: undefined;
   ExamSeatPlan: { examId?: string; title?: string } | undefined;
   ExamScriptScan: { examId: string; title?: string };
   /** D-#1720: no params from the sidebar — the screen opens on the current exam. */

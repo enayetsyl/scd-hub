@@ -132,6 +132,7 @@ const SCREEN_TARGETS: Array<{ value: string; label: () => string }> = [
   // D-#883/#882: the exam routine, and an examiner's own Quran exam duties.
   { value: "SyllabusTab/ExamRoutine", label: () => `${STR.ppForStaff}: ${STR.exrNav}` },
   { value: "QuranExamTab/MyQuranExam", label: () => `${STR.ppForStaff}: ${STR.qxMyDuties}` },
+  { value: "ExamsTab/ExamStudentResults", label: () => `${STR.ppForStaff}: ${STR.srNav}` },
 ];
 
 export default function PopupComposeScreen({ navigation, route }: Props): React.ReactElement {
