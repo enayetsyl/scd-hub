@@ -80,6 +80,8 @@ export async function registerPushToken(client: Client): Promise<void> {
       // D-#1657: "Fetching the token failed" / "Error encountered while fetching Expo token"
       // are device-side and far too frequent for one event each — fold into the daily count.
       if (expectedToWork) countFailure("push-token");
+    } else if ((err as { networkError?: unknown } | null)?.networkError) {
+      // No internet while registering: graphql/client.ts already counted it in the daily count.
     } else if (!reportedFailure && expectedToWork) {
       reportedFailure = true;
       captureAppError(
