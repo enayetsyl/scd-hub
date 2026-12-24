@@ -29,7 +29,27 @@ export class PhonicsLoadError extends Error {
   }
 }
 
-const sha256 = (data: Buffer): string => createHash("sha256").update(data).digest("hex");
+export const sha256 = (data: Buffer): string => createHash("sha256").update(data).digest("hex");
+
+/** One recording into Drive + StoredFile. */
+export async function storePhonicsClip(name: string, data: Buffer, actor: Types.ObjectId): Promise<Types.ObjectId> {
+  const driveFileId = await uploadToDrive({
+    name,
+    mime: PHONICS_MIME,
+    data,
+    year: String(new Date().getFullYear()),
+    subfolder: "phonics",
+  });
+  const stored = await StoredFile.create({
+    kind: "phonics_sound",
+    mime: PHONICS_MIME,
+    sizeBytes: data.byteLength,
+    originalName: name,
+    driveFileId,
+    uploadedBy: actor,
+  });
+  return stored._id;
+}
 
 export async function loadPhonicsSounds(input: { dir: string; apply: boolean; actorId: string }): Promise<PhonicsLoadRow[]> {
   // Read all 42 before writing anything, so a half-filled folder changes nothing.
@@ -59,24 +79,7 @@ export async function loadPhonicsSounds(input: { dir: string; apply: boolean; ac
     if (!input.apply || action === "same") continue;
 
     let fileId = have?.fileId;
-    if (action !== "relabel") {
-      const driveFileId = await uploadToDrive({
-        name: file,
-        mime: PHONICS_MIME,
-        data,
-        year: String(new Date().getFullYear()),
-        subfolder: "phonics",
-      });
-      const stored = await StoredFile.create({
-        kind: "phonics_sound",
-        mime: PHONICS_MIME,
-        sizeBytes: data.byteLength,
-        originalName: file,
-        driveFileId,
-        uploadedBy: actor,
-      });
-      fileId = stored._id;
-    }
+    if (action !== "relabel") fileId = await storePhonicsClip(file, data, actor);
     await PhonicsSound.updateOne(
       { key: def.key },
       { $set: { group: def.group, order: def.order, label: def.label, word: def.word, fileId, sha256: hash, updatedAt: new Date(), updatedBy: actor } },
