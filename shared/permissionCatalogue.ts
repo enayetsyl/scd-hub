@@ -715,6 +715,15 @@ export const FEATURE_CATALOGUE = {
       view: { en: "Study the phonics course", bn: "ফোনিক্স কোর্স পড়া", desc: "Read the chapters, watch the linked videos, take the self-checks, write questions and ideas", teacher: false, office: false, flags: [] },
     },
   },
+  // Phonics sound buttons (owner 24 Dec 2026): seven named people, by per-person grant.
+  phonics: {
+    group: "content_and_books",
+    en: "Phonics",
+    bn: "ফোনিক্স",
+    actions: {
+      view: { en: "Hear the sounds", bn: "ফোনিক্স সাউন্ড শোনা", desc: "Play the phonics sound buttons", teacher: false, office: false, flags: [] },
+    },
+  },
   free_mixing_review: {
     group: "staff_and_hr",
     en: "Free-mixing video review",

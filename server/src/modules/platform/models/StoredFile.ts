@@ -101,7 +101,10 @@ export type StoredFileKind =
   | "winter_booklet_pdf"
   /** One recorded voice clip on a review round (VN-1, D-#1658). Read-gated by
    *  `assertReviewVoiceFileReadAccess`: the reviewer, the plan author, the review managers. */
-  | "review_voice_note";
+  | "review_voice_note"
+  /** One phonics sound recording (owner 24 Dec 2026). Read-gated by `assertPhonicsFileReadAccess`:
+   *  phonics:view, never a guardian. */
+  | "phonics_sound";
 
 export const STORED_FILE_KINDS: readonly StoredFileKind[] = [
   "hw_question",
@@ -145,6 +148,7 @@ export const STORED_FILE_KINDS: readonly StoredFileKind[] = [
   "book_lc_history",
   "winter_booklet_pdf",
   "review_voice_note",
+  "phonics_sound",
 ];
 
 

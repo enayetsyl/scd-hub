@@ -36,7 +36,7 @@ import type {
   CommentsStackParamList,
   ObservationStackParamList,
   FreeMixingStackParamList,
-  EnglishDriveStackParamList,
+  PhonicsStackParamList,
   TeachingNotesStackParamList,
   SyllabusStackParamList,
   ScholarshipStackParamList,
@@ -76,7 +76,6 @@ import { useNavigation, DrawerActions } from "@react-navigation/native";
 import { useQuery } from "urql";
 import { useAuth } from "../auth/AuthContext";
 import { MY_VIDEO_REVIEWS } from "../graphql/videoReview";
-import { ENGLISH_DRIVE_MY_CLASS_LEVELS } from "../graphql/englishDrive";
 import { TEACHING_NOTE_MY_SCOPE } from "../graphql/teachingNotes";
 import { useLanguage } from "../state/LanguageContext";
 import { useSidebar, DRAWER_PERMANENT_MIN_WIDTH } from "../state/SidebarContext";
@@ -341,9 +340,6 @@ import MyObservationsScreen from "../screens/observation/MyObservationsScreen";
 import AllObservationsScreen from "../screens/observation/AllObservationsScreen";
 import UploadObservationScreen from "../screens/observation/UploadObservationScreen";
 import FreeMixingHomeScreen from "../screens/freemixing/FreeMixingHomeScreen";
-import EnglishDriveHomeScreen from "../screens/englishdrive/EnglishDriveHomeScreen";
-import EnglishDriveDocScreen from "../screens/englishdrive/EnglishDriveDocScreen";
-import EnglishDriveUploadScreen from "../screens/englishdrive/EnglishDriveUploadScreen";
 import TeachingNotesHomeScreen from "../screens/teachingnotes/TeachingNotesHomeScreen";
 import SyllabusHomeScreen from "../screens/syllabus/SyllabusHomeScreen";
 import SyllabusDetailScreen from "../screens/syllabus/SyllabusDetailScreen";
@@ -365,6 +361,7 @@ import ScholarshipStudentScreen from "../screens/scholarship/ScholarshipStudentS
 import ScholarshipClassScreen from "../screens/scholarship/ScholarshipClassScreen";
 import ScholarshipTopicsScreen from "../screens/scholarship/ScholarshipTopicsScreen";
 import ScholarshipCandidatesScreen from "../screens/scholarship/ScholarshipCandidatesScreen";
+import PhonicsSoundsScreen from "../screens/phonics/PhonicsSoundsScreen";
 import StaffCourseHomeScreen from "../screens/staffcourse/StaffCourseHomeScreen";
 import StaffCourseChapterScreen from "../screens/staffcourse/StaffCourseChapterScreen";
 import MasteryHomeScreen from "../screens/mastery/MasteryHomeScreen";
@@ -1452,27 +1449,13 @@ function FreeMixingNavigator(): React.ReactElement {
   );
 }
 
-const EnglishDriveStack = createNativeStackNavigator<EnglishDriveStackParamList>();
-function EnglishDriveNavigator(): React.ReactElement {
+const PhonicsStack = createNativeStackNavigator<PhonicsStackParamList>();
+function PhonicsNavigator(): React.ReactElement {
   const stackOptions = useStackOptions();
   return (
-    <EnglishDriveStack.Navigator screenOptions={stackOptions}>
-      <EnglishDriveStack.Screen
-        name="EnglishDriveHome"
-        component={EnglishDriveHomeScreen}
-        options={{ title: STR.edTitle }}
-      />
-      <EnglishDriveStack.Screen
-        name="EnglishDriveDoc"
-        component={EnglishDriveDocScreen}
-        options={({ route }) => ({ title: route.params.title || STR.edTitle })}
-      />
-      <EnglishDriveStack.Screen
-        name="EnglishDriveUpload"
-        component={EnglishDriveUploadScreen}
-        options={{ title: STR.edUploadTitle }}
-      />
-    </EnglishDriveStack.Navigator>
+    <PhonicsStack.Navigator screenOptions={stackOptions}>
+      <PhonicsStack.Screen name="PhonicsSounds" component={PhonicsSoundsScreen} options={{ title: STR.phsNav }} />
+    </PhonicsStack.Navigator>
   );
 }
 
@@ -2342,12 +2325,6 @@ export function AppTabs(): React.ReactElement {
     query: MY_VIDEO_REVIEWS,
     pause: !can("free_mixing_review:review") || can("free_mixing_review:view_all"),
   });
-  // English Drive tab (D-#344): P/O always; a TEACHER only when the server says
-  // they have an English involvement in at least one class (PRD §5).
-  const [engDriveQ] = useQuery({
-    query: ENGLISH_DRIVE_MY_CLASS_LEVELS,
-    pause: !can("english_drive:view") || can("english_drive:view_all"),
-  });
   // Notes & guides tab (TN-1): P/O always; a TEACHER only when the server says
   // they hold at least one (class × subject) pair — the same probe the picker uses.
   const [teachingNotesQ] = useQuery({
@@ -2417,11 +2394,8 @@ export function AppTabs(): React.ReactElement {
   const canFreeMixing =
     any("free_mixing_review:assign", "free_mixing_review:view_all") ||
     (can("free_mixing_review:review") && (freeMixQ.data?.myVideoReviews?.length ?? 0) > 0);
-  // English Drive (D-#344): school-wide holders always; a teacher only when the
-  // server-resolved English class set is non-empty.
-  const canEnglishDrive =
-    can("english_drive:view_all") ||
-    (can("english_drive:view") && (engDriveQ.data?.englishDriveMyClassLevels?.length ?? 0) > 0);
+  // Phonics sound buttons (owner 24 Dec 2026): per-person grant.
+  const canPhonics = can("phonics:view");
   // Notes & guides (TN-1): school-wide holders always; a teacher only when their
   // (class × subject) pair set is non-empty.
   const canTeachingNotes =
@@ -2510,7 +2484,7 @@ export function AppTabs(): React.ReactElement {
     canHome || canContent || canQuestions || canSets || canTrackers || canHomework ||
     canAssignment || canReview || canRoutine || canClassNotes || canAttendance || canPrint || canLibrary ||
     canChat || canPopup || canVocab || canClassTest || canComments || canObservation || canFreeMixing ||
-    canEnglishDrive || canTeachingNotes || canRevision || canFinance || canHr || canReports ||
+    canPhonics || canTeachingNotes || canRevision || canFinance || canHr || canReports ||
     canSupportBook || canBookLc || canBookLcTeacher || canAdmin || canGuardian || canSyllabus || canScholarship || canMastery || canClassBooks || canWinterTask || canTrip || canQuranExam || canViva || canAiAssist || canAiWorkspace || canDataAssistant || canExamPapers || canStaffCourse;
   if (!hasAnyTab) {
     return (
@@ -2600,8 +2574,7 @@ export function AppTabs(): React.ReactElement {
         {canObservation ? <Drawer.Screen name="ObservationTab" component={ObservationNavigator} /> : null}
         {/* Free Mixing Observation (D-#341) — P/O always; a teacher only when assigned. */}
         {canFreeMixing ? <Drawer.Screen name="FreeMixingTab" component={FreeMixingNavigator} /> : null}
-        {/* English Drive (D-#344) — P/O always; a teacher only with an ENG class. */}
-        {canEnglishDrive ? <Drawer.Screen name="EnglishDriveTab" component={EnglishDriveNavigator} /> : null}
+        {canPhonics ? <Drawer.Screen name="PhonicsTab" component={PhonicsNavigator} /> : null}
         {canTeachingNotes ? <Drawer.Screen name="TeachingNotesTab" component={TeachingNotesNavigator} /> : null}
         {canSyllabus ? <Drawer.Screen name="SyllabusTab" component={SyllabusNavigator} /> : null}
         {canScholarship ? <Drawer.Screen name="ScholarshipTab" component={ScholarshipNavigator} /> : null}

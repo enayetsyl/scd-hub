@@ -587,9 +587,8 @@ export async function pickAndUploadCommentFile(
 }
 
 // ---------------------------------------------------------------------------
-// English Drive binary documents (owner 2026-07-25 server: POST /files/english-drive).
-// PDF or Word (DOC/DOCX) only, ≤ 10 MB; Office/Principal upload. The returned fileId
-// is carried into uploadEnglishDriveDoc with format=PDF|DOCX.
+// Binary documents (PDF or Word). The names keep "EnglishDrive": they began with that section,
+// which the app no longer shows, and Teaching notes still uses them.
 // ---------------------------------------------------------------------------
 
 export const ENGLISH_DRIVE_BINARY_MIMES = [
@@ -611,45 +610,10 @@ export function englishDriveFormatOf(mime: string, name: string): "PDF" | "DOCX"
   return null;
 }
 
-/** English Drive upload result — a DOCX also carries the server-converted PDF. */
+/** Document upload result — a DOCX also carries the server-converted PDF. */
 export interface UploadedEnglishDriveFile extends UploadedFile {
   /** DOCX: the LibreOffice-converted PDF StoredFile id; null for PDF / on failure. */
   pdfFileId: string | null;
-}
-
-/** Upload ONE picked binary to POST /files/english-drive. */
-export async function uploadEnglishDriveAsset(
-  asset: DocumentPicker.DocumentPickerAsset,
-): Promise<UploadedEnglishDriveFile> {
-  const form = new FormData();
-  if (Platform.OS === "web") {
-    const blob = await fetch(asset.uri).then((r) => r.blob());
-    form.append("file", new File([blob], asset.name, { type: asset.mimeType ?? blob.type }));
-  } else {
-    form.append("file", {
-      uri: asset.uri,
-      name: rnUploadName(asset.name),
-      type: asset.mimeType ?? "application/octet-stream",
-    } as unknown as Blob);
-  }
-  const token = getToken();
-  const res = await fetch(`${REST_BASE}/files/english-drive`, {
-    method: "POST",
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-    body: form,
-  });
-  if (!res.ok) {
-    let message = `upload failed (${res.status})`;
-    try {
-      const body = (await res.json()) as { error?: string };
-      if (body.error) message = body.error;
-    } catch {
-      // keep the generic message
-    }
-    throw new FileUploadError(message);
-  }
-  const body = (await res.json()) as { fileId: string; pdfFileId?: string | null; originalName: string; mime: string };
-  return { fileId: body.fileId, pdfFileId: body.pdfFileId ?? null, originalName: body.originalName, mime: body.mime };
 }
 
 // ---------------------------------------------------------------------------
@@ -746,10 +710,6 @@ export const uploadClassTestPaperWebFile = (file: File): Promise<UploadedFile> =
 
 export const uploadClassNoteWebFile = (file: File): Promise<UploadedFile> =>
   postWebFileForm<UploadedFile>("/files/classnote", file);
-
-/** Web drag-drop of a PDF/DOCX English Drive doc — carries the converted pdfFileId. */
-export const uploadEnglishDriveWebFile = (file: File): Promise<UploadedEnglishDriveFile> =>
-  postWebFileForm<UploadedEnglishDriveFile>("/files/english-drive", file);
 
 /** Web drag-drop of a PDF/DOCX teaching note — carries the converted pdfFileId. */
 export const uploadTeachingNoteWebFile = (file: File): Promise<UploadedEnglishDriveFile> =>
@@ -1000,6 +960,17 @@ export async function openPdfOnDevice(path: string, fileStem: string): Promise<v
   await FileSystem.deleteAsync(uri, { idempotent: true });
   await FileSystem.moveAsync({ from: res.uri, to: uri });
   await androidView(uri, "application/pdf");
+}
+
+/**
+ * Android: keep a stored file's bytes at `target` (phonics sounds live in documentDirectory so they
+ * work offline). Downloaded to a temp name first, so a cut download never leaves a half file.
+ */
+export async function keepStoredFileAndroid(fileId: string, target: string): Promise<void> {
+  if ((await FileSystem.getInfoAsync(target)).exists) return;
+  const tmp = `${FileSystem.cacheDirectory}scdhub-tmp-${fileId}-${++tmpSeq}`;
+  const res = await androidDownload(`${REST_BASE}/files/${encodeURIComponent(fileId)}`, tmp);
+  await FileSystem.moveAsync({ from: res.uri, to: target });
 }
 
 /**
