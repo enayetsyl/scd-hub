@@ -1,5 +1,5 @@
 /**
- * The phonics sound buttons (owner 24 Dec 2026): a teacher taps a sound and the class hears it.
+ * Phonics: the sound buttons, and the chants in PhonicsChantsPart (owner 24 Dec 2026). A teacher taps a sound and the class hears it.
  * The rules live in lib/phonicsPlayer.ts and the audio in lib/phonicsAudio.ts. Letters stay lower
  * case, and an English sound is never written in Bangla letters.
  */
@@ -20,6 +20,7 @@ import {
   type PhonicsPlayerState,
   type PlayTimes,
 } from "../../lib/phonicsPlayer";
+import PhonicsChantsPart from "./PhonicsChantsPart";
 import { STR, bnNum } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
 import { fonts, makeStyles, radius, space, useColors } from "../../theme";
@@ -28,7 +29,21 @@ const IDLE: PhonicsPlayerState = { mode: "idle", key: null, queue: [], done: 0, 
 const MIN_COLUMNS = 3;
 const TILE_WIDTH = 110;
 
+type Part = "sounds" | "chants";
+
+/** Sounds or chants. Only the chosen part is mounted, so changing it also stops what is playing. */
 export default function PhonicsSoundsScreen(): React.ReactElement {
+  const [part, setPart] = React.useState<Part>("sounds");
+  const switcher = (
+    <ChipRow>
+      <Chip label={STR.phsSounds} selected={part === "sounds"} onPress={() => setPart("sounds")} />
+      <Chip label={STR.phsChants} selected={part === "chants"} onPress={() => setPart("chants")} />
+    </ChipRow>
+  );
+  return part === "sounds" ? <SoundsPart top={switcher} /> : <PhonicsChantsPart top={switcher} />;
+}
+
+function SoundsPart({ top }: { top: React.ReactNode }): React.ReactElement {
   const [{ data, fetching, error }] = useQuery({ query: PHONICS_SOUNDS_QUERY, requestPolicy: "cache-and-network" });
   const [saved, setSaved] = React.useState<PhonicsSoundT[]>([]);
   const fresh = data?.phonicsSounds;
@@ -121,14 +136,15 @@ export default function PhonicsSoundsScreen(): React.ReactElement {
     setBig((i) => (i === null ? i : (i + delta + sounds.length) % sounds.length));
   };
 
-  if (!supported) return <Screen><EmptyState message={STR.phsUpdateApp} /></Screen>;
+  if (!supported) return <Screen>{top}<EmptyState message={STR.phsUpdateApp} /></Screen>;
   if (sounds.length === 0) {
-    if (fetching) return <Screen><Loader /></Screen>;
-    return <Screen><EmptyState message={error ? friendlyError(error) : STR.phsEmpty} /></Screen>;
+    if (fetching) return <Screen>{top}<Loader /></Screen>;
+    return <Screen>{top}<EmptyState message={error ? friendlyError(error) : STR.phsEmpty} /></Screen>;
   }
 
   return (
     <Screen>
+      {top}
       <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps="handled">
       <ChipRow>
         <Chip label={STR.phsAll} selected={group === 0} onPress={() => pickGroup(0)} />

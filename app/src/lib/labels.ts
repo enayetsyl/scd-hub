@@ -11217,6 +11217,11 @@ const STR_BN = {
 
   // Phonics sound buttons (owner 24 Dec 2026). English sounds are never written in Bangla letters.
   phsNav: "ফোনিক্স",
+  phsSounds: "সাউন্ড",
+  phsChants: "ছড়া",
+  phsChantPlay: "বাজান",
+  phsChantEmpty: "এখনো কোনো ছড়া যোগ করা হয়নি।",
+  phsChantNoAudio: "রেকর্ডিং পরে যোগ হবে।",
   phsAll: "সব",
   phsGroup: "গ্রুপ",
   phsStop: "থামান",
@@ -22115,6 +22120,11 @@ const STR_EN: StrTable = {
 
   // Phonics sound buttons (owner 24 Dec 2026).
   phsNav: "Phonics",
+  phsSounds: "Sounds",
+  phsChants: "Chants",
+  phsChantPlay: "Play",
+  phsChantEmpty: "No chants have been added yet.",
+  phsChantNoAudio: "The recording will be added later.",
   phsAll: "All",
   phsGroup: "Group",
   phsStop: "Stop",
