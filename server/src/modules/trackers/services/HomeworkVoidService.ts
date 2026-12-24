@@ -78,7 +78,7 @@ export async function listUnissuedHomework(now: Date = new Date()): Promise<Unis
     subject: i.subject,
     dateKey: dateKeyOf(i.dateGiven as unknown as Date),
     timeDecl: i.timeDecl,
-    qCount: i.qCount,
+    qCount: i.qCount ?? 0, // listed only for a stated 0
     description: i.description ?? null,
     declaredByName: i.declaredBy ? userName.get(i.declaredBy.toString()) ?? "" : "",
   }));

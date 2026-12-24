@@ -134,7 +134,7 @@ export interface GuardianClassNoteHomework {
   hwId: string;
   subject: HwSubject;
   subjectLabelBn: string;
-  qCount: number;
+  qCount: number | null;
   timeDecl: number;
   /** DE-6 (D-#477/#478): WHAT the homework is. Null only on pre-D-#317 items. */
   description: string | null;
@@ -183,7 +183,7 @@ export interface GuardianHomeworkRecord {
   /** What was assigned (mandatory since D-#317; null on legacy rows). */
   description: string | null;
   /** Declared question count + estimated minutes — lets the lesson history show the day's load. */
-  qCount: number;
+  qCount: number | null;
   timeDecl: number;
   /** Set on a resubmission record — the prior record it re-issues (D-#43). */
   resubOf: string | null;
@@ -655,7 +655,7 @@ async function toGuardianClassNotes(notes: IClassNote[]): Promise<GuardianClassN
             hwId: item.hwId,
             subject: item.subject,
             subjectLabelBn: HW_SUBJECT_LABELS_BN[item.subject] ?? item.subject,
-            qCount: item.qCount,
+            qCount: item.qCount ?? null,
             timeDecl: item.timeDecl,
             description: item.description ?? null,
           }
@@ -819,7 +819,7 @@ export async function childHomework(
       result: r.result ?? null,
       resultLabelBn: r.result ? HW_RESULT_LABELS_BN[r.result] ?? null : null,
       description: item.description ?? null,
-      qCount: item.qCount,
+      qCount: item.qCount ?? null,
       timeDecl: item.timeDecl,
       resubOf: r.resubOf ? idStr(r.resubOf) : null,
       topupFlag: r.topupFlag,

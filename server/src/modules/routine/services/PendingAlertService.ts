@@ -351,7 +351,7 @@ async function hwReconcileBacklog(sectionIds: string[], keys: string[]): Promise
   const declared = await HomeworkItem.find({
     sectionId: { $in: sectionIds },
     status: "declared",
-    qCount: { $gt: 0 },
+    qCount: { $ne: 0 }, // "not given" (no field) still counts as homework
     dateGiven: { $gte: start, $lte: end },
   })
     .select("dateGiven")

@@ -34,6 +34,8 @@ export interface TrimLogRow {
   trimTo: number;
   /** TRIM_MIN — minutes recovered. */
   trimMin: number;
+  /** The item had no question count: trimFrom/trimTo are MINUTES. */
+  byMinutes?: boolean;
   at: Date;
   by: Types.ObjectId;
 }
@@ -69,6 +71,7 @@ const TrimLogRowSchema = new Schema<TrimLogRow>(
     trimFrom: { type: Number, required: true },
     trimTo: { type: Number, required: true },
     trimMin: { type: Number, required: true },
+    byMinutes: { type: Boolean },
     at: { type: Date, required: true },
     by: { type: Schema.Types.ObjectId, required: true },
   },

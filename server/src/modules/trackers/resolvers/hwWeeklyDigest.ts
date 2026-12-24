@@ -76,7 +76,7 @@ const HwWeeklyHeadsUpItemRef = builder.objectRef<HwWeeklyHeadsUpLine>("HwWeeklyH
     subject: t.exposeString("subject"),
     subjectLabelBn: t.exposeString("subjectLabelBn"),
     description: t.string({ nullable: true, resolve: (r) => r.description }),
-    qCount: t.exposeInt("qCount"),
+    qCount: t.exposeInt("qCount", { nullable: true }),
     timeDecl: t.exposeInt("timeDecl"),
     dueDateKey: t.string({ nullable: true, resolve: (r) => r.dueDateKey }),
   }),
