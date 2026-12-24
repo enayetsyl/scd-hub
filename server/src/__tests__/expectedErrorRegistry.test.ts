@@ -23,6 +23,8 @@ const SERVER_SRC = path.resolve(__dirname, "..");
  * error means something is broken, not that a user typed something wrong.
  */
 const DELIBERATE_FAULTS = new Set([
+  // A missing recording in load-phonics-sounds.ts (D-#1736): an operator script stops, no request raises it.
+  "PhonicsLoadError",
   // "LibreOffice produced no valid PDF" — the converter is down or misbehaving.
   "DocxConvertError",
   // The MON-2 smoke test's own error; its whole purpose is to arrive.
