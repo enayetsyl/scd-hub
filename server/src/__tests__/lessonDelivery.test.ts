@@ -34,6 +34,11 @@ import {
   recordDelivery,
   sessionPlansFor,
 } from "../modules/lesson-progress/services/LessonDeliveryService";
+import { HomeworkTopic } from "../modules/trackers/models/HomeworkTopic";
+import { HomeworkItem } from "../modules/trackers/models/HomeworkItem";
+import { resolveClassNoteHomework } from "../modules/routine/services/ClassNoteHomeworkService";
+import { confirmHomeworkDay, tallyDay } from "../modules/trackers/services/HomeworkReconciliationService";
+import { listUnissuedHomework } from "../modules/trackers/services/HomeworkVoidService";
 
 jest.setTimeout(180_000);
 
@@ -185,5 +190,67 @@ describe("marking on the class note (DB)", () => {
 
     await deleteDeliveryForNote(String(note._id));
     expect(await LessonDelivery.countDocuments({ noteId: note._id })).toBe(0);
+  });
+});
+
+describe("class-note auto-fill: what the card gets from the plan (DB)", () => {
+  it("objective, homework, stated minutes, draft mark and a topic from the active catalog", async () => {
+    await plan(7, 1, 1, "অটো-ফিল", {
+      subject: "BAN",
+      reviewStatus: "draft",
+      envelopeJson: {
+        payload: {
+          footer: { "Homework topic tag": "TOP-BAN-C3-U07" },
+          session_plan: {
+            period_index: 1,
+            period_of: 1,
+            session_title: "অটো-ফিল",
+            session_header: { objective: "শিশুরা গল্পটি পড়বে।", homework: "প্রায় ১৫ মিনিটের কাজ: গল্পটি পড়বে।" },
+          },
+        },
+      },
+    });
+    const s = await slot("BAN", 5);
+    // The catalog is empty → the synthetic GEN is the only pickable code.
+    const view = await lessonPlanForSlot(s, new Date("2027-03-07"));
+    expect(view.sessions[0]).toMatchObject({
+      objectiveBn: "শিশুরা গল্পটি পড়বে।",
+      homeworkBn: "প্রায় ১৫ মিনিটের কাজ: গল্পটি পড়বে।",
+      homeworkMinutes: 15,
+      isDraft: true,
+      topicCode: "TOP-BAN-C3-GEN",
+    });
+    await HomeworkTopic.create([{ classLevel: 3, subject: "BAN", code: "TOP-BAN-C3-07", labelBn: "গল্প", order: 1 }]);
+    expect((await lessonPlanForSlot(s, new Date("2027-03-07"))).sessions[0].topicCode).toBe("TOP-BAN-C3-07");
+  });
+
+  it("a plan without header texts gives nulls", async () => {
+    const view = await lessonPlanForSlot(await slot("MATH", 6), new Date("2027-03-07"));
+    expect(view.sessions[0]).toMatchObject({ objectiveBn: null, homeworkBn: null, homeworkMinutes: null, isDraft: false });
+  });
+
+  it("homework without a question count is stored as not given, and is still issued (R3)", async () => {
+    const [year] = await AcademicYear.find();
+    const target = { classId: String(classId), sectionId: String(sectionId), classLevel: 3, academicYearId: String(year._id), subject: "MATH" };
+    const date = new Date("2027-04-05T00:00:00.000Z") /* a Monday: no routine subjects owe a declaration */;
+    const itemId = await resolveClassNoteHomework({
+      target,
+      date,
+      hw: { mode: "DECLARE", topTags: ["TOP-MATH-C3-GEN"], description: "পৃষ্ঠা ৫", qCount: null, timeDecl: 15 },
+      actorId: TEACHER,
+    });
+    const stored = await HomeworkItem.collection.findOne({ _id: new Types.ObjectId(String(itemId)) });
+    expect(stored).not.toHaveProperty("qCount");
+    expect((await tallyDay(String(classId), date, String(sectionId))).items[0].qCount).toBeNull();
+    // Not on the never-issued clean-up list, and confirm issues it.
+    expect(await listUnissuedHomework(date)).toEqual([]);
+    const res = await confirmHomeworkDay({
+      classId: String(classId),
+      sectionId: String(sectionId),
+      date,
+      roster: sids.map((studentId) => ({ studentId, present: true })),
+      actorId: TEACHER,
+    });
+    expect(res.issuedItems).toBe(1);
   });
 });

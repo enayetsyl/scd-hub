@@ -2858,7 +2858,7 @@ export interface HwDayItemT {
   /** D-#317: the teacher's brief "what is the homework" (null pre-D-#317). */
   description: string | null;
   timeDecl: number;
-  qCount: number;
+  qCount: number | null;
   revItem: boolean;
   status: string;
   bandWarning: boolean;
@@ -3190,7 +3190,7 @@ export interface HwItemT {
   dateGiven: string;
   topTags: string[];
   timeDecl: number;
-  qCount: number;
+  qCount: number | null;
   revItem: boolean;
   status: string;
   /** StoredFile id of the attached question file (GP-A) — null when none. */
@@ -3242,7 +3242,7 @@ export const DECLARE_HOMEWORK_ITEM = gql<
     dateGiven: string;
     topTags: string[];
     timeDecl?: number | null;
-    qCount: number;
+    qCount: number | null;
     poolRef?: string | null;
     revItem?: boolean | null;
     description: string;
@@ -3458,13 +3458,13 @@ export interface HwTrimResultT {
 
 export const TRIM_HOMEWORK_ITEM = gql<
   { trimHomeworkItem: HwTrimResultT },
-  { sectionId: string; classId: string; date: string; itemId: string; newQCount: number; rank: string }
+  { sectionId: string; classId: string; date: string; itemId: string; newQCount?: number; newMinutes?: number; rank: string }
 >`
   mutation TrimHomeworkItem(
-    $sectionId: String!, $classId: String!, $date: String!, $itemId: String!, $newQCount: Int!, $rank: String!
+    $sectionId: String!, $classId: String!, $date: String!, $itemId: String!, $newQCount: Int, $newMinutes: Int, $rank: String!
   ) {
     trimHomeworkItem(
-      sectionId: $sectionId, classId: $classId, date: $date, itemId: $itemId, newQCount: $newQCount, rank: $rank
+      sectionId: $sectionId, classId: $classId, date: $date, itemId: $itemId, newQCount: $newQCount, newMinutes: $newMinutes, rank: $rank
     ) {
       hwId rank trimFrom trimTo trimMin
       tally {
@@ -4667,7 +4667,7 @@ export interface GuardianClassNoteT {
     hwId: string;
     subject: string;
     subjectLabelBn: string;
-    qCount: number;
+    qCount: number | null;
     timeDecl: number;
     /** DE-6 (D-#478): what the homework is. Null on pre-D-#317 items. */
     description: string | null;
@@ -4735,7 +4735,7 @@ export interface GuardianHwRecordT {
   result: string | null;
   resultLabelBn: string | null;
   description: string | null;
-  qCount: number;
+  qCount: number | null;
   timeDecl: number;
   resubOf: string | null;
   topupFlag: boolean;
@@ -4891,6 +4891,12 @@ export interface LessonPlanSessionT {
   startedOn: string[];
   /** OT-5: the objective codes this session teaches ([] = none). */
   loCodes: string[];
+  /** Class-note auto-fill: from the plan header; null = the plan has none / not clearly stated. */
+  objectiveBn: string | null;
+  homeworkBn: string | null;
+  homeworkMinutes: number | null;
+  topicCode: string | null;
+  isDraft: boolean | null;
 }
 
 /** OT-5 (prd-objective-tree §8.3): one objective row of a শাখা × subject — taught on / not yet, absent that day. */
@@ -4935,7 +4941,7 @@ export const LESSON_PLAN_FOR_SLOT_QUERY = gql<
   query LessonPlanForSlot($slotId: String!, $date: String!) {
     lessonPlanForSlot(slotId: $slotId, date: $date) {
       applies suggestedKey
-      sessions { key chapter anchorWord chapterTitle sessionIndex sessionOf titleBn artifactId finishedOn startedOn loCodes }
+      sessions { key chapter anchorWord chapterTitle sessionIndex sessionOf titleBn artifactId finishedOn startedOn loCodes objectiveBn homeworkBn homeworkMinutes topicCode isDraft }
       delivery { ${LESSON_DELIVERY_FIELDS} }
       objectives { ${LESSON_OBJECTIVE_ROW_FIELDS} }
     }
@@ -5066,7 +5072,7 @@ export interface MissedLessonT {
   }>;
   noteBn: string | null;
   /** GH-4: the homework the class note linked that day. */
-  homework: { description: string | null; qCount: number; timeDecl: number } | null;
+  homework: { description: string | null; qCount: number | null; timeDecl: number } | null;
   onLeave: boolean;
 }
 

@@ -145,7 +145,7 @@ interface HomeworkItemShape {
   dateGiven: string;
   topTags: string[];
   timeDecl: number;
-  qCount: number;
+  qCount: number | null;
   revItem: boolean;
   status: string;
   /** StoredFile id of the attached question file (GP-A) — null when none. */
@@ -165,7 +165,7 @@ HomeworkItemRef.implement({
     dateGiven: t.exposeString("dateGiven"),
     topTags: t.field({ type: ["String"], resolve: (r) => r.topTags }),
     timeDecl: t.exposeInt("timeDecl"),
-    qCount: t.exposeInt("qCount"),
+    qCount: t.exposeInt("qCount", { nullable: true }),
     revItem: t.exposeBoolean("revItem"),
     status: t.exposeString("status"),
     questionFileId: t.string({ nullable: true, resolve: (r) => r.questionFileId ?? null }),
@@ -729,7 +729,7 @@ builder.queryField("homeworkItems", (t) =>
         dateGiven: (d.dateGiven as unknown as Date).toISOString(),
         topTags: d.topTags,
         timeDecl: d.timeDecl,
-        qCount: d.qCount,
+        qCount: d.qCount ?? null,
         revItem: d.revItem,
         status: d.status,
         questionFileId: d.questionFileId ? d.questionFileId.toString() : null,
@@ -1018,7 +1018,7 @@ interface DayItemShape {
   hwId: string;
   subject: string;
   timeDecl: number;
-  qCount: number;
+  qCount: number | null;
   revItem: boolean;
   status: string;
   bandWarning: boolean;
@@ -1037,7 +1037,7 @@ DayItemRef.implement({
     hwId: t.exposeString("hwId"),
     subject: t.exposeString("subject"),
     timeDecl: t.exposeInt("timeDecl"),
-    qCount: t.exposeInt("qCount"),
+    qCount: t.exposeInt("qCount", { nullable: true }),
     revItem: t.exposeBoolean("revItem"),
     status: t.exposeString("status"),
     bandWarning: t.exposeBoolean("bandWarning"),
@@ -1258,14 +1258,15 @@ builder.queryField("homeworkTrimCandidates", (t) =>
 builder.mutationField("trimHomeworkItem", (t) =>
   t.field({
     type: TrimResultRef,
-    description: "Trim a homework item's Q_COUNT (time follows proportionally). Logs a trim row. Write-scope enforced.",
+    description: "Trim a homework item's Q_COUNT (time follows proportionally), or its minutes when it has no count. Logs a trim row. Write-scope enforced.",
     authScopes: { hasPermission: "homework:confirm_day" },
     args: {
       sectionId: t.arg.string({ required: true }),
       classId: t.arg.string({ required: true }),
       date: t.arg.string({ required: true }),
       itemId: t.arg.string({ required: true }),
-      newQCount: t.arg.int({ required: true }),
+      newQCount: t.arg.int({ required: false }),
+      newMinutes: t.arg.int({ required: false, description: "For an item with no question count: trim by time." }),
       rank: t.arg.string({ required: true }),
     },
     resolve: async (_root, args, ctx) => {
@@ -1277,6 +1278,7 @@ builder.mutationField("trimHomeworkItem", (t) =>
         date: new Date(args.date),
         itemId: args.itemId,
         newQCount: args.newQCount,
+        newMinutes: args.newMinutes,
         rank: args.rank,
         actorId: ctx.auth.userId as string,
       });

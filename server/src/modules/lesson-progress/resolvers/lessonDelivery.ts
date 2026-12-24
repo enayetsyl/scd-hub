@@ -39,6 +39,12 @@ const LessonPlanSessionRef = builder.objectRef<LessonPlanSessionView>("LessonPla
     loCodes: t.exposeStringList("loCodes"),
     finishedOn: t.exposeStringList("finishedOn"),
     startedOn: t.exposeStringList("startedOn"),
+    /** Class-note auto-fill (all nullable: older apps do not ask). */
+    objectiveBn: t.string({ nullable: true, resolve: (s) => s.objectiveBn }),
+    homeworkBn: t.string({ nullable: true, resolve: (s) => s.homeworkBn }),
+    homeworkMinutes: t.int({ nullable: true, resolve: (s) => s.homeworkMinutes }),
+    topicCode: t.string({ nullable: true, resolve: (s) => s.topicCode }),
+    isDraft: t.boolean({ nullable: true, resolve: (s) => s.isDraft }),
   }),
 });
 

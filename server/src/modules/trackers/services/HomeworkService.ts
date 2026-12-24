@@ -102,7 +102,8 @@ export interface DeclareHomeworkItemInput {
   dateGiven: string | Date;
   topTags: string[];
   timeDecl?: number;
-  qCount: number;
+  /** null / omitted = not given (homework from a session plan). The declare mutation still requires it. */
+  qCount?: number | null;
   poolRef?: string;
   selectedQids?: string[];
   revItem?: boolean;
@@ -122,7 +123,7 @@ export interface HomeworkItemResult {
   dateGiven: string;
   topTags: string[];
   timeDecl: number;
-  qCount: number;
+  qCount: number | null;
   revItem: boolean;
   status: string;
   attachmentIds: string[];
@@ -230,7 +231,7 @@ export async function declareHomeworkItem(
   if (!Number.isInteger(timeDecl) || timeDecl < 0) {
     throw new Error("TIME_DECL must be a non-negative integer (minutes)");
   }
-  if (!Number.isInteger(input.qCount) || input.qCount < 0) {
+  if (input.qCount != null && (!Number.isInteger(input.qCount) || input.qCount < 0)) {
     throw new Error("Q_COUNT must be a non-negative integer");
   }
   if (input.poolRef) {
@@ -300,7 +301,7 @@ export async function declareHomeworkItem(
     dateGiven,
     topTags: input.topTags,
     timeDecl,
-    qCount: input.qCount,
+    qCount: input.qCount ?? undefined,
     poolRef: input.poolRef,
     selectedQids: input.selectedQids ?? [],
     revItem: input.revItem ?? false,
@@ -337,7 +338,7 @@ export async function declareHomeworkItem(
     dateGiven: doc.dateGiven.toISOString(),
     topTags: doc.topTags,
     timeDecl: doc.timeDecl,
-    qCount: doc.qCount,
+    qCount: doc.qCount ?? null,
     revItem: doc.revItem,
     status: doc.status,
     attachmentIds: (doc.attachmentIds ?? []).map((id) => id.toString()),
@@ -525,7 +526,7 @@ export async function updateHomeworkItem(input: UpdateHomeworkItemInput): Promis
     dateGiven: item.dateGiven.toISOString(),
     topTags: item.topTags,
     timeDecl: item.timeDecl,
-    qCount: item.qCount,
+    qCount: item.qCount ?? null,
     revItem: item.revItem,
     status: item.status,
     attachmentIds: (item.attachmentIds ?? []).map((id) => id.toString()),

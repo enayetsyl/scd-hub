@@ -234,7 +234,8 @@ export default function HomeworkHomeScreen({ navigation }: Props): React.ReactEl
                       <Badge text={it.status === "issued" ? STR.hwIssued : STR.hwDeclared} tone={it.status === "issued" ? "ok" : "muted"} />
                     </View>
                     <Muted style={{ marginTop: 4 }}>
-                      {it.hwId} · {bnNum(it.timeDecl)} {STR.hwMinutes} · {bnNum(it.qCount)} {STR.questionsWord}
+                      {it.hwId} · {bnNum(it.timeDecl)} {STR.hwMinutes}
+                      {it.qCount != null ? ` · ${bnNum(it.qCount)} ${STR.questionsWord}` : ""}
                     </Muted>
                     {it.topicLabelBn ? <Muted style={{ marginTop: 2 }}>{STR.hwTopTags}: {it.topicLabelBn}</Muted> : null}
                     {it.description ? <Body style={{ marginTop: space(1) }}>{it.description}</Body> : null}

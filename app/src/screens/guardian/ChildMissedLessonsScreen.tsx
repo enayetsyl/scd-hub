@@ -71,8 +71,12 @@ export default function ChildMissedLessonsScreen({ route }: { route?: { params?:
               <View style={{ marginTop: space(1) }}>
                 <Muted>{STR.gpMissedHomework}:</Muted>
                 <Body>
-                  {r.homework.description ? `${r.homework.description} · ` : ""}
-                  {bnNum(r.homework.qCount)} {STR.gpMissedHomeworkQs}
+                  {[
+                    r.homework.description,
+                    r.homework.qCount != null ? `${bnNum(r.homework.qCount)} ${STR.gpMissedHomeworkQs}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </Body>
               </View>
             ) : null}

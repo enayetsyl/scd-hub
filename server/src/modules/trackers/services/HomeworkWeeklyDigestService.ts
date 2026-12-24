@@ -124,7 +124,7 @@ export interface HwWeeklyHeadsUpLine {
   subject: string;
   subjectLabelBn: string;
   description: string | null;
-  qCount: number;
+  qCount: number | null;
   timeDecl: number;
   /** The routine-aware due day for the fresh sheet (YYYY-MM-DD). */
   dueDateKey: string | null;
@@ -152,7 +152,7 @@ interface ItemLite {
   subject: string;
   dateGiven: Date;
   description?: string;
-  qCount: number;
+  qCount: number | null;
   timeDecl: number;
   sectionId: Types.ObjectId;
   classId: Types.ObjectId;
@@ -265,7 +265,7 @@ export async function homeworkWeeklyDigestData(
         subject: it.subject,
         subjectLabelBn: subjectBn(it.subject),
         description: it.description?.trim() || null,
-        qCount: it.qCount ?? 0,
+        qCount: it.qCount ?? null,
         timeDecl: it.timeDecl ?? 0,
         dueDateKey: headsUpDueKey.get(it._id.toString()) ?? null,
       });

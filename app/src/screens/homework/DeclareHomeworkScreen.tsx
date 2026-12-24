@@ -65,7 +65,7 @@ export default function DeclareHomeworkScreen({ navigation, route }: Props): Rea
   const [date, setDate] = useState(route.params?.date ?? today());
   const [selectedTopics, setSelectedTopics] = useState<string[]>(editItem?.topTags ?? []);
   const [timeDecl, setTimeDecl] = useState(editItem ? String(editItem.timeDecl) : "20");
-  const [qCount, setQCount] = useState(editItem ? String(editItem.qCount) : "");
+  const [qCount, setQCount] = useState(editItem?.qCount != null ? String(editItem.qCount) : "");
   // D-#317: the mandatory brief "what is the homework".
   const [description, setDescription] = useState(editItem?.description ?? "");
   const [poolRef, setPoolRef] = useState(editItem?.poolRef ?? "");
@@ -185,11 +185,13 @@ export default function DeclareHomeworkScreen({ navigation, route }: Props): Rea
 
   async function onSubmit(): Promise<void> {
     setFieldErrors({});
-    const q = parseInt(qCount, 10);
+    // An item saved without a count (plan homework) may stay without one: q undefined = not sent.
+    const noCount = !!editItem && editItem.qCount == null && !qCount.trim();
+    const q = noCount ? undefined : parseInt(qCount, 10);
     const { firstErrorKey, errors } = required({
       subject: { value: subject, message: `${STR.hwSubject} — ${STR.fieldRequired}` },
       topics: { value: selectedTopics, message: `${STR.hwTopTags} — ${STR.fieldRequired}` },
-      qCount: { value: Number.isFinite(q) ? q : null, message: `${STR.hwQCount} — ${STR.fieldRequired}` },
+      qCount: { value: noCount ? true : Number.isFinite(q) ? q : null, message: `${STR.hwQCount} — ${STR.fieldRequired}` },
       // D-#317: the brief description is mandatory — it labels the item on every card.
       description: { value: description.trim() || null, message: STR.hwDescRequired },
     });
@@ -244,7 +246,7 @@ export default function DeclareHomeworkScreen({ navigation, route }: Props): Rea
       dateGiven: date,
       topTags: tags,
       timeDecl: td,
-      qCount: q,
+      qCount: q as number, // a new declaration is never `noCount`
       poolRef: poolRef.trim() || undefined,
       revItem,
       description: description.trim(),
