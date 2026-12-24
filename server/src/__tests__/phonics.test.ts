@@ -30,6 +30,8 @@ import "../registerResolvers";
 import { filesRouter } from "../routes/files";
 import { StoredFile } from "../modules/platform/models/StoredFile";
 import { PhonicsSound } from "../modules/phonics/models/PhonicsSound";
+import { PhonicsChant } from "../modules/phonics/models/PhonicsChant";
+import { loadPhonicsChants } from "../modules/phonics/services/loadPhonicsChants";
 import { PHONICS_SOUNDS, phonicsFileName } from "../modules/phonics/constants";
 import { loadPhonicsSounds, verifyPhonicsSounds, PhonicsLoadError } from "../modules/phonics/services/loadPhonicsSounds";
 import type { AuthPayload } from "../context";
@@ -145,4 +147,74 @@ test("the file gate: teacher without the grant 403, guardian 403, granted 200", 
   const ok = await getFile(fileId, auth("TEACHER", ["phonics:view"]));
   expect(ok.status).toBe(200);
   expect(ok.headers["content-type"]).toMatch(/audio\/mpeg/);
+});
+
+describe("chants", () => {
+  const CHANTS_QUERY = `query { phonicsChants { key group order label word lines fileId } }`;
+  type Row = { key: string; group: number; order: number; label: string; word: string; lines: string[]; fileId: string | null };
+  const ask = (a: AuthPayload) =>
+    graphql({ schema: builder.toSchema(), source: CHANTS_QUERY, contextValue: { auth: a } }) as Promise<ExecutionResult<{ phonicsChants: Row[] }>>;
+  const holder = auth("TEACHER", ["phonics:view"]);
+  const all = PHONICS_SOUNDS.map((s) => ({ key: s.key, lines: [`${s.word} one,`, `${s.word} two!`] }));
+  const put = (chants: unknown, apply = true, audioDir?: string) => loadPhonicsChants({ chants, audioDir, apply, actorId: ACTOR });
+  let audioDir: string;
+
+  beforeAll(async () => {
+    await PhonicsChant.init();
+    audioDir = await fs.mkdtemp(path.join(os.tmpdir(), "phonics-chants-"));
+  });
+  afterAll(() => fs.rm(audioDir, { recursive: true, force: true }));
+
+  test("a dry run writes nothing; apply stores the words with no recording, in teaching order", async () => {
+    await put(all, false);
+    expect(await PhonicsChant.countDocuments()).toBe(0);
+    // Written in reverse, read in teaching order.
+    expect(actions((await put([...all].reverse())).map((r) => ({ action: r.words })))).toEqual(["new"]);
+    const rows = (await ask(holder)).data!.phonicsChants;
+    expect(rows.map((r) => r.order)).toEqual(PHONICS_SOUNDS.map((s) => s.order));
+    expect(rows[6]).toEqual({ key: "ck", group: 2, order: 7, label: "c k", word: "cat", lines: ["cat one,", "cat two!"], fileId: null });
+  });
+
+  test("a file with one chant changes that chant only", async () => {
+    const others = () => PhonicsChant.find({ key: { $ne: "s" } }).sort({ key: 1 }).lean();
+    const before = await others();
+    expect(await put([{ key: "s", lines: ["new words"] }])).toEqual([{ key: "s", words: "changed", audio: "none", oldRecording: false }]);
+    expect(await others()).toEqual(before);
+    expect((await PhonicsChant.findOne({ key: "s" }).lean())!.lines).toEqual(["new words"]);
+  });
+
+  test("a recording is added alone, survives a change of words, and is behind the same gate", async () => {
+    await fs.writeFile(path.join(audioDir, "02-a.mp3"), "chant a");
+    const rows = await put(all.slice(0, 3), true, audioDir);
+    expect(rows.map((r) => r.audio)).toEqual(["none", "new", "none"]);
+    const { fileId } = (await ask(holder)).data!.phonicsChants[1];
+    expect((await getFile(fileId, holder)).status).toBe(200);
+    expect((await getFile(fileId, auth("TEACHER"))).status).toBe(403);
+    expect((await getFile(fileId, auth("GUARDIAN", ["phonics:view"]))).status).toBe(403);
+
+    expect((await put(all.slice(0, 3), true, audioDir)).map((r) => [r.words, r.audio])).toEqual([["same", "none"], ["same", "same"], ["same", "none"]]);
+    expect((await put([{ key: "a", lines: ["other"] }]))[0]).toMatchObject({ words: "changed", oldRecording: true });
+    expect(String((await PhonicsChant.findOne({ key: "a" }).lean())!.fileId)).toBe(fileId);
+
+    await fs.writeFile(path.join(audioDir, "02-a.mp3"), "better chant a");
+    expect((await put([{ key: "a", lines: ["other"] }], true, audioDir))[0].audio).toBe("changed");
+    expect((await getFile(fileId, holder)).status).toBe(403); // the replaced recording
+  });
+
+  test.each([
+    ["an unknown sound", [{ key: "zz", lines: ["x"] }]],
+    ["a chant listed twice", [all[0], all[0]]],
+    ["no lines", [{ key: "s", lines: [] }]],
+    ["Bangla letters", [{ key: "s", lines: ["\u09b8 snake"] }]],
+    ["not a list", { key: "s" }],
+  ])("%s is refused before anything is written", async (_name, bad) => {
+    const before = await PhonicsChant.find({}).lean();
+    await expect(put(Array.isArray(bad) ? [all[5], ...bad] : bad)).rejects.toThrow(PhonicsLoadError);
+    expect(await PhonicsChant.find({}).lean()).toEqual(before);
+  });
+
+  test("the query is refused without the grant and for a guardian", async () => {
+    expect((await ask(auth("TEACHER"))).errors).toBeDefined();
+    expect((await ask(auth("GUARDIAN", ["phonics:view"]))).errors).toBeDefined();
+  });
 });

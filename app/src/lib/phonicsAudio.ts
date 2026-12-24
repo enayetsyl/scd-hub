@@ -203,27 +203,29 @@ export function createPhonicsAudio(): PhonicsAudio {
   };
 }
 
-const LIST_KEY = "phonics_sounds_v1";
-const listFile = (): string => `${dir()}list.json`;
+/** The two kept lists; "list" is the sound buttons. */
+export type PhonicsListName = "list" | "chants";
+const listKey = (name: PhonicsListName): string => (name === "list" ? "phonics_sounds_v1" : "phonics_chants_v1");
+const listFile = (name: PhonicsListName): string => `${dir()}${name}.json`;
 
 /**
- * The last sound list, kept so the buttons still show with no internet. Android writes a file (the
+ * The last sound or chant list, kept so the page still shows with no internet. Android writes a file (the
  * list is larger than SecureStore likes); web uses the app's storage helper.
  */
-export async function savePhonicsList(json: string): Promise<void> {
+export async function savePhonicsList(json: string, name: PhonicsListName = "list"): Promise<void> {
   try {
-    if (Platform.OS === "web") return await setItem(LIST_KEY, json);
+    if (Platform.OS === "web") return await setItem(listKey(name), json);
     await FileSystem.makeDirectoryAsync(dir(), { intermediates: true });
-    await FileSystem.writeAsStringAsync(listFile(), json);
+    await FileSystem.writeAsStringAsync(listFile(name), json);
   } catch {
     // Offline memory is a convenience only.
   }
 }
 
-export async function readPhonicsList(): Promise<string | null> {
+export async function readPhonicsList(name: PhonicsListName = "list"): Promise<string | null> {
   try {
-    if (Platform.OS === "web") return await getItem(LIST_KEY);
-    return await FileSystem.readAsStringAsync(listFile());
+    if (Platform.OS === "web") return await getItem(listKey(name));
+    return await FileSystem.readAsStringAsync(listFile(name));
   } catch {
     return null;
   }
