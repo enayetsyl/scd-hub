@@ -43,7 +43,7 @@ const MissedSessionRef = builder.objectRef<MissedLesson["sessions"][number]>("Mi
 const MissedHomeworkRef = builder.objectRef<MissedHomework>("MissedLessonHomework").implement({
   fields: (t) => ({
     description: t.string({ nullable: true, resolve: (h) => h.description }),
-    qCount: t.exposeInt("qCount"),
+    qCount: t.exposeInt("qCount", { nullable: true }),
     timeDecl: t.exposeInt("timeDecl"),
   }),
 });

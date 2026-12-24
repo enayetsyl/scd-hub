@@ -25,6 +25,7 @@ import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { assertTransition, isTerminalState } from "../lifecycle";
 import { resolveHomeworkDueDateByItem } from "../homeworkDueDate";
 import { listDailyItems } from "./HomeworkService";
+import { hasQuestions } from "../homeworkQCount";
 import { emitHwResubmitIssued } from "../../notifications/services/emitters";
 import { heldRefusal } from "../../mastery/examHold";
 import { recordUsesSafe, classTokenOfLevel } from "../../assessment/services/QuestionUseService";
@@ -262,7 +263,7 @@ export async function getStudentDayLoad(
   // has two sets of homework a day, and a child carries only their own section's
   // (owner 2026-10-02). "Received" = the child has a record for the item; records
   // follow the student, so this is right for pre-split items on the old section too.
-  const issued = (await listDailyItems(classId, date)).filter((it) => it.status === "issued" && it.qCount > 0);
+  const issued = (await listDailyItems(classId, date)).filter((it) => it.status === "issued" && hasQuestions(it.qCount));
   const received = issued.length
     ? new Set(
         (

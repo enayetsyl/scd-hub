@@ -133,7 +133,7 @@ const GuardianClassNoteHomeworkRef = builder
       hwId: t.exposeString("hwId"),
       subject: t.exposeString("subject"),
       subjectLabelBn: t.exposeString("subjectLabelBn"),
-      qCount: t.exposeInt("qCount"),
+      qCount: t.exposeInt("qCount", { nullable: true }),
       timeDecl: t.exposeInt("timeDecl"),
       // DE-6 (D-#477/#478): the lesson and its homework read as one thing.
       description: t.string({ nullable: true, resolve: (h) => h.description }),
@@ -203,7 +203,7 @@ const GuardianHomeworkRecordRef = builder
       earnedMarks: t.float({ nullable: true, description: "AL-5: a linked homework's total (½ marks).", resolve: (r) => r.earnedMarks ?? null }),
       availableMarks: t.float({ nullable: true, resolve: (r) => r.availableMarks ?? null }),
       description: t.string({ nullable: true, resolve: (r) => r.description }),
-      qCount: t.exposeInt("qCount"),
+      qCount: t.exposeInt("qCount", { nullable: true }),
       timeDecl: t.exposeInt("timeDecl"),
       resubOf: t.string({ nullable: true, resolve: (r) => r.resubOf }),
       topupFlag: t.exposeBoolean("topupFlag"),

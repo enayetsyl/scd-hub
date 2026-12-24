@@ -567,7 +567,8 @@ export default function GuardianHomeScreen({ route }: { route?: { params?: { stu
                       </Body>
                     ) : null}
                     <Muted>
-                      {n.homework.hwId} · {bnNum(n.homework.qCount)} · {bnNum(n.homework.timeDecl)}{" "}
+                      {n.homework.hwId}
+                      {n.homework.qCount != null ? ` · ${bnNum(n.homework.qCount)}` : ""} · {bnNum(n.homework.timeDecl)}{" "}
                       {STR.gpMinutes}
                     </Muted>
                   </>

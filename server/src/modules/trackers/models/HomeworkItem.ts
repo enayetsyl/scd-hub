@@ -47,8 +47,8 @@ export interface IHomeworkItem extends Document {
   topTags: string[];
   /** TIME_DECL — declared minutes, 0–40 band, default 20 (0 is valid, D-030). */
   timeDecl: number;
-  /** Q_COUNT — tuned so the average student finishes inside TIME_DECL. */
-  qCount: number;
+  /** Q_COUNT — tuned so the average student finishes inside TIME_DECL. Absent = not given (plan homework). */
+  qCount?: number | null;
   /** POOL_REF — QP-{SUBJECT}-C{class}-U{nn} (selection, never authoring). Optional. */
   poolRef?: string;
   /** Selected Pool question ids referenced by this sheet (HW-T3 enforces Pool membership). */
@@ -99,7 +99,7 @@ const HomeworkItemSchema = new Schema<IHomeworkItem>(
     // (handoff §2.1 / §4 close): >40 WARNS at reconciliation, never hard-blocks here.
     // The only hard limit is the §4 day-SUM (120), enforced in the reconciliation service.
     timeDecl: { type: Number, required: true, min: 0, default: 20 },
-    qCount: { type: Number, required: true, min: 0 },
+    qCount: { type: Number, min: 0 },
     poolRef: { type: String },
     selectedQids: { type: [String], default: [] },
     revItem: { type: Boolean, required: true, default: false },

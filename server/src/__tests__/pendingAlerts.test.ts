@@ -439,7 +439,7 @@ describe("hw_reconcile / as_reconcile alerts (D-#290)", () => {
     const alerts = await pendingAlertsFor(ctxFor("TEACHER"), TODAY);
     expect(alerts.find((x) => x.kind === "hw_reconcile")!.count).toBe(1);
     const filter = mockHwItemFind.mock.calls[0][0] as Record<string, unknown>;
-    expect(filter).toMatchObject({ sectionId: { $in: ["sec-1"] }, status: "declared", qCount: { $gt: 0 } });
+    expect(filter).toMatchObject({ sectionId: { $in: ["sec-1"] }, status: "declared", qCount: { $ne: 0 } });
     expect(filter).not.toHaveProperty("classId");
     expect(mockHwReconFind).not.toHaveBeenCalled(); // the class-wide row no longer decides
   });

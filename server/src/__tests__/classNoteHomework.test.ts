@@ -158,6 +158,17 @@ describe("DE-3 — resolveClassNoteHomework (routing)", () => {
     expect(sent.qCount).toBe(6);
   });
 
+  test("an edit without attachmentIds leaves the item's files; an empty list clears them", async () => {
+    mockFindForDay.mockResolvedValue("ITEM_OLD");
+    const hw = { mode: "DECLARE", topTags: ["T"], description: "d", qCount: 1 };
+    await resolveClassNoteHomework({ target: TARGET, date: DATE, hw, actorId: ACTOR });
+    await resolveClassNoteHomework({ target: TARGET, date: DATE, hw: { ...hw, attachmentIds: null }, actorId: ACTOR });
+    await resolveClassNoteHomework({ target: TARGET, date: DATE, hw: { ...hw, attachmentIds: [] }, actorId: ACTOR });
+    const sent = mockUpdate.mock.calls.map((c) => c[0] as Record<string, unknown>);
+    expect(sent.map((s) => "attachmentIds" in s)).toEqual([false, false, true]);
+    expect(sent[2].attachmentIds).toEqual([]);
+  });
+
   test("a revision flag the note DOES carry is still forwarded (D-#528)", async () => {
     mockFindForDay.mockResolvedValue("ITEM_OLD");
     await resolveClassNoteHomework({

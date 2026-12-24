@@ -55,6 +55,7 @@ export function LessonPlanBlock({
   onChange,
   onApplies,
   onTitles,
+  onPicked,
   error,
 }: {
   slotId: string;
@@ -64,6 +65,8 @@ export function LessonPlanBlock({
   onApplies: (applies: boolean) => void;
   /** The picked sessions as readable lines — the card uses them when "যা পড়ালাম" is left empty. */
   onTitles?: (titles: string[]) => void;
+  /** The picked sessions with their plan fields, in book order — the card fills the note from them. */
+  onPicked?: (sessions: Array<LessonPlanSessionT & { finished: boolean }>) => void;
   error?: string;
 }): React.ReactElement | null {
   const [q, refetch] = useQuery({ query: LESSON_PLAN_FOR_SLOT_QUERY, variables: { slotId, date }, requestPolicy: "network-only" });
@@ -101,6 +104,12 @@ export function LessonPlanBlock({
         .map((p) => byKey.get(p.key))
         .filter((s): s is LessonPlanSessionT => !!s)
         .map((s) => sessionLabel(s)),
+    );
+    onPicked?.(
+      (plan?.sessions ?? []).flatMap((s) => {
+        const p = picked.find((x) => x.key === s.key);
+        return p ? [{ ...s, finished: p.finished }] : [];
+      }),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [titlesKey, byKey]);
@@ -141,7 +150,10 @@ export function LessonPlanBlock({
         if (!s) return null;
         return (
           <View key={p.key} style={{ gap: 4 }}>
-            <Body>{sessionLabel(s)}</Body>
+            <Body>
+              {sessionLabel(s)}
+              {s.isDraft ? ` · ${STR.lpDraftMark}` : ""}
+            </Body>
             <ObjectiveChips codes={s.loCodes ?? []} rows={objRows} />
             <ChipRow>
               <Chip label={STR.lpFinished} selected={p.finished} onPress={() => setFinished(p.key, true)} />
@@ -166,7 +178,7 @@ export function LessonPlanBlock({
           return (
             <Chip
               key={s.key}
-              label={`${done ? "✓ " : ""}${bnNum(s.chapter)}.${bnNum(s.sessionIndex)} ${s.titleBn}`}
+              label={`${done ? "✓ " : ""}${bnNum(s.chapter)}.${bnNum(s.sessionIndex)} ${s.titleBn}${s.isDraft ? ` (${STR.lpDraftMark})` : ""}`}
               selected={pickedKeys.has(s.key)}
               onPress={() => toggle(s.key)}
             />
