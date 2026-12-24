@@ -5,6 +5,8 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 
 ## Unreleased
 
+- 2026-12-24 | Feature | Teachers can open any student's published exam result: new menu item শিক্ষার্থীদের ফলাফল (exam, class, student, report card) (D-#1737).
+- 2026-12-24 | Fix | Exam results survive the year change: report cards, class lists, PDFs, the Results tab, the Quran row and the guardian notice use the class the exam was sat in, not the student's current class (D-#1737).
 - 2026-12-24 | Feature | Phonics replaces English Drive in the app menu (D-#1736): 42 sound buttons (play 1/2/3/5 times or loop, gap, play the group, big letter), kept on the phone for offline use, seen only with the per-person grant `phonics:view`. English Drive's server API and data stay for older phones; its screens, the worksheet editor only it used and its help guides leave the app.
 - 2026-12-24 | Feature | Academic Transcript PDF is a landscape certificate in the owner's new format; Quran pass mark is 50% (below it: F, still not in the GPA) (D-#1735).
 - 2026-12-23 | Fix | Report cards: subject totals are whole numbers (.5 up) and the grade comes from them (D-#1734); the report-card PDF opens on Android (GlitchTip 102); PDF header centred, full-width name, no Shift or comment box.

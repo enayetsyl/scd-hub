@@ -18,6 +18,7 @@ import { Class } from "../../foundation/models/Class";
 import { QuranExamPlan } from "../../quran-exam/models/QuranExamPlan";
 import { componentValueOf } from "./ExamMarkService";
 import { ExamError } from "./ExamService";
+import { examClassOf, examClassStudentIds } from "./examClass";
 import { writeAudit } from "../../platform/services/AuditService";
 import { quranExamResults, type QuranExamStudentResultShape } from "../../quran-exam/services/QuranExamService";
 import type { GradeLetter } from "@scd/shared";
@@ -97,8 +98,7 @@ export async function loadClassQuranResults(examId: string, classId: Types.Objec
     return empty; // no Quran plan for this exam
   }
   if (!all.length) return empty;
-  const inClass = await Student.find({ _id: { $in: all.map((r) => r.studentId) }, classId }).select("_id");
-  const ids = new Set(inClass.map((s) => s._id.toString()));
+  const ids = new Set((await examClassStudentIds(examId, classId)).map((id) => id.toString()));
   for (const r of all) {
     if (!ids.has(r.studentId)) continue;
     empty.byStudent.set(r.studentId, r);
@@ -131,7 +131,7 @@ export async function buildReportCard(
   examId: string,
   studentId: string,
   quran?: ClassQuranResults,
-  /** The class the child sat this exam in, when that is no longer their class (after a promotion). */
+  /** The class the child sat this exam in, when the caller already knows it; else it is read from their marks. */
   examClassId?: Types.ObjectId,
 ): Promise<ReportCard> {
   const exam = await Exam.findById(examId);
@@ -139,7 +139,7 @@ export async function buildReportCard(
   const student = await Student.findById(studentId);
   if (!student) throw new ExamError("শিক্ষার্থী পাওয়া যায়নি");
 
-  const classId = examClassId ?? student.classId;
+  const classId = examClassId ?? (await examClassOf(exam._id, studentId)) ?? student.classId;
   const papers = await ExamPaper.find({ examId: exam._id, classId });
   if (!papers.length) throw new ExamError("এই শ্রেণির কোনো বিষয়পত্র নেই");
 
@@ -225,11 +225,15 @@ export async function buildReportCard(
 
 /** Every card for a class — the class bundle EX-9 renders as one PDF. */
 export async function buildClassReportCards(examId: string, classId: string): Promise<ReportCard[]> {
-  const roster = await Student.find({ classId: new Types.ObjectId(classId), active: true });
+  const cls = new Types.ObjectId(classId);
+  const roster = await Student.find({ _id: { $in: await examClassStudentIds(examId, cls) }, active: true });
   const cards: ReportCard[] = [];
-  const quran = await loadClassQuranResults(examId, new Types.ObjectId(classId));
+  const quran = await loadClassQuranResults(examId, cls);
   for (const s of roster) {
-    cards.push(await buildReportCard(examId, s._id.toString(), quran));
+    // A child moved between classes during the year is listed once, in the class they sat the exam in.
+    const own = (await examClassOf(examId, s._id.toString())) ?? s.classId;
+    if (own.toString() !== classId) continue;
+    cards.push(await buildReportCard(examId, s._id.toString(), quran, cls));
   }
   // Printed order is by the school id shown in the ID column.
   return cards.sort((a, b) => a.student.schoolId.localeCompare(b.student.schoolId));

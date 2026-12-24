@@ -16,6 +16,10 @@ const mockStudents: Row[] = [];
 let mockQuran: Array<Record<string, unknown>> = [];
 let mockPlan: { status: string; marksLockedAt: Date | null } | null = null;
 
+/** A query result that can be awaited directly or through `.select()`. */
+const mockChain = (rows: Row[]) => Object.assign(Promise.resolve(rows), { select: async () => rows });
+const mockIn = (list: unknown[], v: unknown) => list.map(String).includes(String(v));
+
 // The plan lookup honours the filter the service sends (status + locked), as Mongo would.
 jest.mock("../modules/quran-exam/models/QuranExamPlan", () => ({
   QuranExamPlan: {
@@ -26,8 +30,16 @@ jest.mock("../modules/quran-exam/models/QuranExamPlan", () => ({
   },
 }));
 jest.mock("../modules/exams/models/Exam", () => ({ Exam: { findById: async () => mockExam } }));
-jest.mock("../modules/exams/models/ExamPaper", () => ({ ExamPaper: { find: async () => mockPapers } }));
-jest.mock("../modules/exams/models/ExamMark", () => ({ ExamMark: { find: async () => mockMarks } }));
+jest.mock("../modules/exams/models/ExamPaper", () => ({
+  ExamPaper: { find: (q: { classId?: unknown }) => mockChain(mockPapers.filter((p) => !q.classId || String(p.classId) === String(q.classId))) },
+}));
+jest.mock("../modules/exams/models/ExamMark", () => ({
+  ExamMark: {
+    find: (q: { studentId?: unknown; paperId: { $in: unknown[] } }) =>
+      mockChain(mockMarks.filter((m) => mockIn(q.paperId.$in, m.paperId) && (!q.studentId || String(m.studentId) === String(q.studentId)))),
+    distinct: async (_f: string, q: { paperId: { $in: unknown[] } }) => mockMarks.filter((m) => mockIn(q.paperId.$in, m.paperId)).map((m) => m.studentId),
+  },
+}));
 jest.mock("../modules/exams/models/ExamReportComment", () => ({ ExamReportComment: { findOne: async () => null } }));
 jest.mock("../modules/foundation/models/AcademicYear", () => ({ AcademicYear: { findById: async () => ({ label: "2026" }) } }));
 jest.mock("../modules/foundation/models/Class", () => ({
@@ -36,9 +48,12 @@ jest.mock("../modules/foundation/models/Class", () => ({
 jest.mock("../modules/foundation/models/Student", () => ({
   Student: {
     findById: async (sid: unknown) => mockStudents.find((s) => s._id.toString() === String(sid)) ?? null,
-    find: (q: { _id: { $in: unknown[] } }) => ({
-      select: async () => mockStudents.filter((s) => q._id.$in.map(String).includes(s._id.toString())),
-    }),
+    find: (q: { _id?: { $in: unknown[] }; classId?: unknown; active?: boolean }) =>
+      mockChain(
+        mockStudents.filter(
+          (s) => (!q._id || mockIn(q._id.$in, s._id)) && (!q.classId || String(s.classId) === String(q.classId)) && (!q.active || s.active !== false),
+        ),
+      ),
   },
 }));
 jest.mock("../modules/exams/services/ExamMarkService", () => ({
@@ -54,9 +69,10 @@ jest.mock("../modules/quran-exam/services/QuranExamService", () => ({
 }));
 
 import { DEFAULT_GRADE_SCALE } from "@scd/shared";
-import { buildReportCard } from "../modules/exams/services/ReportCardService";
+import { buildClassReportCards, buildReportCard } from "../modules/exams/services/ReportCardService";
 
-const CLASS = id("cls4");
+const CLASS = id("00000000000000000000c004");
+const NEXT_CLASS = id("00000000000000000000c105"); // the same children's class after the year change
 const student = (sid: string, schoolId: string) => ({ _id: id(sid), schoolId, name: `Kid ${schoolId}`, classId: CLASS });
 const paper = (pid: string, subject: string) => ({
   _id: id(pid), examId: id("ex1"), classId: CLASS, subject,
@@ -161,5 +177,36 @@ describe("R4 gate. only a PUBLISHED plan with locked marks reaches a card", () =
     const card = await buildReportCard("ex1", "s1");
     expect(card.rows.some((r) => r.subject === "QURAN")).toBe(false);
     expect(card.totals.totalFullMarks).toBe(200);
+  });
+});
+
+describe("after the year change (every child is in next year's class)", () => {
+  beforeEach(() => {
+    mockQuran = [q("s1", "Hifz 3", 30, 19), q("s2", "Hifz 3", 30, 27)];
+    for (const s of mockStudents) s.classId = NEXT_CLASS;
+  });
+
+  test("a card opened without a class is still the card of the class the exam was sat in, Quran row included", async () => {
+    const card = await buildReportCard("ex1", "s1");
+    expect(card.rows.map((r) => r.subject)).toEqual(["BAN", "ARABIC", "QURAN"]);
+    expect(card.rows[2]).toMatchObject({ obtained: 19, highest: 27 });
+  });
+
+  test("the class list still holds everybody who sat the exam in that class, except a child who left", async () => {
+    mockStudents[3].active = false;
+    const cards = await buildClassReportCards("ex1", CLASS.toString());
+    expect(cards.map((c) => c.student.schoolId)).toEqual(["1001", "1002", "1003"]);
+  });
+
+  test("next year's class has nobody for the old exam", async () => {
+    await expect(buildClassReportCards("ex1", NEXT_CLASS.toString())).resolves.toEqual([]);
+  });
+
+  test("a child with marks in two classes of the same exam is listed once, in the class with most of their marks", async () => {
+    mockPapers.push({ ...paper("p-other", "BAN"), classId: NEXT_CLASS });
+    mockMarks.push(mark("s1", "p-other", 50)); // s1: two marks in CLASS, one here
+    const ids = async (c: { toString(): string }) => (await buildClassReportCards("ex1", c.toString())).map((x) => x.student.schoolId);
+    expect(await ids(CLASS)).toContain("1001");
+    expect(await ids(NEXT_CLASS)).toEqual([]);
   });
 });
