@@ -180,6 +180,7 @@ Several of today's bypasses are template-aware (`isAdminStaff`, `actsAsRole`), w
 | Content & books | `teaching_notes` | Notes & guides | নোট ও গাইড | 5 | observation-comments-reports |
 | Content & books | `english_drive` | English drive | ইংরেজি ড্রাইভ | 4 | observation-comments-reports |
 | Content & books | `worksheets` | Worksheet generator | প্রশ্ন ও অ্যাসাইনমেন্ট তৈরি | 5 | observation-comments-reports |
+| Content & books | `phonics` | Phonics | ফোনিক্স | 1 | (owner 24 Dec 2026, this file) |
 | Communication | `chat` | Staff chat & notices | বার্তা | 8 | attendance-routine-library |
 | Communication | `popup_notice` | Pop-up notices | পপ-আপ বার্তা | 4 | attendance-routine-library |
 | Communication | `message_templates` | Message templates | বার্তার টেমপ্লেট | 2 | foundation-platform |
@@ -856,6 +857,11 @@ Caught mistakes per person with their reason and the reviewer's decision (`docs/
 Guardians choose sheets for their own children through `guardian:read_child` (the GUARDIAN plane). A teacher's `check` reaches only the sections where they are class teacher.
 
 Guardians read the books of their own children's classes through `guardian:read_child` (the GUARDIAN plane), not through these switches.
+
+#### `phonics` (sound buttons, owner 24 Dec 2026)
+| permission | EN | BN | what it allows | T | O | flags | replaces |
+|---|---|---|---|---|---|---|---|
+| `phonics:view` | Hear the sounds | ফোনিক্স সাউন্ড শোনা | Play the phonics sound buttons; per-person grant only, never a guardian | — | — | | new |
 
 ### Communication
 

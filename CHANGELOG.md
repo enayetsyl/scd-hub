@@ -5,6 +5,7 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 
 ## Unreleased
 
+- 2026-12-24 | Feature | Phonics replaces English Drive in the app menu (D-#1736): 42 sound buttons (play 1/2/3/5 times or loop, gap, play the group, big letter), kept on the phone for offline use, seen only with the per-person grant `phonics:view`. English Drive's server API and data stay for older phones; its screens, the worksheet editor only it used and its help guides leave the app.
 - 2026-12-24 | Feature | Academic Transcript PDF is a landscape certificate in the owner's new format; Quran pass mark is 50% (below it: F, still not in the GPA) (D-#1735).
 - 2026-12-23 | Fix | Report cards: subject totals are whole numbers (.5 up) and the grade comes from them (D-#1734); the report-card PDF opens on Android (GlitchTip 102); PDF header centred, full-width name, no Shift or comment box.
 - 2026-12-20 | Feature | খাতা দেখা ও নম্বর: new Overview tab (needs-attention rows, progress strip, verbal marks per class, all papers sorted by what needs action) and a Paper page (timeline, bundles, students, mismatches, Lock the marks); the old Recheck button is hidden for bundle papers; the sidebar entry নম্বর ও ফলাফল returns for people with neither exam_results:assign nor :supervise.
