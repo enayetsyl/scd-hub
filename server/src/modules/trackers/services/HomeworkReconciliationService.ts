@@ -42,6 +42,7 @@ import {
   joinTopicLabels,
   type IssueRosterEntry,
 } from "./HomeworkService";
+import { hasQuestions } from "../homeworkQCount";
 import { isWeekend } from "../calendar";
 import { isLoop2027On } from "../../assessment/services/QuestionUseService";
 import { isPausedOn } from "../../academic-pause/services/AcademicPauseService";
@@ -56,7 +57,7 @@ export interface DayItemView {
   hwId: string;
   subject: HwSubject;
   timeDecl: number;
-  qCount: number;
+  qCount: number | null;
   revItem: boolean;
   status: string;
   /** TIME_DECL exceeds the 40-min band (warn only, never blocks — T2.5). */
@@ -101,7 +102,7 @@ function toItemView(d: LeanItem): DayItemView {
     hwId: d.hwId,
     subject: d.subject,
     timeDecl: d.timeDecl,
-    qCount: d.qCount,
+    qCount: d.qCount ?? null,
     revItem: d.revItem,
     status: d.status,
     bandWarning: d.timeDecl > HW_SUBJECT_BAND_MAX_MIN,
@@ -155,7 +156,7 @@ export async function tallyDay(classIdGiven: string, date: Date, sectionId?: str
   // The reconciliation row is per CLASS; a split class has two sections confirming
   // separately, so one section's confirm must not read as "reconciled" for the other
   // while it still has items to issue.
-  const sectionPending = !!sectionId && docs.some((d) => d.status === "declared" && d.qCount > 0);
+  const sectionPending = !!sectionId && docs.some((d) => d.status === "declared" && hasQuestions(d.qCount));
   const reconciled = recon?.reconState === "reconciled" && !sectionPending;
 
   const state: ReconState = reconciled
@@ -191,7 +192,7 @@ export interface TrimCandidates {
 
 export async function getTrimCandidates(classId: string, date: Date, sectionId?: string): Promise<TrimCandidates> {
   const { items } = await tallyDay(classId, date, sectionId);
-  const live = items.filter((it) => it.status === "declared" && it.qCount > 0);
+  const live = items.filter((it) => it.status === "declared" && hasQuestions(it.qCount));
   return {
     rankA: live.filter((it) => it.revItem),
     rankB: [...live].sort((a, b) => a.timeDecl - b.timeDecl),
@@ -215,7 +216,10 @@ export interface ApplyTrimInput {
   sectionId?: string;
   date: Date;
   itemId: string;
-  newQCount: number;
+  /** The new count — for an item that has one. */
+  newQCount?: number | null;
+  /** The new minutes — for an item saved without a count (plan homework). */
+  newMinutes?: number | null;
   rank: string;
   actorId: string;
 }
@@ -262,30 +266,36 @@ export async function applyTrim(input: ApplyTrimInput): Promise<ApplyTrimResult>
   // AL-4 (switch on): a paper-linked item's time is its marks × 1.8 — trim by changing the questions, not the count.
   if (item.paperId && (await isLoop2027On())) throw new Error("প্রশ্নভিত্তিক শিটের সময় প্রশ্ন বদলে কমান");
 
-  if (!Number.isInteger(input.newQCount) || input.newQCount < 0) {
-    throw new Error("newQCount must be a non-negative integer");
+  // No count given: the minutes are the lever (and what the trim row's FROM/TO record).
+  const byMinutes = item.qCount == null;
+  const lever = byMinutes ? "minutes" : "Q_COUNT";
+  const to = byMinutes ? input.newMinutes : input.newQCount;
+  if (to == null || !Number.isInteger(to) || to < 0) {
+    throw new Error(byMinutes ? "প্রশ্ন সংখ্যা দেওয়া নেই — নতুন সময় (মিনিট) দিন" : "newQCount must be a non-negative integer");
   }
-  if (input.newQCount >= item.qCount) {
-    throw new Error("A trim must REDUCE Q_COUNT (never extend time — D-030)");
+  const from = byMinutes ? item.timeDecl : (item.qCount as number);
+  if (to >= from) {
+    throw new Error(`A trim must REDUCE ${lever} (never extend time — D-030)`);
   }
 
   // Rank-specific guards (handoff §4.4).
   if (rank === "a" && !item.revItem) {
     throw new Error("Rank ক (a) cuts a revision item first — this item carries no revision item");
   }
-  if (rank === "b" && input.newQCount < 1) {
-    throw new Error("Rank খ (b) reduces Q_COUNT; zeroing a subject is rank গ (c)");
+  if (rank === "b" && to < 1) {
+    throw new Error(`Rank খ (b) reduces ${lever}; zeroing a subject is rank গ (c)`);
   }
-  if (rank === "c" && input.newQCount !== 0) {
-    throw new Error("Rank গ (c) zeroes the subject (newQCount must be 0)");
+  if (rank === "c" && to !== 0) {
+    throw new Error(`Rank গ (c) zeroes the subject (new ${lever} must be 0)`);
   }
 
-  const trimFrom = item.qCount;
-  const trimTo = input.newQCount;
-  const newTime = proportionalTime(item.timeDecl, item.qCount, input.newQCount);
+  const trimFrom = from;
+  const trimTo = to;
+  const newTime = byMinutes ? to : proportionalTime(item.timeDecl, from, to);
   const trimMin = item.timeDecl - newTime;
 
-  item.qCount = trimTo;
+  // Zeroed minutes zero a count-less item too, so confirm does not issue it.
+  if (!byMinutes || to === 0) item.qCount = to;
   item.timeDecl = newTime;
   if (rank === "a") item.revItem = false; // the revision question is the thing cut
   await item.save();
@@ -309,6 +319,7 @@ export async function applyTrim(input: ApplyTrimInput): Promise<ApplyTrimResult>
           trimFrom,
           trimTo,
           trimMin,
+          ...(byMinutes ? { byMinutes: true } : {}),
           at: now,
           by: input.actorId,
         },
@@ -375,7 +386,7 @@ export async function confirmHomeworkDay(
   // still-declared items: the ceiling re-checks across ALL items, the issue
   // loop below issues only the still-declared ones (nothing double-issues),
   // and a fully-issued day still refuses exactly as before.
-  const pendingItems = docs.filter((d) => d.status === "declared" && d.qCount > 0);
+  const pendingItems = docs.filter((d) => d.status === "declared" && hasQuestions(d.qCount));
   if (alreadyReconciled && pendingItems.length === 0) {
     throw new Error("Day already reconciled");
   }
@@ -451,7 +462,7 @@ export async function confirmHomeworkDay(
   let issuedItems = 0;
   let issuedRecords = 0;
   for (const d of docs) {
-    if (d.status !== "declared" || d.qCount <= 0) continue;
+    if (d.status !== "declared" || !hasQuestions(d.qCount)) continue;
     const res = await issueHomeworkItem(d._id.toString(), input.roster, input.actorId);
     issuedItems += 1;
     issuedRecords += res.issuedCount;

@@ -109,18 +109,20 @@ export default function HomeworkReconcileScreen({ navigation, route }: Props): R
     (isAdmin ||
       (!!selectedSection && (selectedSection.classTeacherId === user?.id || selectedSection.homeworkConfirmerId === user?.id)));
 
-  async function onTrim(itemId: string, qCount: number, revItem: boolean): Promise<void> {
+  async function onTrim(itemId: string, qCount: number | null, timeDecl: number, revItem: boolean): Promise<void> {
     setTrimErrors({});
     const raw = trimTo[itemId];
-    const newQ = parseInt(raw ?? "", 10);
-    if (!Number.isFinite(newQ) || newQ < 0 || newQ >= qCount) {
-      setTrimErrors({ [itemId]: `${STR.hwTrimTo} — ${STR.fieldRequired}` });
-      toast.show(`${STR.hwTrimTo} — ${STR.fieldRequired}`, "danger");
+    const to = parseInt(raw ?? "", 10);
+    // No count given (plan homework) = trim the minutes instead.
+    const label = qCount == null ? STR.hwTrimToMinutes : STR.hwTrimTo;
+    if (!Number.isFinite(to) || to < 0 || to >= (qCount ?? timeDecl)) {
+      setTrimErrors({ [itemId]: `${label} — ${STR.fieldRequired}` });
+      toast.show(`${label} — ${STR.fieldRequired}`, "danger");
       return;
     }
-    const rank = newQ === 0 ? "c" : revItem ? "a" : "b";
+    const rank = to === 0 ? "c" : revItem ? "a" : "b";
     setBusy(true);
-    const res = await trim({ ...vars, itemId, newQCount: newQ, rank });
+    const res = await trim({ ...vars, itemId, ...(qCount == null ? { newMinutes: to } : { newQCount: to }), rank });
     setBusy(false);
     if (res.error) {
       toast.show(friendlyError(res.error), "danger");
@@ -198,14 +200,14 @@ export default function HomeworkReconcileScreen({ navigation, route }: Props): R
               <Card key={it.itemId}>
                 <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                   <Body style={{ flexShrink: 1, fontWeight: "700" }}>{hwSubjectLabel(it.subject)}</Body>
-                  <Muted style={{ flexShrink: 1 }}>{bnNum(it.timeDecl)} {STR.hwMinutes} · {bnNum(it.qCount)} {STR.questionsWord}</Muted>
+                  <Muted style={{ flexShrink: 1 }}>{bnNum(it.timeDecl)} {STR.hwMinutes}{it.qCount != null ? ` · ${bnNum(it.qCount)} ${STR.questionsWord}` : ` · ${STR.hwTrimNoCount}`}</Muted>
                 </View>
                 {/* D-#317: the teacher's brief "what is the homework". */}
                 {it.description ? <Muted style={{ marginTop: 2 }}>📝 {it.description}</Muted> : null}
                 <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-end", marginTop: 8 }}>
                   <View style={{ flex: 1 }}>
                     <Field
-                      label={STR.hwTrimTo}
+                      label={it.qCount == null ? STR.hwTrimToMinutes : STR.hwTrimTo}
                       value={trimTo[it.itemId] ?? ""}
                       onChangeText={(t) => setTrimTo((m) => ({ ...m, [it.itemId]: t }))}
                       keyboardType="number-pad"
@@ -213,7 +215,7 @@ export default function HomeworkReconcileScreen({ navigation, route }: Props): R
                     />
                   </View>
                   <View style={{ marginBottom: 12 }}>
-                    <Button title={STR.hwTrim} variant="secondary" onPress={() => onTrim(it.itemId, it.qCount, it.revItem)} disabled={busy} />
+                    <Button title={STR.hwTrim} variant="secondary" onPress={() => onTrim(it.itemId, it.qCount, it.timeDecl, it.revItem)} disabled={busy} />
                   </View>
                   {canVoid ? (
                     <View style={{ marginBottom: 12 }}>

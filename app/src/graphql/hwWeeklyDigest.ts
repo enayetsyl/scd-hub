@@ -23,7 +23,7 @@ export interface HwWeeklyHeadsUpItemT {
   subject: string;
   subjectLabelBn: string;
   description: string | null;
-  qCount: number;
+  qCount: number | null;
   timeDecl: number;
   dueDateKey: string | null;
 }

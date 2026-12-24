@@ -49,7 +49,7 @@ type DeliveryRow = Pick<ILessonDelivery, "noteId" | "dateKey" | "subject" | "cla
 
 export interface MissedHomework {
   description: string | null;
-  qCount: number;
+  qCount: number | null;
   timeDecl: number;
 }
 
@@ -103,7 +103,7 @@ export async function childMissedLessonsPage(studentId: string, args: PageArgs =
   const homeworks = new Map<string, MissedHomework>(
     (hwIds.length ? await HomeworkItem.find({ _id: { $in: hwIds } }).select("description qCount timeDecl").lean() : []).map((h) => [
       String(h._id),
-      { description: (h.description as string | undefined) ?? null, qCount: h.qCount as number, timeDecl: h.timeDecl as number },
+      { description: (h.description as string | undefined) ?? null, qCount: (h.qCount as number | null | undefined) ?? null, timeDecl: h.timeDecl as number },
     ]),
   );
   const hwOfNote = new Map(noteRows.map((n) => [String(n._id), n.homeworkItemId ? (homeworks.get(String(n.homeworkItemId)) ?? null) : null]));

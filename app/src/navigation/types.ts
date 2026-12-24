@@ -11,7 +11,7 @@ export type HwEditItemParam = {
   description: string | null;
   topTags: string[];
   timeDecl: number;
-  qCount: number;
+  qCount: number | null;
   poolRef: string | null;
   revItem: boolean;
   attachmentIds: string[];

@@ -318,6 +318,26 @@ describe("T2.3/T2.4 — applyTrim", () => {
     ).rejects.toThrow(/rank গ/);
   });
 
+  test("an item with no question count is trimmed by minutes, with the same trim row", async () => {
+    const item = itemDoc({ qCount: undefined, timeDecl: 30 });
+    mockItemFindById.mockResolvedValue(item);
+    mockList.mockResolvedValue([]);
+    const trim = (over: Record<string, unknown>) =>
+      applyTrim({ classId: CLASS_ID, date: A_TUESDAY, itemId: "x", rank: "b", actorId: ACTOR_ID, ...over });
+    await expect(trim({ newQCount: 1 })).rejects.toThrow(/মিনিট/);
+    await expect(trim({ newMinutes: 30 })).rejects.toThrow(/must REDUCE/);
+    await expect(trim({ newMinutes: 0 })).rejects.toThrow(/rank গ/);
+    const r = await trim({ newMinutes: 10 });
+    expect(item.timeDecl).toBe(10);
+    expect(item.qCount).toBeUndefined();
+    expect(r).toMatchObject({ trimFrom: 30, trimTo: 10, trimMin: 20 });
+    const update = mockReconUpdate.mock.calls[0][1] as { $push: { trimLog: Record<string, unknown> } };
+    expect(update.$push.trimLog).toMatchObject({ byMinutes: true, by: ACTOR_ID, trimFrom: 30, trimTo: 10 });
+    // Zeroing its time zeroes the item, so it is not issued.
+    await trim({ newMinutes: 0, rank: "c" });
+    expect(item.qCount).toBe(0);
+  });
+
   test("T2.4 — a reconciled day rejects further trims (log immutable)", async () => {
     mockReconFindOne.mockReturnValue(leanRecon({ reconState: "reconciled" }));
     await expect(

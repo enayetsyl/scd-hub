@@ -108,8 +108,10 @@ export async function resolveClassNoteHomework(input: {
 
   const topTags = [...(hw.topTags ?? [])];
   const description = (hw.description ?? "").trim();
-  const qCount = hw.qCount ?? 0;
-  const attachmentIds = [...(hw.attachmentIds ?? [])];
+  // Blank stays "not given", never 0 (a 0-question item is never issued).
+  const qCount = hw.qCount ?? undefined;
+  // Omitted = leave the item's files as they are; [] = clear them.
+  const attachmentIds = hw.attachmentIds != null ? [...hw.attachmentIds] : undefined;
 
   const existing = await findHomeworkItemIdForDay(target.classId, target.sectionId, target.subject, date);
   if (existing) {
@@ -121,7 +123,7 @@ export async function resolveClassNoteHomework(input: {
       itemId: existing,
       description,
       topTags,
-      attachmentIds,
+      ...(attachmentIds ? { attachmentIds } : {}),
       ...(hw.qCount != null ? { qCount: hw.qCount } : {}),
       ...(hw.revItem != null ? { revItem: hw.revItem } : {}),
       ...(hw.timeDecl != null ? { timeDecl: hw.timeDecl } : {}),
@@ -144,7 +146,7 @@ export async function resolveClassNoteHomework(input: {
     poolRef: hw.poolRef?.trim() || undefined,
     revItem: hw.revItem ?? false,
     description,
-    attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
+    attachmentIds: attachmentIds?.length ? attachmentIds : undefined,
     actorId,
   });
   return created.itemId;

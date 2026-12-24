@@ -15,7 +15,7 @@
  */
 import { Types } from "mongoose";
 import type { LessonNoneReason } from "@scd/shared";
-import { LESSON_NONE_REASONS, MASTERY_LO_CODE_RE } from "@scd/shared";
+import { HW_SUBJECTS, LESSON_NONE_REASONS, MASTERY_LO_CODE_RE } from "@scd/shared";
 import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { Class } from "../../foundation/models/Class";
 import { ClassNote, type IClassNote } from "../../routine/models/ClassNote";
@@ -26,6 +26,8 @@ import { Student } from "../../foundation/models/Student";
 import { enrolmentsInUse } from "../../foundation/services/EnrolmentService";
 import { LessonDelivery, type ILessonDelivery } from "../models/LessonDelivery";
 import { isLessonPlanQuestionOn } from "./LessonPlanQuestionSwitch";
+import { parseHomeworkMinutes, planTopicCode } from "../planHomework";
+import { listHomeworkTopics } from "../../trackers/services/HomeworkService";
 
 export class LessonProgressError extends Error {
   constructor(message: string) {
@@ -46,6 +48,14 @@ export interface PlanSession {
   artifactId: string;
   /** OT-5 (prd-objective-tree §8.3): the objective codes the session teaches (`tags.lo_codes`); [] = none. */
   loCodes: string[];
+  /** Class-note auto-fill: the plan header's learning objective and homework; null = the plan has none. */
+  objectiveBn: string | null;
+  homeworkBn: string | null;
+  /** The homework's stated total minutes; null = not clearly stated. */
+  homeworkMinutes: number | null;
+  /** The plan footer's homework topic tag, as written (mapped to the catalog in `lessonPlanForSlot`). */
+  homeworkTag: string | null;
+  isDraft: boolean;
 }
 
 /** A plan's `tags.lo_codes`, pattern-checked (the harness already refused a bad one; old rows have none). */
@@ -73,8 +83,21 @@ interface PlanRow {
   address?: { anchorWord?: string; number?: unknown; title?: string };
   importedAt?: Date;
   tags?: { lo_codes?: unknown };
-  envelopeJson?: { payload?: { session_plan?: { period_index?: number; period_of?: number; session_title?: string } } };
+  reviewStatus?: string;
+  envelopeJson?: {
+    payload?: {
+      footer?: Record<string, unknown>;
+      session_plan?: {
+        period_index?: number;
+        period_of?: number;
+        session_title?: string;
+        session_header?: { objective?: unknown; homework?: unknown };
+      };
+    };
+  };
 }
+
+const textOrNull = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
 /** The current session plans of one class level × subject, in book order (chapter, session). */
 export async function sessionPlansFor(classLevel: number, subject: string): Promise<PlanSession[]> {
@@ -92,6 +115,10 @@ export async function sessionPlansFor(classLevel: number, subject: string): Prom
       "envelopeJson.payload.session_plan.period_index": 1,
       "envelopeJson.payload.session_plan.period_of": 1,
       "envelopeJson.payload.session_plan.session_title": 1,
+      "envelopeJson.payload.session_plan.session_header.objective": 1,
+      "envelopeJson.payload.session_plan.session_header.homework": 1,
+      "envelopeJson.payload.footer": 1,
+      reviewStatus: 1,
     })
     .lean()) as unknown as PlanRow[];
 
@@ -118,6 +145,11 @@ export async function sessionPlansFor(classLevel: number, subject: string): Prom
       titleBn: sp.session_title?.trim() || chapterTitle || `${chapter}`,
       artifactId: String(r._id),
       loCodes: planLoCodes(r.tags),
+      objectiveBn: textOrNull(sp.session_header?.objective),
+      homeworkBn: textOrNull(sp.session_header?.homework),
+      homeworkMinutes: parseHomeworkMinutes(textOrNull(sp.session_header?.homework)),
+      homeworkTag: textOrNull(r.envelopeJson?.payload?.footer?.["Homework topic tag"] ?? r.envelopeJson?.payload?.footer?.["Topic tag"]),
+      isDraft: r.reviewStatus === "draft",
       importedAt,
     });
   }
@@ -173,6 +205,8 @@ async function classLevelOf(slot: Pick<IRoutineSlot, "groupType" | "classId">): 
 }
 
 export interface LessonPlanSessionView extends PlanSession {
+  /** The homework topic to pre-pick: an active catalog code, or null (the teacher picks). */
+  topicCode: string | null;
   finishedOn: string[];
   startedOn: string[];
 }
@@ -251,10 +285,17 @@ export async function lessonPlanForSlot(slot: IRoutineSlot, date: Date): Promise
   // The suggestion is computed WITHOUT this note's own marks, so re-opening a card suggests
   // what it suggested the first time instead of the session after it.
   const states = await sectionSessionStates(slot.groupId, slot.subject, note ? String(note._id) : undefined);
+  // QURAN has no homework tracker (D-#36), so no topic catalog either.
+  const catalog = new Set(
+    (HW_SUBJECTS as readonly string[]).includes(slot.subject)
+      ? (await listHomeworkTopics(slot.subject, level)).map((t) => t.code)
+      : [],
+  );
   return {
     applies: true,
     sessions: plan.map((p) => ({
       ...p,
+      topicCode: planTopicCode({ footerTag: p.homeworkTag, chapter: p.chapter, subject: slot.subject, classLevel: level, catalog }),
       finishedOn: states.get(p.key)?.finishedOn ?? [],
       startedOn: states.get(p.key)?.startedOn ?? [],
     })),

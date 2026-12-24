@@ -5,6 +5,9 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 
 ## Unreleased
 
+- 2026-12-24 | Feature | Class note fills itself from the lesson-plan session: marking a session complete fills the learning objective and the plan's homework, all editable, with a read-and-tick sheet before sending; behind the existing switch, off for now (D-#1739).
+- 2026-12-24 | Feature | Homework without a question count (plan homework): the count may stay blank, shows as not given, and the day's trim works in minutes for it (D-#1739).
+- 2026-12-24 | Fix | Re-sending a class note without opening the homework's files no longer removes the worksheet already attached (D-#1739).
 - 2026-12-24 | Feature | Phonics: a Chants part beside the sounds, one chant per sound; words show first, the play button appears when a chant is recorded; each chant changes alone from the server with no app update (D-#1738).
 - 2026-12-24 | Feature | Teachers can open any student's published exam result: new menu item শিক্ষার্থীদের ফলাফল (exam, class, student, report card) (D-#1737).
 - 2026-12-24 | Fix | Exam results survive the year change: report cards, class lists, PDFs, the Results tab, the Quran row and the guardian notice use the class the exam was sat in, not the student's current class (D-#1737).

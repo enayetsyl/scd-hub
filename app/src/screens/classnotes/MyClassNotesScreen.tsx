@@ -21,7 +21,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ScrollView, View, RefreshControl } from "react-native";
 import { useFocusEffect, useRoute } from "@react-navigation/native";
-import { useMutation, useQuery } from "urql";
+import { useClient, useMutation, useQuery } from "urql";
 import {
   MY_DAY_QUERY,
   CLASS_NOTES_FOR_DATE_QUERY,
@@ -33,9 +33,27 @@ import {
   LESSON_PLAN_QUESTION_SETTING_QUERY,
   type ClassNoteHomeworkIn,
   type LessonPlanIn,
+  type LessonPlanSessionT,
   type RoutineSlotT,
 } from "../../graphql/operations";
 import { LessonPlanBlock, deliverySummary, lessonPlanError } from "../../components/LessonPlanBlock";
+import { ClassNotePublishSheet, type PublishPreview } from "../../components/ClassNotePublishSheet";
+import {
+  applyPlanFill,
+  keepsPlanText,
+  planFill,
+  refilledFields,
+  refillFromPlan,
+  refillReplacesTyped,
+  replacedHomework,
+  seedFromDay,
+  sendsHomeworkFiles,
+  teacherLines,
+  touch,
+  type NoteField,
+  type NoteForm,
+  type PlanFillSession,
+} from "../../lib/lessonAutofill";
 import { HomeworkFromLessonLink } from "../../components/HomeworkFromLessonLink";
 import {
   Screen,
@@ -61,6 +79,7 @@ import { STR, bnNum, dayTypeLabel, routineSubjectLabel, hwNilReasonLabel, HW_NIL
 import { friendlyError } from "../../lib/errors";
 import { usePullRefresh } from "../../lib/useRefresh";
 import { mentionsHomework } from "../../lib/homeworkText";
+import { useConfirm } from "../../state/ConfirmContext";
 import { useToast } from "../../state/ToastContext";
 import { space } from "../../theme/tokens";
 import { dateKey } from "../../lib/dates";
@@ -79,18 +98,26 @@ function mayHavePlan(slot: RoutineSlotT): boolean {
 }
 
 
+/** What makes a declared item "the same" for this card. */
+function itemKey(it: { itemId: string; description: string | null; topTags?: string[]; qCount: number | null; timeDecl: number } | null): string {
+  return it ? JSON.stringify([it.itemId, it.description, it.topTags, it.qCount, it.timeDecl]) : "";
+}
+
 /**
  * One period card: the published note, or the inline entry box for the whole
  * period — what was taught AND the day's homework.
  */
 function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): React.ReactElement {
   const toast = useToast();
+  const { confirmAction } = useConfirm();
+  const client = useClient();
   const { can } = useAuth();
   const [open, setOpen] = useState(false);
   const [taught, setTaught] = useState("");
   const [taughtError, setTaughtError] = useState<string | undefined>(undefined);
   const [hwItemId, setHwItemId] = useState<string | null>(null);
   const [files, setFiles] = useState<AttachmentRef[]>([]);
+  const filesTouched = useRef(false);
   const [busy, setBusy] = useState(false);
 
   // DE-4 homework block. `hwMode` null = the teacher has not answered yet; the
@@ -111,6 +138,14 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
   const [lpApplies, setLpApplies] = useState(false);
   const [lpError, setLpError] = useState<string | undefined>(undefined);
   const [lpEdit, setLpEdit] = useState(false);
+  // Auto-fill from the picked session plan(s). `touched` = fields the teacher changed (never refilled).
+  const [picked, setPicked] = useState<Array<LessonPlanSessionT & { finished: boolean }>>([]);
+  const touched = useRef(new Set<NoteField>());
+  // R3: the plan homework texts put on this card — while some of one is left, the count is optional.
+  const [planTexts, setPlanTexts] = useState<string[]>([]);
+  // Just published: the note list still shows "no note" until the refetch lands, so nothing is filled.
+  const [awaitingNote, setAwaitingNote] = useState(false);
+  const [preview, setPreview] = useState<PublishPreview | null>(null);
   const [, updateNote] = useMutation(UPDATE_CLASS_NOTE);
   // D-#952: the school switch (default off) — off, the published card offers no session correction.
   // One cached query shared by every period card.
@@ -123,6 +158,9 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
   });
   const note = (notesQ.data?.classNotesForDate ?? []).find((n) => n.slotId === slot.id);
   const [, publish] = useMutation(PUBLISH_CLASS_NOTE);
+  useEffect(() => {
+    if (note) setAwaitingNote(false);
+  }, [note]);
 
   const isSection = canCarryHomework(slot);
   // The homework block is offered only to a caller who could actually write it —
@@ -130,9 +168,11 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
   const mayDeclare = isSection && can("homework:declare");
 
   // The day's already-declared items for this slot's section+subject.
+  const tallyVars = { sectionId: slot.groupId, classId: slot.classId ?? "", date };
   const [tallyQ, refetchTally] = useQuery({
     query: HOMEWORK_DAY_TALLY,
-    variables: { sectionId: slot.groupId, classId: slot.classId ?? "", date },
+    variables: tallyVars,
+    requestPolicy: lpQuestionOn ? "network-only" : undefined,
     pause: !isSection || (!open && !note?.homeworkItemId),
   });
   const dayItems = (tallyQ.data?.homeworkDayTally?.items ?? []).filter((it) => it.subject === slot.subject);
@@ -141,10 +181,18 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
   // reopens on that answer instead of looking unanswered.
   const [nilQ, refetchNil] = useQuery({
     query: HW_NIL_DECLARATIONS,
-    variables: { sectionId: slot.groupId, classId: slot.classId ?? "", date },
+    variables: tallyVars,
+    requestPolicy: lpQuestionOn ? "network-only" : undefined,
     pause: !isSection || !open,
   });
   const nilForSubject = (nilQ.data?.homeworkNilDeclarations ?? []).find((n) => n.subject === slot.subject) ?? null;
+  // Never fill over what was declared since: read the day's answer again on every open.
+  useEffect(() => {
+    if (!open || !isSection || !lpQuestionOn) return;
+    refetchTally({ requestPolicy: "network-only" });
+    refetchNil({ requestPolicy: "network-only" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, lpQuestionOn]);
 
   // Topic catalog for (subject, classLevel) — the same read the declare screen uses.
   const [topicsQ, refetchTopics] = useQuery({
@@ -154,6 +202,58 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
   });
   const topicOptions = topicsQ.data?.homeworkTopics ?? [];
 
+  // Exactly one declared item → link silently; the Select appears only for >1.
+  useEffect(() => {
+    if (open && dayItems.length === 1) setHwItemId(dayItems[0].itemId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, dayItems.length]);
+
+  const fill = planFill(picked as PlanFillSession[]);
+  const fillKey = JSON.stringify(fill);
+  // Only on a note not yet published; homework only once the day is known to have no answer of its own.
+  const mayFill = open && !awaitingNote && !!notesQ.data && !note && lpApplies;
+  const homeworkFree =
+    mayDeclare &&
+    !!tallyQ.data && !tallyQ.fetching && !!nilQ.data && !nilQ.fetching &&
+    dayItems.length === 0 && !nilForSubject;
+  const mine = dayItems[0] ?? null;
+  const dayAnswerKey = JSON.stringify([itemKey(mine), nilForSubject?.reason ?? null]);
+  // The day's answer as last read successfully (a failed read in between must not look like a change).
+  const lastItem = useRef(itemKey(null));
+  const lastNil = useRef<string | null>(null);
+  if (tallyQ.data) lastItem.current = itemKey(mine);
+  if (nilQ.data) lastNil.current = nilForSubject?.reason ?? null;
+  const switchOn = lpQuestionOn || lpApplies;
+
+  function setForm(f: NoteForm): void {
+    setTaught(f.taught);
+    setHwMode(f.hwMode);
+    setTopics(f.topics);
+    setHwDesc(f.hwDesc);
+    setTimeDecl(f.timeDecl);
+    setQCount(f.qCount);
+  }
+  const form: NoteForm = { taught, hwMode, topics, hwDesc, timeDecl, qCount };
+
+  // One effect for both sources, so neither writes over the other: the picked plan sessions, then
+  // whatever the day already has (also when it appears while the card is open — a double period).
+  useEffect(() => {
+    if (!open) return;
+    let next = form;
+    if (mayFill) next = applyPlanFill(next, fill, touched.current, homeworkFree);
+    // Switch off: as before — only a card with no answer yet takes the day's, whole.
+    if (mayDeclare && (mine || nilForSubject) && (switchOn || next.hwMode === null)) {
+      const kept = switchOn ? touched.current : new Set<NoteField>();
+      next = seedFromDay(next, kept, mine, !!nilForSubject);
+      if (!mine && nilForSubject && !kept.has("hwMode")) setNilReason(nilForSubject.reason);
+    }
+    setForm(next);
+    if (mayFill && homeworkFree && fill.homework && !touched.current.has("hwMode")) setPlanTexts((cur) => [...new Set([...cur, fill.homework])]);
+    // Runs when a source changes, never on the teacher's typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, mayDeclare, mayFill, homeworkFree, fillKey, dayAnswerKey]);
+
+  // Declared AFTER the fill above, so its pick wins when both run together.
   // A catalog of ONE (English Class 1-4 has only the general topic) is not a choice —
   // pick it, rather than leave a lone unlabelled chip the teacher reads as a note and
   // then a "Topics required" refusal on Publish (owner report, Class 4, 2026-09-29).
@@ -164,31 +264,28 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
     }
   }, [hwMode, topicOptions, topics.length, slot.subject]);
 
-  // Exactly one declared item → link silently; the Select appears only for >1.
-  useEffect(() => {
-    if (open && dayItems.length === 1) setHwItemId(dayItems[0].itemId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, dayItems.length]);
-
-  // Opening a card whose homework is already settled seeds the answer, so a
-  // re-publish edits it rather than presenting an empty form.
-  useEffect(() => {
-    if (!open || !mayDeclare || hwMode !== null) return;
-    const mine = dayItems[0];
-    if (mine) {
-      setHwMode("DECLARE");
-      setTopics(mine.topTags ?? []);
-      setHwDesc(mine.description ?? "");
-      setQCount(mine.qCount != null ? String(mine.qCount) : "");
-      setTimeDecl(mine.timeDecl != null ? String(mine.timeDecl) : "20");
-    } else if (nilForSubject) {
-      setHwMode("NIL");
-      setNilReason(nilForSubject.reason);
+  // A day that already has its homework answer (or one not read yet): "bring again" restores the text only.
+  const refillSource = homeworkFree ? fill : { ...fill, homework: "" };
+  async function refill(): Promise<void> {
+    if (
+      refillReplacesTyped(form, refillSource, touched.current) &&
+      !(await confirmAction({ title: STR.lpRefill, message: STR.lpRefillConfirm, confirmLabel: STR.lpRefill, tone: "primary" }))
+    ) {
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, mayDeclare, dayItems.length, nilForSubject]);
+    for (const f of refilledFields(refillSource)) touched.current.delete(f);
+    setForm(refillFromPlan(form, refillSource));
+    if (refillSource.homework) setPlanTexts((cur) => [...new Set([...cur, refillSource.homework])]);
+  }
+
+  // R3: the question count is optional while the homework is still the plan's (or an item saved without one).
+  const qCountOptional =
+    planTexts.some((t) => keepsPlanText(t, hwDesc)) ||
+    (!!mine && mine.qCount == null && keepsPlanText(mine.description, hwDesc));
+  const flaggedLines = (lpQuestionOn || lpApplies) && hwMode === "DECLARE" ? teacherLines(hwDesc) : [];
 
   function toggleTopic(code: string): void {
+    touch(touched.current, "topics");
     setTopics((cur) => (cur.includes(code) ? cur.filter((c) => c !== code) : [...cur, code]));
   }
 
@@ -201,17 +298,17 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
     }
     if (topics.length === 0) return { error: `${STR.hwTopTags} — ${STR.fieldRequired}` };
     if (!hwDesc.trim()) return { error: STR.hwDescRequired };
-    const q = parseInt(qCount, 10);
-    if (!Number.isFinite(q)) return { error: `${STR.hwQCount} — ${STR.fieldRequired}` };
+    const q = qCountOptional && !qCount.trim() ? null : parseInt(qCount, 10);
+    if (q !== null && !Number.isFinite(q)) return { error: `${STR.hwQCount} — ${STR.fieldRequired}` };
     const t = parseInt(timeDecl, 10);
     return {
       hw: {
         mode: "DECLARE",
         topTags: topics,
         description: hwDesc.trim(),
-        qCount: q,
+        ...(q !== null ? { qCount: q } : {}),
         timeDecl: Number.isFinite(t) ? t : undefined,
-        attachmentIds: files.map((f) => f.fileId),
+        ...(sendsHomeworkFiles(filesTouched.current, !!tallyQ.data, mine) ? { attachmentIds: files.map((f) => f.fileId) } : {}),
       },
     };
   }
@@ -264,12 +361,48 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
       toast.show(msg, "danger");
       return;
     }
+    // The day's homework may have been declared elsewhere since this card read it.
+    if (switchOn && mayDeclare) {
+      const before = { item: lastItem.current, nil: lastNil.current };
+      setBusy(true);
+      const fresh = await client.query(HOMEWORK_DAY_TALLY, tallyVars, { requestPolicy: "network-only" }).toPromise();
+      const freshNil = await client.query(HW_NIL_DECLARATIONS, tallyVars, { requestPolicy: "network-only" }).toPromise();
+      setBusy(false);
+      if (!fresh.data || !freshNil.data) {
+        toast.show(friendlyError(fresh.error ?? freshNil.error), "danger");
+        return;
+      }
+      const item = (fresh.data.homeworkDayTally?.items ?? []).find((it) => it.subject === slot.subject) ?? null;
+      const nil = (freshNil.data.homeworkNilDeclarations ?? []).find((n) => n.subject === slot.subject)?.reason ?? null;
+      if (itemKey(item) !== before.item || nil !== before.nil) {
+        refetchTally({ requestPolicy: "network-only" });
+        refetchNil({ requestPolicy: "network-only" });
+        toast.show(STR.cnHwChanged, "danger");
+        return;
+      }
+    }
     const { hw, error } = buildHomework();
     if (error) {
       setHwError(error);
       toast.show(error, "danger");
       return;
     }
+    // With the switch on, every publish and re-publish is read and ticked first.
+    if (switchOn) {
+      setPreview({
+        taught: summary,
+        homework: hw ?? null,
+        linkedHomework: hw ? null : dayItems.find((it) => it.itemId === hwItemId)?.description ?? null,
+        unanswered: mayDeclare && hwMode === null,
+        replaces: hw?.mode === "DECLARE" ? replacedHomework(mine, hw.description) : null,
+        attachmentCount: files.length,
+      });
+      return;
+    }
+    await send(summary, hw);
+  }
+
+  async function send(summary: string, hw: ClassNoteHomeworkIn | null | undefined): Promise<void> {
     setBusy(true);
     const res = await publish({
       slotId: slot.id,
@@ -288,10 +421,12 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
       return;
     }
     toast.show(STR.rtPublished, "ok");
+    setAwaitingNote(true);
     setOpen(false);
     setTaught("");
     setHwItemId(null);
     setFiles([]);
+    filesTouched.current = false;
     setHwMode(null);
     setTopics([]);
     setHwDesc("");
@@ -299,6 +434,9 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
     setTimeDecl("20");
     setNilReason(null);
     setLessonPlan(null);
+    setPicked([]);
+    setPlanTexts([]);
+    touched.current.clear();
     refetchNotes({ requestPolicy: "network-only" });
     refetchTally({ requestPolicy: "network-only" });
     refetchNil({ requestPolicy: "network-only" });
@@ -376,6 +514,7 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
             onPress={() => {
               setTaught(note.taughtSummaryBn);
               setHwItemId(note.homeworkItemId);
+              filesTouched.current = false;
               setFiles(
                 note.attachmentIds.map((fileId, i) => ({ fileId, name: `${STR.cnAttachments} ${i + 1}` })),
               );
@@ -397,17 +536,44 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
             onChange={setLessonPlan}
             onApplies={setLpApplies}
             onTitles={setLpTitles}
+            onPicked={setPicked}
             error={lpError}
           />
-          <Field label={STR.rtTaughtSummary} value={taught} onChangeText={setTaught} multiline error={taughtError} />
+          {!note && !awaitingNote && lpApplies && (refillSource.taught || refillSource.homework) ? (
+            <Button title={STR.lpRefill} variant="ghost" onPress={() => void refill()} />
+          ) : null}
+          <Field
+            label={STR.rtTaughtSummary}
+            value={taught}
+            onChangeText={(t) => {
+              touch(touched.current, "taught");
+              setTaught(t);
+            }}
+            multiline
+            error={taughtError}
+          />
 
           {/* DE-4: the day's homework, in the same card. */}
           {mayDeclare ? (
             <View style={{ gap: space(1) }}>
               <Body style={{ fontWeight: "700" }}>{STR.gpHomeworkOpen}</Body>
               <ChipRow>
-                <Chip label={STR.cnHwYes} selected={hwMode === "DECLARE"} onPress={() => setHwMode("DECLARE")} />
-                <Chip label={STR.cnHwNo} selected={hwMode === "NIL"} onPress={() => setHwMode("NIL")} />
+                <Chip
+                  label={STR.cnHwYes}
+                  selected={hwMode === "DECLARE"}
+                  onPress={() => {
+                    touch(touched.current, "hwMode");
+                    setHwMode("DECLARE");
+                  }}
+                />
+                <Chip
+                  label={STR.cnHwNo}
+                  selected={hwMode === "NIL"}
+                  onPress={() => {
+                    touch(touched.current, "hwMode");
+                    setHwMode("NIL");
+                  }}
+                />
               </ChipRow>
 
               {hwMode === "NIL" ? (
@@ -455,13 +621,40 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
                       ))}
                     </ChipRow>
                   )}
-                  <Field label={STR.hwDescLabel} value={hwDesc} onChangeText={setHwDesc} multiline />
+                  <Field
+                    label={STR.hwDescLabel}
+                    value={hwDesc}
+                    onChangeText={(t) => {
+                      touch(touched.current, "hwDesc");
+                      setHwDesc(t);
+                    }}
+                    multiline
+                  />
+                  {flaggedLines.length > 0 ? (
+                    <Notice message={`${STR.cnTeacherLines}\n${flaggedLines.join("\n")}`} tone="warn" />
+                  ) : null}
                   <View style={{ flexDirection: "row", gap: space(2) }}>
                     <View style={{ flex: 1 }}>
-                      <Field label={STR.hwTimeDecl} value={timeDecl} onChangeText={setTimeDecl} keyboardType="number-pad" />
+                      <Field
+                        label={STR.hwTimeDecl}
+                        value={timeDecl}
+                        onChangeText={(t) => {
+                          touch(touched.current, "timeDecl");
+                          setTimeDecl(t);
+                        }}
+                        keyboardType="number-pad"
+                      />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Field label={STR.hwQCount} value={qCount} onChangeText={setQCount} keyboardType="number-pad" />
+                      <Field
+                        label={qCountOptional ? STR.hwQCountOptional : STR.hwQCount}
+                        value={qCount}
+                        onChangeText={(t) => {
+                          touch(touched.current, "qCount");
+                          setQCount(t);
+                        }}
+                        keyboardType="number-pad"
+                      />
                     </View>
                   </View>
                 </>
@@ -492,12 +685,28 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
 
           {/* One picker: the files land on the note, and on the homework item too
               when the card declares one — a worksheet is uploaded once. */}
-          <ClassNoteAttachments value={files} onChange={setFiles} />
+          <ClassNoteAttachments
+            value={files}
+            onChange={(v) => {
+              filesTouched.current = true;
+              setFiles(v);
+            }}
+          />
           <Button title={STR.rtPublish} onPress={() => void submit()} loading={busy} disabled={busy} />
         </View>
       ) : (
         <Button title={STR.rtClassNote} variant="secondary" onPress={() => setOpen(true)} style={{ marginTop: space(2) }} />
       )}
+
+      <ClassNotePublishSheet
+        preview={preview}
+        onBack={() => setPreview(null)}
+        onSend={() => {
+          const p = preview;
+          setPreview(null);
+          if (p) void send(p.taught, p.homework);
+        }}
+      />
 
       {/* DE-5: on this subject's delivery day the week's assignment is handed out
           from the same card — the third trip a teacher used to make. */}
@@ -552,7 +761,8 @@ export default function MyClassNotesScreen(): React.ReactElement {
             message={day && day.dayType !== "FULL" && day.dayType !== "QURAN_ONLY" ? dayTypeLabel(day.dayType) : STR.rtNoSlots}
           />
         ) : (
-          slots.map((s) => <PeriodNoteCard key={s.id} slot={s} date={date} />)
+          // Keyed by date too: the same weekly slot on another day must not inherit this day's form.
+          slots.map((s) => <PeriodNoteCard key={`${s.id}|${date}`} slot={s} date={date} />)
         )}
       </ScrollView>
     </Screen>

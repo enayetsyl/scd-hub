@@ -85,7 +85,8 @@ function DayCard({
             <Body>{n.taughtSummaryBn}</Body>
             {n.homework ? (
               <Muted>
-                {STR.gpHomeworkOpen}: {n.homework.hwId} · {bnNum(n.homework.qCount)} ·{" "}
+                {STR.gpHomeworkOpen}: {n.homework.hwId}
+                {n.homework.qCount != null ? ` · ${bnNum(n.homework.qCount)}` : ""} ·{" "}
                 {bnNum(n.homework.timeDecl)} {STR.gpMinutes}
               </Muted>
             ) : null}
@@ -117,7 +118,8 @@ function DayCard({
           {hwItems.map((r) => (
             <Muted key={r.recordId} style={{ marginTop: space(1) }}>
               {hwSubjectLabel(r.subject)}
-              {r.description ? ` — ${r.description}` : ""} · {bnNum(r.qCount)} {STR.gpHwQuestions} ·{" "}
+              {r.description ? ` — ${r.description}` : ""}
+              {r.qCount != null ? ` · ${bnNum(r.qCount)} ${STR.gpHwQuestions}` : ""} ·{" "}
               {bnNum(r.timeDecl + (r.topupTimeMin ?? 0))} {STR.gpMinutes}
             </Muted>
           ))}
