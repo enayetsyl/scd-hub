@@ -19,6 +19,7 @@ import { Section } from "../../foundation/models/Section";
 import { Class } from "../../foundation/models/Class";
 import { componentValueOf } from "./ExamMarkService";
 import { ExamError } from "./ExamService";
+import { examClassByStudent } from "./examClass";
 import { quranExamResults } from "../../quran-exam/services/QuranExamService";
 import {
   subjectBandFor,
@@ -135,7 +136,17 @@ export async function buildResultsOverview(examId: string): Promise<ResultsOverv
 
   const papers = await ExamPaper.find({ examId: exam._id });
   const marks = await ExamMark.find({ paperId: { $in: papers.map((p) => p._id) } });
-  const students = await Student.find({ active: true, classId: { $in: [...new Set(papers.map((p) => String(p.classId)))].map((id) => new Types.ObjectId(id)) } });
+  // Classes are per year: after the year change a student is listed in the class they sat this exam in.
+  const satIn = examClassByStudent(papers, marks);
+  const paperClassIds = [...new Set(papers.map((p) => String(p.classId)))];
+  const students = await Student.find({
+    active: true,
+    $or: [
+      { classId: { $in: paperClassIds.map((id) => new Types.ObjectId(id)) } },
+      { _id: { $in: [...satIn.keys()].map((id) => new Types.ObjectId(id)) } },
+    ],
+  });
+  const classIdOf = (s: { _id: unknown; classId?: unknown }): string => satIn.get(String(s._id)) ?? String(s.classId);
   const classes = await Class.find({ _id: { $in: papers.map((p) => p.classId) } });
   const sections = await Section.find({ _id: { $in: students.map((s) => s.sectionId) } });
   const classById = new Map(classes.map((c) => [String(c._id), c]));
@@ -171,11 +182,11 @@ export async function buildResultsOverview(examId: string): Promise<ResultsOverv
   }
 
   const rosterByClass = new Map<string, string[]>();
-  for (const s of students) rosterByClass.set(String(s.classId), [...(rosterByClass.get(String(s.classId)) ?? []), String(s._id)]);
+  for (const s of students) rosterByClass.set(classIdOf(s), [...(rosterByClass.get(classIdOf(s)) ?? []), String(s._id)]);
 
   const outStudents: OverviewStudent[] = [];
   for (const s of students) {
-    const classId = String(s.classId);
+    const classId = classIdOf(s);
     const classPapers = papers.filter((p) => String(p.classId) === classId);
     const classCohort = cohort.filter((c) => c.classId === classId);
     const highest = highestBySubject(classCohort);
@@ -199,7 +210,8 @@ export async function buildResultsOverview(examId: string): Promise<ResultsOverv
       name: s.name,
       nameBn: s.nameBn ?? null,
       classId,
-      sectionName: sectionName.get(String(s.sectionId)) ?? null,
+      // A section belongs to the current class: next year's section is never shown beside the old class.
+      sectionName: String(s.classId) === classId ? sectionName.get(String(s.sectionId)) ?? null : null,
       rows,
       totals: computeTotals(rows, scale, exam.failRule),
       quran: hasQuranPaper ? null : quranOf(quranByStudent.get(String(s._id)), scale),

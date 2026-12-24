@@ -9,12 +9,10 @@ import { Types } from "mongoose";
 import type { AppContext } from "../../../context";
 import { assertGuardianOfStudent } from "../../../middleware/authz";
 import { Exam } from "../models/Exam";
-import { ExamPaper } from "../models/ExamPaper";
-import { ExamMark } from "../models/ExamMark";
-import { Student } from "../../foundation/models/Student";
 import { AcademicYear } from "../../foundation/models/AcademicYear";
 import { ExamError } from "./ExamService";
 import { isGuardianVisible } from "./ExamPublishService";
+import { examClassOf } from "./examClass";
 import { buildReportCard, type ReportCard } from "./ReportCardService";
 
 /** Current and previous academic year ids (newest first). Classes are per year, so a child
@@ -23,25 +21,6 @@ async function recentYearIds(): Promise<Types.ObjectId[]> {
   const years = await AcademicYear.find({}).select("_id current startDate").sort({ startDate: -1 });
   const i = Math.max(0, years.findIndex((y) => y.current));
   return years.slice(i, i + 2).map((y) => y._id);
-}
-
-/** The class the child sat this exam in: the class of the papers they have marks on (the
- *  one with most marks), or null when they have no marks for it. After a promotion this is the
- *  OLD class, not `student.classId`. `buildReportCard` takes it as `examClassId`. */
-async function examClassOf(examId: Types.ObjectId, studentId: string): Promise<Types.ObjectId | null> {
-  const papers = await ExamPaper.find({ examId }).select("_id classId");
-  if (!papers.length) return null;
-  const classOf = new Map(papers.map((p) => [p._id.toString(), p.classId as Types.ObjectId]));
-  const marks = await ExamMark.find({ studentId: new Types.ObjectId(studentId), paperId: { $in: papers.map((p) => p._id) } }).select("paperId");
-  const count = new Map<string, { classId: Types.ObjectId; n: number }>();
-  for (const m of marks) {
-    const classId = classOf.get(m.paperId.toString());
-    if (!classId) continue;
-    const e = count.get(classId.toString()) ?? { classId, n: 0 };
-    e.n++;
-    count.set(classId.toString(), e);
-  }
-  return [...count.values()].sort((a, b) => b.n - a.n)[0]?.classId ?? null;
 }
 
 /** Published exams of the current and previous academic year in which this child has marks,

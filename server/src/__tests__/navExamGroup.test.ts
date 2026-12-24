@@ -61,6 +61,7 @@ describe("পরীক্ষা sidebar group (D-#1652)", () => {
       'route: "QuranExamTab", labelKey: "qxNav", icon: "🕋", perms: ["quran_exam:view", "quran_exam:manage", "quran_exam:examine"]',
       'route: "VivaTab", labelKey: "vivaNav", icon: "🗣️", perms: ["viva:view", "viva:manage", "viva:examine"]',
       'route: "ExamsTab", labelKey: "exNavResults", icon: "🧾", screen: "ExamHome", perms: ["exam_results:view", "exam_custody:view"], noneOf: ["exam_results:assign", "exam_results:supervise"]',
+      'route: "ExamsTab", labelKey: "srNav", icon: "🎓", screen: "ExamStudentResults", perms: ["exam_results:view"], noneOf: ["exam_results:assign"]',
       'screen: "ScholarshipHome", perms: ["scholarship_practice:view"]',
       'screen: "ScholarshipTopics",\n        perms: ["scholarship_practice:settings"],\n        allOf: ["scholarship_practice:view"]',
     ];
