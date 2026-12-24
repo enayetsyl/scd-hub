@@ -129,8 +129,8 @@ const STAFF_NAV: NavSection[] = [
       // Notes & guides (TN-1) — the (class × subject) teacher note library.
       { route: "TeachingNotesTab", labelKey: "tabTeachingNotes", icon: "📓" },
       { route: "VocabTab", labelKey: "tabVocab", icon: "🔤" },
-      // English Drive (D-#344) — entry point per owner decision #9.
-      { route: "EnglishDriveTab", labelKey: "tabEnglishDrive", icon: "🅰️" },
+      // Phonics sound buttons (owner 24 Dec 2026) — in English Drive's old slot; per-person grant.
+      { route: "PhonicsTab", labelKey: "phsNav", icon: "🔊", perms: ["phonics:view"] },
     ],
   },
   {

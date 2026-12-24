@@ -212,11 +212,13 @@ const NEW_STAFF_LEAVES = [
   "ExamsTab:MyExamScriptBatches", // MK-2: a teacher's own script batches (exam_custody:acknowledge)
   "ReviewTab:ReviewCoverage", // owner 2 Dec 2026: the per-book review coverage board
   "TripTab:", // trip day mode (picnic planner) — trip:view
+  "PhonicsTab:", // owner 24 Dec 2026: phonics sound buttons in English Drive's old slot — phonics:view
 ];
 // "AdminTab:" (its gate is now split into the four section rows, whose union is the old gate plus routine:edit_calendar —
 // asserted below); "AdminTab:YearChange" lives in Admin ③ (the Admin hub card) now.
 // Exam UX job A (20 Dec 2026): the four Office exam entries became tabs of "ExamsTab:ExamChecking".
-const GONE = ["AdminTab:YearChange", "AdminTab:", "ExamsTab:", "ExamsTab:ExamScriptBatches", "ExamsTab:ExamScriptBoard", "ExamsTab:ExamPaperDuties"];
+// Owner 24 Dec 2026: the Phonics sound buttons replaced English Drive in the sidebar.
+const GONE = ["EnglishDriveTab:", "AdminTab:YearChange", "AdminTab:", "ExamsTab:", "ExamsTab:ExamScriptBatches", "ExamsTab:ExamScriptBoard", "ExamsTab:ExamPaperDuties"];
 
 function gatesOf(l: Leaf): Record<string, unknown> {
   const o: Record<string, unknown> = { l: l.labelKey };
@@ -257,7 +259,7 @@ describe("sidebar groups (D-#1654): staff", () => {
     const keys = (t: string): string[] => groupOf(STAFF, t).map(key);
     expect(keys("navGTeaching")).toEqual([
       "RoutineTab:", "ContentTab:", "ClassNotesTab:MyClassNotes", "ClassNotesTab:AllClassNotes", "ClassNotesTab:LessonProgress",
-      "ReportsTab:LessonProgress", "AttendanceTab:", "TeachingNotesTab:", "VocabTab:", "EnglishDriveTab:",
+      "ReportsTab:LessonProgress", "AttendanceTab:", "TeachingNotesTab:", "VocabTab:", "PhonicsTab:",
     ]);
     expect(keys("navGHomework")).toEqual(["TrackersTab:", "HomeworkTab:", "AssignmentTab:", "RevisionTab:", "WinterTaskTab:"]);
     expect(keys("navGBooks")).toEqual([
@@ -470,6 +472,22 @@ describe("dedupeByLabel (D-#1654)", () => {
     expect(drawer).toContain("const keepTwin = new Set(dedupeByLabel(section.items.filter(visibleLeaf)));");
     expect(drawer).toContain("dedupeByLabel(keys.map((k) => LEAF_BY_KEY.get(k))");
     expect(drawer).toContain("dedupeByLabel(s.items.filter(visibleLeaf))");
+  });
+});
+
+describe("Phonics replaced English Drive (owner 24 Dec 2026)", () => {
+  test("the row is gated on phonics:view and its tab is mounted only for that action", () => {
+    const leaf = flat(STAFF).map((x) => x.leaf).find((l) => l.route === "PhonicsTab");
+    expect(leaf?.perms).toEqual(["phonics:view"]);
+    expect(appTabs).toContain('const canPhonics = can("phonics:view");');
+    expect(appTabs).not.toContain("EnglishDrive");
+  });
+
+  test("a saved favourite or order naming the old tab is ignored, not an error", () => {
+    // Favourites are looked up by leaf key; an unknown key is filtered out.
+    expect(drawer).toContain("!!l && visibleLeaf(l)");
+    const order = ["HomeTab:", "g:navGTeaching", "EnglishDriveTab:"];
+    expect(() => nav.migrateOrder(order, [])).not.toThrow();
   });
 });
 

@@ -667,12 +667,9 @@ export type FreeMixingStackParamList = {
   FreeMixingHome: undefined;
 };
 
-/** English Drive (D-#344) — the md-import + class-scoped teacher library:
- *  library home (upload entry inside, P/O only), doc viewer + PDF, upload UI. */
-export type EnglishDriveStackParamList = {
-  EnglishDriveHome: undefined;
-  EnglishDriveDoc: { docId: string; title?: string };
-  EnglishDriveUpload: undefined;
+/** Phonics sound buttons (owner 24 Dec 2026). */
+export type PhonicsStackParamList = {
+  PhonicsSounds: undefined;
 };
 
 /** Teaching Notes (TN-1) — the (class × subject) pedagogy library: library home
@@ -1045,7 +1042,7 @@ export type TabParamList = {
   CommentsTab: NavigatorScreenParams<CommentsStackParamList>;
   ObservationTab: NavigatorScreenParams<ObservationStackParamList>;
   FreeMixingTab: NavigatorScreenParams<FreeMixingStackParamList>;
-  EnglishDriveTab: NavigatorScreenParams<EnglishDriveStackParamList>;
+  PhonicsTab: NavigatorScreenParams<PhonicsStackParamList>;
   TeachingNotesTab: NavigatorScreenParams<TeachingNotesStackParamList>;
   SyllabusTab: NavigatorScreenParams<SyllabusStackParamList>;
   ScholarshipTab: NavigatorScreenParams<ScholarshipStackParamList>;
