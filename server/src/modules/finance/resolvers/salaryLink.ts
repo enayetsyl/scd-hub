@@ -6,7 +6,7 @@
 import { builder } from "../../../schema";
 import type { AppContext } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
-import { FinanceError, type FinanceActor } from "../services/FinanceLedgerService";
+import { FinanceError, type FinanceActor, assertNotAfterToday } from "../services/FinanceLedgerService";
 import {
   salaryMonth,
   salaryYear,
@@ -116,6 +116,7 @@ builder.mutationField("postSalaryFromRun", (t) =>
       date: t.arg.string({ required: true }),
       amount: t.arg.float({ required: false }),
       note: t.arg.string({ required: false }),
+      clientKey: t.arg.string({ required: false }),
     },
     resolve: async (_r, a, ctx) => {
       // YYYY-MM-DD only, stored as UTC midnight (D-#1724).
@@ -123,8 +124,9 @@ builder.mutationField("postSalaryFromRun", (t) =>
       if (!/^\d{4}-\d{2}-\d{2}$/.test(a.date) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== a.date) {
         throw new FinanceError(`তারিখ বৈধ নয় (YYYY-MM-DD): ${a.date}`);
       }
+      assertNotAfterToday(date);
       const row = await postSalaryFromRun(
-        { runId: a.runId, mode: a.mode, date, amount: a.amount ?? null, note: a.note ?? null },
+        { runId: a.runId, mode: a.mode, date, amount: a.amount ?? null, note: a.note ?? null, clientKey: a.clientKey ?? null },
         actorOf(ctx),
       );
       return String(row._id);

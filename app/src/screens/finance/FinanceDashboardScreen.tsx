@@ -88,7 +88,7 @@ export default function FinanceDashboardScreen(): React.ReactElement {
               <Row label={STR.finZakatApplied} value={money(overview.zakatApplied)} />
               <Row label={STR.finProviderReceivable} value={money(overview.providerReceivableOutstanding)} />
               <Row label={STR.finOnlNotInBank} value={money(overview.onlineNotInBank)} />
-              <Row label={STR.finFeesDue} value={money(overview.feesDueOutstanding)} />
+              {/* No "fees due" row: the figure the server sends is money already collected (BUG-021). */}
               {overview.lastReconciliation ? (
                 <>
                   <Divider />

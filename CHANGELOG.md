@@ -5,6 +5,7 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 
 ## Unreleased
 
+- 2026-12-26 | Fix | Finance: the student is picked by name or school ID (a typed school ID used to fail); Daily Entry lists the day's entries and can undo one, once, also for Qard/IOU; the guardian fee-due reminder is switched off on the server; no transfer into Qard/IOU control ledgers; no future-dated entry; Bangla digits and commas in amounts; salary posting takes a chosen date; no fee figure for guardians in the monthly report; no half fee line; a send repeated after a lost connection saves once; an undo lowers the day's in/out instead of adding to the other side; balances count today's entries before 6 a.m.; "fees due" hidden on the dashboard and in the data assistant (D-#1740, BUG-021).
 - 2026-12-24 | Feature | Class note fills itself from the lesson-plan session: marking a session complete fills the learning objective and the plan's homework, all editable, with a read-and-tick sheet before sending; behind the existing switch, off for now (D-#1739).
 - 2026-12-24 | Feature | Homework without a question count (plan homework): the count may stay blank, shows as not given, and the day's trim works in minutes for it (D-#1739).
 - 2026-12-24 | Fix | Re-sending a class note without opening the homework's files no longer removes the worksheet already attached (D-#1739).

@@ -118,7 +118,8 @@ export interface ReportView {
  *
  * Three removals, each with a reason:
  *   - per-subject rows outside the caller's own subjects (§4);
- *   - the fee block, which teachers never see (D-#401);
+ *   - the fee block (this month's and the previous month's), which neither teachers (D-#401)
+ *     nor guardians see (D-#1740);
  *   - the cohort's `best` figures are left alone — they are already anonymous
  *     numbers, suppressed at compute time in a small section (D-#396).
  */
@@ -131,7 +132,10 @@ export function narrowSnapshot(
   const metrics = clone.metrics as Record<string, unknown> | undefined;
   if (!metrics) return clone;
 
-  if (opts.hideFees) delete metrics.fees;
+  if (opts.hideFees) {
+    delete metrics.fees;
+    delete (clone.previous as Record<string, unknown> | null | undefined)?.fees;
+  }
 
   if (subjects) {
     const keep = new Set(subjects);
@@ -152,10 +156,18 @@ export function narrowSnapshot(
   return clone;
 }
 
+/** The change log as anyone reads it. Fee lines stored by earlier builds are never shown
+ *  (D-#1740): the fee totals are no longer a printed figure. */
+export function changeLines(report: Pick<IMonthlyReport, "changeLog">): string[] {
+  return report.changeLog
+    .filter((c) => !c.field.startsWith("fees."))
+    .map((c) => `${c.field}: ${c.before ?? "—"} → ${c.after ?? "—"}`);
+}
+
 async function viewOf(
   report: IMonthlyReport,
   subjects: string[] | null,
-  isTeacher: boolean,
+  hideFees: boolean,
   isPrincipal: boolean,
   student?: { name: string; nameBn?: string; rollNumber?: string } | null,
 ): Promise<ReportView> {
@@ -180,7 +192,7 @@ async function viewOf(
     comment: fullView ? report.commentFinal ?? null : null,
     commentDraft: fullView ? report.commentDraft?.text ?? null : null,
     snapshotJson: JSON.stringify(
-      narrowSnapshot(report.snapshot, subjects, { hideFees: isTeacher }),
+      narrowSnapshot(report.snapshot, subjects, { hideFees }),
     ),
     lockState: lock,
     releasable: verdict.allowed,
@@ -225,7 +237,7 @@ const ReportRef = builder.objectRef<ReportView>("MonthlyReport").implement({
     isRerelease: t.boolean({ resolve: (v) => v.report.isRerelease }),
     changeLog: t.stringList({
       description: "What moved since the previous revision — why a re-release is being asked for.",
-      resolve: (v) => v.report.changeLog.map((c) => `${c.field}: ${c.before ?? "—"} → ${c.after ?? "—"}`),
+      resolve: (v) => changeLines(v.report),
     }),
     fullView: t.boolean({ resolve: (v) => v.fullView }),
     subjectFilter: t.stringList({ resolve: (v) => v.subjectFilter }),
@@ -519,9 +531,9 @@ builder.queryField("childMonthlyReports", (t) =>
         .limit(Math.min(Math.max(args.limit ?? 12, 1), 24))
         .exec();
       // A guardian is never "narrowed" — they see the whole child — but they are not
-      // staff either: `isTeacher` false keeps fees on, `subjects` null keeps the
-      // reviewed paragraph, and only RELEASED rows ever reach here.
-      return Promise.all(rows.map((r) => viewOf(r, null, false, false)));
+      // staff either: fees are hidden (the figures are not a true due, D-#1740), `subjects`
+      // null keeps the reviewed paragraph, and only RELEASED rows ever reach here.
+      return Promise.all(rows.map((r) => viewOf(r, null, true, false)));
     },
   }),
 );

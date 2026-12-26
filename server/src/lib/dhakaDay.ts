@@ -19,3 +19,9 @@ export function dhakaDayStart(d: Date): Date {
 export function isSameDhakaDay(a: Date, b: Date): boolean {
   return dhakaDayKey(a) === dhakaDayKey(b);
 }
+
+/** The last moment of today in Dhaka, as entry dates are stored (UTC day). Between 00:00 and 06:00
+ *  Dhaka "now" is still yesterday in UTC and would leave today's entries out of a balance. */
+export function endOfDhakaDay(now: Date = new Date()): Date {
+  return new Date(`${dhakaDayKey(now)}T23:59:59.999Z`);
+}

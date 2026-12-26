@@ -31,6 +31,7 @@ import {
   type AllocationLike,
 } from "../feeSplit";
 import { FinanceError, type FinanceActor } from "./FinanceLedgerService";
+import { requireFinanceStudent } from "./FinanceStudentService";
 import { renderTemplate } from "../../templates/services/MessageTemplateService";
 import { emitFinanceFeeDue } from "../../notifications/services/emitters";
 import { writeAudit } from "../../platform/services/AuditService";
@@ -99,6 +100,8 @@ export async function setFeeSupportAllocation(
     throw new FinanceError("কার্যকর তারিখ বৈধ নয়");
   }
   assertCoverage(input.coverage);
+  await requireFinanceStudent(input.studentId);
+  if (!Types.ObjectId.isValid(input.providerId)) throw new FinanceError("প্রদানকারী পাওয়া যায়নি");
   const provider = await FeeProvider.findById(input.providerId).lean();
   if (!provider) throw new FinanceError("প্রদানকারী পাওয়া যায়নি");
 
@@ -291,6 +294,13 @@ export async function guardianDueFor(studentId: string): Promise<number> {
 
 // --- Guardian fee-due chase -------------------------------------------------
 
+/**
+ * The ONE switch for finance messages to guardians. Default OFF (owner, 2026-12-26): set
+ * `FINANCE_GUARDIAN_REMINDER_ENABLED=1` to allow. KNOWN FAULT to fix first: `guardianDueFor` sums
+ * the guardian's share of money already COLLECTED, so a reminder would ask for paid money.
+ */
+export const feeReminderOn = (): boolean => process.env.FINANCE_GUARDIAN_REMINDER_ENABLED === "1";
+
 export interface FeeDueChaseOutcome {
   studentId: string;
   studentName: string;
@@ -319,6 +329,8 @@ export async function chaseFeeDue(
   actor: FinanceActor,
   asOf: Date = new Date(),
 ): Promise<FeeDueChaseOutcome | null> {
+  if (!feeReminderOn()) throw new FinanceError("অভিভাবককে ফি রিমাইন্ডার পাঠানো এখন বন্ধ আছে");
+  await requireFinanceStudent(studentId);
   const student = await Student.findById(studentId).lean<{ _id: Types.ObjectId; name: string; nameBn?: string; phone?: string }>();
   if (!student) throw new FinanceError("শিক্ষার্থী পাওয়া যায়নি");
 

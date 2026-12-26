@@ -24,6 +24,20 @@ intake/fix procedures live in [README.md](README.md). To add one: paste the issu
 
 ---
 
+## BUG-021 — Guardian fee "due" is really the money already paid
+- **Status:** open (the reminder and the guardian fee screen are switched off)
+- **Severity:** high
+- **Platform:** web, android-app
+- **Area:** finance
+- **Reported:** 2026-12-26
+- **Screenshot:** —
+
+**Repro:** Record a fee collection for a student, then ask for that student's guardian due (`chaseFeeDue`, `childFeeDue`).
+**Expected:** What the family still owes (fee plan minus paid).
+**Actual:** `guardianDueFor` adds up the guardian's share of fees already collected, so paid money is shown as due.
+**Notes:** The app has no fee plan yet. Must be fixed before `FINANCE_GUARDIAN_REMINDER_ENABLED=1` is set, and before `GUARDIAN_FEE_DUE_ON` is turned on. The same figure is also hidden on the finance dashboard ("fees due", `FinanceDashboardScreen`; `financeYearOverview.feesDueOutstanding` is still served to older apps) and in the data assistant (`data-assistant/tools/finance.ts`: `finance_summary` year view and `fee_dues`); put both back with the fix.
+**Fix ref:** —
+
 ## BUG-020 — Teacher cannot reject a guardian's "done at home" report: "Unexpected error."
 - **Status:** fixed (2026-09-07) — D-#646
 - **Severity:** high

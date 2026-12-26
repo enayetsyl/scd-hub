@@ -19,11 +19,14 @@ import {
   type SalaryPostingRowT,
 } from "../../graphql/finance";
 import { Screen, Card, Body, Muted, Button, Field, Row, Notice, Badge, Loader, ErrorBanner } from "../../components/ui";
-import { STR, money, bnNum } from "../../lib/labels";
+import { DateField } from "../../components/DateField";
+import { STR, money, bnNum, dhakaDateKey } from "../../lib/labels";
+import { isAfterToday, makeKeyKeeper, makeSubmitLock, parseAmount } from "../../lib/financeInput";
 import { dateKey } from "../../lib/dates";
 import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
+import { useConfirm } from "../../state/ConfirmContext";
 
 const MODES = ["BANK", "CASH"] as const;
 
@@ -57,22 +60,54 @@ export default function SalaryLinkScreen(): React.ReactElement {
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [lock] = useState(makeSubmitLock);
+  const [keys] = useState(makeKeyKeeper);
+  const { confirmAction } = useConfirm();
   const [mode, setMode] = useState<(typeof MODES)[number]>("BANK");
   const [amount, setAmount] = useState("");
+  // The day the salary money left (default today).
+  const [postDate, setPostDate] = useState(() => dhakaDateKey());
 
   const months = q.data?.financeSalaryYear ?? [];
   const canWrite = can("finance_ledger:create");
 
-  async function run(fn: () => Promise<{ error?: unknown }>, message: string): Promise<void> {
+  async function run(fn: () => Promise<{ error?: unknown }>, message: string, lostMessage?: string): Promise<void> {
     setError(null);
     setOk(null);
     setBusy(true);
     const res = await fn();
     setBusy(false);
-    if (res.error) return setError(friendlyError(res.error as Parameters<typeof friendlyError>[0]));
+    if (res.error) {
+      const error = res.error as NonNullable<Parameters<typeof friendlyError>[0]>;
+      return setError(lostMessage && error.networkError ? lostMessage : friendlyError(error));
+    }
     setOk(message);
     setAmount("");
     refetch({ requestPolicy: "network-only" });
+  }
+
+  /** Post to finance. A blank amount means the whole remainder, confirmed with the figure shown. */
+  async function onPost(m: SalaryMonthT, remainder: number): Promise<void> {
+    setError(null);
+    setOk(null);
+    const parsed = parseAmount(amount);
+    if (Number.isNaN(parsed)) return setError(STR.finBadAmount);
+    if (isAfterToday(postDate, dhakaDateKey())) return setError(STR.finFutureDate);
+    if (parsed === null) {
+      const yes = await confirmAction({
+        title: STR.finSalWholeTitle,
+        message: `${STR.finSalWholeNote}\n${m.monthKey} · ${mode} · ${money(remainder)}`,
+        confirmLabel: STR.finSalPost,
+      });
+      if (!yes) return;
+    }
+    const variables = { runId: m.run!.id, mode, date: postDate, amount: parsed ?? remainder };
+    await run(async () => {
+      const res = await post({ ...variables, clientKey: keys.keyFor(variables) });
+      if (!res.error) keys.saved();
+      else if (res.error.networkError) refetch({ requestPolicy: "network-only" });
+      return res;
+    }, STR.finSalPosted, STR.finSalLost);
   }
 
   function openStaffLines(m: SalaryMonthT): void {
@@ -172,23 +207,13 @@ export default function SalaryLinkScreen(): React.ReactElement {
                       <Button key={x} title={x} variant={mode === x ? "primary" : "secondary"} onPress={() => setMode(x)} />
                     ))}
                   </View>
+                  <DateField label={STR.finDate} value={postDate} onChange={setPostDate} max={dhakaDateKey()} />
                   <Field label={STR.finSalPostAmount} value={amount} onChangeText={setAmount} keyboardType="number-pad" />
                   <Button
                     title={STR.finSalPost}
                     loading={busy}
                     disabled={busy}
-                    onPress={() =>
-                      run(
-                        () =>
-                          post({
-                            runId: m.run!.id,
-                            mode,
-                            date: dateKey(),
-                            amount: amount.trim() ? Number(amount) : null,
-                          }),
-                        STR.finSalPosted,
-                      )
-                    }
+                    onPress={() => void lock(() => onPost(m, diff))}
                   />
                 </View>
               ) : null}

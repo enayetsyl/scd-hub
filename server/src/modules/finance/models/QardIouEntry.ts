@@ -40,6 +40,8 @@ export interface IQardIouEntry extends Document {
   reversesEntryId?: Types.ObjectId | null;
   /** Where the row came from (APP default; the Eximus Qard/IOU import is step S4). */
   source?: IFinanceSource;
+  /** The form's own key, so a send repeated after a lost connection saves once. */
+  clientKey?: string;
   enteredByUserId: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -66,6 +68,7 @@ const QardIouEntrySchema = new Schema<IQardIouEntry>(
     note: { type: String, default: null, trim: true },
     reversesEntryId: { type: Schema.Types.ObjectId, ref: "QardIouEntry", default: null },
     source: { type: FinanceSourceSchema, default: () => ({ system: "APP" }) },
+    clientKey: { type: String },
     enteredByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },
   { timestamps: true },
@@ -74,5 +77,15 @@ const QardIouEntrySchema = new Schema<IQardIouEntry>(
 QardIouEntrySchema.index(EXIMUS_SOURCE_INDEX, EXIMUS_SOURCE_INDEX_OPTS);
 QardIouEntrySchema.index({ partyId: 1, date: -1 });
 QardIouEntrySchema.index({ date: 1 });
+// An entry can be reversed ONCE, also when two undo calls arrive at once.
+QardIouEntrySchema.index(
+  { reversesEntryId: 1 },
+  { unique: true, partialFilterExpression: { reversesEntryId: { $type: "objectId" } }, name: "reverses_entry_once" },
+);
+// One saved row per form key and person; rows without a key are not indexed.
+QardIouEntrySchema.index(
+  { enteredByUserId: 1, clientKey: 1 },
+  { unique: true, partialFilterExpression: { clientKey: { $type: "string" } }, name: "client_key_once" },
+);
 
 export const QardIouEntry = model<IQardIouEntry>("QardIouEntry", QardIouEntrySchema);
