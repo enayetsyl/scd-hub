@@ -463,6 +463,8 @@ const STAFF_NAV: NavSection[] = [
       { route: "PrintTab", labelKey: "tabPrint", icon: "🖨️" },
       // Trip day mode (picnic planner) — trip:view for every teacher/office.
       { route: "TripTab", labelKey: "tripNav", icon: "🚌", perms: ["trip:view"] },
+      // The game list (lessons and trips). Registered for the main admin only (AppTabs canGames).
+      { route: "GamesTab", labelKey: "gamesNav", icon: "🎲", perms: ["trip:view"] },
       // Owner 2026-11-20: the one প্রশাসন row became four, one per Admin-hub section. Each `perms` is exactly the
       // actions behind that section's cards (AdminHomeScreen); canAdmin in AppTabs stays wider so moved leaves can mount the tab.
       // routine:view is the routine card's second condition, not a way in.

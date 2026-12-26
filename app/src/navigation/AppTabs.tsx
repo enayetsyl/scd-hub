@@ -60,6 +60,7 @@ import type {
   BookLcTeacherStackParamList,
   WinterTaskStackParamList,
   TripStackParamList,
+  GamesStackParamList,
   ExamPapersStackParamList,
   StorybooksStackParamList,
   ActivityStackParamList,
@@ -212,6 +213,7 @@ import WinterBookletScreen from "../screens/winterTask/WinterBookletScreen";
 import TripsScreen from "../screens/trips/TripsScreen";
 import TripScreen from "../screens/trips/TripScreen";
 import TripProgramScreen from "../screens/trips/TripProgramScreen";
+import GamesScreen from "../screens/games/GamesScreen";
 import TripEditScreen from "../screens/trips/TripEditScreen";
 import TripPlannerScreen from "../screens/trips/TripPlannerScreen";
 import TripRsvpScreen from "../screens/trips/TripRsvpScreen";
@@ -2172,6 +2174,16 @@ function TripNavigator(): React.ReactElement {
   );
 }
 
+const GamesStack = createNativeStackNavigator<GamesStackParamList>();
+function GamesNavigator(): React.ReactElement {
+  const stackOptions = useStackOptions();
+  return (
+    <GamesStack.Navigator screenOptions={stackOptions}>
+      <GamesStack.Screen name="Games" component={GamesScreen} options={{ title: STR.gamesNav }} />
+    </GamesStack.Navigator>
+  );
+}
+
 // SB-1 (D-#980): the storybook shelf — one stack for staff (StorybooksTab) and guardians
 // (GuardianStoriesTab). StoryShelf is first: the initial route takes no params.
 const StorybooksStack = createNativeStackNavigator<StorybooksStackParamList>();
@@ -2315,7 +2327,7 @@ export function AppTabs(): React.ReactElement {
   // answers for the chosen hat, and with none it answers for EVERY template the login
   // holds — so a teacher who also runs the office desk gets the office-only tabs in the
   // "everything" view instead of only what their primary role template carries.
-  const { role, can, logout, viewAs } = useAuth();
+  const { role, can, isRole, logout, viewAs } = useAuth();
   const colors = useColors();
   // Free Mixing Observation tab (D-#341, owner ruling): a TEACHER sees it ONLY
   // when at least one video is assigned to them; Principal/Office always.
@@ -2464,6 +2476,9 @@ export function AppTabs(): React.ReactElement {
   const canWinterTask = any("winter_task:review", "winter_task:manage");
   // Trip day mode (picnic planner) — trip:view for every teacher/office.
   const canTrip = any("trip:view");
+  // Games page: the data is open to every trip:view holder, but for now the owner shows
+  // the page to the main admin only.
+  const canGames = can("trip:view") && isRole("PRINCIPAL");
   // D-#1030–#1033: exam paper bank — every staff member may be given a paper to review
   // (exam_papers:review is SELF), so the stack mounts for any of its actions.
   const canExamPapers = any("exam_papers:review", "exam_papers:view", "exam_papers:manage", "exam_papers:view_reference", "exam_papers:manage_reference");
@@ -2560,6 +2575,7 @@ export function AppTabs(): React.ReactElement {
         {canClassBooks ? <Drawer.Screen name="ClassBooksTab" component={ClassBooksNavigator} /> : null}
         {canWinterTask ? <Drawer.Screen name="WinterTaskTab" component={WinterTaskNavigator} /> : null}
         {canTrip ? <Drawer.Screen name="TripTab" component={TripNavigator} /> : null}
+        {canGames ? <Drawer.Screen name="GamesTab" component={GamesNavigator} /> : null}
         {canExamPapers ? <Drawer.Screen name="ExamPapersTab" component={ExamPapersNavigator} /> : null}
         {canQuranExam ? <Drawer.Screen name="QuranExamTab" component={QuranExamNavigator} /> : null}
         {canViva ? <Drawer.Screen name="VivaTab" component={VivaNavigator} /> : null}
