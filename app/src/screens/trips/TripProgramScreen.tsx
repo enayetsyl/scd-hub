@@ -8,7 +8,7 @@
  * after every write the program is refetched (network-only).
  */
 import React, { useState } from "react";
-import { RefreshControl, ScrollView, Text, View } from "react-native";
+import { Linking, RefreshControl, ScrollView, Text, View } from "react-native";
 import type { ViewStyle } from "react-native";
 import { CombinedError, useMutation, useQuery } from "urql";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -31,6 +31,8 @@ import { Badge, Body, Button, Card, Chip, ChipRow, EmptyState, Field, Muted, Not
 import { QueryGate } from "../../components/QueryGate";
 import { usePullRefresh } from "../../lib/useRefresh";
 import { friendlyError } from "../../lib/errors";
+import { splitTextLinks } from "../../lib/textLinks";
+import { useToast } from "../../state/ToastContext";
 import { STR, bnNum } from "../../lib/labels";
 import type { TripStackParamList } from "../../navigation/types";
 import { space, typeScale, useColors } from "../../theme";
@@ -490,6 +492,30 @@ type GameDraft = {
   active: boolean;
 };
 
+/** The rules as staff read them: each video link is a button, not a URL. */
+function GameRules({ rulesBn }: { rulesBn: string }): React.ReactElement {
+  const toast = useToast();
+  const { text, links } = splitTextLinks(rulesBn);
+  const open = (url: string): void => {
+    Linking.openURL(url).catch(() => toast.show(STR.tripProgVideoFailed, "danger"));
+  };
+  return (
+    <>
+      {text ? <Body>{text}</Body> : null}
+      {links.map((url, i) => (
+        <View key={url} style={{ marginTop: space(1), alignItems: "flex-start" }}>
+          <Button
+            title={links.length > 1 ? STR.tripProgWatchVideoN.replace("{n}", bnNum(i + 1)) : STR.tripProgWatchVideo}
+            variant="secondary"
+            style={small}
+            onPress={() => open(url)}
+          />
+        </View>
+      ))}
+    </>
+  );
+}
+
 function LibraryTab({ games, canManage, run, busy }: { games: TripGameT[]; canManage: boolean; run: Run; busy: boolean }): React.ReactElement {
   const [, upsertGame] = useMutation(UPSERT_TRIP_GAME);
   const [draft, setDraft] = useState<GameDraft | null>(null);
@@ -575,7 +601,7 @@ function LibraryTab({ games, canManage, run, busy }: { games: TripGameT[]; canMa
             <Body style={{ fontWeight: "700" }}>{g.nameBn}</Body>
             {!g.active ? <Badge text={STR.tripProgInactive} tone="muted" /> : null}
           </View>
-          {g.rulesBn ? <Body>{g.rulesBn}</Body> : null}
+          {g.rulesBn ? <GameRules rulesBn={g.rulesBn} /> : null}
           {g.minPlayers ? <Muted>{STR.tripProgMinPlayers}: {bnNum(g.minPlayers)}</Muted> : null}
           {g.forClassesBn ? <Muted>{STR.tripProgForClasses}: {g.forClassesBn}</Muted> : null}
           {g.equipment.length > 0 ? <Muted>{STR.tripProgGameEquipment}: {g.equipment.map((e) => `${e.itemBn} × ${bnNum(e.qty)}`).join(", ")}</Muted> : null}
