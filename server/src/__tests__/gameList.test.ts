@@ -1,8 +1,15 @@
 /**
  * The games page reads free text: class range, who it suits, place (`app/src/lib/gameList.ts`).
  */
-const lib = require("../../../app/src/lib/gameList") as typeof import("../../../app/src/lib/gameList");
-const { parseGameClasses, parseGamePlaces, arrangeGames, NO_GAME_FILTER } = lib;
+// Typed here: the server project cannot import app source.
+type GameListRow = { id: string; nameBn: string; rulesBn: string; forClassesBn: string | null; equipment: { itemBn: string; qty: number }[] };
+type GameListFilter = { search: string; level: number | null; suits: "boys" | "girls" | null; place: "class" | "field" | null; sort: "class" | "name" | "newest" | "equipment" };
+const { parseGameClasses, parseGamePlaces, arrangeGames, NO_GAME_FILTER } = require("../../../app/src/lib/gameList") as {
+  parseGameClasses: (s: string | null | undefined) => { range: { from: number; to: number } | null; suits: GameListFilter["suits"] };
+  parseGamePlaces: (rulesBn: string) => string[];
+  arrangeGames: (games: GameListRow[], f: GameListFilter) => { game: GameListRow; noClass: boolean; noPlace: boolean }[];
+  NO_GAME_FILTER: GameListFilter;
+};
 
 const range = (from: number, to: number) => ({ from, to });
 
@@ -58,7 +65,7 @@ describe("arrangeGames", () => {
     g("a4", "ঘ", "কেজি–৪র্থ শ্রেণি · বেশি মানায়: ছেলেদের ক্লাস", "ক্লাসে বা মাঠে", ["রুমাল"]),
     g("a3", "ঙ", "১ম–৩য় শ্রেণি · বেশি মানায়: মেয়েদের ক্লাস", "মাঠে", ["চক"]),
   ];
-  const names = (f: Partial<typeof NO_GAME_FILTER>) => arrangeGames(games, { ...NO_GAME_FILTER, ...f }).map((x) => x.game.nameBn).join("");
+  const names = (f: Partial<GameListFilter>) => arrangeGames(games, { ...NO_GAME_FILTER, ...f }).map((x) => x.game.nameBn).join("");
 
   it("sorts by class (youngest first), name, newest and least equipment", () => {
     expect(names({})).toBe("গঘঙকখ");
