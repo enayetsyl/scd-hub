@@ -372,6 +372,10 @@ export type TripStackParamList = {
   TripPrint: { tripId: string; title: string };
   TripMessages: { tripId: string; title: string };
 };
+/** The school's games — used in lessons as well as on trips. */
+export type GamesStackParamList = {
+  Games: undefined;
+};
 /** SB-1 (D-#980) — the storybook shelf. StoryShelf stays first: the initial route takes no params. */
 /** AS-1 (D-#988) — activity sheets. ActivityBanks stays first: the initial route takes no params. */
 export type ActivityStackParamList = {
@@ -1075,6 +1079,8 @@ export type TabParamList = {
   WinterTaskTab: NavigatorScreenParams<WinterTaskStackParamList>;
   /** Trip day mode (picnic planner) (trip:view). */
   TripTab: NavigatorScreenParams<TripStackParamList>;
+  /** The game list, its own page (trip:view; main admin only for now). */
+  GamesTab: NavigatorScreenParams<GamesStackParamList>;
   /** D-#1030–#1033 — exam paper bank: draft papers + item review, and Mohammadpur's papers. */
   ExamPapersTab: NavigatorScreenParams<ExamPapersStackParamList>;
   GuardianBooksTab: NavigatorScreenParams<ClassBooksStackParamList>;
