@@ -8,7 +8,7 @@
 import { builder } from "../../../schema";
 import type { AppContext } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
-import { FinanceError, type FinanceActor } from "../services/FinanceLedgerService";
+import { FinanceError, assertNotAfterToday, type FinanceActor } from "../services/FinanceLedgerService";
 import {
   setParty,
   listParties,
@@ -16,8 +16,12 @@ import {
   partyOutstanding,
   overdueList,
   partyEntries,
+  reverseEntry,
+  dayEntriesPage,
   type PartyOutstanding,
+  type DayQardRow,
 } from "../services/QardIouService";
+import { pageRef } from "../../../pageRef";
 import type { OverdueRow } from "../qardIouMath";
 import type { IFinanceParty } from "../models/FinanceParty";
 import type { IQardIouEntry } from "../models/QardIouEntry";
@@ -130,6 +134,7 @@ builder.mutationField("recordQardIouEntry", (t) =>
       schedule: t.arg({ type: [ScheduleInputRef], required: false }),
       note: t.arg.string({ required: false }),
       reversesEntryId: t.arg.string({ required: false }),
+      clientKey: t.arg.string({ required: false }),
     },
     resolve: (_root, args, ctx) =>
       recordEntry(
@@ -138,12 +143,13 @@ builder.mutationField("recordQardIouEntry", (t) =>
           type: args.type,
           direction: args.direction,
           amount: args.amount,
-          date: parseDate(args.date),
+          date: assertNotAfterToday(parseDate(args.date)),
           mode: args.mode,
           dueDate: args.dueDate ? parseDate(args.dueDate) : null,
           schedule: args.schedule ? args.schedule.map((s) => ({ dueDate: parseDate(s.dueDate), amount: s.amount })) : undefined,
           note: args.note ?? null,
           reversesEntryId: args.reversesEntryId ?? null,
+          clientKey: args.clientKey ?? null,
         },
         actorOf(ctx),
       ),
@@ -188,5 +194,42 @@ builder.queryField("qardIouPartyEntries", (t) =>
     authScopes: { hasPermission: "qard:view" },
     args: { partyId: t.arg.string({ required: true }) },
     resolve: (_root, args) => partyEntries(args.partyId),
+  }),
+);
+
+// --- Undo and one day's entries ----------------------------------------------
+
+const DayQardRef = builder.objectRef<DayQardRow>("QardIouDayEntry");
+DayQardRef.implement({
+  description: "A register entry in a day's list, with the party, who entered it and whether it has been reversed.",
+  fields: (t) => ({
+    entry: t.field({ type: EntryRef, resolve: (r) => r.entry }),
+    partyName: t.string({ nullable: true, resolve: (r) => r.partyName }),
+    enteredByName: t.string({ nullable: true, resolve: (r) => r.enteredByName }),
+    reversed: t.exposeBoolean("reversed"),
+    imported: t.exposeBoolean("imported"),
+  }),
+});
+const DayQardPageRef = pageRef("QardIouDayEntryPage", DayQardRef);
+
+builder.queryField("qardIouDayEntriesPage", (t) =>
+  t.field({
+    type: DayQardPageRef,
+    description: "One day's Qard/IOU entries (YYYY-MM-DD), newest first, paged. Requires qard:view.",
+    authScopes: { hasPermission: "qard:view" },
+    args: { date: t.arg.string({ required: true }), page: t.arg.int({ required: false }), pageSize: t.arg.int({ required: false }) },
+    resolve: (_root, args) => dayEntriesPage(args.date, { page: args.page, pageSize: args.pageSize }),
+  }),
+);
+
+builder.mutationField("reverseQardIouEntry", (t) =>
+  t.field({
+    type: EntryRef,
+    description:
+      "Reverse a Qard/IOU entry — appends a linked negating entry on the same date. Requires " +
+      "finance_ledger:reverse. Audited QARD_IOU_ENTRY_RECORDED.",
+    authScopes: { hasPermission: "finance_ledger:reverse" },
+    args: { entryId: t.arg.string({ required: true }) },
+    resolve: (_root, args, ctx) => reverseEntry(args.entryId, actorOf(ctx)),
   }),
 );

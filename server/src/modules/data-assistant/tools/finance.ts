@@ -10,7 +10,6 @@
 import { z } from "zod";
 import { monthlyReport, yearOverview, financeTrends } from "../../finance/services/FinanceRollupService";
 import { dailySnapshot, monthToDate, studentFeeHistory } from "../../finance/services/FinanceSnapshotService";
-import { guardianDueFor, totalGuardianDueOutstanding } from "../../finance/services/FeeSupportService";
 import { assertRule, gateOf } from "../gates";
 import { ToolInvalid, type ToolDef } from "../types";
 import { cap, checkDay, currentYearIdOrThrow, DATE_KEY, MONTH_KEY, OBJECT_ID } from "./common";
@@ -36,7 +35,7 @@ export const financeSummary: ToolDef = {
   label_en: "Finance",
   description:
     "School income and expense (আয়, ব্যয়, হিসাব, ফি আদায়, ক্যাশ). view month: a closed month's income / expense by head (month YYYY-MM); " +
-    "year: the school year so far (cash, surplus, dues outstanding); trends: month by month this year; month_to_date: this month so far; day: each ledger's " +
+    "year: the school year so far (cash, surplus); trends: month by month this year; month_to_date: this month so far; day: each ledger's " +
     "opening / in / out / closing on a date.",
   input: { view: z.enum(["month", "year", "trends", "month_to_date", "day"]), month: MONTH_KEY.optional(), date: DATE_KEY.optional() },
   gates: [
@@ -84,7 +83,6 @@ export const financeSummary: ToolDef = {
         iou_outstanding: y.iouOutstanding,
         zakat_applied: y.zakatApplied,
         provider_receivable_outstanding: y.providerReceivableOutstanding,
-        fees_due_outstanding: y.feesDueOutstanding,
         last_reconciliation: y.lastReconciliation ? { date: y.lastReconciliation.date, bank_difference: y.lastReconciliation.bankDiff } : null,
       },
       rowCount: 1,
@@ -94,17 +92,18 @@ export const financeSummary: ToolDef = {
 
 const DUE_TOTAL = { anyOf: ["finance_reports:view", "reports:finance_dashboard"] } as const;
 const DUE_CHILD = { anyOf: ["finance_ledger:view"] } as const;
+const DUE_UNKNOWN = "বকেয়া ফি এখনো হিসাব করা যায় না (ফি-পরিকল্পনা নেই)। The amount still owed is not known.";
 
 export const feeDues: ToolDef = {
   name: "fee_dues",
   label_bn: "বকেয়া ফি",
   label_en: "Fee dues",
   description:
-    "Fees still owed by families (বকেয়া ফি, বাকি বেতন, পরিশোধ). Without student_id: the school's total outstanding. With student_id (from find_students): " +
-    "that child's family due and their last payments. Never sends reminders and never returns phone numbers.",
+    "Fee payments (বকেয়া ফি, বাকি বেতন, পরিশোধ). With student_id (from find_students): that child's last payments. The Hub has no fee plan yet, so it " +
+    "cannot say what a family still owes: no due or outstanding amount is returned. Never sends reminders and never returns phone numbers.",
   input: { student_id: OBJECT_ID.optional() },
   gates: [
-    { mode: "total", rule: DUE_TOTAL, resolver: { file: "modules/finance/resolvers/financeDashboard.ts", field: "financeYearOverview" }, note: "feesDueOutstanding on the finance dashboard" },
+    { mode: "total", rule: DUE_TOTAL, resolver: { file: "modules/finance/resolvers/financeDashboard.ts", field: "financeYearOverview" }, note: "no amount: the due is not known (BUG-021)" },
     { mode: "child", rule: DUE_CHILD, resolver: { file: "modules/finance/resolvers/financePosting.ts", field: "studentFeeHistory" } },
   ],
   maxRows: 60,
@@ -112,15 +111,14 @@ export const feeDues: ToolDef = {
     const args = a as { student_id?: string };
     if (!args.student_id) {
       assertRule(ctx.auth, DUE_TOTAL);
-      return { data: { total_outstanding: await totalGuardianDueOutstanding() }, rowCount: 1 };
+      return { data: { note: DUE_UNKNOWN }, rowCount: 0 };
     }
     assertRule(ctx.auth, DUE_CHILD);
-    const due = await guardianDueFor(args.student_id);
     const history = cap(await studentFeeHistory(args.student_id), 60);
     return {
       data: {
         student_id: args.student_id,
-        family_due: due,
+        note: DUE_UNKNOWN,
         last_payments: history.rows.map((p) => ({ date: p.date, amount: p.amount, mode: p.mode, heads: (p.feeLines ?? []).map((l) => ({ head: l.head, amount: l.amount })), reversal: !!p.reversesPostingId })),
       },
       rowCount: history.rows.length,

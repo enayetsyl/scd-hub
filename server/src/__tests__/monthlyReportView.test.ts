@@ -43,6 +43,14 @@ describe("MR-5 §4 — the narrowed view", () => {
     expect(out.metrics.attendance).toBeDefined();
   });
 
+  test("last month's fee block goes with this month's (D-#1740)", () => {
+    const stored = snapshot() as any;
+    stored.previous.fees = { paidTotal: 900 };
+    const out = narrowSnapshot(stored, null, { hideFees: true }) as any;
+    expect(out.previous.fees).toBeUndefined();
+    expect(out.previous.homework).toBeDefined();
+  });
+
   test("a full-view reader keeps every subject, and Principal/Office keep fees", () => {
     const out = narrowSnapshot(snapshot(), null, { hideFees: false }) as any;
     expect(out.metrics.homework.bySubject).toHaveLength(3);

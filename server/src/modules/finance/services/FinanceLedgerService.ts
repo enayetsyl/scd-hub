@@ -24,9 +24,17 @@ import { QardIouEntry } from "../models/QardIouEntry";
 import { sumLedgerDelta, type PostingLike } from "../postingMath";
 import { sumQardDelta, type QardEntryLike } from "../qardIouMath";
 import { writeAudit } from "../../platform/services/AuditService";
+import { dhakaDayKey, endOfDhakaDay } from "../../../lib/dhakaDay";
 
 /** A write-time rejection surfaced to the caller as a Bangla message (the "422" shape). */
 export class FinanceError extends Error {}
+
+/** An entry a person types is never dated after the school's today (Asia/Dhaka). Earlier days stay open.
+ *  Run by the resolvers, on what comes from a form; imports and derived writes do not pass here. */
+export function assertNotAfterToday(date: Date): Date {
+  if (dhakaDayKey(date) > dhakaDayKey(new Date())) throw new FinanceError("আজকের পরের তারিখে এন্ট্রি করা যাবে না");
+  return date;
+}
 
 export interface FinanceActor {
   userId: string;
@@ -172,7 +180,7 @@ export async function loadDeclarations(): Promise<OpeningDeclaration[]> {
  * The authoritative opening per ledger as of `asOf` (defaults to now), for ALL 5
  * ledgers (missing ⇒ 0), derived. The 5-ledger vector the ledgers view renders.
  */
-export async function openingBalances(asOf: Date = new Date()): Promise<LedgerBalance[]> {
+export async function openingBalances(asOf: Date = endOfDhakaDay()): Promise<LedgerBalance[]> {
   const declarations = await loadDeclarations();
   return LEDGER_KINDS.map((ledger) => ({
     ledger,
@@ -187,7 +195,7 @@ export async function openingBalances(asOf: Date = new Date()): Promise<LedgerBa
  */
 export async function ledgerBalanceAsOf(
   ledger: string,
-  asOf: Date = new Date(),
+  asOf: Date = endOfDhakaDay(),
 ): Promise<number> {
   if (!LEDGER_SET.has(ledger)) {
     throw new FinanceError(`অজানা লেজার: ${ledger}`);
@@ -208,7 +216,7 @@ export async function ledgerBalanceAsOf(
  * The 5-ledger balance vector as of `asOf` — opening seed + Σ(postings) + Σ(Qard/IOU
  * effects) per ledger (FIN-2A + FIN-3). The daily snapshot reads through here.
  */
-export async function allLedgerBalancesAsOf(asOf: Date = new Date()): Promise<LedgerBalance[]> {
+export async function allLedgerBalancesAsOf(asOf: Date = endOfDhakaDay()): Promise<LedgerBalance[]> {
   const [declarations, postings, qard] = await Promise.all([
     loadDeclarations(),
     loadPostingsAsOf(asOf),

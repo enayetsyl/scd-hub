@@ -129,17 +129,19 @@ export const RECORD_FINANCE_POSTING = gql<
     toLedger?: string | null;
     salaryBaseAmount?: number | null;
     salaryAdjustments?: SalaryAdjustmentInput[] | null;
+    clientKey?: string | null;
   }
 >`
   mutation RecordFinancePosting(
     $date: String!, $kind: String!, $mode: String!, $amount: Float, $note: String,
     $studentId: String, $feeLines: [FinanceFeeLineInput!], $incomeHead: String, $expenseHead: String,
-    $toLedger: String, $salaryBaseAmount: Float, $salaryAdjustments: [FinanceSalaryAdjustmentInput!]
+    $toLedger: String, $salaryBaseAmount: Float, $salaryAdjustments: [FinanceSalaryAdjustmentInput!],
+    $clientKey: String
   ) {
     recordFinancePosting(
       date: $date, kind: $kind, mode: $mode, amount: $amount, note: $note,
       studentId: $studentId, feeLines: $feeLines, incomeHead: $incomeHead, expenseHead: $expenseHead,
-      toLedger: $toLedger, salaryBaseAmount: $salaryBaseAmount, salaryAdjustments: $salaryAdjustments
+      toLedger: $toLedger, salaryBaseAmount: $salaryBaseAmount, salaryAdjustments: $salaryAdjustments, clientKey: $clientKey
     ) { ${POSTING_FIELDS} }
   }
 `;
@@ -422,15 +424,17 @@ export const RECORD_QARD_IOU_ENTRY = gql<
     schedule?: QardIouScheduleInput[] | null;
     note?: string | null;
     reversesEntryId?: string | null;
+    clientKey?: string | null;
   }
 >`
   mutation RecordQardIouEntry(
     $partyId: String!, $type: String!, $direction: String!, $amount: Float!, $date: String!,
-    $mode: String!, $dueDate: String, $schedule: [QardIouScheduleInput!], $note: String, $reversesEntryId: String
+    $mode: String!, $dueDate: String, $schedule: [QardIouScheduleInput!], $note: String, $reversesEntryId: String,
+    $clientKey: String
   ) {
     recordQardIouEntry(
       partyId: $partyId, type: $type, direction: $direction, amount: $amount, date: $date,
-      mode: $mode, dueDate: $dueDate, schedule: $schedule, note: $note, reversesEntryId: $reversesEntryId
+      mode: $mode, dueDate: $dueDate, schedule: $schedule, note: $note, reversesEntryId: $reversesEntryId, clientKey: $clientKey
     ) { ${QARD_IOU_ENTRY_FIELDS} }
   }
 `;
@@ -989,9 +993,88 @@ export const UNLINK_SALARY_POSTING = gql<{ unlinkSalaryPosting: boolean }, { pos
 `;
 export const POST_SALARY_FROM_RUN = gql<
   { postSalaryFromRun: string },
-  { runId: string; mode: string; date: string; amount?: number | null; note?: string | null }
+  { runId: string; mode: string; date: string; amount?: number | null; note?: string | null; clientKey?: string | null }
 >`
-  mutation PostSalaryFromRun($runId: String!, $mode: String!, $date: String!, $amount: Float, $note: String) {
-    postSalaryFromRun(runId: $runId, mode: $mode, date: $date, amount: $amount, note: $note)
+  mutation PostSalaryFromRun($runId: String!, $mode: String!, $date: String!, $amount: Float, $note: String, $clientKey: String) {
+    postSalaryFromRun(runId: $runId, mode: $mode, date: $date, amount: $amount, note: $note, clientKey: $clientKey)
+  }
+`;
+
+// ---------------------------------------------------------------------------
+// The student picker, one day's entries + undo, the guardian-reminder switch
+// ---------------------------------------------------------------------------
+
+export interface FinanceStudentT {
+  id: string;
+  schoolId: string;
+  name: string;
+  nameBn: string | null;
+  classNameBn: string | null;
+  active: boolean;
+}
+
+export const FINANCE_STUDENTS_QUERY = gql<{ financeStudents: FinanceStudentT[] }, NoVars>`
+  query FinanceStudents {
+    financeStudents { id schoolId name nameBn classNameBn active }
+  }
+`;
+
+export interface FinanceDayPostingT {
+  posting: FinancePostingT;
+  studentName: string | null;
+  studentSchoolId: string | null;
+  enteredByName: string | null;
+  reversed: boolean;
+  imported: boolean;
+  salaryLinked: boolean;
+}
+
+export const FINANCE_DAY_POSTINGS_QUERY = gql<
+  { financeDayPostingsPage: { rows: FinanceDayPostingT[]; total: number; page: number; pageSize: number } },
+  { date: string; page: number; pageSize: number }
+>`
+  query FinanceDayPostings($date: String!, $page: Int, $pageSize: Int) {
+    financeDayPostingsPage(date: $date, page: $page, pageSize: $pageSize) {
+      total page pageSize
+      rows {
+        posting { ${POSTING_FIELDS} }
+        studentName studentSchoolId enteredByName reversed imported salaryLinked
+      }
+    }
+  }
+`;
+
+export const FINANCE_FEE_REMINDER_ON_QUERY = gql<{ financeFeeReminderOn: boolean }, NoVars>`
+  query FinanceFeeReminderOn {
+    financeFeeReminderOn
+  }
+`;
+
+export interface QardIouDayEntryT {
+  entry: QardIouEntryT;
+  partyName: string | null;
+  enteredByName: string | null;
+  reversed: boolean;
+  imported: boolean;
+}
+
+export const QARD_IOU_DAY_ENTRIES_QUERY = gql<
+  { qardIouDayEntriesPage: { rows: QardIouDayEntryT[]; total: number; page: number; pageSize: number } },
+  { date: string; page: number; pageSize: number }
+>`
+  query QardIouDayEntries($date: String!, $page: Int, $pageSize: Int) {
+    qardIouDayEntriesPage(date: $date, page: $page, pageSize: $pageSize) {
+      total page pageSize
+      rows {
+        entry { ${QARD_IOU_ENTRY_FIELDS} }
+        partyName enteredByName reversed imported
+      }
+    }
+  }
+`;
+
+export const REVERSE_QARD_IOU_ENTRY = gql<{ reverseQardIouEntry: QardIouEntryT }, { entryId: string }>`
+  mutation ReverseQardIouEntry($entryId: String!) {
+    reverseQardIouEntry(entryId: $entryId) { ${QARD_IOU_ENTRY_FIELDS} }
   }
 `;

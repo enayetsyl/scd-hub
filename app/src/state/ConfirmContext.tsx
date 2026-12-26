@@ -14,6 +14,7 @@ export type ConfirmOptions = {
   title?: string;
   message?: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   tone?: ConfirmTone;
 };
 
@@ -55,6 +56,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }): Re
         title={opts?.title}
         message={opts?.message}
         confirmLabel={opts?.confirmLabel}
+        cancelLabel={opts?.cancelLabel}
         tone={opts?.tone ?? "danger"}
         onCancel={() => settle(false)}
         onConfirm={() => settle(true)}

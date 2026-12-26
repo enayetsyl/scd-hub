@@ -34,7 +34,7 @@ import {
   monthLabelBn,
   type CommentFacts,
 } from "./MonthlyCommentService";
-import { figuresHashOf, type MonthlySnapshot } from "./MonthlyReportService";
+import { figuresHashOf, legacyFiguresHashOf, type MonthlySnapshot } from "./MonthlyReportService";
 import { writeAudit } from "../../platform/services/AuditService";
 
 /** Bumped when the export's SHAPE changes, so a stale file pasted back is legible as
@@ -282,7 +282,7 @@ export function checkImportedComment(
     return `রিভিশন বদলে গেছে (ফাইলে ${expected.revision}, এখন ${report.revision}) — আবার এক্সপোর্ট করে এই সারিগুলো নতুন করে লিখুন।`;
 
   const snapshot = report.snapshot as unknown as MonthlySnapshot;
-  if (expected.figuresHash !== figuresHashOf(snapshot))
+  if (expected.figuresHash !== figuresHashOf(snapshot) && expected.figuresHash !== legacyFiguresHashOf(snapshot))
     return "এক্সপোর্টের পর সংখ্যা বদলে গেছে — আবার এক্সপোর্ট করে এই সারিগুলো নতুন করে লিখুন।";
 
   const shape = looksLikeProse(text);

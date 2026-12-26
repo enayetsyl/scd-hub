@@ -5,6 +5,7 @@
  */
 import React from "react";
 import { useQuery } from "urql";
+import { latinDigits } from "../lib/financeInput";
 import { Select } from "./ui";
 import {
   TEACHERS_QUERY,
@@ -14,8 +15,10 @@ import {
   SUBJECTS_QUERY,
   TEACHER_AVAILABILITY_QUERY,
 } from "../graphql/operations";
+import { FINANCE_STUDENTS_QUERY } from "../graphql/finance";
 import { STR, hrCategoryLabel, subjectLabel, bnNum } from "../lib/labels";
 import { personName } from "../lib/personName";
+import { friendlyError } from "../lib/errors";
 import { yearOptionLabel } from "../lib/yearHandling";
 import { useAuth } from "../auth/AuthContext";
 
@@ -222,6 +225,38 @@ export function AcademicYearSelect({
       options={options}
       onChange={onChange}
       placeholder={STR.selectYear}
+    />
+  );
+}
+
+/** Pick a student by name or school ID → yields the Student's database id. Reads the finance-only
+ *  lookup (name, class, school ID), so it needs no student-directory permission. */
+export function FinanceStudentSelect({
+  label,
+  value,
+  onChange,
+}: {
+  label?: string;
+  value: string;
+  onChange: (v: string) => void;
+}): React.ReactElement {
+  const [{ data, error }] = useQuery({ query: FINANCE_STUDENTS_QUERY, variables: {} });
+  const options = (data?.financeStudents ?? []).map((s) => ({
+    label: [s.name, s.classNameBn, s.schoolId, s.active ? null : STR.finStudentInactive].filter(Boolean).join(" · "),
+    value: s.id,
+    hint: s.nameBn ?? undefined,
+  }));
+  return (
+    <Select
+      label={label}
+      value={value === "" ? null : value}
+      options={options}
+      onChange={onChange}
+      placeholder={STR.finPickStudent}
+      emptyText={STR.finNone}
+      error={error ? friendlyError(error) : undefined}
+      searchable
+      foldSearch={latinDigits}
     />
   );
 }

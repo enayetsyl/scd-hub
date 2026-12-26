@@ -78,6 +78,10 @@ const d = (iso: string) => new Date(iso);
 const STU1 = "0000000000000000000000a1";
 const PROV1 = "0000000000000000000000b1";
 
+// The reminder switch is off by default (its off state is in financeEntryFixes.test.ts).
+beforeAll(() => { process.env.FINANCE_GUARDIAN_REMINDER_ENABLED = "1"; });
+afterAll(() => { delete process.env.FINANCE_GUARDIAN_REMINDER_ENABLED; });
+
 beforeEach(() => {
   [mockProviders, mockAllocs, mockReceipts, mockPostings, mockStudents].forEach((s) => (s.length = 0));
   mockAudits.length = 0;
@@ -162,6 +166,7 @@ describe("B. FeeSupportService", () => {
 
   test("setFeeSupportAllocation validates coverage, appends + audits", async () => {
     await seedProvider();
+    seedStudent();
     const row = await FS.setFeeSupportAllocation(
       { studentId: STU1, providerId: PROV1, coverage: [{ head: "TUITION", type: "FULL" }], effectiveDate: d("2026-06-01") },
       ACTOR,
@@ -173,6 +178,7 @@ describe("B. FeeSupportService", () => {
 
   test("setFeeSupportAllocation rejects an AMOUNT head with no amount + an unknown head", async () => {
     await seedProvider();
+    seedStudent();
     await expect(FS.setFeeSupportAllocation({ studentId: STU1, providerId: PROV1, coverage: [{ head: "TUITION", type: "AMOUNT" }], effectiveDate: d("2026-06-01") }, ACTOR)).rejects.toThrow(FinanceError);
     await expect(FS.setFeeSupportAllocation({ studentId: STU1, providerId: PROV1, coverage: [{ head: "NOPE", type: "FULL" }], effectiveDate: d("2026-06-01") }, ACTOR)).rejects.toThrow(FinanceError);
   });

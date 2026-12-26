@@ -9,6 +9,7 @@
  * Identity/operational plane; NO corpus path (ADR-005).
  */
 import { onlineNotInBankTotal } from "./OnlineSettlementService";
+import { endOfDhakaDay } from "../../../lib/dhakaDay";
 import { allLedgerBalancesAsOf, ledgerBalanceAsOf } from "./FinanceLedgerService";
 import { monthToDate, type HeadTotal } from "./FinanceSnapshotService";
 import { surplusDeficit, budgetVsActual } from "./BudgetService";
@@ -85,7 +86,7 @@ export interface YearOverview {
 }
 
 /** The year KPI bundle (J-FIN6-1) — one live view, no cross-file stitching. */
-export async function yearOverview(academicYearId: string, asOf: Date = new Date()): Promise<YearOverview> {
+export async function yearOverview(academicYearId: string, asOf: Date = endOfDhakaDay()): Promise<YearOverview> {
   const [cash, bank, online, qard, iou, sd, providers, feesDue, lastRecon, onlinePending] = await Promise.all([
     ledgerBalanceAsOf("CASH", asOf),
     ledgerBalanceAsOf("BANK", asOf),

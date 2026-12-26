@@ -10,7 +10,7 @@
 import { builder } from "../../../schema";
 import type { AppContext } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
-import { FinanceError, type FinanceActor } from "../services/FinanceLedgerService";
+import { FinanceError, assertNotAfterToday, type FinanceActor } from "../services/FinanceLedgerService";
 import {
   recordPosting,
   reversePosting,
@@ -20,6 +20,9 @@ import {
   type DailySnapshot,
   type MonthToDate,
 } from "../services/FinanceSnapshotService";
+import { financeStudentOptions, type FinanceStudentOption } from "../services/FinanceStudentService";
+import { dayPostingsPage, type DayPostingRow } from "../services/DayPostingsService";
+import { pageRef } from "../../../pageRef";
 import { hrPayrollNetPayableTotal, type HrNetPayableTotal } from "../services/HrPayrollBridge";
 import type { IFinancePosting } from "../models/FinancePosting";
 
@@ -85,6 +88,34 @@ PostingRef.implement({
     salaryBaseAmount: t.float({ nullable: true, resolve: (p) => p.salaryBaseAmount ?? null }),
     reversesPostingId: t.string({ nullable: true, resolve: (p) => (p.reversesPostingId ? p.reversesPostingId.toString() : null) }),
     createdAt: t.string({ resolve: (p) => p.createdAt.toISOString() }),
+  }),
+});
+
+const DayPostingRef = builder.objectRef<DayPostingRow>("FinanceDayPosting");
+DayPostingRef.implement({
+  description: "A posting in a day's list, with who entered it and whether it has been reversed.",
+  fields: (t) => ({
+    posting: t.field({ type: PostingRef, resolve: (r) => r.posting }),
+    studentName: t.string({ nullable: true, resolve: (r) => r.studentName }),
+    studentSchoolId: t.string({ nullable: true, resolve: (r) => r.studentSchoolId }),
+    enteredByName: t.string({ nullable: true, resolve: (r) => r.enteredByName }),
+    reversed: t.exposeBoolean("reversed"),
+    imported: t.exposeBoolean("imported"),
+    salaryLinked: t.exposeBoolean("salaryLinked"),
+  }),
+});
+const DayPostingPageRef = pageRef("FinanceDayPostingPage", DayPostingRef);
+
+const FinanceStudentRef = builder.objectRef<FinanceStudentOption>("FinanceStudentOption");
+FinanceStudentRef.implement({
+  description: "A student as the finance picker shows them: id, school ID, name, class. Nothing else.",
+  fields: (t) => ({
+    id: t.exposeString("id"),
+    schoolId: t.exposeString("schoolId"),
+    name: t.exposeString("name"),
+    nameBn: t.string({ nullable: true, resolve: (s) => s.nameBn }),
+    classNameBn: t.string({ nullable: true, resolve: (s) => s.classNameBn }),
+    active: t.exposeBoolean("active"),
   }),
 });
 
@@ -165,11 +196,12 @@ builder.mutationField("recordFinancePosting", (t) =>
       salaryBaseAmount: t.arg.float({ required: false }),
       salaryAdjustments: t.arg({ type: [SalaryAdjustmentInputRef], required: false }),
       salaryRunId: t.arg.string({ required: false, description: "SALARY only: link the new posting to this approved_locked payroll run at once (D-#1726)." }),
+      clientKey: t.arg.string({ required: false, description: "One per filled form: a repeated send returns the row already saved (D-#1740)." }),
     },
     resolve: (_root, args, ctx) =>
       recordPosting(
         {
-          date: parseDate(args.date),
+          date: assertNotAfterToday(parseDate(args.date)),
           kind: args.kind,
           mode: args.mode,
           amount: args.amount ?? undefined,
@@ -181,6 +213,7 @@ builder.mutationField("recordFinancePosting", (t) =>
           toLedger: args.toLedger ?? null,
           salaryBaseAmount: args.salaryBaseAmount ?? null,
           salaryAdjustments: args.salaryAdjustments ?? undefined,
+          clientKey: args.clientKey ?? null,
         },
         actorOf(ctx),
         { salaryRunId: args.salaryRunId ?? null },
@@ -241,5 +274,26 @@ builder.queryField("hrPayrollNetPayableTotal", (t) =>
     authScopes: { hasPermission: "finance_ledger:view" },
     args: { monthKey: t.arg.string({ required: true }) },
     resolve: (_root, args) => hrPayrollNetPayableTotal(args.monthKey),
+  }),
+);
+
+builder.queryField("financeDayPostingsPage", (t) =>
+  t.field({
+    type: DayPostingPageRef,
+    description: "One day's postings (YYYY-MM-DD), newest entry first, paged. Requires finance_ledger:view.",
+    authScopes: { hasPermission: "finance_ledger:view" },
+    args: { date: t.arg.string({ required: true }), page: t.arg.int({ required: false }), pageSize: t.arg.int({ required: false }) },
+    resolve: (_root, args) => dayPostingsPage(args.date, { page: args.page, pageSize: args.pageSize }),
+  }),
+);
+
+builder.queryField("financeStudents", (t) =>
+  t.field({
+    type: [FinanceStudentRef],
+    description:
+      "The finance student picker: every student (those who left included) as id, school ID, name, class. " +
+      "Open to whoever records fees, reads the books, sets fee support or sends fee reminders.",
+    authScopes: { hasAnyPermission: ["finance_ledger:create", "finance_ledger:view", "fee_support:edit", "finance_ledger:remind"] },
+    resolve: () => financeStudentOptions(),
   }),
 );
