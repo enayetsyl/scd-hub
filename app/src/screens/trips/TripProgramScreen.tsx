@@ -8,15 +8,13 @@
  * after every write the program is refetched (network-only).
  */
 import React, { useState } from "react";
-import { Linking, RefreshControl, ScrollView, Text, View } from "react-native";
-import type { ViewStyle } from "react-native";
-import { CombinedError, useMutation, useQuery } from "urql";
+import { RefreshControl, ScrollView, Text, View } from "react-native";
+import { useMutation, useQuery } from "urql";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
   TRIP_PROGRAM_QUERY,
   TRIP_GAMES_QUERY,
   TRIP_CANDIDATE_STAFF_QUERY,
-  UPSERT_TRIP_GAME,
   SET_TRIP_SCHEDULE,
   SET_TRIP_DUTIES,
   SET_TRIP_ROUNDS,
@@ -31,15 +29,14 @@ import { Badge, Body, Button, Card, Chip, ChipRow, EmptyState, Field, Muted, Not
 import { QueryGate } from "../../components/QueryGate";
 import { usePullRefresh } from "../../lib/useRefresh";
 import { friendlyError } from "../../lib/errors";
-import { splitTextLinks } from "../../lib/textLinks";
-import { useToast } from "../../state/ToastContext";
 import { STR, bnNum } from "../../lib/labels";
 import type { TripStackParamList } from "../../navigation/types";
+import { GameLibrary } from "./GameLibrary";
+import { SaveBar, SectionHead, patchAt, rowWrap, small, toInt, type Run } from "./tripProgramParts";
 import { space, typeScale, useColors } from "../../theme";
 
 type Props = NativeStackScreenProps<TripStackParamList, "TripProgram">;
 type Msg = { tone: "ok" | "danger"; text: string };
-type Run = (fn: () => Promise<{ error?: CombinedError | undefined }>, ok?: string) => Promise<boolean>;
 
 const TABS = ["schedule", "duties", "games", "equipment", "library"] as const;
 type TabKey = (typeof TABS)[number];
@@ -58,14 +55,6 @@ const KINDS = ["REUSABLE", "CONSUMABLE", "OTHER"] as const;
 const kindLabel = (k: string): string =>
   k === "REUSABLE" ? STR.tripProgKindReusable : k === "CONSUMABLE" ? STR.tripProgKindConsumable : STR.tripProgKindOther;
 
-const small: ViewStyle = { minHeight: 36, paddingHorizontal: space(2) };
-const rowWrap: ViewStyle = { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space(1) };
-
-const toInt = (s: string, fallback: number): number => {
-  const n = parseInt(s.trim(), 10);
-  return Number.isFinite(n) && n > 0 ? n : fallback;
-};
-
 function moveItem<T>(arr: T[], i: number, d: number): T[] {
   const j = i + d;
   if (j < 0 || j >= arr.length) return arr;
@@ -73,8 +62,6 @@ function moveItem<T>(arr: T[], i: number, d: number): T[] {
   [next[i], next[j]] = [next[j], next[i]];
   return next;
 }
-const patchAt = <T,>(arr: T[], i: number, p: Partial<T>): T[] => arr.map((x, k) => (k === i ? { ...x, ...p } : x));
-
 /** ↑ ↓ and remove for one draft row. */
 function RowTools({ i, n, onMove, onRemove }: { i: number; n: number; onMove: (d: number) => void; onRemove: () => void }): React.ReactElement {
   return (
@@ -84,20 +71,6 @@ function RowTools({ i, n, onMove, onRemove }: { i: number; n: number; onMove: (d
       <Button title={STR.tripProgDelete} variant="ghost" style={small} onPress={onRemove} />
     </View>
   );
-}
-
-function SaveBar({ busy, onSave, onCancel }: { busy: boolean; onSave: () => void; onCancel: () => void }): React.ReactElement {
-  return (
-    <View style={[rowWrap, { marginTop: space(2) }]}>
-      <Button title={STR.tripProgSave} loading={busy} onPress={onSave} />
-      <Button title={STR.tripProgCancel} variant="secondary" disabled={busy} onPress={onCancel} />
-    </View>
-  );
-}
-
-function SectionHead({ text }: { text: string }): React.ReactElement {
-  const colors = useColors();
-  return <Text style={{ ...typeScale.bodyStrong, color: colors.textPrimary, marginBottom: space(2) }}>{text}</Text>;
 }
 
 // ========== 1. Schedule ==========
@@ -480,148 +453,6 @@ function EquipmentTab({ tripId, prog, run, busy }: { tripId: string; prog: TripP
   );
 }
 
-// ========== 5. Game library ==========
-
-type GameDraft = {
-  gameId?: string;
-  nameBn: string;
-  rulesBn: string;
-  items: { itemBn: string; qty: string }[];
-  minPlayers: string;
-  forClassesBn: string;
-  active: boolean;
-};
-
-/** The rules as staff read them: each video link is a button, not a URL. */
-function GameRules({ rulesBn }: { rulesBn: string }): React.ReactElement {
-  const toast = useToast();
-  const { text, links } = splitTextLinks(rulesBn);
-  const open = (url: string): void => {
-    Linking.openURL(url).catch(() => toast.show(STR.tripProgVideoFailed, "danger"));
-  };
-  return (
-    <>
-      {text ? <Body>{text}</Body> : null}
-      {links.map((url, i) => (
-        <View key={url} style={{ marginTop: space(1), alignItems: "flex-start" }}>
-          <Button
-            title={links.length > 1 ? STR.tripProgWatchVideoN.replace("{n}", bnNum(i + 1)) : STR.tripProgWatchVideo}
-            variant="secondary"
-            style={small}
-            onPress={() => open(url)}
-          />
-        </View>
-      ))}
-    </>
-  );
-}
-
-function LibraryTab({ games, canManage, run, busy }: { games: TripGameT[]; canManage: boolean; run: Run; busy: boolean }): React.ReactElement {
-  const [, upsertGame] = useMutation(UPSERT_TRIP_GAME);
-  const [draft, setDraft] = useState<GameDraft | null>(null);
-
-  const fromGame = (g: TripGameT): GameDraft => ({
-    gameId: g.id,
-    nameBn: g.nameBn,
-    rulesBn: g.rulesBn,
-    items: g.equipment.map((e) => ({ itemBn: e.itemBn, qty: String(e.qty) })),
-    minPlayers: g.minPlayers ? String(g.minPlayers) : "",
-    forClassesBn: g.forClassesBn ?? "",
-    active: g.active,
-  });
-  const send = (d: GameDraft, ok: string): Promise<boolean> => {
-    const items = d.items.filter((x) => x.itemBn.trim() !== "");
-    const mp = d.minPlayers.trim() === "" ? undefined : toInt(d.minPlayers, 1);
-    return run(
-      () => upsertGame({
-        gameId: d.gameId,
-        nameBn: d.nameBn,
-        rulesBn: d.rulesBn,
-        itemBns: items.map((x) => x.itemBn),
-        qtys: items.map((x) => toInt(x.qty, 1)),
-        minPlayers: mp,
-        forClassesBn: d.forClassesBn.trim() === "" ? undefined : d.forClassesBn,
-        active: d.active,
-      }),
-      ok,
-    );
-  };
-  const save = async (): Promise<void> => {
-    if (!draft) return;
-    if (await send(draft, STR.tripProgGameSaved)) setDraft(null);
-  };
-
-  if (draft) {
-    return (
-      <View style={{ gap: space(2) }}>
-        <Card>
-          <Field label={STR.tripProgGameName} value={draft.nameBn} placeholder={STR.tripProgGameNamePlaceholder} autoCapitalize="sentences" onChangeText={(v) => setDraft({ ...draft, nameBn: v })} />
-          <Field label={STR.tripProgGameRules} value={draft.rulesBn} placeholder={STR.tripProgGameRulesPlaceholder} multiline autoCapitalize="sentences" onChangeText={(v) => setDraft({ ...draft, rulesBn: v })} />
-          <View style={rowWrap}>
-            <View style={{ flexGrow: 1, flexBasis: 120 }}>
-              <Field label={STR.tripProgMinPlayers} value={draft.minPlayers} keyboardType="numeric" onChangeText={(v) => setDraft({ ...draft, minPlayers: v })} />
-            </View>
-            <View style={{ flexGrow: 1, flexBasis: 120 }}>
-              <Field label={STR.tripProgForClasses} value={draft.forClassesBn} autoCapitalize="sentences" onChangeText={(v) => setDraft({ ...draft, forClassesBn: v })} />
-            </View>
-          </View>
-          <SectionHead text={STR.tripProgGameEquipment} />
-          {draft.items.map((it, i) => (
-            <View key={i} style={{ marginBottom: space(1) }}>
-              <View style={rowWrap}>
-                <View style={{ flexGrow: 3, flexBasis: 140 }}>
-                  <Field label={STR.tripProgItemName} value={it.itemBn} placeholder={STR.tripProgItemNamePlaceholder} autoCapitalize="sentences" onChangeText={(v) => setDraft({ ...draft, items: patchAt(draft.items, i, { itemBn: v }) })} />
-                </View>
-                <View style={{ flexGrow: 1, flexBasis: 80 }}>
-                  <Field label={STR.tripProgQty} value={it.qty} keyboardType="numeric" onChangeText={(v) => setDraft({ ...draft, items: patchAt(draft.items, i, { qty: v }) })} />
-                </View>
-              </View>
-              <Button title={STR.tripProgDelete} variant="ghost" style={small} onPress={() => setDraft({ ...draft, items: draft.items.filter((_, k) => k !== i) })} />
-            </View>
-          ))}
-          <Button title={STR.tripProgAddEquipmentRow} variant="secondary" onPress={() => setDraft({ ...draft, items: [...draft.items, { itemBn: "", qty: "1" }] })} />
-          <View style={{ marginTop: space(2), alignItems: "flex-start" }}>
-            <Chip label={STR.tripProgActive} selected={draft.active} onPress={() => setDraft({ ...draft, active: !draft.active })} />
-          </View>
-        </Card>
-        <SaveBar busy={busy} onSave={save} onCancel={() => setDraft(null)} />
-      </View>
-    );
-  }
-
-  return (
-    <View style={{ gap: space(2) }}>
-      {canManage ? (
-        <Button title={STR.tripProgAddGame} variant="secondary" onPress={() => setDraft({ nameBn: "", rulesBn: "", items: [], minPlayers: "", forClassesBn: "", active: true })} />
-      ) : null}
-      {games.length === 0 ? <EmptyState message={STR.tripProgNoGames} /> : null}
-      {games.map((g) => (
-        <Card key={g.id}>
-          <View style={rowWrap}>
-            <Body style={{ fontWeight: "700" }}>{g.nameBn}</Body>
-            {!g.active ? <Badge text={STR.tripProgInactive} tone="muted" /> : null}
-          </View>
-          {g.rulesBn ? <GameRules rulesBn={g.rulesBn} /> : null}
-          {g.minPlayers ? <Muted>{STR.tripProgMinPlayers}: {bnNum(g.minPlayers)}</Muted> : null}
-          {g.forClassesBn ? <Muted>{STR.tripProgForClasses}: {g.forClassesBn}</Muted> : null}
-          {g.equipment.length > 0 ? <Muted>{STR.tripProgGameEquipment}: {g.equipment.map((e) => `${e.itemBn} × ${bnNum(e.qty)}`).join(", ")}</Muted> : null}
-          {canManage ? (
-            <View style={[rowWrap, { marginTop: space(1) }]}>
-              <Button title={STR.tripProgEdit} variant="ghost" style={small} onPress={() => setDraft(fromGame(g))} />
-              <Button
-                title={g.active ? STR.tripProgDeactivate : STR.tripProgActivate}
-                variant="ghost"
-                style={small}
-                onPress={() => { void send({ ...fromGame(g), active: !g.active }, g.active ? STR.tripProgGameDeleted : STR.tripProgGameSaved); }}
-              />
-            </View>
-          ) : null}
-        </Card>
-      ))}
-    </View>
-  );
-}
-
 // ========== Screen ==========
 
 export default function TripProgramScreen({ route }: Props): React.ReactElement {
@@ -687,7 +518,7 @@ export default function TripProgramScreen({ route }: Props): React.ReactElement 
             {activeTab === "duties" ? <DutiesTab tripId={tripId} prog={prog} run={run} busy={busy} /> : null}
             {activeTab === "games" ? <RotationTab tripId={tripId} prog={prog} games={games} run={run} busy={busy} setMsg={setMsg} /> : null}
             {activeTab === "equipment" ? <EquipmentTab tripId={tripId} prog={prog} run={run} busy={busy} /> : null}
-            {activeTab === "library" ? <LibraryTab games={games} canManage={prog.canManage} run={run} busy={busy} /> : null}
+            {activeTab === "library" ? <GameLibrary games={games} canManage={prog.canManage} run={run} busy={busy} /> : null}
           </View>
         ) : null}
       </QueryGate>
