@@ -24,6 +24,8 @@ import {
   type OverdueRow,
 } from "../qardIouMath";
 import { writeAudit } from "../../platform/services/AuditService";
+import { User } from "../../foundation/models/User";
+import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
 
 const PARTY_KIND_SET = new Set<string>(FINANCE_PARTY_KINDS);
 const TYPE_SET = new Set<string>(QARD_IOU_TYPES);
@@ -93,6 +95,8 @@ export interface RecordEntryInput {
  * QARD_IOU_ENTRY_RECORDED. A reversal sets `reversesEntryId` (never an edit/delete).
  */
 export async function recordEntry(input: RecordEntryInput, actor: FinanceActor): Promise<IQardIouEntry> {
+  // A reversal copies the original exactly; only `reverseEntry` may write one.
+  if (input.reversesEntryId) throw new FinanceError("উল্টো এন্ট্রি হাতে লেখা যায় না — তালিকা থেকে ‘বাতিল করুন’ চাপুন");
   if (!TYPE_SET.has(input.type)) throw new FinanceError(`অজানা টাইপ: ${input.type}`);
   if (!DIRECTION_SET.has(input.direction)) throw new FinanceError(`অজানা দিকনির্দেশ: ${input.direction}`);
   if (!MODE_SET.has(input.mode)) throw new FinanceError(`অজানা মোড: ${input.mode}`);
@@ -114,7 +118,6 @@ export async function recordEntry(input: RecordEntryInput, actor: FinanceActor):
     dueDate: input.dueDate ?? null,
     schedule: input.schedule && input.schedule.length ? input.schedule : undefined,
     note: input.note ?? null,
-    reversesEntryId: input.reversesEntryId ?? null,
     enteredByUserId: actor.userId,
   });
   await writeAudit({
@@ -132,9 +135,10 @@ export async function recordEntry(input: RecordEntryInput, actor: FinanceActor):
 
 async function loadEntries(filter: Record<string, unknown> = {}): Promise<QardEntryLike[]> {
   const rows = await QardIouEntry.find(filter).lean<
-    Array<{ type: string; direction: string; amount: number; date: Date; mode: string; partyId: Types.ObjectId; dueDate?: Date | null; reversesEntryId?: unknown }>
+    Array<{ _id: Types.ObjectId; type: string; direction: string; amount: number; date: Date; mode: string; partyId: Types.ObjectId; dueDate?: Date | null; reversesEntryId?: unknown }>
   >();
   return rows.map((r) => ({
+    id: String(r._id),
     type: r.type,
     direction: r.direction,
     amount: r.amount,
@@ -171,4 +175,87 @@ export async function overdueList(asOf: Date = new Date()): Promise<OverdueRow[]
 /** A party's register log, newest first (J-FIN3-4 audit trail). */
 export async function partyEntries(partyId: string): Promise<IQardIouEntry[]> {
   return QardIouEntry.find({ partyId }).sort({ date: -1, createdAt: -1 });
+}
+
+// --- Undo and one day's entries ----------------------------------------------
+
+/**
+ * Reverse an entry: append a copy on the SAME date that negates it (`reversesEntryId`). The
+ * original stays. Refused for a reversal and for an entry already reversed; the unique index
+ * `reverses_entry_once` holds the latter when two calls race.
+ */
+export async function reverseEntry(entryId: string, actor: FinanceActor): Promise<IQardIouEntry> {
+  if (!entryId || !Types.ObjectId.isValid(entryId)) throw new FinanceError("এন্ট্রি বৈধ নয়");
+  const original = await QardIouEntry.findById(entryId);
+  if (!original) throw new FinanceError("এন্ট্রি পাওয়া যায়নি");
+  if (original.reversesEntryId != null) throw new FinanceError("একটি উল্টো এন্ট্রি আবার বাতিল করা যায় না");
+  const done = "এই এন্ট্রি ইতিমধ্যে বাতিল করা হয়েছে";
+  if (await QardIouEntry.findOne({ reversesEntryId: original._id }).lean()) throw new FinanceError(done);
+  let row: IQardIouEntry;
+  try {
+    row = await QardIouEntry.create({
+      partyId: original.partyId,
+      type: original.type,
+      direction: original.direction,
+      amount: original.amount,
+      date: original.date,
+      mode: original.mode,
+      note: `Reversal of ${original._id.toString()}`,
+      // Imported: keep where it came from, NOT the line key (that stays with the original).
+      source: original.source && original.source.system !== "APP"
+        ? { system: original.source.system, ledger: original.source.ledger ?? null, branch: original.source.branch ?? null, batchId: original.source.batchId ?? null }
+        : undefined,
+      reversesEntryId: original._id,
+      enteredByUserId: actor.userId,
+    });
+  } catch (err) {
+    if ((err as { code?: number }).code === 11000) throw new FinanceError(done);
+    throw err;
+  }
+  await writeAudit({
+    eventKind: "QARD_IOU_ENTRY_RECORDED",
+    actorId: actor.userId,
+    actorRole: actor.role,
+    targetId: row._id,
+    targetKind: "QardIouEntry",
+    meta: { reversesEntryId: original._id.toString(), partyId: String(original.partyId), type: row.type, direction: row.direction, amount: row.amount },
+  });
+  return row;
+}
+
+export interface DayQardRow {
+  entry: IQardIouEntry;
+  partyName: string | null;
+  enteredByName: string | null;
+  reversed: boolean;
+  imported: boolean;
+}
+
+/** One day's register entries, newest first, paged (D-#761). */
+export async function dayEntriesPage(dateKey: string, args: PageArgs): Promise<Page<DayQardRow>> {
+  const from = new Date(`${dateKey}T00:00:00.000Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || Number.isNaN(from.getTime())) throw new FinanceError(`তারিখ বৈধ নয়: ${dateKey}`);
+  return queryPage<IQardIouEntry, DayQardRow>(
+    QardIouEntry,
+    { date: { $gte: from, $lte: new Date(`${dateKey}T23:59:59.999Z`) } },
+    { createdAt: -1, _id: -1 },
+    args,
+    async (rows) => {
+      const [reversals, parties, users] = await Promise.all([
+        QardIouEntry.find({ reversesEntryId: { $in: rows.map((r) => r._id) } }).select("reversesEntryId").lean(),
+        FinanceParty.find({ _id: { $in: rows.map((r) => r.partyId) } }).select("name nameBn").lean(),
+        User.find({ _id: { $in: rows.map((r) => r.enteredByUserId) } }).select("name").lean(),
+      ]);
+      const reversed = new Set(reversals.map((r) => String(r.reversesEntryId)));
+      const partyOf = new Map(parties.map((x) => [String(x._id), x.nameBn || x.name]));
+      const userOf = new Map(users.map((x) => [String(x._id), x.name]));
+      return rows.map((entry) => ({
+        entry,
+        partyName: partyOf.get(String(entry.partyId)) ?? null,
+        enteredByName: userOf.get(String(entry.enteredByUserId)) ?? null,
+        reversed: reversed.has(String(entry._id)),
+        imported: !!entry.source && entry.source.system !== "APP",
+      }));
+    },
+  );
 }

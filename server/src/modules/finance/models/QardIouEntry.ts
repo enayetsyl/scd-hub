@@ -74,5 +74,10 @@ const QardIouEntrySchema = new Schema<IQardIouEntry>(
 QardIouEntrySchema.index(EXIMUS_SOURCE_INDEX, EXIMUS_SOURCE_INDEX_OPTS);
 QardIouEntrySchema.index({ partyId: 1, date: -1 });
 QardIouEntrySchema.index({ date: 1 });
+// An entry can be reversed ONCE, also when two undo calls arrive at once.
+QardIouEntrySchema.index(
+  { reversesEntryId: 1 },
+  { unique: true, partialFilterExpression: { reversesEntryId: { $type: "objectId" } }, name: "reverses_entry_once" },
+);
 
 export const QardIouEntry = model<IQardIouEntry>("QardIouEntry", QardIouEntrySchema);

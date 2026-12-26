@@ -23,6 +23,7 @@ import {
   money,
 } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
+import { parseAmount } from "../../lib/financeInput";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
 
@@ -76,12 +77,14 @@ export default function BudgetScreen(): React.ReactElement {
     setError(null);
     setOk(null);
     if (!academicYearId.trim() || !kind || !head || !annualAmount.trim()) return setError(STR.errGeneric);
+    const parsed = parseAmount(annualAmount);
+    if (parsed === null || Number.isNaN(parsed)) return setError(STR.finBadAmount);
     setBusy(true);
     const res = await setLine({
       academicYearId: academicYearId.trim(),
       head,
       kind,
-      annualAmount: Number(annualAmount),
+      annualAmount: parsed,
       note: note.trim() || null,
     });
     setBusy(false);

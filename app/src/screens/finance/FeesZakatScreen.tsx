@@ -1,7 +1,7 @@
 /**
  * FeesZakatScreen (FIN-2B, finance:manage) — third-party fee support (zakat/providers):
  * list/create providers, set a per-head coverage allocation for a student, view a
- * provider statement, chase a student's guardian fee due (showing the wa.me link), and
+ * provider statement, chase a student's guardian fee due (only while the server switch is on), and
  * read a child's fee history. Every action is re-gated server-side (Bangla deny inline).
  */
 import React, { useState } from "react";
@@ -14,11 +14,13 @@ import {
   SET_FEE_SUPPORT_ALLOCATION,
   FINANCE_PROVIDER_STATEMENT_QUERY,
   CHASE_FEE_DUE,
+  FINANCE_FEE_REMINDER_ON_QUERY,
   STUDENT_FEE_HISTORY_QUERY,
   type FeeCoverageInput,
 } from "../../graphql/finance";
 import { Screen, Card, Body, Muted, Button, Field, Select, Row, Notice, Divider, Loader } from "../../components/ui";
 import { DateField } from "../../components/DateField";
+import { FinanceStudentSelect } from "../../components/selects";
 import { Pager } from "../../components/Pager";
 import { usePagedRows } from "../../lib/paging";
 import {
@@ -29,6 +31,7 @@ import {
   money,
 } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
+import { parseAmount } from "../../lib/financeInput";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
 
@@ -61,6 +64,9 @@ export default function FeesZakatScreen(): React.ReactElement {
   const [chaseResult, setChaseResult] = useState<{ guardianDue: number; waLink: string | null; unreachable: boolean } | null>(null);
   // History
   const [historyStudentId, setHistoryStudentId] = useState("");
+  // The reminder card shows only while the server switch is on (default off).
+  const [reminderQ] = useQuery({ query: FINANCE_FEE_REMINDER_ON_QUERY, variables: {}, pause: !can("finance_ledger:remind") });
+  const reminderOn = reminderQ.data?.financeFeeReminderOn === true;
 
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
@@ -104,14 +110,15 @@ export default function FeesZakatScreen(): React.ReactElement {
   async function onSetAllocation(): Promise<void> {
     setError(null);
     setOk(null);
-    if (!allocStudentId.trim() || !allocProviderId || !effectiveDate.trim()) return setError(STR.errGeneric);
+    if (!allocStudentId || !allocProviderId || !effectiveDate.trim()) return setError(STR.errGeneric);
     const cov: FeeCoverageInput[] = coverage
       .filter((r) => r.head && r.type)
-      .map((r) => ({ head: r.head as string, type: r.type as string, amount: r.amount.trim() ? Number(r.amount) : null }));
+      .map((r) => ({ head: r.head as string, type: r.type as string, amount: parseAmount(r.amount) }));
     if (cov.length === 0) return setError(STR.errGeneric);
+    if (cov.some((c) => Number.isNaN(c.amount))) return setError(STR.finBadAmount);
     setBusy(true);
     const res = await setAllocation({
-      studentId: allocStudentId.trim(),
+      studentId: allocStudentId,
       providerId: allocProviderId,
       coverage: cov,
       effectiveDate: effectiveDate.trim(),
@@ -126,9 +133,9 @@ export default function FeesZakatScreen(): React.ReactElement {
     setError(null);
     setOk(null);
     setChaseResult(null);
-    if (!chaseStudentId.trim()) return setError(STR.errGeneric);
+    if (!chaseStudentId) return setError(STR.errGeneric);
     setBusy(true);
-    const res = await chase({ studentId: chaseStudentId.trim() });
+    const res = await chase({ studentId: chaseStudentId });
     setBusy(false);
     if (res.error) return setError(friendlyError(res.error));
     if (res.data) {
@@ -167,7 +174,7 @@ export default function FeesZakatScreen(): React.ReactElement {
         {/* Allocation */}
         <Card>
           <Body style={{ fontWeight: "700" }}>{STR.finSetAllocation}</Body>
-          <Field label={STR.finStudentId} value={allocStudentId} onChangeText={setAllocStudentId} />
+          <FinanceStudentSelect label={STR.finStudent} value={allocStudentId} onChange={setAllocStudentId} />
           <Select label={STR.finProviderId} value={allocProviderId} options={providerOptions} onChange={setAllocProviderId} />
           <DateField label={STR.finEffectiveDate} value={effectiveDate} onChange={setEffectiveDate} />
           {coverage.map((r, i) => (
@@ -213,27 +220,31 @@ export default function FeesZakatScreen(): React.ReactElement {
         </Card>
 
         {/* Chase fee due */}
-        <Card>
-          <Body style={{ fontWeight: "700" }}>{STR.finChaseFeeDue}</Body>
-          <Field label={STR.finStudentId} value={chaseStudentId} onChangeText={setChaseStudentId} />
-          {can("finance_ledger:remind") ? (
-            <Button title={STR.finChase} onPress={onChase} loading={busy} disabled={busy} />
-          ) : null}
-          {chaseResult ? (
-            <View style={{ marginTop: space(2) }}>
-              <Row label={STR.finGuardianDue} value={money(chaseResult.guardianDue)} />
-              {chaseResult.waLink ? <Row label={STR.finWaLink} value={chaseResult.waLink} /> : null}
-              {chaseResult.unreachable ? <Muted>{STR.finUnreachableWa}</Muted> : null}
-            </View>
-          ) : null}
-        </Card>
+        {reminderOn ? (
+          <Card>
+            <Body style={{ fontWeight: "700" }}>{STR.finChaseFeeDue}</Body>
+            <FinanceStudentSelect label={STR.finStudent} value={chaseStudentId} onChange={setChaseStudentId} />
+            {can("finance_ledger:remind") ? (
+              <Button title={STR.finChase} onPress={onChase} loading={busy} disabled={busy} />
+            ) : null}
+            {chaseResult ? (
+              <View style={{ marginTop: space(2) }}>
+                <Row label={STR.finGuardianDue} value={money(chaseResult.guardianDue)} />
+                {chaseResult.waLink ? <Row label={STR.finWaLink} value={chaseResult.waLink} /> : null}
+                {chaseResult.unreachable ? <Muted>{STR.finUnreachableWa}</Muted> : null}
+              </View>
+            ) : null}
+          </Card>
+        ) : null}
 
         {/* Student fee history */}
         <Card>
           <Body style={{ fontWeight: "700" }}>{STR.finFeeHistory}</Body>
-          <Field label={STR.finStudentId} value={historyStudentId} onChangeText={setHistoryStudentId} />
+          <FinanceStudentSelect label={STR.finStudent} value={historyStudentId} onChange={setHistoryStudentId} />
           {historyQ.fetching ? (
             <Loader label={STR.loading} />
+          ) : historyQ.error ? (
+            <Muted style={{ marginTop: space(2) }}>{friendlyError(historyQ.error)}</Muted>
           ) : historyStudentId && history.length === 0 ? (
             <Muted style={{ marginTop: space(2) }}>{STR.finNone}</Muted>
           ) : (

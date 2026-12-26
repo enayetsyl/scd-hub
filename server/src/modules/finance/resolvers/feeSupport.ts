@@ -10,7 +10,7 @@
 import { builder } from "../../../schema";
 import type { AppContext } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
-import { FinanceError, type FinanceActor } from "../services/FinanceLedgerService";
+import { FinanceError, assertNotAfterToday, type FinanceActor } from "../services/FinanceLedgerService";
 import {
   createFeeProvider,
   listFeeProviders,
@@ -18,6 +18,7 @@ import {
   recordProviderReceipt,
   providerStatement,
   chaseFeeDue,
+  feeReminderOn,
   type ProviderStatement,
   type FeeDueChaseOutcome,
 } from "../services/FeeSupportService";
@@ -184,7 +185,7 @@ builder.mutationField("recordProviderReceipt", (t) =>
       note: t.arg.string({ required: false }),
     },
     resolve: (_root, args, ctx) =>
-      recordProviderReceipt({ providerId: args.providerId, amount: args.amount, date: parseDate(args.date), mode: args.mode, note: args.note ?? null }, actorOf(ctx)),
+      recordProviderReceipt({ providerId: args.providerId, amount: args.amount, date: assertNotAfterToday(parseDate(args.date)), mode: args.mode, note: args.note ?? null }, actorOf(ctx)),
   }),
 );
 
@@ -195,7 +196,7 @@ builder.mutationField("chaseFeeDue", (t) =>
     description:
       "Run the guardian fee-due chase for a student — wa.me for the family + inbox/push for login-enabled " +
       "guardians (FINANCE_FEE_DUE). Returns null when the student has no outstanding due. Requires finance_ledger:remind. " +
-      "Audited FINANCE_FEE_DUE_CHASED.",
+      "Audited FINANCE_FEE_DUE_CHASED. Refused while the server switch is off (the default).",
     authScopes: { hasPermission: "finance_ledger:remind" },
     args: {
       studentId: t.arg.string({ required: true }),
@@ -206,6 +207,14 @@ builder.mutationField("chaseFeeDue", (t) =>
 );
 
 // --- Reads (finance:manage) -------------------------------------------------
+
+builder.queryField("financeFeeReminderOn", (t) =>
+  t.boolean({
+    description: "Is the guardian fee-due reminder switched on (server switch, default off)? Requires finance_ledger:remind.",
+    authScopes: { hasPermission: "finance_ledger:remind" },
+    resolve: () => feeReminderOn(),
+  }),
+);
 
 builder.queryField("feeProviders", (t) =>
   t.field({

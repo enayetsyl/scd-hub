@@ -995,3 +995,82 @@ export const POST_SALARY_FROM_RUN = gql<
     postSalaryFromRun(runId: $runId, mode: $mode, date: $date, amount: $amount, note: $note)
   }
 `;
+
+// ---------------------------------------------------------------------------
+// The student picker, one day's entries + undo, the guardian-reminder switch
+// ---------------------------------------------------------------------------
+
+export interface FinanceStudentT {
+  id: string;
+  schoolId: string;
+  name: string;
+  nameBn: string | null;
+  classNameBn: string | null;
+  active: boolean;
+}
+
+export const FINANCE_STUDENTS_QUERY = gql<{ financeStudents: FinanceStudentT[] }, NoVars>`
+  query FinanceStudents {
+    financeStudents { id schoolId name nameBn classNameBn active }
+  }
+`;
+
+export interface FinanceDayPostingT {
+  posting: FinancePostingT;
+  studentName: string | null;
+  studentSchoolId: string | null;
+  enteredByName: string | null;
+  reversed: boolean;
+  imported: boolean;
+  salaryLinked: boolean;
+}
+
+export const FINANCE_DAY_POSTINGS_QUERY = gql<
+  { financeDayPostingsPage: { rows: FinanceDayPostingT[]; total: number; page: number; pageSize: number } },
+  { date: string; page: number; pageSize: number }
+>`
+  query FinanceDayPostings($date: String!, $page: Int, $pageSize: Int) {
+    financeDayPostingsPage(date: $date, page: $page, pageSize: $pageSize) {
+      total page pageSize
+      rows {
+        posting { ${POSTING_FIELDS} }
+        studentName studentSchoolId enteredByName reversed imported salaryLinked
+      }
+    }
+  }
+`;
+
+export const FINANCE_FEE_REMINDER_ON_QUERY = gql<{ financeFeeReminderOn: boolean }, NoVars>`
+  query FinanceFeeReminderOn {
+    financeFeeReminderOn
+  }
+`;
+
+export interface QardIouDayEntryT {
+  entry: QardIouEntryT;
+  partyName: string | null;
+  enteredByName: string | null;
+  reversed: boolean;
+  imported: boolean;
+}
+
+export const QARD_IOU_DAY_ENTRIES_QUERY = gql<
+  { qardIouDayEntriesPage: { rows: QardIouDayEntryT[]; total: number; page: number; pageSize: number } },
+  { date: string; page: number; pageSize: number }
+>`
+  query QardIouDayEntries($date: String!, $page: Int, $pageSize: Int) {
+    qardIouDayEntriesPage(date: $date, page: $page, pageSize: $pageSize) {
+      total page pageSize
+      rows {
+        entry { ${QARD_IOU_ENTRY_FIELDS} }
+        partyName enteredByName reversed imported
+      }
+    }
+  }
+`;
+
+export const REVERSE_QARD_IOU_ENTRY = gql<{ reverseQardIouEntry: QardIouEntryT }, { entryId: string }>`
+  mutation ReverseQardIouEntry($entryId: String!) {
+    reverseQardIouEntry(entryId: $entryId) { ${QARD_IOU_ENTRY_FIELDS} }
+  }
+`;

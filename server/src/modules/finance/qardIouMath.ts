@@ -12,6 +12,7 @@
 import type { LedgerEffect } from "./postingMath";
 
 export interface QardEntryLike {
+  id?: string;
   type: string; // QARD_E_HASANA | IOU
   direction: string; // NEW_DISBURSEMENT | REPAYMENT_RECEIVED | ADJUSTMENT
   amount: number;
@@ -127,8 +128,10 @@ export function overdueList(entries: readonly QardEntryLike[], asOf: Date): Over
   const cutoff = asOf.getTime();
   // Group disbursement due dates by party+type.
   const oldestDue = new Map<string, Date>();
+  // A reversed disbursement was never owed: its due date must not count.
+  const reversed = new Set(entries.filter((e) => e.reversesEntryId != null).map((e) => String(e.reversesEntryId)));
   for (const e of entries) {
-    if (e.reversesEntryId != null) continue;
+    if (e.reversesEntryId != null || (e.id && reversed.has(e.id))) continue;
     if (e.direction !== "NEW_DISBURSEMENT" || !e.dueDate) continue;
     if (e.dueDate.getTime() > cutoff) continue; // not yet due
     const key = `${e.partyId}|${e.type}`;
