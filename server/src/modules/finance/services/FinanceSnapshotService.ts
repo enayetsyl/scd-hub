@@ -35,13 +35,13 @@ import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { linkSalaryPostings, monthStart, salaryRemainder } from "./SalaryLinkService";
 import { SalaryRunLock } from "../models/SalaryRunLock";
 import { SalaryPostingLink } from "../models/SalaryPostingLink";
+import { requireFinanceStudent } from "./FinanceStudentService";
 import { Types } from "mongoose";
 
 const MODE_SET = new Set<string>(FINANCE_PAYMENT_MODES);
 const FEE_HEAD_SET = new Set<string>(FINANCE_STUDENT_FEE_HEADS);
 const INCOME_HEAD_SET = new Set<string>(FINANCE_INCOME_HEADS);
 const EXPENSE_HEAD_SET = new Set<string>(FINANCE_EXPENSE_HEADS);
-const LEDGER_SET = new Set<string>(LEDGER_KINDS);
 /** All 5 ledgers flow into the snapshot — Cash/Bank/Online (FIN-2A) + the Qard/IOU
  *  control ledgers (FIN-3, D-#233 — control balances flow into the same daily snapshot). */
 const SNAPSHOT_LEDGERS = LEDGER_KINDS;
@@ -141,8 +141,11 @@ function buildPostingDoc(input: RecordPostingInput, actor: FinanceActor): Record
       return { ...base, expenseHead: input.expenseHead, amount: input.amount };
     }
     case "TRANSFER": {
-      if (!input.toLedger || !LEDGER_SET.has(input.toLedger)) {
-        throw new FinanceError(`অজানা গন্তব্য লেজার: ${input.toLedger}`);
+      // Money moves between Cash/Bank/Online only. The Qard/IOU control ledgers carry a person on
+      // every line, so they move through the register, never through a transfer (`mode` is already
+      // limited to the three above).
+      if (!input.toLedger || !MODE_SET.has(input.toLedger)) {
+        throw new FinanceError("স্থানান্তর শুধু নগদ, ব্যাংক ও অনলাইনের মধ্যে হয়; কর্জ বা IOU লিখুন ‘কর্জ ও IOU’ পাতায়");
       }
       if (input.toLedger === input.mode) {
         throw new FinanceError("উৎস ও গন্তব্য লেজার একই হতে পারে না");
@@ -180,6 +183,7 @@ export async function recordPosting(
   opts: { salaryRunId?: string | null } = {},
 ): Promise<IFinancePosting> {
   const doc = buildPostingDoc(input, actor);
+  if (input.kind === "FEE_COLLECTION") await requireFinanceStudent(input.studentId);
   const runId = opts.salaryRunId || null;
   if (!runId) return writePosting(doc, actor, null);
   // S5: a SALARY posting entered for a payroll run is linked to it at once (the sanctioned
@@ -310,13 +314,16 @@ async function flagSecondSalary(row: IFinancePosting, actorId: string, runId: st
 /**
  * Reverse a posting (J-FIN2-2): append a NEW posting that copies the original's shape +
  * date and negates its effect (`reversesPostingId`). The original is never edited/deleted.
- * Guards: the target must exist, not itself be a reversal, and not already be reversed.
+ * Guards: the target must exist, not itself be a reversal, and not already be reversed (the unique
+ * index `reverses_posting_once` holds that last one when two calls race).
+ * The reversal carries the ORIGINAL's date, so that day's in/out/closing come right.
  * Audited FINANCE_POSTING_REVERSED.
  */
 export async function reversePosting(
   postingId: string,
   actor: FinanceActor,
 ): Promise<IFinancePosting> {
+  if (!postingId || !Types.ObjectId.isValid(postingId)) throw new FinanceError("পোস্টিং বৈধ নয়");
   const original = await FinancePosting.findById(postingId);
   if (!original) throw new FinanceError("পোস্টিং পাওয়া যায়নি");
   if (original.reversesPostingId != null) {
@@ -325,7 +332,7 @@ export async function reversePosting(
   const already = await FinancePosting.findOne({ reversesPostingId: original._id }).lean();
   if (already) throw new FinanceError("এই পোস্টিং ইতিমধ্যে রিভার্স করা হয়েছে");
 
-  const reversal = await FinancePosting.create({
+  const reversalDoc = {
     date: original.date,
     kind: original.kind,
     mode: original.mode,
@@ -346,7 +353,14 @@ export async function reversePosting(
       : undefined,
     reversesPostingId: original._id,
     enteredByUserId: actor.userId,
-  });
+  };
+  let reversal: IFinancePosting;
+  try {
+    reversal = await FinancePosting.create(reversalDoc);
+  } catch (err) {
+    if ((err as { code?: number }).code === 11000) throw new FinanceError("এই পোস্টিং ইতিমধ্যে রিভার্স করা হয়েছে");
+    throw err;
+  }
   // S2: a bank-statement line that was matched to this posting goes back to UNMATCHED (with a note).
   await releaseLinesForReversedPosting(original._id.toString());
   // S3: an online receipt that was settled (bank line or by hand) is released too.
@@ -498,5 +512,6 @@ export async function monthToDate(month: string): Promise<MonthToDate> {
 
 /** That child's FEE_COLLECTION postings, newest first (per-head history, J-FIN2-1). */
 export async function studentFeeHistory(studentId: string): Promise<IFinancePosting[]> {
+  await requireFinanceStudent(studentId);
   return FinancePosting.find({ studentId, kind: "FEE_COLLECTION" }).sort({ date: -1, createdAt: -1 });
 }

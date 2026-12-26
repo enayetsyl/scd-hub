@@ -24,9 +24,17 @@ import { QardIouEntry } from "../models/QardIouEntry";
 import { sumLedgerDelta, type PostingLike } from "../postingMath";
 import { sumQardDelta, type QardEntryLike } from "../qardIouMath";
 import { writeAudit } from "../../platform/services/AuditService";
+import { dhakaDayKey } from "../../../lib/dhakaDay";
 
 /** A write-time rejection surfaced to the caller as a Bangla message (the "422" shape). */
 export class FinanceError extends Error {}
+
+/** An entry a person types is never dated after the school's today (Asia/Dhaka). Earlier days stay open.
+ *  Run by the resolvers, on what comes from a form; imports and derived writes do not pass here. */
+export function assertNotAfterToday(date: Date): Date {
+  if (dhakaDayKey(date) > dhakaDayKey(new Date())) throw new FinanceError("আজকের পরের তারিখে এন্ট্রি করা যাবে না");
+  return date;
+}
 
 export interface FinanceActor {
   userId: string;

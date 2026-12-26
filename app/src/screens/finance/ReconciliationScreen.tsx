@@ -15,6 +15,7 @@ import { usePageState, PAGE_SIZE } from "../../lib/paging";
 import { dateKey, addDaysKey } from "../../lib/dates";
 import { STR, money, reconSourceLabel } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
+import { parseAmount } from "../../lib/financeInput";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
 
@@ -70,13 +71,14 @@ export default function ReconciliationScreen(): React.ReactElement {
     const ex = [eximusCash, eximusBank, eximusOnline].map((v) => v.trim());
     const filled = ex.filter(Boolean).length;
     if (filled > 0 && filled < 3) return setError(STR.finEximusAllThree);
-    const exNums = ex.map(Number);
-    if (filled === 3 && exNums.some((n) => !Number.isFinite(n))) return setError(STR.errGeneric);
-    if (bankBal.trim() && !Number.isFinite(Number(bankBal))) return setError(STR.errGeneric);
+    // A balance may be negative (an overdrawn account).
+    const exNums = ex.map((v) => parseAmount(v, { signed: true }) as number);
+    const bank = parseAmount(bankBal, { signed: true });
+    if ((filled === 3 && exNums.some((n) => Number.isNaN(n))) || Number.isNaN(bank)) return setError(STR.finBadAmount);
     setBusy(true);
     const res = await record({
       date: date.trim(),
-      bankStatementBalance: bankBal.trim() ? Number(bankBal) : null, // blank → the server takes the uploaded statement's balance
+      bankStatementBalance: bank, // blank → the server takes the uploaded statement's balance
       eximusClosing: filled === 3 ? { CASH: exNums[0], BANK: exNums[1], ONLINE: exNums[2] } : null,
       note: note.trim() || null,
     });

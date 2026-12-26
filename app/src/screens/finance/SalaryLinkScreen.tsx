@@ -19,7 +19,9 @@ import {
   type SalaryPostingRowT,
 } from "../../graphql/finance";
 import { Screen, Card, Body, Muted, Button, Field, Row, Notice, Badge, Loader, ErrorBanner } from "../../components/ui";
-import { STR, money, bnNum } from "../../lib/labels";
+import { DateField } from "../../components/DateField";
+import { STR, money, bnNum, dhakaDateKey } from "../../lib/labels";
+import { isAfterToday, parseAmount } from "../../lib/financeInput";
 import { dateKey } from "../../lib/dates";
 import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
@@ -59,6 +61,8 @@ export default function SalaryLinkScreen(): React.ReactElement {
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<(typeof MODES)[number]>("BANK");
   const [amount, setAmount] = useState("");
+  // The day the salary money left (default today).
+  const [postDate, setPostDate] = useState(() => dhakaDateKey());
 
   const months = q.data?.financeSalaryYear ?? [];
   const canWrite = can("finance_ledger:create");
@@ -172,23 +176,19 @@ export default function SalaryLinkScreen(): React.ReactElement {
                       <Button key={x} title={x} variant={mode === x ? "primary" : "secondary"} onPress={() => setMode(x)} />
                     ))}
                   </View>
+                  <DateField label={STR.finDate} value={postDate} onChange={setPostDate} max={dhakaDateKey()} />
                   <Field label={STR.finSalPostAmount} value={amount} onChangeText={setAmount} keyboardType="number-pad" />
                   <Button
                     title={STR.finSalPost}
                     loading={busy}
                     disabled={busy}
-                    onPress={() =>
-                      run(
-                        () =>
-                          post({
-                            runId: m.run!.id,
-                            mode,
-                            date: dateKey(),
-                            amount: amount.trim() ? Number(amount) : null,
-                          }),
-                        STR.finSalPosted,
-                      )
-                    }
+                    onPress={() => {
+                      const parsed = parseAmount(amount);
+                      setOk(null);
+                      if (Number.isNaN(parsed)) return setError(STR.finBadAmount);
+                      if (isAfterToday(postDate, dhakaDateKey())) return setError(STR.finFutureDate);
+                      void run(() => post({ runId: m.run!.id, mode, date: postDate, amount: parsed }), STR.finSalPosted);
+                    }}
                   />
                 </View>
               ) : null}

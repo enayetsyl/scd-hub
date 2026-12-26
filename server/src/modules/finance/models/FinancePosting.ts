@@ -111,5 +111,10 @@ FinancePostingSchema.index(EXIMUS_SOURCE_INDEX, EXIMUS_SOURCE_INDEX_OPTS);
 // The snapshot/month reads scan by date; the per-child history keys off studentId.
 FinancePostingSchema.index({ date: 1 });
 FinancePostingSchema.index({ studentId: 1, date: -1 });
+// A posting can be reversed ONCE — the database refuses the second of two undo calls made at once.
+FinancePostingSchema.index(
+  { reversesPostingId: 1 },
+  { unique: true, partialFilterExpression: { reversesPostingId: { $type: "objectId" } }, name: "reverses_posting_once" },
+);
 
 export const FinancePosting = model<IFinancePosting>("FinancePosting", FinancePostingSchema);

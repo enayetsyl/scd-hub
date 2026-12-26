@@ -59,7 +59,8 @@ function makeModel(store: Row[], prefix: string) {
   return {
     create: (doc: Record<string, unknown>) => {
       const seq = ++mockSeq;
-      const row: Row = { ...doc, _id: { toString: () => `${prefix}-${seq}` }, createdAt: new Date(Date.now() + seq) };
+      // ids in ObjectId form: the service refuses a posting id that is not one.
+      const row: Row = { ...doc, _id: { toString: () => (prefix === "fp" ? seq.toString(16).padStart(24, "0") : `${prefix}-${seq}`) }, createdAt: new Date(Date.now() + seq) };
       store.push(row);
       return Promise.resolve(row);
     },
@@ -80,6 +81,14 @@ jest.mock("../modules/staff-mistakes/services/StaffMistakeNoteService", () => ({
 // The bank-statement release on reversal (S2) is covered on a real Mongo in bankStatementService.test.ts.
 jest.mock("../modules/finance/services/BankStatementService", () => ({
   releaseLinesForReversedPosting: jest.fn().mockResolvedValue(0),
+}));
+// The student-id check is covered on a real Mongo in financeEntryFixes.test.ts; "s1" is a stand-in here.
+jest.mock("../modules/finance/services/FinanceStudentService", () => ({
+  requireFinanceStudent: jest.fn().mockResolvedValue(undefined),
+}));
+// The online-settlement release on reversal (S3) is covered on a real Mongo in onlineSettlement.test.ts.
+jest.mock("../modules/finance/services/OnlineSettlementService", () => ({
+  releaseOnlineForReversedReceipt: jest.fn().mockResolvedValue(0),
 }));
 jest.mock("../modules/finance/models/FinancePosting", () => ({
   FinancePosting: makeModel(mockPostings, "fp"),

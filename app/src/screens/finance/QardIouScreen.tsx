@@ -22,6 +22,7 @@ import {
 } from "../../graphql/finance";
 import { Screen, Card, Body, Muted, Button, Field, Select, Row, Notice, Divider, Loader } from "../../components/ui";
 import { DateField } from "../../components/DateField";
+import QardDayEntries from "./QardDayEntries";
 import {
   STR,
   financePartyKindLabel,
@@ -30,7 +31,9 @@ import {
   financeModeLabel,
   bnNum,
   money,
+  dhakaDateKey,
 } from "../../lib/labels";
+import { isAfterToday, parseAmount } from "../../lib/financeInput";
 import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
@@ -54,7 +57,9 @@ export default function QardIouScreen(): React.ReactElement {
   const [type, setType] = useState<string | null>(null);
   const [direction, setDirection] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
-  const [date, setDate] = useState("");
+  const [date, setDate] = useState(() => dhakaDateKey());
+  // Bumped after a save so the day's list reloads.
+  const [saved, setSaved] = useState(0);
   const [mode, setMode] = useState<string | null>(null);
   const [dueDate, setDueDate] = useState("");
   const [note, setNote] = useState("");
@@ -103,12 +108,16 @@ export default function QardIouScreen(): React.ReactElement {
     // mode is non-null server-side — it used to go as null and the document was
     // rejected wholesale, so the entry never saved (2026-08-03).
     if (!partyId || !type || !direction || !amount.trim() || !date.trim() || !mode) return setError(STR.errGeneric);
+    // An adjustment may be negative (a write-off).
+    const parsed = parseAmount(amount, { signed: direction === "ADJUSTMENT" });
+    if (parsed === null || Number.isNaN(parsed)) return setError(STR.finBadAmount);
+    if (isAfterToday(date.trim(), dhakaDateKey())) return setError(STR.finFutureDate);
     setBusy(true);
     const res = await recordEntry({
       partyId,
       type,
       direction,
-      amount: Number(amount),
+      amount: parsed,
       date: date.trim(),
       mode,
       dueDate: dueDate.trim() || null,
@@ -117,8 +126,14 @@ export default function QardIouScreen(): React.ReactElement {
     setBusy(false);
     if (res.error) return setError(friendlyError(res.error));
     setOk(STR.finEntryRecorded);
+    // Everything of this entry goes (date and ledger stay), so a second tap cannot save it twice.
+    setPartyId(null);
+    setType(null);
+    setDirection(null);
     setAmount("");
+    setDueDate("");
     setNote("");
+    setSaved((n) => n + 1);
   }
 
   const partyOptions = parties.map((p) => ({ label: `${p.nameBn || p.name} · ${financePartyKindLabel(p.kind)}`, value: p.id }));
@@ -171,7 +186,7 @@ export default function QardIouScreen(): React.ReactElement {
             onChange={setDirection}
           />
           <Field label={STR.finAmount} value={amount} onChangeText={setAmount} keyboardType="number-pad" />
-          <DateField label={STR.finDate} value={date} onChange={setDate} />
+          <DateField label={STR.finDate} value={date} onChange={setDate} max={dhakaDateKey()} />
           <Select
             label={STR.finMode}
             value={mode}
@@ -184,6 +199,8 @@ export default function QardIouScreen(): React.ReactElement {
             <Button title={STR.finRegisterEntry} onPress={onRecordEntry} loading={busy} disabled={busy} />
           ) : null}
         </Card>
+
+        {can("qard:view") ? <QardDayEntries date={date} reloadKey={saved} /> : null}
 
         {/* Party outstanding */}
         <Card>
