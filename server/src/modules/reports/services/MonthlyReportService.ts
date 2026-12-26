@@ -161,8 +161,6 @@ export function reportedFigures(s: MonthlySnapshot): Record<string, string | num
     "concerns.positive": m.concerns.positive,
     "library.taken": m.library.taken,
     "library.overdue": m.library.overdue,
-    "fees.paidTotal": m.fees.paidTotal,
-    "fees.paidYearToDate": m.fees.paidYearToDate,
   };
   for (const [k, t] of Object.entries(s.trends)) out[`trend.${k}`] = t.state;
   // Null rather than "" when nothing is flagged, so the change log reads
@@ -185,7 +183,18 @@ export function reportedFigures(s: MonthlySnapshot): Record<string, string | num
  * `reportedFigures` happens to build its object in.
  */
 export function figuresHashOf(s: MonthlySnapshot): string {
-  const figures = reportedFigures(s);
+  return hashFigures(reportedFigures(s));
+}
+
+/** PURE. The hash as it was while the two fee totals were printed figures. A comment file exported
+ *  then is still valid for the same stored numbers, so the import accepts either. */
+export function legacyFiguresHashOf(s: MonthlySnapshot): string | null {
+  const fees = s.metrics.fees;
+  if (!fees) return null;
+  return hashFigures({ ...reportedFigures(s), "fees.paidTotal": fees.paidTotal, "fees.paidYearToDate": fees.paidYearToDate });
+}
+
+function hashFigures(figures: Record<string, string | number | null>): string {
   const canonical = Object.keys(figures)
     .sort()
     .map((k) => `${k}=${figures[k] ?? ""}`)

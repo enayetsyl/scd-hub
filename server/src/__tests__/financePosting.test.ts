@@ -91,7 +91,8 @@ jest.mock("../modules/finance/services/OnlineSettlementService", () => ({
   releaseOnlineForReversedReceipt: jest.fn().mockResolvedValue(0),
 }));
 jest.mock("../modules/finance/models/FinancePosting", () => ({
-  FinancePosting: makeModel(mockPostings, "fp"),
+  // An undo also gives the form key back (updateOne); these rows carry none.
+  FinancePosting: Object.assign(makeModel(mockPostings, "fp"), { updateOne: () => Promise.resolve({}) }),
 }));
 jest.mock("../modules/finance/models/LedgerOpeningBalance", () => ({
   LedgerOpeningBalance: makeModel(mockOpenings, "ob"),

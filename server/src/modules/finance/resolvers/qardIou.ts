@@ -134,6 +134,7 @@ builder.mutationField("recordQardIouEntry", (t) =>
       schedule: t.arg({ type: [ScheduleInputRef], required: false }),
       note: t.arg.string({ required: false }),
       reversesEntryId: t.arg.string({ required: false }),
+      clientKey: t.arg.string({ required: false }),
     },
     resolve: (_root, args, ctx) =>
       recordEntry(
@@ -148,6 +149,7 @@ builder.mutationField("recordQardIouEntry", (t) =>
           schedule: args.schedule ? args.schedule.map((s) => ({ dueDate: parseDate(s.dueDate), amount: s.amount })) : undefined,
           note: args.note ?? null,
           reversesEntryId: args.reversesEntryId ?? null,
+          clientKey: args.clientKey ?? null,
         },
         actorOf(ctx),
       ),

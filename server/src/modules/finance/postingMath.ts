@@ -78,10 +78,13 @@ export function dayInOut(
   for (const p of postings) {
     const t = p.date.getTime();
     if (t < lo || t > hi) continue;
+    // A reversal takes money back off the side the original was on; it is not new money.
+    const sign = p.reversesPostingId != null ? -1 : 1;
     for (const e of postingEffects(p)) {
       if (e.ledger !== ledger) continue;
-      if (e.delta >= 0) moneyIn += e.delta;
-      else moneyOut += -e.delta;
+      const original = e.delta * sign;
+      if (original >= 0) moneyIn += original * sign;
+      else moneyOut -= original * sign;
     }
   }
   return { in: moneyIn, out: moneyOut };

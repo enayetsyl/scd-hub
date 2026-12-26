@@ -63,6 +63,8 @@ export interface IFinancePosting extends Document {
   reversesPostingId?: Types.ObjectId | null;
   /** Where the row came from (APP default; EXIMUS imports carry voucherNo/lineNo/batchId). */
   source?: IFinanceSource;
+  /** The form's own key, so a send repeated after a lost connection saves once. */
+  clientKey?: string;
   enteredByUserId: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -101,6 +103,7 @@ const FinancePostingSchema = new Schema<IFinancePosting>(
     salaryAdjustments: { type: [SalaryAdjustmentSchema], default: undefined },
     reversesPostingId: { type: Schema.Types.ObjectId, ref: "FinancePosting", default: null },
     source: { type: FinanceSourceSchema, default: () => ({ system: "APP" }) },
+    clientKey: { type: String },
     enteredByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },
   { timestamps: true },
@@ -115,6 +118,11 @@ FinancePostingSchema.index({ studentId: 1, date: -1 });
 FinancePostingSchema.index(
   { reversesPostingId: 1 },
   { unique: true, partialFilterExpression: { reversesPostingId: { $type: "objectId" } }, name: "reverses_posting_once" },
+);
+// One saved row per form key and person; rows without a key are not indexed.
+FinancePostingSchema.index(
+  { enteredByUserId: 1, clientKey: 1 },
+  { unique: true, partialFilterExpression: { clientKey: { $type: "string" } }, name: "client_key_once" },
 );
 
 export const FinancePosting = model<IFinancePosting>("FinancePosting", FinancePostingSchema);

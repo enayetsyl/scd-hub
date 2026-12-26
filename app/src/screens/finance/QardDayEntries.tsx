@@ -43,7 +43,8 @@ export default function QardDayEntries({ date, reloadKey }: { date: string; relo
     const ok = await confirmAction({
       title: STR.finUndoTitle,
       message: [what, row.partyName, row.imported ? STR.finUndoImportedNote : null, STR.finUndoNote].filter(Boolean).join("\n"),
-      confirmLabel: STR.finUndo,
+      confirmLabel: STR.finUndoYes,
+      cancelLabel: STR.finUndoKeep,
     });
     if (!ok) return;
     setBusyId(e.id);
@@ -70,7 +71,7 @@ export default function QardDayEntries({ date, reloadKey }: { date: string; relo
           const isReversal = !!e.reversesEntryId;
           return (
             <View key={e.id} style={{ marginTop: space(2) }}>
-              <Row label={`${qardIouDirectionLabel(e.direction)} · ${financeModeLabel(e.mode)}`} value={money(e.amount)} />
+              <Row label={`${qardIouDirectionLabel(e.direction)} · ${financeModeLabel(e.mode)}`} value={money(isReversal ? -e.amount : e.amount)} />
               <Body>{[qardIouTypeLabel(e.type), row.partyName].filter(Boolean).join(" · ")}</Body>
               {e.note && !isReversal ? <Muted>{e.note}</Muted> : null}
               {row.enteredByName ? <Muted>{`${STR.finEnteredBy}: ${row.enteredByName}`}</Muted> : null}

@@ -36,6 +36,7 @@ import { linkSalaryPostings, monthStart, salaryRemainder } from "./SalaryLinkSer
 import { SalaryRunLock } from "../models/SalaryRunLock";
 import { SalaryPostingLink } from "../models/SalaryPostingLink";
 import { requireFinanceStudent } from "./FinanceStudentService";
+import { cleanClientKey } from "../clientKey";
 import { Types } from "mongoose";
 
 const MODE_SET = new Set<string>(FINANCE_PAYMENT_MODES);
@@ -69,6 +70,7 @@ export interface RecordPostingInput {
   /** SALARY pre-fill base (HR net-payable total, D-#228). */
   salaryBaseAmount?: number | null;
   salaryAdjustments?: SalaryAdjustmentInput[];
+  clientKey?: string | null;
 }
 
 function assertPositive(amount: number, label = "পরিমাণ"): void {
@@ -94,6 +96,8 @@ function buildPostingDoc(input: RecordPostingInput, actor: FinanceActor): Record
     note: input.note ?? null,
     enteredByUserId: actor.userId,
   };
+  const clientKey = cleanClientKey(input.clientKey);
+  if (clientKey) base.clientKey = clientKey;
 
   switch (input.kind) {
     case "FEE_COLLECTION": {
@@ -129,6 +133,10 @@ function buildPostingDoc(input: RecordPostingInput, actor: FinanceActor): Record
         }
         const amount = input.salaryBaseAmount + adj.reduce((s, a) => s + a.amount, 0);
         assertPositive(amount, "বেতন পরিমাণ");
+        // A typed amount that the base would silently replace is refused.
+        if (adj.length === 0 && input.amount != null && input.amount !== amount) {
+          throw new FinanceError("‘পরিমাণ’ আর ‘বেতন ভিত্তি’ দুই রকম — যেকোনো একটি লিখুন, বা দুটো একই করুন");
+        }
         return {
           ...base,
           expenseHead: "SALARY",
@@ -182,6 +190,8 @@ export async function recordPosting(
   actor: FinanceActor,
   opts: { salaryRunId?: string | null } = {},
 ): Promise<IFinancePosting> {
+  const saved = await savedByClientKey(input.clientKey, actor);
+  if (saved) return saved;
   const doc = buildPostingDoc(input, actor);
   if (input.kind === "FEE_COLLECTION") await requireFinanceStudent(input.studentId);
   const runId = opts.salaryRunId || null;
@@ -203,8 +213,22 @@ export async function recordPosting(
   });
 }
 
+/** The posting this person already saved with this form key, if any. */
+async function savedByClientKey(key: string | null | undefined, actor: FinanceActor): Promise<IFinancePosting | null> {
+  const clientKey = cleanClientKey(key);
+  return clientKey ? FinancePosting.findOne({ enteredByUserId: actor.userId, clientKey }) : null;
+}
+
 async function writePosting(doc: ReturnType<typeof buildPostingDoc>, actor: FinanceActor, runId: string | null): Promise<IFinancePosting> {
-  const row = await FinancePosting.create(doc);
+  let row: IFinancePosting;
+  try {
+    row = await FinancePosting.create(doc);
+  } catch (err) {
+    // Two sends of one form at once: the index lets one in; the other gets that row.
+    const saved = (err as { code?: number }).code === 11000 ? await savedByClientKey(doc.clientKey as string | undefined, actor) : null;
+    if (saved) return saved;
+    throw err;
+  }
   await writeAudit({
     eventKind: "FINANCE_POSTING_RECORDED",
     actorId: actor.userId,
@@ -235,6 +259,7 @@ export interface PostSalaryFromRunInput {
   /** UTC midnight of the chosen YYYY-MM-DD day (D-#1724). */
   date: Date;
   note?: string | null;
+  clientKey?: string | null;
 }
 
 /**
@@ -245,6 +270,9 @@ export interface PostSalaryFromRunInput {
  */
 export async function postSalaryFromRun(input: PostSalaryFromRunInput, actor: FinanceActor): Promise<IFinancePosting> {
   if (!input.runId || !Types.ObjectId.isValid(input.runId)) throw new FinanceError("রান বৈধ নয়");
+  // Before the remainder check: a repeated send of a posted salary must not read as "nothing left".
+  const saved = await savedByClientKey(input.clientKey, actor);
+  if (saved) return saved;
   {
     const { run, remainder } = await salaryRemainder(input.runId);
     if (remainder <= 0) throw new FinanceError("এই রানের বেতন ইতিমধ্যে পুরো পোস্ট করা হয়েছে — বাকি নেই");
@@ -259,6 +287,7 @@ export async function postSalaryFromRun(input: PostSalaryFromRunInput, actor: Fi
         expenseHead: "SALARY",
         amount,
         note: input.note ?? `${run.monthKey}-এর বেতন (পেরোল রান)`,
+        clientKey: input.clientKey,
       },
       actor,
       { salaryRunId: input.runId },
@@ -361,6 +390,8 @@ export async function reversePosting(
     if ((err as { code?: number }).code === 11000) throw new FinanceError("এই পোস্টিং ইতিমধ্যে রিভার্স করা হয়েছে");
     throw err;
   }
+  // An undone entry gives its form key back, so sending the same form again saves a new entry.
+  await FinancePosting.updateOne({ _id: original._id }, { $unset: { clientKey: 1 } });
   // S2: a bank-statement line that was matched to this posting goes back to UNMATCHED (with a note).
   await releaseLinesForReversedPosting(original._id.toString());
   // S3: an online receipt that was settled (bank line or by hand) is released too.

@@ -17,8 +17,8 @@ import {
   FINANCE_EXPENSE_HEADS,
   FINANCE_STUDENT_FEE_HEADS,
 } from "@scd/shared";
-import { RECORD_FINANCE_POSTING, FINANCE_STUDENTS_QUERY, type FeeLineInput } from "../../graphql/finance";
-import { Screen, Card, Body, Button, Field, Select, Divider, Notice } from "../../components/ui";
+import { RECORD_FINANCE_POSTING, FINANCE_STUDENTS_QUERY } from "../../graphql/finance";
+import { Screen, Card, Body, Button, Field, Select, Divider, Notice, Row } from "../../components/ui";
 import { DateField } from "../../components/DateField";
 import { FinanceStudentSelect } from "../../components/selects";
 import DayEntries from "./DayEntries";
@@ -39,7 +39,7 @@ import { required } from "../../lib/validate";
 import { useToast } from "../../state/ToastContext";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
-import { emptyEntry, isAfterToday, makeSubmitLock, parseAmount, type EntryFields } from "../../lib/financeInput";
+import { emptyEntry, isAfterToday, makeKeyKeeper, makeSubmitLock, parseAmount, readFeeLines, type EntryFields } from "../../lib/financeInput";
 
 export default function DailyEntryScreen(): React.ReactElement {
   const { can } = useAuth();
@@ -63,6 +63,10 @@ export default function DailyEntryScreen(): React.ReactElement {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [lock] = useState(makeSubmitLock);
+  const [keys] = useState(makeKeyKeeper);
+  /** Set when the answer to a send never came back. */
+  const [lost, setLost] = useState(false);
+  const fees = readFeeLines(feeLines);
   const toast = useToast();
 
   function setFeeRow(i: number, patch: Partial<EntryFields["feeLines"][number]>): void {
@@ -87,32 +91,39 @@ export default function DailyEntryScreen(): React.ReactElement {
     if (firstErrorKey) return refuse(errors, errors[firstErrorKey]);
     if (isAfterToday(date.trim(), today)) return refuse({ date: STR.finFutureDate }, STR.finFutureDate);
 
-    const parsedAmount = parseAmount(amount);
-    const parsedBase = kind === "EXPENSE" ? parseAmount(salaryBase) : null;
-    const lines: FeeLineInput[] = feeLines
-      .filter((r) => r.head && r.amount.trim())
-      .map((r) => ({ head: r.head as string, amount: parseAmount(r.amount) ?? NaN }));
-    const bad = [parsedAmount, parsedBase, ...(kind === "FEE_COLLECTION" ? lines.map((l) => l.amount) : [])].some((n) => Number.isNaN(n));
-    if (bad) return refuse({}, STR.finBadAmount);
+    const isFee = kind === "FEE_COLLECTION";
+    const parsedAmount = isFee ? null : parseAmount(amount);
+    const parsedBase = kind === "EXPENSE" && expenseHead === "SALARY" ? parseAmount(salaryBase) : null;
+    if (Number.isNaN(parsedAmount) || Number.isNaN(parsedBase)) return refuse({}, STR.finBadAmount);
+    if (isFee && fees.problem) {
+      return refuse({}, { NO_HEAD: STR.finFeeLineNoHead, NO_AMOUNT: STR.finFeeLineNoAmount, BAD_AMOUNT: STR.finBadAmount }[fees.problem]);
+    }
+    if (parsedBase !== null && parsedAmount !== null && parsedBase !== parsedAmount) return refuse({}, STR.finSalaryMismatch);
 
-    setBusy(true);
-    setSavedText(null);
-    const res = await record({
+    const variables = {
       date: date.trim(),
       kind: kind!,
       mode: mode!,
       amount: parsedAmount,
       note: note.trim() || null,
-      studentId: kind === "FEE_COLLECTION" ? studentId || null : null,
-      feeLines: kind === "FEE_COLLECTION" ? lines : null,
+      studentId: isFee ? studentId || null : null,
+      feeLines: isFee ? fees.lines : null,
       incomeHead: kind === "OTHER_INCOME" ? incomeHead : null,
       expenseHead: kind === "EXPENSE" ? expenseHead : null,
       toLedger: kind === "TRANSFER" ? toLedger : null,
       salaryBaseAmount: parsedBase,
       salaryAdjustments: null,
-    });
+    };
+    setBusy(true);
+    setSavedText(null);
+    setLost(false);
+    const res = await record({ ...variables, clientKey: keys.keyFor(variables) });
     setBusy(false);
     if (res.error) {
+      if (res.error.networkError) {
+        setLost(true);
+        setSaved((n) => n + 1);
+      }
       toast.show(friendlyError(res.error), "danger");
       return;
     }
@@ -138,6 +149,7 @@ export default function DailyEntryScreen(): React.ReactElement {
       toast.show(STR.finRecorded, "ok");
       // UX-6 repeat-entry flow: date, kind and ledger stay; everything of THIS entry goes, so a
       // second tap cannot save the same money twice.
+      keys.saved();
       setEntry(emptyEntry());
       setSaved((n) => n + 1);
     }
@@ -147,6 +159,7 @@ export default function DailyEntryScreen(): React.ReactElement {
     <Screen padded={false}>
       <ScrollView contentContainerStyle={{ padding: space(4) }} keyboardShouldPersistTaps="handled">
         {savedText ? <Notice message={savedText} tone="ok" /> : null}
+        {lost ? <Notice message={STR.finSendLost} tone="warn" /> : null}
         <Card>
           <Body style={{ fontWeight: "700", marginBottom: space(2) }}>{STR.finDailyEntryTitle}</Body>
           <DateField label={STR.finDate} value={date} onChange={setDate} max={today} error={fieldErrors.date} />
@@ -157,7 +170,9 @@ export default function DailyEntryScreen(): React.ReactElement {
             onChange={setKind}
             placeholder={STR.finPickKind}
           />
-          <Field label={STR.finAmount} value={amount} onChangeText={(t) => set({ amount: t })} keyboardType="number-pad" />
+          {kind !== "FEE_COLLECTION" ? (
+            <Field label={STR.finAmount} value={amount} onChangeText={(t) => set({ amount: t })} keyboardType="number-pad" />
+          ) : null}
           <Select
             label={STR.finMode}
             value={mode}
@@ -182,6 +197,7 @@ export default function DailyEntryScreen(): React.ReactElement {
                 </View>
               ))}
               <Button title={STR.finAddFeeLine} variant="secondary" onPress={() => setEntry((e) => ({ ...e, feeLines: [...e.feeLines, { head: null, amount: "" }] }))} />
+              <Row label={STR.finFeeTotal} value={money(fees.total)} />
             </>
           ) : null}
 

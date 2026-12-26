@@ -64,7 +64,8 @@ export default function DayEntries({ date, reloadKey }: { date: string; reloadKe
       message: [what, e.salaryLinked ? STR.finUndoSalaryNote : null, e.imported ? STR.finUndoImportedNote : null, STR.finUndoNote]
         .filter(Boolean)
         .join("\n"),
-      confirmLabel: STR.finUndo,
+      confirmLabel: STR.finUndoYes,
+      cancelLabel: STR.finUndoKeep,
     });
     if (!ok) return;
     setBusyId(p.id);
@@ -97,7 +98,7 @@ export default function DayEntries({ date, reloadKey }: { date: string; reloadKe
           const student = [e.studentName, e.studentSchoolId].filter(Boolean).join(" · ");
           return (
             <View key={p.id} style={{ marginTop: space(2) }}>
-              <Row label={`${financePostingKindLabel(p.kind)} · ${where}`} value={money(p.amount)} />
+              <Row label={`${financePostingKindLabel(p.kind)} · ${where}`} value={money(isReversal ? -p.amount : p.amount)} />
               {head ? <Body>{head}</Body> : null}
               {student ? <Body>{student}</Body> : null}
               {/* A reversal's stored note is only the original's database id. */}

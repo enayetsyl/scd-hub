@@ -5,6 +5,7 @@
  */
 import React from "react";
 import { useQuery } from "urql";
+import { latinDigits } from "../lib/financeInput";
 import { Select } from "./ui";
 import {
   TEACHERS_QUERY,
@@ -255,6 +256,7 @@ export function FinanceStudentSelect({
       emptyText={STR.finNone}
       error={error ? friendlyError(error) : undefined}
       searchable
+      foldSearch={latinDigits}
     />
   );
 }

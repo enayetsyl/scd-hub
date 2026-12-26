@@ -17,6 +17,8 @@ import {
 import { FinanceParty, type IFinanceParty } from "../models/FinanceParty";
 import { QardIouEntry, type IQardIouEntry } from "../models/QardIouEntry";
 import { FinanceError, type FinanceActor } from "./FinanceLedgerService";
+import { endOfDhakaDay } from "../../../lib/dhakaDay";
+import { cleanClientKey } from "../clientKey";
 import {
   partyOutstanding as partyOutstandingPure,
   overdueList as overdueListPure,
@@ -87,6 +89,7 @@ export interface RecordEntryInput {
   schedule?: ScheduleInput[];
   note?: string | null;
   reversesEntryId?: string | null;
+  clientKey?: string | null;
 }
 
 /**
@@ -105,21 +108,34 @@ export async function recordEntry(input: RecordEntryInput, actor: FinanceActor):
   if (input.direction !== "ADJUSTMENT" && input.amount <= 0) {
     throw new FinanceError("প্রদান/ফেরতের পরিমাণ অবশ্যই ধনাত্মক");
   }
+  const clientKey = cleanClientKey(input.clientKey);
+  const saved = () => (clientKey ? QardIouEntry.findOne({ enteredByUserId: actor.userId, clientKey }) : null);
+  const earlier = await saved();
+  if (earlier) return earlier;
   const party = await FinanceParty.findById(input.partyId).lean();
   if (!party) throw new FinanceError("পক্ষ পাওয়া যায়নি");
 
-  const row = await QardIouEntry.create({
-    partyId: input.partyId,
-    type: input.type,
-    direction: input.direction,
-    amount: input.amount,
-    date: input.date,
-    mode: input.mode,
-    dueDate: input.dueDate ?? null,
-    schedule: input.schedule && input.schedule.length ? input.schedule : undefined,
-    note: input.note ?? null,
-    enteredByUserId: actor.userId,
-  });
+  let row: IQardIouEntry;
+  try {
+    row = await QardIouEntry.create({
+      ...(clientKey ? { clientKey } : {}),
+      partyId: input.partyId,
+      type: input.type,
+      direction: input.direction,
+      amount: input.amount,
+      date: input.date,
+      mode: input.mode,
+      dueDate: input.dueDate ?? null,
+      schedule: input.schedule && input.schedule.length ? input.schedule : undefined,
+      note: input.note ?? null,
+      enteredByUserId: actor.userId,
+    });
+  } catch (err) {
+    // Two sends of one form at once: the index lets one in; the other gets that row.
+    const other = (err as { code?: number }).code === 11000 ? await saved() : null;
+    if (other) return other;
+    throw err;
+  }
   await writeAudit({
     eventKind: "QARD_IOU_ENTRY_RECORDED",
     actorId: actor.userId,
@@ -157,7 +173,7 @@ export interface PartyOutstanding {
 }
 
 /** Per-party outstanding by type as of `asOf` (J-FIN3-1/2). */
-export async function partyOutstanding(partyId: string, asOf: Date = new Date()): Promise<PartyOutstanding[]> {
+export async function partyOutstanding(partyId: string, asOf: Date = endOfDhakaDay()): Promise<PartyOutstanding[]> {
   const entries = await loadEntries({ partyId: new Types.ObjectId(partyId) });
   return QARD_IOU_TYPES.map((type) => ({
     partyId,
@@ -167,7 +183,7 @@ export async function partyOutstanding(partyId: string, asOf: Date = new Date())
 }
 
 /** Parties past-due unpaid as of `asOf`, ranked by lateness (J-FIN3-3). */
-export async function overdueList(asOf: Date = new Date()): Promise<OverdueRow[]> {
+export async function overdueList(asOf: Date = endOfDhakaDay()): Promise<OverdueRow[]> {
   const entries = await loadEntries();
   return overdueListPure(entries, asOf);
 }
@@ -212,6 +228,8 @@ export async function reverseEntry(entryId: string, actor: FinanceActor): Promis
     if ((err as { code?: number }).code === 11000) throw new FinanceError(done);
     throw err;
   }
+  // An undone entry gives its form key back, so sending the same form again saves a new entry.
+  await QardIouEntry.updateOne({ _id: original._id }, { $unset: { clientKey: 1 } });
   await writeAudit({
     eventKind: "QARD_IOU_ENTRY_RECORDED",
     actorId: actor.userId,
