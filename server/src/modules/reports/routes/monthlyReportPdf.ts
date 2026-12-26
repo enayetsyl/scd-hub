@@ -24,7 +24,7 @@ import { Section } from "../../foundation/models/Section";
 import { Student } from "../../foundation/models/Student";
 import { User } from "../../foundation/models/User";
 import { MonthlyReport } from "../models/MonthlyReport";
-import { narrowSnapshot } from "../resolvers/monthlyReport";
+import { changeLines, narrowSnapshot } from "../resolvers/monthlyReport";
 import { buildMonthlyReportMarkdown } from "../services/MonthlyReportSheetService";
 import type { MonthlySnapshot } from "../services/MonthlyReportService";
 import { personName } from "../../../lib/personName";
@@ -46,7 +46,7 @@ monthlyReportPdfRouter.get("/:reportId", async (req: Request, res: Response) => 
 
   const role = ctx.auth.role as Role;
   let subjects: string[] | null = null;
-  let isTeacher = false;
+  let hideFees = false;
 
   try {
     if (role === "GUARDIAN") {
@@ -57,12 +57,13 @@ monthlyReportPdfRouter.get("/:reportId", async (req: Request, res: Response) => 
         res.status(403).json({ error: "This report has not been released" });
         return;
       }
+      hideFees = true;
     } else {
       // PM: monthly_report:view (+ view_all lifts the scope); the fee block shows with
       // monthly_report:view_all (was "hidden for primary role TEACHER").
       await assertMonthlyReportRead(ctx, report.sectionId.toString());
       subjects = await monthlyReportSubjects(ctx, report.sectionId.toString(), report.classId.toString());
-      isTeacher = !seesMonthlyFees(ctx);
+      hideFees = !seesMonthlyFees(ctx);
     }
   } catch (err) {
     res.status(403).json({ error: err instanceof Error ? err.message : "Forbidden" });
@@ -82,7 +83,7 @@ monthlyReportPdfRouter.get("/:reportId", async (req: Request, res: Response) => 
     ]);
 
     const snapshot = narrowSnapshot(report.snapshot, subjects, {
-      hideFees: isTeacher,
+      hideFees,
     }) as unknown as MonthlySnapshot;
 
     const markdown = buildMonthlyReportMarkdown({
@@ -102,7 +103,7 @@ monthlyReportPdfRouter.get("/:reportId", async (req: Request, res: Response) => 
       subjectFilter: subjects ?? [],
       printedByName: actor?.name ?? "—",
       printedAt: new Date(),
-      changeLog: report.changeLog.map((c) => `${c.field}: ${c.before ?? "—"} → ${c.after ?? "—"}`),
+      changeLog: changeLines(report),
       subjectLabels: HW_SUBJECT_LABELS_BN as unknown as Record<string, string>,
     });
 

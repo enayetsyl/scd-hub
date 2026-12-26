@@ -76,10 +76,13 @@ export function qardDayInOut(
   for (const e of entries) {
     const t = e.date.getTime();
     if (t < lo || t > hi) continue;
+    // A reversal takes money back off the side the original was on; it is not new money.
+    const sign = e.reversesEntryId != null ? -1 : 1;
     for (const eff of qardEntryEffects(e)) {
       if (eff.ledger !== ledger) continue;
-      if (eff.delta >= 0) moneyIn += eff.delta;
-      else moneyOut += -eff.delta;
+      const original = eff.delta * sign;
+      if (original >= 0) moneyIn += original * sign;
+      else moneyOut -= original * sign;
     }
   }
   return { in: moneyIn, out: moneyOut };

@@ -26,8 +26,8 @@ import { QardIouEntry } from "../modules/finance/models/QardIouEntry";
 import { FinanceParty } from "../modules/finance/models/FinanceParty";
 import { ProviderReceipt } from "../modules/finance/models/ProviderReceipt";
 import { FeeProvider } from "../modules/finance/models/FeeProvider";
-import { dhakaDayKey } from "../lib/dhakaDay";
-import { recordEntry, reverseEntry, overdueList } from "../modules/finance/services/QardIouService";
+import { dhakaDayKey, endOfDhakaDay } from "../lib/dhakaDay";
+import { recordEntry, reverseEntry, overdueList, partyOutstanding } from "../modules/finance/services/QardIouService";
 import { readFileSync } from "fs";
 import path from "path";
 import { FinancePosting } from "../modules/finance/models/FinancePosting";
@@ -38,7 +38,7 @@ import { User } from "../modules/foundation/models/User";
 import { recordPosting, reversePosting, dailySnapshot, studentFeeHistory } from "../modules/finance/services/FinanceSnapshotService";
 import { dayPostingsPage } from "../modules/finance/services/DayPostingsService";
 import { chaseFeeDue, setFeeSupportAllocation } from "../modules/finance/services/FeeSupportService";
-import { FinanceError } from "../modules/finance/services/FinanceLedgerService";
+import { ledgerBalanceAsOf, FinanceError } from "../modules/finance/services/FinanceLedgerService";
 
 let mongo: MongoMemoryServer;
 const userId = new Types.ObjectId();
@@ -219,6 +219,9 @@ const form = require("../../../app/src/lib/financeInput") as {
   isAfterToday: (day: string, today: string) => boolean;
   emptyEntry: () => Record<string, unknown>;
   makeSubmitLock: () => (save: () => Promise<void>) => Promise<void>;
+  latinDigits: (text: string) => string;
+  makeKeyKeeper: () => { keyFor: (f: unknown) => string; saved: () => void };
+  readFeeLines: (rows: Array<{ head: string | null; amount: string }>) => { problem: string | null };
 };
 const screen = (name: string) => readFileSync(path.join(__dirname, "../../../app/src/screens/finance", name), "utf8");
 
@@ -360,5 +363,140 @@ describe("Qard/IOU day list and undo", () => {
       recordEntry({ partyId: String(new Types.ObjectId()), type: "IOU", direction: "NEW_DISBURSEMENT", amount: 1, date, mode: "CASH", reversesEntryId: String(new Types.ObjectId()) }, actor),
     ).rejects.toThrow(FinanceError);
     await expect(reverseEntry("abc", actor)).rejects.toThrow(FinanceError);
+  });
+});
+
+describe("a send repeated after a lost connection", () => {
+  const send = (clientKey: string | undefined) =>
+    recordPosting({ date, kind: "EXPENSE", mode: "CASH", expenseHead: "RENT", amount: 70, clientKey }, actor);
+
+  it("saves once for the same key, also two at once; no key or another key saves again", async () => {
+    const [a, b] = await Promise.all([send("k1"), send("k1")]);
+    expect(String(a._id)).toBe(String(b._id));
+    expect(String((await send("k1"))._id)).toBe(String(a._id));
+    expect(await FinancePosting.countDocuments({})).toBe(1);
+    await send("k2");
+    await send(undefined);
+    await send(undefined);
+    expect(await FinancePosting.countDocuments({})).toBe(4);
+  });
+
+  it("an undone entry frees its key, so the same form sent again is saved", async () => {
+    const a = await send("k3");
+    await reversePosting(String(a._id), actor);
+    expect(String((await send("k3"))._id)).not.toBe(String(a._id));
+    expect((await cash(DAY)).closing).toBe(-70);
+  });
+
+  it("works through the mutation, and for Qard/IOU", async () => {
+    const m = `mutation { recordFinancePosting(date: "${DAY}", kind: "EXPENSE", mode: "CASH", expenseHead: "RENT", amount: 5, clientKey: "m1") { id } }`;
+    const one = (await gql(m, "OFFICE")).data;
+    expect((await gql(m, "OFFICE")).data).toEqual(one);
+    await QardIouEntry.init();
+    await QardIouEntry.deleteMany({});
+    const party = await FinanceParty.create({ name: "Sample Borrower", kind: "INDIVIDUAL", enteredByUserId: userId });
+    const lend = () =>
+      recordEntry({ partyId: String(party._id), type: "IOU", direction: "NEW_DISBURSEMENT", amount: 9, date, mode: "CASH", clientKey: "q1" }, actor);
+    const [x, y] = await Promise.all([lend(), lend()]);
+    expect(String(x._id)).toBe(String(y._id));
+    expect(await QardIouEntry.countDocuments({})).toBe(1);
+  });
+
+  it("the form keeps its key until it changes or a save is confirmed", () => {
+    const keys = form.makeKeyKeeper();
+    const first = keys.keyFor({ amount: 5 });
+    expect(keys.keyFor({ amount: 5 })).toBe(first);
+    const changed = keys.keyFor({ amount: 6 });
+    expect(changed).not.toBe(first);
+    keys.saved();
+    expect(keys.keyFor({ amount: 6 })).not.toBe(changed);
+  });
+});
+
+describe("day in and out after an undo", () => {
+  beforeEach(async () => {
+    await QardIouEntry.deleteMany({});
+  });
+
+  it("500 undone then 600 entered reads In 600, Out 0", async () => {
+    const wrong = await fee(studentId, 500);
+    await reversePosting(String(wrong._id), actor);
+    await fee(studentId, 600);
+    expect(await cash(DAY)).toMatchObject({ in: 600, out: 0, closing: 600 });
+  });
+
+  it("an undone expense and transfer leave nothing on either side", async () => {
+    await reversePosting(String((await rent(200))._id), actor);
+    const t = await recordPosting({ date, kind: "TRANSFER", mode: "CASH", toLedger: "BANK", amount: 50 }, actor);
+    await reversePosting(String(t._id), actor);
+    const ledgers = (await dailySnapshot(DAY)).ledgers;
+    for (const l of ledgers) expect(l).toMatchObject({ in: 0, out: 0, closing: 0 });
+  });
+
+  it("the same for Qard/IOU, a write-off included", async () => {
+    const party = await FinanceParty.create({ name: "Sample Borrower", kind: "INDIVIDUAL", enteredByUserId: userId });
+    const base = { partyId: String(party._id), type: "IOU", date, mode: "CASH" };
+    await reverseEntry(String((await recordEntry({ ...base, direction: "NEW_DISBURSEMENT", amount: 100 }, actor))._id), actor);
+    await reverseEntry(String((await recordEntry({ ...base, direction: "ADJUSTMENT", amount: -40 }, actor))._id), actor);
+    for (const l of (await dailySnapshot(DAY)).ledgers) expect(l).toMatchObject({ in: 0, out: 0, closing: 0 });
+  });
+});
+
+describe("no typed money is dropped", () => {
+  it("a half-filled fee line is refused; an empty one is skipped", () => {
+    expect(form.readFeeLines([{ head: "TUITION", amount: "৫০০" }, { head: null, amount: "" }])).toEqual({
+      lines: [{ head: "TUITION", amount: 500 }],
+      total: 500,
+      problem: null,
+    });
+    expect(form.readFeeLines([{ head: null, amount: "500" }]).problem).toBe("NO_HEAD");
+    expect(form.readFeeLines([{ head: "TUITION", amount: " " }]).problem).toBe("NO_AMOUNT");
+    expect(form.readFeeLines([{ head: "TUITION", amount: "5o" }]).problem).toBe("BAD_AMOUNT");
+  });
+
+  it("a salary base that differs from the amount is refused", async () => {
+    const salary = (amount?: number) =>
+      recordPosting({ date, kind: "EXPENSE", mode: "BANK", expenseHead: "SALARY", salaryBaseAmount: 900, amount }, actor);
+    await expect(salary(800)).rejects.toThrow(/দুই রকম/);
+    expect(await FinancePosting.countDocuments({})).toBe(0);
+    expect((await salary(900)).amount).toBe(900);
+    expect((await salary()).amount).toBe(900);
+  });
+});
+
+describe("before 6 a.m. in Dhaka", () => {
+  it("today's entries are already in the balances and the outstanding", async () => {
+    await QardIouEntry.deleteMany({});
+    const party = await FinanceParty.create({ name: "Sample Borrower", kind: "INDIVIDUAL", enteredByUserId: userId });
+    await rent(200);
+    await recordEntry({ partyId: String(party._id), type: "IOU", direction: "NEW_DISBURSEMENT", amount: 100, date, mode: "CASH", dueDate: date }, actor);
+    // 00:30 Dhaka on the 3rd is 18:30 UTC on the 2nd; only the clock is faked.
+    jest.useFakeTimers({
+      now: new Date("2026-12-02T18:30:00.000Z"),
+      doNotFake: ["hrtime", "nextTick", "performance", "queueMicrotask", "requestAnimationFrame", "cancelAnimationFrame",
+        "requestIdleCallback", "cancelIdleCallback", "setImmediate", "clearImmediate", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
+    });
+    try {
+      expect(endOfDhakaDay().toISOString()).toBe("2026-12-03T23:59:59.999Z");
+      expect(await ledgerBalanceAsOf("CASH")).toBe(-300);
+      expect(await partyOutstanding(String(party._id))).toMatchObject([{ type: "IOU", outstanding: 100 }]);
+      expect(await overdueList()).toHaveLength(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe("student search and the undo question", () => {
+  it("reads Bangla digits as 0-9", () => expect(form.latinDigits("T১১৮ Sample")).toBe("T118 Sample"));
+
+  it("only the finance student picker folds digits, and the undo question names both buttons", () => {
+    const read = (file: string) => readFileSync(path.join(__dirname, "../../../app/src", file), "utf8");
+    expect(read("components/selects.tsx").match(/foldSearch=/g)).toHaveLength(1);
+    for (const name of ["DayEntries.tsx", "QardDayEntries.tsx"]) {
+      expect(screen(name)).toContain("cancelLabel: STR.finUndoKeep");
+      expect(screen(name)).toContain("confirmLabel: STR.finUndoYes");
+      expect(screen(name)).toMatch(/money\(isReversal \? -/);
+    }
   });
 });

@@ -33,7 +33,7 @@ import {
   money,
   dhakaDateKey,
 } from "../../lib/labels";
-import { isAfterToday, parseAmount } from "../../lib/financeInput";
+import { isAfterToday, makeKeyKeeper, makeSubmitLock, parseAmount } from "../../lib/financeInput";
 import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
@@ -71,6 +71,10 @@ export default function QardIouScreen(): React.ReactElement {
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [lock] = useState(makeSubmitLock);
+  const [keys] = useState(makeKeyKeeper);
+  /** Set when the answer to a send never came back. */
+  const [lost, setLost] = useState(false);
 
   const [outstandingQ] = useQuery({
     query: QARD_IOU_PARTY_OUTSTANDING_QUERY,
@@ -112,8 +116,7 @@ export default function QardIouScreen(): React.ReactElement {
     const parsed = parseAmount(amount, { signed: direction === "ADJUSTMENT" });
     if (parsed === null || Number.isNaN(parsed)) return setError(STR.finBadAmount);
     if (isAfterToday(date.trim(), dhakaDateKey())) return setError(STR.finFutureDate);
-    setBusy(true);
-    const res = await recordEntry({
+    const variables = {
       partyId,
       type,
       direction,
@@ -122,9 +125,19 @@ export default function QardIouScreen(): React.ReactElement {
       mode,
       dueDate: dueDate.trim() || null,
       note: note.trim() || null,
-    });
+    };
+    setBusy(true);
+    setLost(false);
+    const res = await recordEntry({ ...variables, clientKey: keys.keyFor(variables) });
     setBusy(false);
-    if (res.error) return setError(friendlyError(res.error));
+    if (res.error) {
+      if (res.error.networkError) {
+        setLost(true);
+        setSaved((n) => n + 1);
+      }
+      return setError(friendlyError(res.error));
+    }
+    keys.saved();
     setOk(STR.finEntryRecorded);
     // Everything of this entry goes (date and ledger stay), so a second tap cannot save it twice.
     setPartyId(null);
@@ -142,6 +155,7 @@ export default function QardIouScreen(): React.ReactElement {
     <Screen padded={false}>
       <ScrollView contentContainerStyle={{ padding: space(4) }} keyboardShouldPersistTaps="handled">
         {ok ? <Notice message={ok} tone="ok" /> : null}
+        {lost ? <Notice message={STR.finSendLost} tone="warn" /> : null}
         {error ? <Notice message={error} tone="danger" /> : null}
 
         {/* Parties */}
@@ -196,7 +210,7 @@ export default function QardIouScreen(): React.ReactElement {
           <DateField label={STR.finDueDate} value={dueDate} onChange={setDueDate} min={date || undefined} />
           <Field label={STR.finNote} value={note} onChangeText={setNote} multiline />
           {can("qard:create") ? (
-            <Button title={STR.finRegisterEntry} onPress={onRecordEntry} loading={busy} disabled={busy} />
+            <Button title={STR.finRegisterEntry} onPress={() => void lock(onRecordEntry)} loading={busy} disabled={busy} />
           ) : null}
         </Card>
 

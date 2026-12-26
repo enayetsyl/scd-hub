@@ -15,6 +15,7 @@
  * DB-free: every function under test is pure. `importComments` (the write half) is
  * covered through `checkImportedComment`, which is the whole of its decision.
  */
+import { createHash } from "crypto";
 import {
   buildCommentExportMarkdown,
   checkImportedComment,
@@ -23,7 +24,7 @@ import {
   CommentImportError,
   MONTHLY_COMMENT_EXCHANGE_VERSION,
 } from "../modules/reports/services/MonthlyCommentExchangeService";
-import { figuresHashOf, type MonthlySnapshot } from "../modules/reports/services/MonthlyReportService";
+import { figuresHashOf, reportedFigures, type MonthlySnapshot } from "../modules/reports/services/MonthlyReportService";
 import { commentRules } from "../modules/reports/services/MonthlyCommentService";
 import { DEFAULT_MONTHLY_REPORT_CONFIG } from "../modules/reports/services/MonthlyReportConfigService";
 import type { IMonthlyReport } from "../modules/reports/models/MonthlyReport";
@@ -103,6 +104,16 @@ describe("MR-8 §8b.4 — a moved figure is refused", () => {
     const now = reportOf({ snapshot: snapshot({ present: 21 }) }); // a mark landed in between
     const reason = checkImportedComment(GOOD_TEXT, now, stamps(exported));
     expect(reason).toMatch(/সংখ্যা বদলে গেছে/);
+  });
+
+  test("a file exported while the fee totals were hashed still imports (D-#1740)", () => {
+    const r = reportOf();
+    const s = r.snapshot as unknown as MonthlySnapshot;
+    const figures: Record<string, unknown> = { ...reportedFigures(s), "fees.paidTotal": 1000, "fees.paidYearToDate": 6150 };
+    const text = Object.keys(figures).sort().map((k) => `${k}=${figures[k] ?? ""}`).join("\n");
+    const old = createHash("sha256").update(text).digest("hex").slice(0, 16);
+    expect(old).not.toBe(figuresHashOf(s));
+    expect(checkImportedComment(GOOD_TEXT, r, { revision: 1, figuresHash: old })).toBeNull();
   });
 
   test("unchanged figures import cleanly", () => {

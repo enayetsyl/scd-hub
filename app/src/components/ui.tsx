@@ -459,6 +459,7 @@ export function Select<T extends string>({
   helper,
   error,
   searchable = false,
+  foldSearch = (s) => s,
 }: {
   label?: string;
   value: T | null;
@@ -469,17 +470,20 @@ export function Select<T extends string>({
   helper?: string;
   error?: string;
   searchable?: boolean;
+  /** Applied to the typed text and to the options before matching. */
+  foldSearch?: (s: string) => string;
 }): React.ReactElement {
   const styles = useStyles();
   const colors = useColors();
   const [open, setOpen] = React.useState(false);
   const [filter, setFilter] = React.useState("");
   const selected = options.find((o) => o.value === value) ?? null;
-  const q = normalizeSearch(filter);
+  const matchText = (s: string): string => normalizeSearch(foldSearch(s));
+  const q = matchText(filter);
   const shown =
     searchable && q !== ""
       ? options.filter(
-          (o) => normalizeSearch(o.label).includes(q) || (o.hint ? normalizeSearch(o.hint).includes(q) : false),
+          (o) => matchText(o.label).includes(q) || (o.hint ? matchText(o.hint).includes(q) : false),
         )
       : options;
   function toggle(): void {

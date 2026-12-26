@@ -19,6 +19,7 @@ export function ConfirmSheet({
   title,
   message,
   confirmLabel,
+  cancelLabel,
   tone = "danger",
   onCancel,
   onConfirm,
@@ -27,6 +28,8 @@ export function ConfirmSheet({
   title?: string;
   message?: string;
   confirmLabel?: string;
+  /** The closing button, where "Cancel" would read like the action itself. */
+  cancelLabel?: string;
   tone?: ConfirmTone;
   onCancel: () => void;
   onConfirm: () => void;
@@ -41,7 +44,7 @@ export function ConfirmSheet({
           <Text style={styles.title}>{title ?? STR.confirmTitle}</Text>
           {message ? <Text style={styles.message}>{message}</Text> : null}
           <View style={styles.buttons}>
-            <Button title={STR.cancel} variant="secondary" onPress={onCancel} style={styles.button} />
+            <Button title={cancelLabel ?? STR.cancel} variant="secondary" onPress={onCancel} style={styles.button} />
             <Button
               title={confirmLabel ?? STR.confirmTitle}
               variant={tone === "primary" ? "primary" : "danger"}

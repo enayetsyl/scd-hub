@@ -116,6 +116,7 @@ builder.mutationField("postSalaryFromRun", (t) =>
       date: t.arg.string({ required: true }),
       amount: t.arg.float({ required: false }),
       note: t.arg.string({ required: false }),
+      clientKey: t.arg.string({ required: false }),
     },
     resolve: async (_r, a, ctx) => {
       // YYYY-MM-DD only, stored as UTC midnight (D-#1724).
@@ -125,7 +126,7 @@ builder.mutationField("postSalaryFromRun", (t) =>
       }
       assertNotAfterToday(date);
       const row = await postSalaryFromRun(
-        { runId: a.runId, mode: a.mode, date, amount: a.amount ?? null, note: a.note ?? null },
+        { runId: a.runId, mode: a.mode, date, amount: a.amount ?? null, note: a.note ?? null, clientKey: a.clientKey ?? null },
         actorOf(ctx),
       );
       return String(row._id);
