@@ -1,5 +1,6 @@
 # STATUS
 
+- 2026-12-26: **BUILT — "ভিডিও দেখুন" button on the trip game list**, branch `feat/game-video-button` → PR to dev. Links inside a game's rules show as buttons (stored text and edit form unchanged). App only: needs the next app update.
 - 2026-12-24: **BUILT — Phonics sound buttons replace English Drive in the app (D-#1736)**, branch `feat/phonics-sounds`. Order: deploy the server → load the 42 clips (`load-phonics-sounds.ts`, dry run → APPLY=1) → grant `phonics:view` to the named people → OTA. Not yet tried on an Android phone.
 - 2026-12-24: **BUILT — certificate transcript + Quran pass mark 50% (D-#1735)**, branch `feat/transcript-certificate`. Server only, except two help lines in the app (they reach phones with the next OTA).
 - 2026-12-23: **BUILT — whole-number marks + transcript layout + phone PDF fix (D-#1734)**, branch `fix/transcript-center` → PR #1787 to dev. The phone part needs an OTA.
