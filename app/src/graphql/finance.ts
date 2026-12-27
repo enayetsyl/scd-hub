@@ -9,6 +9,7 @@
  * named `in` (a JS keyword); it is aliased to `moneyIn` in the query so the TS is clean.
  */
 import { gql } from "urql";
+import type { FinanceChangeKind } from "@scd/shared";
 
 type NoVars = Record<string, never>;
 
@@ -1027,6 +1028,8 @@ export interface FinanceDayPostingT {
   reversed: boolean;
   imported: boolean;
   salaryLinked: boolean;
+  undoRequestId: string | null;
+  undoRequestMine: boolean;
 }
 
 export const FINANCE_DAY_POSTINGS_QUERY = gql<
@@ -1038,7 +1041,7 @@ export const FINANCE_DAY_POSTINGS_QUERY = gql<
       total page pageSize
       rows {
         posting { ${POSTING_FIELDS} }
-        studentName studentSchoolId enteredByName reversed imported salaryLinked
+        studentName studentSchoolId enteredByName reversed imported salaryLinked undoRequestId undoRequestMine
       }
     }
   }
@@ -1056,6 +1059,8 @@ export interface QardIouDayEntryT {
   enteredByName: string | null;
   reversed: boolean;
   imported: boolean;
+  undoRequestId: string | null;
+  undoRequestMine: boolean;
 }
 
 export const QARD_IOU_DAY_ENTRIES_QUERY = gql<
@@ -1067,7 +1072,7 @@ export const QARD_IOU_DAY_ENTRIES_QUERY = gql<
       total page pageSize
       rows {
         entry { ${QARD_IOU_ENTRY_FIELDS} }
-        partyName enteredByName reversed imported
+        partyName enteredByName reversed imported undoRequestId undoRequestMine
       }
     }
   }
@@ -1076,5 +1081,111 @@ export const QARD_IOU_DAY_ENTRIES_QUERY = gql<
 export const REVERSE_QARD_IOU_ENTRY = gql<{ reverseQardIouEntry: QardIouEntryT }, { entryId: string }>`
   mutation ReverseQardIouEntry($entryId: String!) {
     reverseQardIouEntry(entryId: $entryId) { ${QARD_IOU_ENTRY_FIELDS} }
+  }
+`;
+
+// --- Undo requests (owner 27 Dec 2026): only the Principal reverses; others ask. -------------
+
+export const REQUEST_FINANCE_UNDO = gql<{ requestFinanceUndo: { id: string } }, { postingId: string; reason: string }>`
+  mutation RequestFinanceChange($postingId: String!, $reason: String!) {
+    requestFinanceUndo(postingId: $postingId, reason: $reason) { id }
+  }
+`;
+
+export const REQUEST_QARD_IOU_UNDO = gql<{ requestQardIouUndo: { id: string } }, { entryId: string; reason: string }>`
+  mutation RequestQardIouUndo($entryId: String!, $reason: String!) {
+    requestQardIouUndo(entryId: $entryId, reason: $reason) { id }
+  }
+`;
+
+export const WITHDRAW_FINANCE_CHANGE = gql<{ withdrawFinanceChangeRequest: { id: string } }, { requestId: string }>`
+  mutation WithdrawFinanceChange($requestId: String!) {
+    withdrawFinanceChangeRequest(requestId: $requestId) { id }
+  }
+`;
+
+export const APPROVE_FINANCE_CHANGE = gql<{ approveFinanceChangeRequest: { id: string } }, { requestId: string; note?: string | null }>`
+  mutation ApproveFinanceChange($requestId: String!, $note: String) {
+    approveFinanceChangeRequest(requestId: $requestId, note: $note) { id }
+  }
+`;
+
+export const REFUSE_FINANCE_CHANGE = gql<{ refuseFinanceChangeRequest: { id: string } }, { requestId: string; note?: string | null }>`
+  mutation RefuseFinanceChange($requestId: String!, $note: String) {
+    refuseFinanceChangeRequest(requestId: $requestId, note: $note) { id }
+  }
+`;
+
+export interface FinanceChangeRowT {
+  request: { id: string; targetKind: FinanceChangeKind; status: string; summary: string; details: string[]; decisionNote: string | null; unfinished: boolean; stillApplying: boolean; reason: string; createdAt: string };
+  requestedByName: string | null;
+  enteredByName: string | null;
+  date: string | null;
+  amount: number | null;
+  rowKind: string | null;
+  mode: string | null;
+  toLedger: string | null;
+  head: string | null;
+  personName: string | null;
+  note: string | null;
+  reversed: boolean;
+}
+
+export const FINANCE_CHANGE_REQUESTS_QUERY = gql<
+  { financeChangeRequestsPage: { rows: FinanceChangeRowT[]; total: number; page: number; pageSize: number } },
+  { page: number; pageSize: number }
+>`
+  query FinanceChangeRequests($page: Int, $pageSize: Int) {
+    financeChangeRequestsPage(page: $page, pageSize: $pageSize) {
+      total page pageSize
+      rows {
+        request { id targetKind status unfinished stillApplying summary details decisionNote reason createdAt }
+        requestedByName enteredByName date amount rowKind mode toLedger head personName note reversed
+      }
+    }
+  }
+`;
+
+export const MY_FINANCE_CHANGE_REQUESTS_QUERY = gql<
+  { financeMyChangeRequestsPage: { rows: FinanceChangeRowT[]; total: number; page: number; pageSize: number } },
+  { page: number; pageSize: number }
+>`
+  query MyFinanceChangeRequests($page: Int, $pageSize: Int) {
+    financeMyChangeRequestsPage(page: $page, pageSize: $pageSize) {
+      total page pageSize
+      rows {
+        request { id targetKind status unfinished stillApplying summary details decisionNote reason createdAt }
+        requestedByName enteredByName date amount rowKind mode toLedger head personName note reversed
+      }
+    }
+  }
+`;
+
+export const ASK_FINANCE_CHANGE = gql<{ requestFinanceChange: { id: string } }, { kind: string; payload: string; reason: string }>`
+  mutation AskFinanceChange($kind: String!, $payload: String!, $reason: String!) {
+    requestFinanceChange(kind: $kind, payload: $payload, reason: $reason) { id }
+  }
+`;
+
+export interface FinancePastDatedRowT {
+  id: string;
+  table: "POSTING" | "QARD";
+  rowKind: string;
+  date: string;
+  amount: number;
+  enteredByName: string | null;
+  typedAt: string;
+  daysLate: number;
+}
+
+export const FINANCE_PAST_DATED_QUERY = gql<
+  { financePastDatedPage: { rows: FinancePastDatedRowT[]; total: number; page: number; pageSize: number } },
+  { month?: string | null; page: number; pageSize: number }
+>`
+  query FinancePastDated($month: String, $page: Int, $pageSize: Int) {
+    financePastDatedPage(month: $month, page: $page, pageSize: $pageSize) {
+      total page pageSize
+      rows { id table rowKind date amount enteredByName typedAt daysLate }
+    }
   }
 `;

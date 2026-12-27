@@ -37,6 +37,8 @@ import { SalaryRunLock } from "../models/SalaryRunLock";
 import { SalaryPostingLink } from "../models/SalaryPostingLink";
 import { requireFinanceStudent } from "./FinanceStudentService";
 import { cleanClientKey } from "../clientKey";
+import { alreadyReversedError, assertPrincipal } from "./undoGuard";
+import { closeOpenUndoRequest } from "./undoRequestClose";
 import { Types } from "mongoose";
 
 const MODE_SET = new Set<string>(FINANCE_PAYMENT_MODES);
@@ -243,7 +245,7 @@ async function writePosting(doc: ReturnType<typeof buildPostingDoc>, actor: Fina
     try {
       await linkSalaryPostings(runId, [String(row._id)], null, actor, { skipWindowEnd: true });
     } catch (err) {
-      await reversePosting(String(row._id), actor).catch((e) => console.error("[recordPosting] compensating reversal failed:", e));
+      await appendReversal(String(row._id), actor).catch((e) => console.error("[recordPosting] compensating reversal failed:", e));
       throw err;
     }
   }
@@ -346,12 +348,17 @@ async function flagSecondSalary(row: IFinancePosting, actorId: string, runId: st
  * Guards: the target must exist, not itself be a reversal, and not already be reversed (the unique
  * index `reverses_posting_once` holds that last one when two calls race).
  * The reversal carries the ORIGINAL's date, so that day's in/out/closing come right.
- * Audited FINANCE_POSTING_REVERSED.
+ * Audited FINANCE_POSTING_REVERSED. PRINCIPAL only (owner 27 Dec 2026).
  */
-export async function reversePosting(
-  postingId: string,
-  actor: FinanceActor,
-): Promise<IFinancePosting> {
+export async function reversePosting(postingId: string, actor: FinanceActor): Promise<IFinancePosting> {
+  assertPrincipal(actor);
+  const reversal = await appendReversal(postingId, actor);
+  await closeOpenUndoRequest("POSTING", postingId, String(reversal._id), actor);
+  return reversal;
+}
+
+/** The reversal itself. Not exported: besides reversePosting only writePosting's compensation calls it. */
+async function appendReversal(postingId: string, actor: FinanceActor): Promise<IFinancePosting> {
   if (!postingId || !Types.ObjectId.isValid(postingId)) throw new FinanceError("পোস্টিং বৈধ নয়");
   const original = await FinancePosting.findById(postingId);
   if (!original) throw new FinanceError("পোস্টিং পাওয়া যায়নি");
@@ -359,7 +366,7 @@ export async function reversePosting(
     throw new FinanceError("একটি রিভার্সাল পোস্টিং আবার রিভার্স করা যায় না");
   }
   const already = await FinancePosting.findOne({ reversesPostingId: original._id }).lean();
-  if (already) throw new FinanceError("এই পোস্টিং ইতিমধ্যে রিভার্স করা হয়েছে");
+  if (already) throw alreadyReversedError("এই পোস্টিং ইতিমধ্যে রিভার্স করা হয়েছে");
 
   const reversalDoc = {
     date: original.date,
@@ -387,7 +394,7 @@ export async function reversePosting(
   try {
     reversal = await FinancePosting.create(reversalDoc);
   } catch (err) {
-    if ((err as { code?: number }).code === 11000) throw new FinanceError("এই পোস্টিং ইতিমধ্যে রিভার্স করা হয়েছে");
+    if ((err as { code?: number }).code === 11000) throw alreadyReversedError("এই পোস্টিং ইতিমধ্যে রিভার্স করা হয়েছে");
     throw err;
   }
   // An undone entry gives its form key back, so sending the same form again saves a new entry.

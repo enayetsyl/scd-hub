@@ -86,6 +86,10 @@ jest.mock("../modules/finance/services/BankStatementService", () => ({
 jest.mock("../modules/finance/services/FinanceStudentService", () => ({
   requireFinanceStudent: jest.fn().mockResolvedValue(undefined),
 }));
+// Closing an open undo request is covered on a real Mongo in financeUndo.test.ts.
+jest.mock("../modules/finance/services/undoRequestClose", () => ({
+  closeOpenUndoRequest: jest.fn().mockResolvedValue(undefined),
+}));
 // The online-settlement release on reversal (S3) is covered on a real Mongo in onlineSettlement.test.ts.
 jest.mock("../modules/finance/services/OnlineSettlementService", () => ({
   releaseOnlineForReversedReceipt: jest.fn().mockResolvedValue(0),
@@ -119,6 +123,8 @@ import * as SNAP from "../modules/finance/services/FinanceSnapshotService";
 import { hrPayrollNetPayableTotal } from "../modules/finance/services/HrPayrollBridge";
 
 const ACTOR = { userId: "office-1", role: "OFFICE" };
+// Changing money data is the Principal's (27 Dec 2026).
+const HEAD = { ...ACTOR, role: "PRINCIPAL" };
 const d = (iso: string) => new Date(iso);
 
 beforeEach(() => {
@@ -186,7 +192,7 @@ describe("A. postingMath (pure ledger effects)", () => {
 
 describe("B. FinanceSnapshotService + the extended seam", () => {
   const seedOpening = (ledger: string, amount: number, eff: string) =>
-    LEDGER.setOpeningBalance({ ledger, amount, effectiveDate: d(eff) }, ACTOR);
+    LEDGER.setOpeningBalance({ ledger, amount, effectiveDate: d(eff) }, HEAD);
 
   test("J-FIN2-1 recordPosting appends + audits; the seam adds Σ postings to the opening (D-#225)", async () => {
     await seedOpening("CASH", 1000, "2026-06-01");
@@ -223,7 +229,7 @@ describe("B. FinanceSnapshotService + the extended seam", () => {
   test("J-FIN2-2 reversal: append-only, the original stays, the balance nets to correct", async () => {
     const orig = await SNAP.recordPosting({ date: d("2026-06-02"), kind: "EXPENSE", mode: "CASH", expenseHead: "RENT", amount: 200 }, ACTOR);
     expect(await LEDGER.ledgerBalanceAsOf("CASH", d("2026-06-02"))).toBe(-200);
-    await SNAP.reversePosting(orig._id.toString(), ACTOR);
+    await SNAP.reversePosting(orig._id.toString(), { ...ACTOR, role: "PRINCIPAL" });
     expect(mockPostings).toHaveLength(2); // append-only — original retained
     expect(await LEDGER.ledgerBalanceAsOf("CASH", d("2026-06-02"))).toBe(0);
     expect(mockAudits.some((a) => a.eventKind === "FINANCE_POSTING_REVERSED")).toBe(true);
@@ -231,9 +237,9 @@ describe("B. FinanceSnapshotService + the extended seam", () => {
 
   test("reversal guards: cannot reverse twice or reverse a reversal", async () => {
     const orig = await SNAP.recordPosting({ date: d("2026-06-02"), kind: "EXPENSE", mode: "CASH", expenseHead: "RENT", amount: 200 }, ACTOR);
-    const rev = await SNAP.reversePosting(orig._id.toString(), ACTOR);
-    await expect(SNAP.reversePosting(orig._id.toString(), ACTOR)).rejects.toThrow(LEDGER.FinanceError);
-    await expect(SNAP.reversePosting(rev._id.toString(), ACTOR)).rejects.toThrow(LEDGER.FinanceError);
+    const rev = await SNAP.reversePosting(orig._id.toString(), { ...ACTOR, role: "PRINCIPAL" });
+    await expect(SNAP.reversePosting(orig._id.toString(), { ...ACTOR, role: "PRINCIPAL" })).rejects.toThrow(LEDGER.FinanceError);
+    await expect(SNAP.reversePosting(rev._id.toString(), { ...ACTOR, role: "PRINCIPAL" })).rejects.toThrow(LEDGER.FinanceError);
   });
 
   test("J-FIN2-4 SALARY pre-fill: amount = HR base + Σ adjustments; base + adjustments stored", async () => {

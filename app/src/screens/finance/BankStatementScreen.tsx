@@ -47,6 +47,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   }
   return out;
 }
+import { useApprovalAsk } from "./ApprovalAsk";
 
 const STATUS_LABEL: Record<BankMatchStatusT, () => string> = {
   UNMATCHED: () => STR.finBankStmtUnmatched,
@@ -257,6 +258,7 @@ function LineCard({
   const [, setMatch] = useMutation(SET_BANK_STATEMENT_MATCH);
   const [, updateLine] = useMutation(UPDATE_BANK_STATEMENT_LINE);
   const [, ignoreLine] = useMutation(IGNORE_BANK_STATEMENT_LINE);
+  const ask = useApprovalAsk();
   const [candQ] = useQuery({
     query: BANK_STATEMENT_CANDIDATES_QUERY,
     variables: { lineId: line.id },
@@ -265,76 +267,83 @@ function LineCard({
   });
   const candidates = candQ.data?.bankStatementCandidates ?? [];
 
-  async function run<T extends { error?: unknown }>(p: Promise<T>): Promise<void> {
+  async function run<T extends { error?: unknown }>(p: Promise<T>, change?: { kind: string; payload: object }): Promise<void> {
     setBusy(true);
     onError(null);
     const res = await p;
     setBusy(false);
-    if (res.error) return onError(friendlyError(res.error as Parameters<typeof friendlyError>[0]));
+    if (res.error) {
+      if (change && ask.intercept(res.error as Parameters<typeof ask.intercept>[0], change.kind, change.payload)) return;
+      return onError(friendlyError(res.error as Parameters<typeof friendlyError>[0]));
+    }
     onChanged();
   }
 
   const amount = line.credit > 0 ? `+ ${money(line.credit)}` : `− ${money(line.debit)}`;
 
   return (
-    <Card onPress={onToggle}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), alignItems: "center" }}>
-        <Badge text={STATUS_LABEL[line.matchStatus]()} tone={STATUS_TONE[line.matchStatus]} />
-        <Body style={{ fontWeight: "700" }}>{amount}</Body>
-        <Muted>{line.txnDate.slice(0, 10)}</Muted>
-      </View>
-      <Body>{line.particulars}</Body>
-      {line.claimedBy ? <Muted>{`${STR.finBankStmtClaimedBy}: ${line.claimedBy}`}</Muted> : null}
-      {line.matchedPostingIds.length > 0 ? <Muted>{`${line.matchedPostingIds.length} ${STR.finBankStmtMatched}`}</Muted> : null}
-      <Muted>{`${STR.finBankStmtBalance}: ${money(line.balance)}`}</Muted>
-
-      {open && canWrite ? (
-        <View style={{ marginTop: space(2) }}>
-          <Divider />
-          <Field label={STR.finBankStmtClaimedBy} value={claimedBy} onChangeText={setClaimedBy} />
-          <Field label={STR.finBankStmtEximusNo} value={eximusNo} onChangeText={setEximusNo} />
-          <Field label={STR.finNote} value={note} onChangeText={setNote} multiline />
-          <Button
-            title={STR.finBankStmtSaveNotes}
-            variant="secondary"
-            disabled={busy}
-            onPress={() => run(updateLine({ lineId: line.id, claimedBy, eximusReceiptNo: eximusNo, note }))}
-          />
-          {line.matchStatus !== "IGNORED" ? (
-            <View style={{ marginTop: space(2) }}>
-              <Body style={{ fontWeight: "700" }}>{STR.finBankStmtCandidates}</Body>
-              {candQ.fetching ? <Loader label={STR.loading} /> : null}
-              {!candQ.fetching && candidates.length === 0 ? <Muted>{STR.finBankStmtNoCandidates}</Muted> : null}
-              <ChipRow>
-                {candidates.map((c) => (
-                  <Chip
-                    key={c.id}
-                    label={`${c.date.slice(0, 10)} · ${money(Math.abs(c.amount))}${c.voucherNo ? ` · ${c.voucherNo}` : ""}${c.note ? ` · ${c.note}` : ""}`}
-                    selected={picked.includes(c.id)}
-                    onPress={() => setPicked(picked.includes(c.id) ? picked.filter((x) => x !== c.id) : [...picked, c.id])}
-                  />
-                ))}
-              </ChipRow>
-              {picked.length > 0 ? (
-                <Button
-                  title={STR.finBankStmtSaveMatch}
-                  disabled={busy}
-                  onPress={() => run(setMatch({ lineId: line.id, postingIds: picked }))}
-                />
-              ) : null}
-              {line.matchedPostingIds.length > 0 ? (
-                <Button title={STR.finBankStmtClearMatch} variant="ghost" disabled={busy} onPress={() => run(setMatch({ lineId: line.id, postingIds: [] }))} />
-              ) : null}
-            </View>
-          ) : null}
-          <Button
-            title={line.matchStatus === "IGNORED" ? STR.finBankStmtUnignore : STR.finBankStmtIgnore}
-            variant="ghost"
-            disabled={busy}
-            onPress={() => run(ignoreLine({ lineId: line.id, ignored: line.matchStatus !== "IGNORED" }))}
-          />
+    <>
+      <Card onPress={onToggle}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), alignItems: "center" }}>
+          <Badge text={STATUS_LABEL[line.matchStatus]()} tone={STATUS_TONE[line.matchStatus]} />
+          <Body style={{ fontWeight: "700" }}>{amount}</Body>
+          <Muted>{line.txnDate.slice(0, 10)}</Muted>
         </View>
-      ) : null}
-    </Card>
+        <Body>{line.particulars}</Body>
+        {line.claimedBy ? <Muted>{`${STR.finBankStmtClaimedBy}: ${line.claimedBy}`}</Muted> : null}
+        {line.matchedPostingIds.length > 0 ? <Muted>{`${line.matchedPostingIds.length} ${STR.finBankStmtMatched}`}</Muted> : null}
+        <Muted>{`${STR.finBankStmtBalance}: ${money(line.balance)}`}</Muted>
+
+        {open && canWrite ? (
+          <View style={{ marginTop: space(2) }}>
+            <Divider />
+            <Field label={STR.finBankStmtClaimedBy} value={claimedBy} onChangeText={setClaimedBy} />
+            <Field label={STR.finBankStmtEximusNo} value={eximusNo} onChangeText={setEximusNo} />
+            <Field label={STR.finNote} value={note} onChangeText={setNote} multiline />
+            <Button
+              title={STR.finBankStmtSaveNotes}
+              variant="secondary"
+              disabled={busy}
+              onPress={() => run(updateLine({ lineId: line.id, claimedBy, eximusReceiptNo: eximusNo, note }))}
+            />
+            {line.matchStatus !== "IGNORED" ? (
+              <View style={{ marginTop: space(2) }}>
+                <Body style={{ fontWeight: "700" }}>{STR.finBankStmtCandidates}</Body>
+                {candQ.fetching ? <Loader label={STR.loading} /> : null}
+                {!candQ.fetching && candidates.length === 0 ? <Muted>{STR.finBankStmtNoCandidates}</Muted> : null}
+                <ChipRow>
+                  {candidates.map((c) => (
+                    <Chip
+                      key={c.id}
+                      label={`${c.date.slice(0, 10)} · ${money(Math.abs(c.amount))}${c.voucherNo ? ` · ${c.voucherNo}` : ""}${c.note ? ` · ${c.note}` : ""}`}
+                      selected={picked.includes(c.id)}
+                      onPress={() => setPicked(picked.includes(c.id) ? picked.filter((x) => x !== c.id) : [...picked, c.id])}
+                    />
+                  ))}
+                </ChipRow>
+                {picked.length > 0 ? (
+                  <Button
+                    title={STR.finBankStmtSaveMatch}
+                    disabled={busy}
+                    onPress={() => run(setMatch({ lineId: line.id, postingIds: picked }), { kind: "BANK_MATCH_CHANGE", payload: { lineId: line.id, postingIds: picked } })}
+                  />
+                ) : null}
+                {line.matchedPostingIds.length > 0 ? (
+                  <Button title={STR.finBankStmtClearMatch} variant="ghost" disabled={busy} onPress={() => run(setMatch({ lineId: line.id, postingIds: [] }), { kind: "BANK_MATCH_CHANGE", payload: { lineId: line.id, postingIds: [] } })} />
+                ) : null}
+              </View>
+            ) : null}
+            <Button
+              title={line.matchStatus === "IGNORED" ? STR.finBankStmtUnignore : STR.finBankStmtIgnore}
+              variant="ghost"
+              disabled={busy}
+              onPress={() => run(ignoreLine({ lineId: line.id, ignored: line.matchStatus !== "IGNORED" }), { kind: "BANK_LINE_IGNORE", payload: { lineId: line.id } })}
+            />
+          </View>
+        ) : null}
+      </Card>
+      {/* Outside the card: a tap in the sheet must not fold the line and take the sheet with it. */}
+      {ask.card}
+    </>
   );
 }

@@ -27,6 +27,7 @@ import { planQardIouImport, partyOfFreeText, qardTypeFor, unassignedPartyName, o
 import { planEximusImport, parseSidecar, headOf, sourceKey, type PlanItem } from "../eximusImportPlan";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
 import { writeAudit } from "../../platform/services/AuditService";
+import { assertPrincipalForChange } from "./undoGuard";
 
 const MAX_TEXT_BYTES = 10 * 1024 * 1024;
 const LIST_CAP = 200;
@@ -80,6 +81,8 @@ export interface EximusReport {
   sidecarConflicts: number;
   /** Set when the file cannot be planned at all (no Opening Balance row, unknown branch) — nothing is planned. */
   fatalError: string | null;
+  /** What the NEW rows move, and their first and last day. */
+  newMoney: { in: number; out: number; firstDate: string | null; lastDate: string | null };
   openingBalance: { date: string; amount: number; willWrite: boolean; reason: string } | null;
   /** The app's balance on the day before the file starts vs the file's opening figure (a gap = missing/extra money). */
   openingCheck: { date: string; fileOpening: number; appBalanceDayBefore: number; difference: number; matches: boolean } | null;
@@ -420,6 +423,17 @@ function openingDecision(p: Planned, branchFilter: string): { write: boolean; re
   return { write: true, reason: "the ledger has no opening and nothing before this file" };
 }
 
+function newMoneyOf(p: Planned): EximusReport["newMoney"] {
+  const rows = p.items.filter((i) => i.action === "NEW").map((i) => i.row);
+  const days = rows.map((r) => r.dateKey).sort();
+  return {
+    in: sum2(rows.reduce((t, r) => t + r.deposit, 0)),
+    out: sum2(rows.reduce((t, r) => t + r.withdrawal, 0)),
+    firstDate: days[0] ?? null,
+    lastDate: days[days.length - 1] ?? null,
+  };
+}
+
 function buildReport(input: EximusImportInput, p: Planned): EximusReport {
   const count = (a: string) => p.items.filter((i) => i.action === a).length;
   const unmappedMap = new Map<string, UnmappedHead>();
@@ -461,6 +475,7 @@ function buildReport(input: EximusImportInput, p: Planned): EximusReport {
     fileName: input.fileName,
     rowsInFile: p.parsed.rows.length,
     rowsSelected: p.parsed.selected.length,
+    newMoney: newMoneyOf(p),
     new: count("NEW"),
     duplicate: count("DUPLICATE"),
     unmapped: count("UNMAPPED"),
@@ -583,7 +598,8 @@ export async function dryRun(
   return { batch, report };
 }
 
-const LOCK_STALE_MS = 15 * 60 * 1000;
+/** An APPLYING batch older than this was cut off (restart) and may be applied again. */
+export const LOCK_STALE_MS = 15 * 60 * 1000;
 
 /**
  * Write the batch's NEW rows (append-only). Takes a per-ledger lock first (batch DRY_RUN → APPLYING;
@@ -595,6 +611,8 @@ export async function apply(
   batchId: string,
   actor: FinanceActor,
 ): Promise<{ batch: IFinanceImportBatch; written: number; openingWritten: boolean; report: EximusReport }> {
+  // Writing imported money is the Principal's; the dry run stays open to whoever may upload.
+  assertPrincipalForChange(actor);
   if (!mongoose.isValidObjectId(batchId) || !batchId) throw new FinanceError("আমদানি ব্যাচ বৈধ নয়");
   const probe = await FinanceImportBatch.findById(batchId).select("ledger status");
   if (!probe) throw new FinanceError("আমদানি ব্যাচ পাওয়া যায়নি");
@@ -619,11 +637,9 @@ export async function apply(
   }
 }
 
-async function applyLocked(
-  batch: IFinanceImportBatch & { csvText?: string; sidecarText?: string | null },
-  actor: FinanceActor,
-): Promise<{ batch: IFinanceImportBatch; written: number; openingWritten: boolean; report: EximusReport }> {
-  const input: EximusImportInput = {
+/** The stored upload of a batch. */
+function inputOf(batch: IFinanceImportBatch & { csvText?: string; sidecarText?: string | null }): EximusImportInput {
+  return {
     csvText: batch.csvText ?? "",
     fileName: batch.fileName,
     ledger: batch.ledger,
@@ -634,6 +650,29 @@ async function applyLocked(
     from: batch.from ?? null,
     to: batch.to ?? null,
   };
+}
+
+/** A batch as it stands: its stored upload and what applying it would write now. Writes nothing. */
+export async function importState(batchId: string) {
+  const batch = await FinanceImportBatch.findById(batchId).select("+csvText +sidecarText +aliasText +openingSplitText");
+  if (!batch) throw new FinanceError("আমদানি ব্যাচ পাওয়া যায়নি");
+  const upload = inputOf(batch);
+  return {
+    status: batch.status,
+    applyingAt: batch.applyingAt ?? null,
+    ledger: batch.ledger,
+    branch: batch.branch,
+    fileName: batch.fileName,
+    upload,
+    report: await previewImport(upload),
+  };
+}
+
+async function applyLocked(
+  batch: IFinanceImportBatch & { csvText?: string; sidecarText?: string | null },
+  actor: FinanceActor,
+): Promise<{ batch: IFinanceImportBatch; written: number; openingWritten: boolean; report: EximusReport }> {
+  const input = inputOf(batch);
   assertInput(input);
   const p = await plan(input);
   if (p.parsed.fatal) throw new FinanceError(`ফাইল পড়া যায়নি: ${p.parsed.fatal}`);
@@ -685,6 +724,7 @@ async function applyLocked(
     await setOpeningBalance(
       { ledger: input.ledger, amount: p.parsed.opening.balance, effectiveDate: p.parsed.opening.date, note: `Eximus opening (${input.fileName})` },
       actor,
+      { importBatchId: batch._id },
     );
     openingWritten = true;
   }
@@ -742,7 +782,7 @@ async function writeQardEntries(
   for (const np of q.newParties) {
     if (idFor(np.key, np.name)) continue;
     const pseudo = np.key === UNASSIGNED_PARTY_KEY || np.key === "(opening)";
-    const created = await FinanceParty.create({ name: np.name, kind: pseudo ? "ORG" : "INDIVIDUAL", note: `Created by Eximus import (${input.fileName})`, enteredByUserId: actor.userId });
+    const created = await FinanceParty.create({ name: np.name, kind: pseudo ? "ORG" : "INDIVIDUAL", note: `Created by Eximus import (${input.fileName})`, enteredByUserId: actor.userId, importBatchId: batch._id });
     partiesCreated++;
     byName.set(np.name, created._id);
     if (!pseudo) byKey.set(np.key, created._id);

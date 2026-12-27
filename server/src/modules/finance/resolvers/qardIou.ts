@@ -208,6 +208,8 @@ DayQardRef.implement({
     enteredByName: t.string({ nullable: true, resolve: (r) => r.enteredByName }),
     reversed: t.exposeBoolean("reversed"),
     imported: t.exposeBoolean("imported"),
+    undoRequestId: t.string({ nullable: true, resolve: (r) => r.undoRequestId }),
+    undoRequestMine: t.exposeBoolean("undoRequestMine"),
   }),
 });
 const DayQardPageRef = pageRef("QardIouDayEntryPage", DayQardRef);
@@ -218,7 +220,7 @@ builder.queryField("qardIouDayEntriesPage", (t) =>
     description: "One day's Qard/IOU entries (YYYY-MM-DD), newest first, paged. Requires qard:view.",
     authScopes: { hasPermission: "qard:view" },
     args: { date: t.arg.string({ required: true }), page: t.arg.int({ required: false }), pageSize: t.arg.int({ required: false }) },
-    resolve: (_root, args) => dayEntriesPage(args.date, { page: args.page, pageSize: args.pageSize }),
+    resolve: (_root, args, ctx) => dayEntriesPage(args.date, { page: args.page, pageSize: args.pageSize }, actorOf(ctx).userId),
   }),
 );
 
@@ -226,8 +228,8 @@ builder.mutationField("reverseQardIouEntry", (t) =>
   t.field({
     type: EntryRef,
     description:
-      "Reverse a Qard/IOU entry — appends a linked negating entry on the same date. Requires " +
-      "finance_ledger:reverse. Audited QARD_IOU_ENTRY_RECORDED.",
+      "Reverse a Qard/IOU entry — appends a linked negating entry on the same date. PRINCIPAL only " +
+      "(others: requestQardIouUndo). Requires finance_ledger:reverse. Audited QARD_IOU_ENTRY_RECORDED.",
     authScopes: { hasPermission: "finance_ledger:reverse" },
     args: { entryId: t.arg.string({ required: true }) },
     resolve: (_root, args, ctx) => reverseEntry(args.entryId, actorOf(ctx)),

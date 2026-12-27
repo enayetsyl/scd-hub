@@ -119,7 +119,7 @@ describe("one day's entries", () => {
     const a = await fee(studentId);
     await rent();
     await recordPosting({ date: new Date("2026-12-04T00:00:00.000Z"), kind: "EXPENSE", mode: "CASH", expenseHead: "RENT", amount: 9 }, actor);
-    const rev = await reversePosting(String(a._id), actor);
+    const rev = await reversePosting(String(a._id), { ...actor, role: "PRINCIPAL" });
     const all = await dayPostingsPage(DAY, {});
     expect(all.total).toBe(3);
     const by = new Map(all.rows.map((r) => [String(r.posting._id), r]));
@@ -138,7 +138,10 @@ describe("one day's entries", () => {
     expect((await gql(m, "TEACHER", { id: String(row._id) })).errors).toBeDefined();
     expect(await FinancePosting.countDocuments({})).toBe(1);
     expect((await gql(q, "OFFICE")).errors).toBeUndefined();
-    expect((await gql(m, "OFFICE", { id: String(row._id) })).errors).toBeUndefined();
+    // Owner 27 Dec 2026: the switch is not enough, only the Principal reverses.
+    expect((await gql(m, "OFFICE", { id: String(row._id) })).errors).toBeDefined();
+    expect(await FinancePosting.countDocuments({})).toBe(1);
+    expect((await gql(m, "PRINCIPAL", { id: String(row._id) })).errors).toBeUndefined();
   });
 });
 
@@ -147,7 +150,7 @@ describe("undo", () => {
     await fee(studentId, 500);
     const wrong = await rent(200);
     expect((await cash(DAY)).closing).toBe(300);
-    const rev = await reversePosting(String(wrong._id), actor);
+    const rev = await reversePosting(String(wrong._id), { ...actor, role: "PRINCIPAL" });
     expect(rev.date.toISOString()).toBe(date.toISOString());
     expect((await cash(DAY)).closing).toBe(500);
     expect((await cash("2026-12-04")).opening).toBe(500);
@@ -155,11 +158,11 @@ describe("undo", () => {
 
   it("twice is refused: one after the other, and two calls at once", async () => {
     const a = await rent();
-    await reversePosting(String(a._id), actor);
-    await expect(reversePosting(String(a._id), actor)).rejects.toThrow(/ইতিমধ্যে/);
+    await reversePosting(String(a._id), { ...actor, role: "PRINCIPAL" });
+    await expect(reversePosting(String(a._id), { ...actor, role: "PRINCIPAL" })).rejects.toThrow(/ইতিমধ্যে/);
     for (let i = 0; i < 5; i++) {
       const b = await rent();
-      const res = await Promise.allSettled([reversePosting(String(b._id), actor), reversePosting(String(b._id), actor)]);
+      const res = await Promise.allSettled([reversePosting(String(b._id), { ...actor, role: "PRINCIPAL" }), reversePosting(String(b._id), { ...actor, role: "PRINCIPAL" })]);
       expect(res.filter((r) => r.status === "fulfilled")).toHaveLength(1);
       expect((res.find((r) => r.status === "rejected") as PromiseRejectedResult).reason).toBeInstanceOf(FinanceError);
       expect(await FinancePosting.countDocuments({ reversesPostingId: b._id })).toBe(1);
@@ -167,14 +170,14 @@ describe("undo", () => {
   });
 
   it("refuses a bad posting id cleanly", async () => {
-    await expect(reversePosting("abc", actor)).rejects.toThrow(FinanceError);
+    await expect(reversePosting("abc", { ...actor, role: "PRINCIPAL" })).rejects.toThrow(FinanceError);
   });
 
   it("a salary-linked entry is marked in the list, can be undone and keeps its link row", async () => {
     const sal = await recordPosting({ date, kind: "EXPENSE", mode: "BANK", expenseHead: "SALARY", amount: 100 }, actor);
     await SalaryPostingLink.create({ payrollRunId: new Types.ObjectId(), postingId: sal._id, linkedBy: userId });
     expect((await dayPostingsPage(DAY, {})).rows[0].salaryLinked).toBe(true);
-    await reversePosting(String(sal._id), actor);
+    await reversePosting(String(sal._id), { ...actor, role: "PRINCIPAL" });
     expect(await SalaryPostingLink.countDocuments({ postingId: sal._id })).toBe(1);
   });
 
@@ -184,8 +187,8 @@ describe("undo", () => {
       source: { system: "EXIMUS", ledger: "CASH", voucherNo: "V1", lineNo: 1, dateKey: DAY, branch: "X", student: { schoolId: "T999", name: "Export Name" } },
     });
     expect((await dayPostingsPage(DAY, {})).rows[0]).toMatchObject({ imported: true, studentName: "Export Name", studentSchoolId: "T999" });
-    await reversePosting(String(raw._id), actor);
-    await expect(reversePosting(String(raw._id), actor)).rejects.toThrow(/ইতিমধ্যে/);
+    await reversePosting(String(raw._id), { ...actor, role: "PRINCIPAL" });
+    await expect(reversePosting(String(raw._id), { ...actor, role: "PRINCIPAL" })).rejects.toThrow(/ইতিমধ্যে/);
   });
 });
 
@@ -341,19 +344,20 @@ describe("Qard/IOU day list and undo", () => {
     expect((await gql(list, "TEACHER")).errors).toBeDefined();
     expect((await cash(DAY)).closing).toBe(-100);
 
-    const done = await gql(undo, "OFFICE", { id: String(a._id) });
+    expect((await gql(undo, "OFFICE", { id: String(a._id) })).errors).toBeDefined();
+    const done = await gql(undo, "PRINCIPAL", { id: String(a._id) });
     expect(done.errors).toBeUndefined();
     expect((done.data as { reverseQardIouEntry: { date: string } }).reverseQardIouEntry.date).toBe(date.toISOString());
     expect((await cash(DAY)).closing).toBe(0);
     expect(await overdueList(new Date("2026-12-20T00:00:00.000Z"))).toEqual([]);
-    await expect(reverseEntry(String(a._id), actor)).rejects.toThrow(/ইতিমধ্যে/);
+    await expect(reverseEntry(String(a._id), { ...actor, role: "PRINCIPAL" })).rejects.toThrow(/ইতিমধ্যে/);
 
     const rows = ((await gql(list, "OFFICE")).data as unknown as Listed).qardIouDayEntriesPage;
     expect(rows.total).toBe(2);
     expect(rows.rows.find((r) => r.entry.id === String(a._id))).toMatchObject({ reversed: true, partyName: "Sample Borrower" });
 
     const b = await lend();
-    const race = await Promise.allSettled([reverseEntry(String(b._id), actor), reverseEntry(String(b._id), actor)]);
+    const race = await Promise.allSettled([reverseEntry(String(b._id), { ...actor, role: "PRINCIPAL" }), reverseEntry(String(b._id), { ...actor, role: "PRINCIPAL" })]);
     expect(race.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     expect(await QardIouEntry.countDocuments({ reversesEntryId: b._id })).toBe(1);
   });
@@ -362,7 +366,7 @@ describe("Qard/IOU day list and undo", () => {
     await expect(
       recordEntry({ partyId: String(new Types.ObjectId()), type: "IOU", direction: "NEW_DISBURSEMENT", amount: 1, date, mode: "CASH", reversesEntryId: String(new Types.ObjectId()) }, actor),
     ).rejects.toThrow(FinanceError);
-    await expect(reverseEntry("abc", actor)).rejects.toThrow(FinanceError);
+    await expect(reverseEntry("abc", { ...actor, role: "PRINCIPAL" })).rejects.toThrow(FinanceError);
   });
 });
 
@@ -383,7 +387,7 @@ describe("a send repeated after a lost connection", () => {
 
   it("an undone entry frees its key, so the same form sent again is saved", async () => {
     const a = await send("k3");
-    await reversePosting(String(a._id), actor);
+    await reversePosting(String(a._id), { ...actor, role: "PRINCIPAL" });
     expect(String((await send("k3"))._id)).not.toBe(String(a._id));
     expect((await cash(DAY)).closing).toBe(-70);
   });
@@ -420,15 +424,15 @@ describe("day in and out after an undo", () => {
 
   it("500 undone then 600 entered reads In 600, Out 0", async () => {
     const wrong = await fee(studentId, 500);
-    await reversePosting(String(wrong._id), actor);
+    await reversePosting(String(wrong._id), { ...actor, role: "PRINCIPAL" });
     await fee(studentId, 600);
     expect(await cash(DAY)).toMatchObject({ in: 600, out: 0, closing: 600 });
   });
 
   it("an undone expense and transfer leave nothing on either side", async () => {
-    await reversePosting(String((await rent(200))._id), actor);
+    await reversePosting(String((await rent(200))._id), { ...actor, role: "PRINCIPAL" });
     const t = await recordPosting({ date, kind: "TRANSFER", mode: "CASH", toLedger: "BANK", amount: 50 }, actor);
-    await reversePosting(String(t._id), actor);
+    await reversePosting(String(t._id), { ...actor, role: "PRINCIPAL" });
     const ledgers = (await dailySnapshot(DAY)).ledgers;
     for (const l of ledgers) expect(l).toMatchObject({ in: 0, out: 0, closing: 0 });
   });
@@ -436,8 +440,8 @@ describe("day in and out after an undo", () => {
   it("the same for Qard/IOU, a write-off included", async () => {
     const party = await FinanceParty.create({ name: "Sample Borrower", kind: "INDIVIDUAL", enteredByUserId: userId });
     const base = { partyId: String(party._id), type: "IOU", date, mode: "CASH" };
-    await reverseEntry(String((await recordEntry({ ...base, direction: "NEW_DISBURSEMENT", amount: 100 }, actor))._id), actor);
-    await reverseEntry(String((await recordEntry({ ...base, direction: "ADJUSTMENT", amount: -40 }, actor))._id), actor);
+    await reverseEntry(String((await recordEntry({ ...base, direction: "NEW_DISBURSEMENT", amount: 100 }, { ...actor, role: "PRINCIPAL" }))._id), { ...actor, role: "PRINCIPAL" });
+    await reverseEntry(String((await recordEntry({ ...base, direction: "ADJUSTMENT", amount: -40 }, { ...actor, role: "PRINCIPAL" }))._id), { ...actor, role: "PRINCIPAL" });
     for (const l of (await dailySnapshot(DAY)).ledgers) expect(l).toMatchObject({ in: 0, out: 0, closing: 0 });
   });
 });

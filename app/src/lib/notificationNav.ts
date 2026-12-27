@@ -239,6 +239,10 @@ export function notificationTarget(
       return guardian
         ? { tab: "GuardianAssignmentsTab", screen: "ChildAssignments" }
         : { tab: "AssignmentTab", screen: "AssignmentHome" };
+    case "FINANCE_CHANGE_REQUEST":
+      return { tab: "FinanceTab", screen: "UndoRequests" };
+    case "FINANCE_CHANGE_DECIDED":
+      return { tab: "FinanceTab", screen: "MyRequests" };
     case "FINANCE_FEE_DUE":
       return guardian
         ? { tab: "GuardianHomeTab", screen: "ChildFees" }

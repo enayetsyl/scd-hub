@@ -16,15 +16,34 @@ import { useAuth } from "../../auth/AuthContext";
 
 type Nav = NativeStackNavigationProp<FinanceStackParamList>;
 
+/** Holding any of these means one can have asked the Principal for a change. */
+const ASKS = [
+  "finance_ledger:request_undo",
+  "finance_ledger:create",
+  "finance_ledger:settings",
+  "qard:create",
+  "reconciliation:create",
+  "budget:edit",
+  "fee_support:edit",
+] as const;
+
 export default function FinanceHomeScreen(): React.ReactElement {
   const nav = useNavigation<Nav>();
-  const { can } = useAuth();
+  const { can, role } = useAuth();
   return (
     <Screen padded={false}>
       <ScrollView contentContainerStyle={{ padding: space(4) }}>
         <Card>
           <Body style={{ fontWeight: "700" }}>{STR.finHomeTitle}</Body>
           <View style={{ marginTop: space(2), gap: space(2) }}>
+            {role === "PRINCIPAL" ? (
+              <>
+                <Button title={STR.finUndoRequestsTitle} variant="secondary" onPress={() => nav.navigate("UndoRequests")} />
+                <Button title={STR.finPastDatedTitle} variant="secondary" onPress={() => nav.navigate("PastDated")} />
+              </>
+            ) : ASKS.some((p) => can(p)) ? (
+              <Button title={STR.finReqTitle} variant="secondary" onPress={() => nav.navigate("MyRequests")} />
+            ) : null}
             {can("finance_ledger:create") ? (
               <Button title={STR.finDailyEntryNav} onPress={() => nav.navigate("DailyEntry")} />
             ) : null}

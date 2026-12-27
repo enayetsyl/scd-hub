@@ -14,7 +14,7 @@
  * Identity-plane only (reads roster/guardian linkage to resolve recipients);
  * no corpus path (N5.1).
  */
-import { ROUTINE_SUBJECT_LABELS_BN, ROSTER_CLASS_LABELS_BN, subjectLabel, NOTIFICATION_KINDS, WORK_CLAIM_REJECT_REASON_LABELS_BN, HW_SUBJECT_LABELS_BN } from "@scd/shared";
+import { ROUTINE_SUBJECT_LABELS_BN, ROSTER_CLASS_LABELS_BN, subjectLabel, NOTIFICATION_KINDS, WORK_CLAIM_REJECT_REASON_LABELS_BN, HW_SUBJECT_LABELS_BN, FINANCE_CHANGE_KIND_LABELS_BN, type FinanceChangeKind } from "@scd/shared";
 import type { WorkClaimRejectReason, HwSubject, StaffMistakeKind } from "@scd/shared";
 import { STAFF_MISTAKE_KIND_TITLE_BN } from "@scd/shared";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
@@ -716,6 +716,57 @@ export async function emitGoldChangeDecided(ev: GoldChangeDecidedEvent): Promise
         : `আপনার প্রস্তাব বাতিল হয়েছে${ev.note ? `: ${ev.note}` : "।"}`,
       refs: {},
       dedupeKey: `GCD:${ev.requestId}`,
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Finance undo requests (owner 27 Dec 2026): the ask goes to the Principal, the answer to the asker.
+// ---------------------------------------------------------------------------
+
+/** Push and notice text carry only the kind and the amount: no names, ids or notes. The app has the details. */
+export async function emitFinanceChangeRequested(ev: {
+  requestId: string;
+  recipientIds: string[];
+  kind: FinanceChangeKind;
+  amount: number | null;
+}): Promise<void> {
+  return bestEffort("finance change requested", async () => {
+    for (const recipientUserId of ev.recipientIds) {
+      await emit({
+        recipientUserId,
+        kind: "FINANCE_CHANGE_REQUEST",
+        titleBn: "হিসাবে পরিবর্তনের অনুরোধ",
+        bodyBn: `অনুমতি চাওয়া হয়েছে: ${FINANCE_CHANGE_KIND_LABELS_BN[ev.kind]}${ev.amount === null ? "" : ` · ৳${bnNum(ev.amount)}`} — অ্যাপে বিস্তারিত দেখে অনুমতি দিন বা না করুন।`,
+        refs: {},
+        dedupeKey: `FUR:${ev.requestId}:${recipientUserId}`,
+      });
+    }
+  });
+}
+
+export async function emitFinanceChangeDecided(ev: {
+  requestId: string;
+  requesterId: string;
+  kind: FinanceChangeKind;
+  amount: number | null;
+  /** STALE: not refused by the Principal — what it was about changed after it was asked. */
+  outcome: "APPROVED" | "REFUSED" | "STALE";
+}): Promise<void> {
+  return bestEffort("finance change decided", async () => {
+    const what = `${FINANCE_CHANGE_KIND_LABELS_BN[ev.kind]}${ev.amount === null ? "" : ` · ৳${bnNum(ev.amount)}`}`;
+    const [titleBn, text] = {
+      APPROVED: ["অনুরোধে অনুমতি হয়েছে", "প্রধান শিক্ষক অনুমতি দিয়েছেন — পরিবর্তনটি হয়ে গেছে।"],
+      REFUSED: ["অনুরোধ রাখা হয়নি", "হিসাব আগের মতোই আছে।"],
+      STALE: ["অনুরোধ কার্যকর হয়নি", "অনুরোধের পরে বিষয়টি বদলে গেছে, তাই অনুরোধটি কার্যকর করা হয়নি। দরকার হলে আবার অনুরোধ করুন।"],
+    }[ev.outcome];
+    await emit({
+      recipientUserId: ev.requesterId,
+      kind: "FINANCE_CHANGE_DECIDED",
+      titleBn,
+      bodyBn: `${what} — ${text}`,
+      refs: {},
+      dedupeKey: `FUD:${ev.requestId}`,
     });
   });
 }

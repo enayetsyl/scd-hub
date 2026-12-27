@@ -141,7 +141,8 @@ describe("matching", () => {
     await expect(setManualMatch(String(dep._id), [String(inFar._id)], ACTOR)).rejects.toThrow(/open BANK posting|direction or date/);
     const ok = await setManualMatch(String(dep._id), [String(inNear._id)], ACTOR);
     expect(ok.matchStatus).toBe("MANUAL");
-    expect(await setManualMatch(String(dep._id), [], ACTOR).then((l) => l.matchStatus)).toBe("UNMATCHED");
+    // Clearing a match is the Principal's (27 Dec 2026).
+    expect(await setManualMatch(String(dep._id), [], { ...ACTOR, role: "PRINCIPAL" }).then((l) => l.matchStatus)).toBe("UNMATCHED");
   });
 
   test("a posting 3 whole days away matches (even late in the day), 4 does not — day arithmetic, not raw ms", async () => {
@@ -205,7 +206,7 @@ describe("range edges, atomic claim, reversal", () => {
     const p = await bankPosting("2026-06-10", 1500);
     await applyStatementImport(csv("10/06/2026,,Dep,,,1500,2500"), "a.csv", ACTOR);
     expect((await BankStatementLine.findOne())!.matchStatus).toBe("AUTO");
-    await reversePosting(String(p._id), ACTOR);
+    await reversePosting(String(p._id), { ...ACTOR, role: "PRINCIPAL" });
     const line = (await BankStatementLine.findOne())!;
     expect(line.matchStatus).toBe("UNMATCHED");
     expect(line.statusRank).toBe(0);
@@ -222,7 +223,7 @@ describe("range edges, atomic claim, reversal", () => {
     await applyStatementImport(csv("10/06/2026,,Dep,,,500,1500", "10/06/2026,,Other,,,50,1550"), "a.csv", ACTOR);
     const multi = (await BankStatementLine.findOne({ credit: 500 }))!;
     expect(multi.matchedPostingIds).toHaveLength(2);
-    await reversePosting(String(p1._id), ACTOR);
+    await reversePosting(String(p1._id), { ...ACTOR, role: "PRINCIPAL" });
     expect((await BankStatementLine.findOne({ credit: 500 }))!.matchStatus).toBe("UNMATCHED");
     expect((await BankStatementLine.findOne({ credit: 500 }))!.matchedPostingIds).toHaveLength(0);
     expect((await BankStatementLine.findOne({ credit: 50 }))!.matchStatus).toBe("AUTO");
