@@ -27,6 +27,7 @@ import { Types } from "mongoose";
 import { rangeJuzAmount } from "@scd/shared";
 import { BookLoan } from "../../library/models/BookLoan";
 import { FeeSupportAllocation } from "../../finance/models/FeeSupportAllocation";
+import { activeAllocationFor, type AllocationLike } from "../../finance/feeSplit";
 import { FinancePosting } from "../../finance/models/FinancePosting";
 import { GuardianNotice } from "../../chat/models/GuardianNotice";
 import { RevisionEntry } from "../../saturday-revision/models/RevisionEntry";
@@ -673,9 +674,10 @@ export async function studentMonthMetrics(
           .select("amount reversesPostingId")
           .lean() as Promise<Array<{ _id: Types.ObjectId; amount: number; reversesPostingId?: Types.ObjectId }>>)
       : Promise.resolve([]),
-    FeeSupportAllocation.find({ studentId: oid, status: "ACTIVE", effectiveDate: { $lte: monthEnd } })
-      .select("coverage endDate")
-      .lean() as Promise<Array<{ coverage?: Array<{ head: string }>; endDate?: Date | null }>>,
+    // Every row: an ENDED or later one decides too.
+    FeeSupportAllocation.find({ studentId: oid })
+      .select("studentId providerId coverage effectiveDate endDate status createdAt")
+      .lean() as unknown as Promise<AllocationLike[]>,
     student
       ? GuardianNotice.countDocuments({
           createdAt: { $gte: monthStart, $lte: monthEnd },
@@ -715,7 +717,7 @@ export async function studentMonthMetrics(
 export function feesMonthOf(
   month: readonly { _id: Types.ObjectId; date: Date; amount: number; feeLines?: Array<{ head: string; amount: number }>; reversesPostingId?: Types.ObjectId }[],
   ytd: readonly { _id: Types.ObjectId; amount: number; reversesPostingId?: Types.ObjectId }[],
-  support: readonly { coverage?: Array<{ head: string }>; endDate?: Date | null }[],
+  support: readonly AllocationLike[],
   monthEnd: Date,
 ): FeesMonth {
   const live = <T extends { _id: Types.ObjectId; reversesPostingId?: Types.ObjectId }>(rows: readonly T[]): T[] => {
@@ -735,13 +737,11 @@ export function feesMonthOf(
     if (!latestPaymentKey || key > latestPaymentKey) latestPaymentKey = key;
   }
 
-  const supportHeads = [
-    ...new Set(
-      support
-        .filter((s) => !s.endDate || new Date(s.endDate).getTime() >= monthEnd.getTime())
-        .flatMap((s) => (s.coverage ?? []).map((c) => c.head)),
-    ),
-  ].sort();
+  // The support in force on the month's last day (dated as postings are, at UTC midnight).
+  const lastDay = new Date(`${monthEnd.toISOString().slice(0, 10)}T00:00:00.000Z`);
+  const rows = support.map((s) => ({ ...s, studentId: String(s.studentId) }));
+  const inForce = activeAllocationFor(rows, rows[0]?.studentId ?? "", lastDay);
+  const supportHeads = (inForce?.coverage ?? []).map((c) => c.head).sort();
 
   return {
     paidTotal,

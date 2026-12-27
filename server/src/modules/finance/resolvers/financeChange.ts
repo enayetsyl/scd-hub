@@ -33,6 +33,7 @@ const CHANGE_PERMISSION = {
   ONLINE_MONTH_UNDO: "reconciliation:create",
   BUDGET_CHANGE: "budget:edit",
   FEE_SUPPORT_CHANGE: "fee_support:edit",
+  FEE_PLAN_CHANGE: "finance_ledger:fee_plan",
 } as const satisfies Record<string, CataloguePermission>;
 const ASKERS: CataloguePermission[] = [...new Set<CataloguePermission>(Object.values(CHANGE_PERMISSION))];
 

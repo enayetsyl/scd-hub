@@ -86,6 +86,10 @@ jest.mock("../modules/finance/services/BankStatementService", () => ({
 jest.mock("../modules/finance/services/FinanceStudentService", () => ({
   requireFinanceStudent: jest.fn().mockResolvedValue(undefined),
 }));
+// Fee support on the entry's date is covered on a real Mongo in studentFeePlan.test.ts.
+jest.mock("../modules/finance/services/FeeSupportService", () => ({
+  activeSupportFor: jest.fn().mockResolvedValue(null),
+}));
 // Closing an open undo request is covered on a real Mongo in financeUndo.test.ts.
 jest.mock("../modules/finance/services/undoRequestClose", () => ({
   closeOpenUndoRequest: jest.fn().mockResolvedValue(undefined),
@@ -93,6 +97,10 @@ jest.mock("../modules/finance/services/undoRequestClose", () => ({
 // The online-settlement release on reversal (S3) is covered on a real Mongo in onlineSettlement.test.ts.
 jest.mock("../modules/finance/services/OnlineSettlementService", () => ({
   releaseOnlineForReversedReceipt: jest.fn().mockResolvedValue(0),
+}));
+// The plan amount stamped on fee lines is covered on a real Mongo in studentFeePlan.test.ts.
+jest.mock("../modules/finance/services/StudentFeePlanService", () => ({
+  feePlanOn: jest.fn().mockResolvedValue(null),
 }));
 jest.mock("../modules/finance/models/FinancePosting", () => ({
   // An undo also gives the form key back (updateOne); these rows carry none.

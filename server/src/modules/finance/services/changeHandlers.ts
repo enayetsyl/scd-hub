@@ -14,6 +14,7 @@ import {
   FINANCE_INCOME_HEAD_LABELS_BN,
   FINANCE_PAYMENT_MODE_LABELS_BN,
   FINANCE_POSTING_KIND_LABELS_BN,
+  FINANCE_STUDENT_FEE_HEADS,
   FINANCE_STUDENT_FEE_HEAD_LABELS_BN,
   LEDGER_KIND_LABELS_BN,
   QARD_IOU_DIRECTION_LABELS_BN,
@@ -28,6 +29,8 @@ import { FinanceParty } from "../models/FinanceParty";
 import { LedgerOpeningBalance } from "../models/LedgerOpeningBalance";
 import { BudgetLine } from "../models/BudgetLine";
 import { FeeSupportAllocation } from "../models/FeeSupportAllocation";
+import { StudentFeePlan, type FeePlanHead } from "../models/StudentFeePlan";
+import { checkedFeePlan, feePlanOn, newestFeePlan, nextFeePlanAfter, setStudentFeePlan } from "./StudentFeePlanService";
 import { FinanceImportBatch } from "../models/FinanceImportBatch";
 import { SalaryPostingLink } from "../models/SalaryPostingLink";
 import { OnlineManualSettlement } from "../models/OnlineManualSettlement";
@@ -460,16 +463,16 @@ const feeSupportChange: ChangeHandler = {
       note: opt(raw.note),
     };
     await assertValidAllocation(input);
-    if (!(await FeeSupportAllocation.exists({ studentId: input.studentId }))) {
-      throw new FinanceError("এই শিক্ষার্থীর আগে কোনো বরাদ্দ নেই — নতুনটি সরাসরি সংরক্ষণ করুন");
-    }
     const s = await Student.findById(input.studentId).select("schoolId name nameBn").lean();
     const parts = input.coverage.map((c) => `${c.head} ${c.type === "AMOUNT" ? c.amount : c.type}`).join(", ");
     return {
       payload: input,
       targetId: input.studentId,
       details: await (async () => {
-        const now = await FeeSupportAllocation.findOne({ studentId: input.studentId }).sort({ createdAt: -1, _id: -1 }).lean();
+        // The row in force on the asked day, chosen as activeAllocationFor chooses it.
+        const now = await FeeSupportAllocation.findOne({ studentId: input.studentId, effectiveDate: { $lte: input.effectiveDate } })
+          .sort({ effectiveDate: -1, createdAt: -1, _id: -1 })
+          .lean();
         const providers = await FeeProvider.find({ _id: { $in: [now?.providerId, input.providerId].filter(Boolean) } }).lean();
         const provider = (pid: unknown) => {
           const hit = providers.find((x) => String(x._id) === String(pid));
@@ -512,6 +515,51 @@ const feeSupportChange: ChangeHandler = {
   },
 };
 
+const planText = (h: FeePlanHead | undefined): string | null => (h ? `${taka(h.amount)}${h.active ? "" : " (বন্ধ)"}` : null);
+
+const feePlanChange: ChangeHandler = {
+  async prepare(raw) {
+    const input = await checkedFeePlan(raw);
+    const day = new Date(`${input.effectiveDate}T00:00:00.000Z`);
+    const [s, now, next] = await Promise.all([
+      Student.findById(input.studentId).select("schoolId name nameBn").lean(),
+      feePlanOn(input.studentId, day),
+      nextFeePlanAfter(input.studentId, day),
+    ]);
+    const who = s ? `${personName(s)} · ${s.schoolId}` : "";
+    const lines = FINANCE_STUDENT_FEE_HEADS.flatMap((head) => {
+      const before = now?.heads.find((h) => h.head === head);
+      const after = input.heads.find((h) => h.head === head);
+      return before || after ? [change(label(FINANCE_STUDENT_FEE_HEAD_LABELS_BN, head), planText(before), planText(after))] : [];
+    });
+    return {
+      payload: input,
+      targetId: input.studentId,
+      details: [
+        line("শিক্ষার্থী", who),
+        line("কার্যকর তারিখ", input.effectiveDate),
+        ...lines,
+        // It takes over from its own day, whatever is approved here.
+        ...(next ? [`${dayText(next.effectiveDate)} থেকে অন্য একটি হিসাব আগে থেকেই ঠিক করা আছে`] : []),
+      ],
+      summary: `শিক্ষার্থীর ফি খাত ও পরিমাণ · ${who} · ${input.effectiveDate} থেকে`,
+      amount: null,
+    };
+  },
+  async state(p) {
+    const latest = await newestFeePlan(p.studentId);
+    return latest ? String(latest._id) : "none";
+  },
+  async applied(req) {
+    const row = await StudentFeePlan.findOne({ changeRequestId: req._id }).select("_id");
+    return row ? String(row._id) : null;
+  },
+  async apply(p, req, actor) {
+    const row = await setStudentFeePlan(p, actor, { enteredByUserId: String(req.requestedByUserId), changeRequestId: req._id });
+    return String(row._id);
+  },
+};
+
 export const CHANGE_HANDLERS: Record<FinanceChangeTarget, ChangeHandler> = {
   POSTING: undoHandler("POSTING"),
   QARD: undoHandler("QARD"),
@@ -523,4 +571,5 @@ export const CHANGE_HANDLERS: Record<FinanceChangeTarget, ChangeHandler> = {
   ONLINE_MONTH_UNDO: onlineMonthUndo,
   BUDGET_CHANGE: budgetChange,
   FEE_SUPPORT_CHANGE: feeSupportChange,
+  FEE_PLAN_CHANGE: feePlanChange,
 };

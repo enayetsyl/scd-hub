@@ -743,6 +743,7 @@ Caught mistakes per person with their reason and the reviewer's decision (`docs/
 | `finance_ledger:create` | Record income / expense | আয়-ব্যয় লেখা | Append a posting | — | on | | finance:manage |
 | `finance_ledger:reverse` | Undo an entry (Principal only) | ভুল এন্ট্রি উল্টানো (শুধু প্রধান শিক্ষক) | Append a negating posting; only the Principal can, whatever this switch says | — | on | | finance:manage |
 | `finance_ledger:request_undo` | Ask to undo an entry | এন্ট্রি বাতিলের অনুরোধ | Ask the Principal to undo a daily-book or Qard entry, or take the request back | — | on | | finance:manage |
+| `finance_ledger:fee_plan` | Student fee heads and amounts | শিক্ষার্থীর ফি খাত ও পরিমাণ | Ask to set a student's fixed fee heads; only the Principal's approval makes it count | — | on | | finance:manage |
 | `finance_ledger:settings` | Opening balance | শুরুর ব্যালান্স ঠিক করা | Effective-dated opening per ledger; a change needs the Principal | — | on | | finance:manage |
 | `finance_ledger:remind` | Fee-due reminder | বকেয়া ফির রিমাইন্ডার | wa.me + push to the guardian | — | on | | finance:manage |
 
