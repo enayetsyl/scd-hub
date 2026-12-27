@@ -23,6 +23,7 @@ import {
   qardIouTypeLabel,
 } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
+import { StatementRequestLines, type ShownWarnings } from "./StatementRequestLines";
 import { space } from "../../theme/tokens";
 import { useConfirm } from "../../state/ConfirmContext";
 import { useToast } from "../../state/ToastContext";
@@ -55,6 +56,9 @@ export default function UndoRequestsScreen(): React.ReactElement {
   const [, refuse] = useMutation(REFUSE_FINANCE_CHANGE);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  // Statement uploads: the warnings each card is showing, and a count that makes it read them again.
+  const [shown, setShown] = useState<Record<string, ShownWarnings>>({});
+  const [reloadKey, setReloadKey] = useState(0);
   const result = q.data?.financeChangeRequestsPage;
   const rows = result?.rows ?? [];
 
@@ -63,18 +67,20 @@ export default function UndoRequestsScreen(): React.ReactElement {
     if (yes) {
       const ok = await confirmAction({
         title: isUndo(r) ? STR.finUndoTitle : STR.finChangeApproveTitle,
-        message: isUndo(r) ? [`${kindText(r)} · ${money(r.amount ?? 0)}`, STR.finUndoNote].join("\n") : [r.request.summary, ...r.request.details].join("\n"),
+        message: isUndo(r) ? [`${kindText(r)} · ${money(r.amount ?? 0)}`, STR.finUndoNote].join("\n") : [r.request.summary, ...(shown[id]?.texts ?? []), ...r.request.details].join("\n"),
         confirmLabel: isUndo(r) ? STR.finUndoYes : STR.finUndoApprove,
         cancelLabel: STR.finUndoKeep,
       });
       if (!ok) return;
     }
     setBusyId(id);
-    const res = await (yes ? approve : refuse)({ requestId: id, note: notes[id]?.trim() || null });
+    const input = { requestId: id, note: notes[id]?.trim() || null };
+    const res = await (yes ? approve({ ...input, shownWarnings: shown[id]?.keys ?? null }) : refuse(input));
     setBusyId(null);
     if (res.error) toast.show(friendlyError(res.error), "danger");
     else toast.show(!yes ? STR.finUndoRefused : isUndo(r) ? STR.finUndone : STR.finChangeApproved, "ok");
     refetch({ requestPolicy: "network-only" });
+    setReloadKey((n) => n + 1);
   }
 
   return (
@@ -108,6 +114,7 @@ export default function UndoRequestsScreen(): React.ReactElement {
                 {r.requestedByName ? <Body>{`${STR.finUndoAskedBy}: ${r.requestedByName}`}</Body> : null}
                 <Body>{`${isUndo(r) ? STR.finUndoReason : STR.finChangeReason}: ${r.request.reason}`}</Body>
                 {r.reversed ? <Muted>{STR.finReversedMark}</Muted> : null}
+                {r.request.targetKind === "BANK_STATEMENT_IMPORT" ? <StatementRequestLines requestId={id} reloadKey={reloadKey} onShown={(s) => setShown((all) => ({ ...all, [id]: s }))} /> : null}
                 <View style={{ marginTop: space(2), gap: space(2) }}>
                   <Field label={STR.finUndoDecisionNote} value={notes[id] ?? ""} onChangeText={(t) => setNotes((n) => ({ ...n, [id]: t }))} />
                   <Button title={STR.finUndoApprove} onPress={() => void decide(r, true)} loading={busyId === id} disabled={busyId !== null} />

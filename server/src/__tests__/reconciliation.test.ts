@@ -51,7 +51,12 @@ jest.mock("../modules/finance/models/FinancePosting", () => ({ FinancePosting: m
 jest.mock("../modules/finance/models/QardIouEntry", () => ({ QardIouEntry: makeModel(mockQard, "qe") }));
 jest.mock("../modules/finance/models/ReconciliationEntry", () => ({ ReconciliationEntry: makeModel(mockRecons, "rc") }));
 jest.mock("../modules/finance/models/BankStatementLine", () => ({
-  BankStatementLine: { findOne: () => ({ sort: () => Promise.resolve(mockStatementLine) }), exists: () => Promise.resolve(mockLaterLine ? { _id: 1 } : null) },
+  BankStatementLine: {
+    // The one seeded line is the whole saved statement.
+    findOne: () => ({ sort: () => ({ select: () => Promise.resolve(mockStatementLine) }) }),
+    find: () => ({ sort: () => ({ select: () => ({ lean: () => Promise.resolve(mockStatementLine ? [mockStatementLine] : []) }) }) }),
+    exists: () => Promise.resolve(mockLaterLine ? { _id: 1 } : null),
+  },
 }));
 jest.mock("../modules/platform/services/AuditService", () => ({
   writeAudit: (p: Record<string, unknown>) => { mockAudits.push(p); return Promise.resolve(); },

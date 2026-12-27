@@ -40,6 +40,8 @@ const CHANGE_PERMISSION = {
   BUDGET_CHANGE: "budget:edit",
   FEE_SUPPORT_CHANGE: "fee_support:edit",
   FEE_PLAN_CHANGE: "finance_ledger:fee_plan",
+  BANK_STATEMENT_IMPORT: "reconciliation:create",
+  BANK_LINE_NOTES: "reconciliation:create",
 } as const satisfies Record<string, CataloguePermission>;
 const ASKERS: CataloguePermission[] = [...new Set<CataloguePermission>(Object.values(CHANGE_PERMISSION))];
 
@@ -201,8 +203,12 @@ builder.mutationField("approveFinanceChangeRequest", (t) =>
     type: UndoRequestRef,
     description: "Approve: makes the change that was asked for. PRINCIPAL only. Audited FINANCE_CHANGE_APPROVED.",
     authScopes: { hasPermission: "finance_ledger:reverse" },
-    args: { requestId: t.arg.string({ required: true }), note: t.arg.string({ required: false }) },
-    resolve: (_root, args, ctx) => approveUndoRequest(args.requestId, args.note ?? null, actorOf(ctx)),
+    args: {
+      requestId: t.arg.string({ required: true }),
+      note: t.arg.string({ required: false }),
+      shownWarnings: t.arg.stringList({ required: false }),
+    },
+    resolve: (_root, args, ctx) => approveUndoRequest(args.requestId, args.note ?? null, actorOf(ctx), args.shownWarnings ?? null),
   }),
 );
 

@@ -37,6 +37,8 @@ export interface IFinanceChangeRequest extends Document {
   resultId?: string | null;
   /** Set while an approval is running, so a second tap does not run beside it. */
   applyingAt?: Date | null;
+  /** The warnings shown to and accepted by the approver (statement uploads). */
+  acceptedWarnings?: string[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -58,6 +60,7 @@ const FinanceChangeRequestSchema = new Schema<IFinanceChangeRequest>(
     decisionNote: { type: String, default: null, trim: true },
     resultId: { type: String, default: null },
     applyingAt: { type: Date, default: null },
+    acceptedWarnings: { type: [String], default: undefined },
   },
   { timestamps: true },
 );

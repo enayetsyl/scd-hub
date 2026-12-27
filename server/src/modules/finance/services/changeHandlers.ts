@@ -56,7 +56,24 @@ import {
   settleOnlineMonthManual,
   monthSettleScope,
 } from "./OnlineSettlementService";
-import { checkMatch, lineState, sameIds, setLineIgnored, setManualMatch } from "./BankStatementService";
+import {
+  checkMatch,
+  lineState,
+  sameIds,
+  setLineIgnored,
+  setManualMatch,
+  applyStatementImport,
+  reviewStatement,
+  warningKey,
+  warningTextBn,
+  noteChanges,
+  notesNeedPrincipal,
+  notesState,
+  setLineNotes,
+  type LineNotesInput,
+} from "./BankStatementService";
+import { BankStatementUpload } from "../models/BankStatementUpload";
+import { withStatementImportLock } from "./statementImportLock";
 import { BankStatementLine } from "../models/BankStatementLine";
 import { isAlreadyReversed } from "./undoGuard";
 import { taka, label, line, change } from "./changeLines";
@@ -83,6 +100,11 @@ export interface ChangeHandler {
   /** True when an apply of this request left rows behind (it must then be finished, not reopened). */
   partlyApplied?(payload: any, req: IFinanceChangeRequest): Promise<boolean>;
   apply(payload: any, req: IFinanceChangeRequest, actor: FinanceActor): Promise<string>;
+  /** Run before an approval is taken: throws when something new must be read first. `shown` = the warning
+   *  keys the approver's card showed (null: an app that sends none). */
+  confirm?(payload: any, req: IFinanceChangeRequest, shown: string[] | null): Promise<string[] | void>;
+  /** Runs a whole approval alone, so that nothing else writes between its check and its write. */
+  exclusive?<T>(run: () => Promise<T>): Promise<T>;
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
@@ -781,6 +803,119 @@ const bankMatchChange: ChangeHandler = {
   },
 };
 
+// --- Bank statement upload and line details ---------------------------------
+
+/** The stored file of an upload request, as the statement reader takes it. */
+export async function storedStatement(sha256: string): Promise<string> {
+  const u = await BankStatementUpload.findOne({ sha256 }).select("+bytes");
+  if (!u) throw new FinanceError("ফাইলটি পাওয়া যায়নি — the stored file was not found");
+  return u.bytes.toString("base64");
+}
+
+/** Which lines the upload would add now; approval refuses when this differs from what was shown. */
+const statementState = async (p: { sha256: string }) =>
+  createHash("sha256").update((await reviewStatement(await storedStatement(p.sha256))).newKeys.join("\n")).digest("hex");
+
+const bankStatementImport: ChangeHandler = {
+  async prepare(raw) {
+    const fileBase64 = str(raw.fileBase64);
+    const filename = str(raw.filename).slice(0, 200) || "statement";
+    const r = await reviewStatement(fileBase64);
+    const bytes = Buffer.from(fileBase64, "base64");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    try {
+      await BankStatementUpload.updateOne({ sha256 }, { $setOnInsert: { bytes } }, { upsert: true });
+    } catch (err) {
+      // The same file sent twice at once: the other send stored it.
+      if ((err as { code?: number }).code !== 11000) throw err;
+    }
+    const warnings = r.warnings.map((w) => `সতর্কতা (পাঠানোর সময়): ${warningTextBn(w)}`);
+    return {
+      payload: { sha256, filename, warnings: r.warnings.map(warningKey) },
+      targetId: sha256,
+      summary: `ব্যাংক স্টেটমেন্ট আপলোড · ${filename} · ${r.fromDate} থেকে ${r.toDate} · নতুন ${r.newRows}টি`,
+      amount: null,
+      details: [
+        ...warnings,
+        line("ফাইল", filename),
+        line("সময়", `${r.fromDate} থেকে ${r.toDate}`),
+        line("সারি", `নতুন ${r.newRows}টি, আগের ${r.duplicateRows}টি`),
+        line("মোট জমা", taka(r.totalCredit)),
+        line("মোট উত্তোলন", taka(r.totalDebit)),
+        line("শুরুর ব্যালেন্স", taka(r.openingBalance)),
+        line("শেষ ব্যালেন্স", taka(r.closingBalance)),
+      ],
+    };
+  },
+  state: statementState,
+  exclusive: withStatementImportLock,
+  async confirm(p, req, shown) {
+    // A changed set of new lines is for the stale check, not for a warning.
+    if ((await statementState(p)) !== req.snapshot) return;
+    const seen = new Set(shown ?? (p.warnings as string[] | undefined) ?? []);
+    const { warnings } = await reviewStatement(await storedStatement(p.sha256));
+    const added = warnings.filter((w) => !seen.has(warningKey(w)));
+    if (added.length) {
+      // An app that sends nothing cannot show the new warning: it has to be updated.
+      const next = shown ? "দেখে নিন, তারপরও চাইলে আবার অনুমতি দিন।" : "সতর্কতা দেখে অনুমতি দিতে অ্যাপ আপডেট করুন।";
+      throw new FinanceError(`নতুন সতর্কতা দেখা দিয়েছে: ${added.map(warningTextBn).join("; ")}। ${next}`);
+    }
+    return warnings.map(warningKey);
+  },
+  async applied(req, p) {
+    return (await BankStatementUpload.exists({ sha256: p.sha256, appliedRequestIds: req._id })) ? String(req._id) : null;
+  },
+  // Lines are only ever added from the stored file, so finishing cannot write anything that was not shown.
+  unchangedForResume: async () => true,
+  async partlyApplied(_p, req) {
+    return !!(await BankStatementLine.exists({ importBatch: String(req._id) }));
+  },
+  async apply(p, req, actor) {
+    await applyStatementImport(await storedStatement(p.sha256), p.filename, actor, {
+      batchId: String(req._id),
+      enteredByUserId: String(req.requestedByUserId),
+    });
+    await BankStatementUpload.updateOne({ sha256: p.sha256 }, { $addToSet: { appliedRequestIds: req._id } });
+    void refreshOnlineAmbiguousLogged("UPLOAD");
+    return String(req._id);
+  },
+};
+
+const notesInput = (raw: Record<string, unknown>): LineNotesInput => {
+  const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+  return { claimedBy: text(raw.claimedBy), eximusReceiptNo: text(raw.eximusReceiptNo), note: text(raw.note) };
+};
+
+const NOTE_FIELD_BN = { claimedBy: "কার জমা (দাবিদার)", eximusReceiptNo: "এক্সিমাস রশিদ নম্বর", note: "টীকা" } as const;
+
+const bankLineNotes: ChangeHandler = {
+  async prepare(raw) {
+    const lineId = id(raw.lineId, "লাইন");
+    const l = await bankLine(lineId);
+    const changes = noteChanges(l, notesInput(raw));
+    if (!notesNeedPrincipal(changes)) throw new FinanceError("এতে অনুমতি লাগে না — সরাসরি সংরক্ষণ করুন");
+    const fields = Object.keys(changes) as Array<keyof typeof NOTE_FIELD_BN>;
+    return {
+      // Only what changes: "" clears a field.
+      payload: { lineId, ...Object.fromEntries(fields.map((f) => [f, changes[f]!.to ?? ""])) },
+      targetId: lineId,
+      summary: `ব্যাংক লাইনের তথ্য বদল · ${dayText(l.txnDate)}`,
+      amount: l.credit > 0 ? l.credit : l.debit,
+      details: [...bankLineLines(l), ...fields.map((f) => change(NOTE_FIELD_BN[f], changes[f]!.from, changes[f]!.to))],
+    };
+  },
+  async state(p) {
+    return notesState(await bankLine(p.lineId), p);
+  },
+  async applied(_req, p, resume) {
+    return resume && Object.keys(noteChanges(await bankLine(p.lineId), p)).length === 0 ? p.lineId : null;
+  },
+  async apply(p, req, actor) {
+    await setLineNotes(p.lineId, notesInput(p), actor, req.snapshot);
+    return p.lineId;
+  },
+};
+
 export const CHANGE_HANDLERS: Record<FinanceChangeTarget, ChangeHandler> = {
   POSTING: undoHandler("POSTING"),
   QARD: undoHandler("QARD"),
@@ -797,4 +932,6 @@ export const CHANGE_HANDLERS: Record<FinanceChangeTarget, ChangeHandler> = {
   BUDGET_CHANGE: budgetChange,
   FEE_SUPPORT_CHANGE: feeSupportChange,
   FEE_PLAN_CHANGE: feePlanChange,
+  BANK_STATEMENT_IMPORT: bankStatementImport,
+  BANK_LINE_NOTES: bankLineNotes,
 };

@@ -3721,6 +3721,8 @@ export const FINANCE_CHANGE_KINDS = [
   "BUDGET_CHANGE",
   "FEE_SUPPORT_CHANGE",
   "FEE_PLAN_CHANGE",
+  "BANK_STATEMENT_IMPORT",
+  "BANK_LINE_NOTES",
 ] as const;
 export type FinanceChangeKind = (typeof FINANCE_CHANGE_KINDS)[number];
 export const FINANCE_CHANGE_KIND_LABELS_BN: Record<FinanceChangeKind, string> = {
@@ -3739,6 +3741,8 @@ export const FINANCE_CHANGE_KIND_LABELS_BN: Record<FinanceChangeKind, string> = 
   BUDGET_CHANGE: "বাজেট বদল",
   FEE_SUPPORT_CHANGE: "ফি সহায়তা বদল",
   FEE_PLAN_CHANGE: "শিক্ষার্থীর ফি খাত ও পরিমাণ",
+  BANK_STATEMENT_IMPORT: "ব্যাংক স্টেটমেন্ট আপলোড",
+  BANK_LINE_NOTES: "ব্যাংক লাইনের তথ্য বদল",
 };
 export const FINANCE_CHANGE_KIND_LABELS_EN: Record<FinanceChangeKind, string> = {
   POSTING: "Undo a daily-book entry",
@@ -3756,6 +3760,8 @@ export const FINANCE_CHANGE_KIND_LABELS_EN: Record<FinanceChangeKind, string> = 
   BUDGET_CHANGE: "Budget change",
   FEE_SUPPORT_CHANGE: "Fee support change",
   FEE_PLAN_CHANGE: "Student fee heads and amounts",
+  BANK_STATEMENT_IMPORT: "Bank statement upload",
+  BANK_LINE_NOTES: "Change bank line details",
 };
 /** The server's answer to anybody but the Principal; the app matches it to offer "ask the Principal". */
 export const FINANCE_NEEDS_APPROVAL_BN =
