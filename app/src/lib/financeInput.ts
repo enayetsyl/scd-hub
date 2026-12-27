@@ -29,6 +29,8 @@ export interface EntryFields {
   studentId: string;
   /** Who is paying, for a student with fee support. */
   payer: string | null;
+  /** The plan could not be read and the user chose to type the lines. */
+  byHand: boolean;
   /** null = not touched yet: the form shows what the fee plan gives. */
   feeLines: FeeFormLine[] | null;
   incomeHead: string | null;
@@ -41,6 +43,7 @@ export interface EntryFields {
 export const emptyEntry = (): EntryFields => ({
   studentId: "",
   payer: null,
+  byHand: false,
   feeLines: null,
   incomeHead: null,
   expenseHead: null,
@@ -62,28 +65,6 @@ export function makeSubmitLock(): (save: () => Promise<void>) => Promise<void> {
       running = false;
     }
   };
-}
-
-/**
- * The typed fee lines as they will be sent. A wholly empty row is skipped; a row with only one of
- * head and amount is refused, so typed money is never dropped without a word.
- */
-export function readFeeLines(rows: readonly { head: string | null; amount: string }[]): {
-  lines: { head: string; amount: number }[];
-  total: number;
-  problem: "NO_HEAD" | "NO_AMOUNT" | "BAD_AMOUNT" | null;
-} {
-  const lines: { head: string; amount: number }[] = [];
-  let problem: "NO_HEAD" | "NO_AMOUNT" | "BAD_AMOUNT" | null = null;
-  for (const r of rows) {
-    const amount = parseAmount(r.amount);
-    if (Number.isNaN(amount)) problem ??= "BAD_AMOUNT";
-    else if (amount === null) {
-      if (r.head) problem ??= "NO_AMOUNT";
-    } else if (!r.head) problem ??= "NO_HEAD";
-    else lines.push({ head: r.head, amount });
-  }
-  return { lines, total: lines.reduce((s, l) => s + l.amount, 0), problem };
 }
 
 /**
@@ -211,9 +192,9 @@ export function feeLinesTouched(lines: readonly FeeFormLine[] | null): boolean {
   return (lines ?? []).some((l) => l.set === null || parseAmount(l.amount) !== l.set);
 }
 
-export type FeeFormProblem = "WHO_PAYS" | "NO_HEAD" | "NO_AMOUNT" | "BAD_AMOUNT" | "DUPLICATE" | "NOT_COVERED" | "NOTHING";
+export type FeeFormProblem = "WHO_PAYS" | "NO_HEAD" | "BAD_AMOUNT" | "DUPLICATE" | "NOT_COVERED" | "NOTHING";
 
-/** What to send. A plan line left empty or 0 is dropped; a hand line follows readFeeLines. */
+/** What to send. A line left empty or 0 is dropped; an amount without a head is refused. */
 export function readFeeForm(
   form: readonly FeeFormLine[],
   opts: { supported: boolean; payer: string | null; coverage: readonly { head: string }[] },
@@ -221,15 +202,11 @@ export function readFeeForm(
   const lines: { head: string; amount: number }[] = [];
   let problem: FeeFormProblem | null = opts.supported && !opts.payer ? "WHO_PAYS" : null;
   for (const row of form) {
-    if (row.set === null) {
-      const read = readFeeLines([row]);
-      problem ??= read.problem;
-      lines.push(...read.lines);
-      continue;
-    }
     const amount = parseAmount(row.amount);
     if (Number.isNaN(amount)) problem ??= "BAD_AMOUNT";
-    else if (amount && row.head) lines.push({ head: row.head, amount });
+    else if (!amount) continue;
+    else if (!row.head) problem ??= "NO_HEAD";
+    else lines.push({ head: row.head, amount });
   }
   if (new Set(lines.map((l) => l.head)).size !== lines.length) problem ??= "DUPLICATE";
   if (opts.supported && opts.payer === "FUND" && lines.some((l) => !opts.coverage.some((c) => c.head === l.head))) {
@@ -239,28 +216,68 @@ export function readFeeForm(
   return { lines, total: lines.reduce((sum, l) => sum + l.amount, 0), problem };
 }
 
-export interface PastFeePosting {
-  id: string;
+export interface PaidFee {
+  head: string;
+  amount: number;
   date: string;
-  payer?: string | null;
-  reversesPostingId: string | null;
-  feeLines: readonly { head: string; amount: number }[] | null;
+  payer: string | null;
 }
 
 /**
- * Money already saved for one of these heads in the month of `date`. Undone entries do not count,
- * and the guardian's and the fund's parts of a head are two different payments.
+ * Of this month's saved money, what is for a head on the form. The guardian's and the fund's parts of
+ * a head are two different payments.
  */
-export function feePaidBefore(
-  history: readonly PastFeePosting[],
-  entry: { date: string; heads: readonly string[]; payer: string | null },
-): { head: string; amount: number; date: string }[] {
-  const undone = new Set(history.map((p) => p.reversesPostingId));
-  const month = entry.date.slice(0, 7);
-  return history
-    .filter((p) => !p.reversesPostingId && !undone.has(p.id) && p.date.slice(0, 7) === month)
-    .filter((p) => !p.payer || !entry.payer || p.payer === entry.payer)
-    .flatMap((p) =>
-      (p.feeLines ?? []).filter((l) => entry.heads.includes(l.head)).map((l) => ({ head: l.head, amount: l.amount, date: p.date.slice(0, 10) })),
-    );
+export function feePaidFor(paid: readonly PaidFee[], entry: { heads: readonly string[]; payer: string | null }): PaidFee[] {
+  return paid.filter((p) => entry.heads.includes(p.head) && (!p.payer || !entry.payer || p.payer === entry.payer));
+}
+
+/** The heads the fund pays in full: shown to the guardian's receipt, never counted or saved. */
+export function fundPaidHeads(heads: readonly FeeHeadDue[], payer: string | null): { head: string; amount: number }[] {
+  if (payer !== "GUARDIAN") return [];
+  return heads.filter((h) => h.guardianPart === 0 && h.fundPart > 0).map((h) => ({ head: h.head, amount: h.fundPart }));
+}
+
+/** Does a query answer belong to what is on the form now? */
+export function isAnswerFor(
+  asked: { studentId: string; date: string },
+  answered: { studentId?: string; date?: string | null } | undefined,
+): boolean {
+  return answered?.studentId === asked.studentId && answered?.date === asked.date;
+}
+
+export type FeeChange = { studentId: string } | { payer: string } | { date: string };
+
+/**
+ * Changing the student, date or payer fills the lines again. `ask` is called only when that would lose
+ * typing; null = the old choice stays. A new student also forgets the payer.
+ */
+export async function changeFee(
+  lines: readonly FeeFormLine[] | null,
+  change: FeeChange,
+  ask: () => Promise<boolean>,
+): Promise<Partial<EntryFields> | null> {
+  if (feeLinesTouched(lines) && !(await ask())) return null;
+  if ("studentId" in change) return { studentId: change.studentId, payer: null, byHand: false, feeLines: null };
+  if ("payer" in change) return { payer: change.payer, feeLines: null };
+  return { byHand: false, feeLines: null };
+}
+
+/** Saving waits for the plan; after a failed read it needs a retry or the choice to type by hand. */
+export const feeSaveBlocked = (s: { loading: boolean; failed: boolean; byHand: boolean }): boolean =>
+  s.loading || (s.failed && !s.byHand);
+
+// ---------------------------------------------------------------------------
+// Set student fees: the date a version counts from
+// ---------------------------------------------------------------------------
+
+/** Today, or the day the version the form starts from begins, whichever is later. */
+export const defaultPlanDate = (today: string, start: { effectiveDate: string } | null): string =>
+  start && start.effectiveDate > today ? start.effectiveDate : today;
+
+/** The first day after `date` on which an already saved version takes over, or null. */
+export function laterPlanDate(versions: readonly { effectiveDate: string }[], date: string): string | null {
+  return versions.reduce<string | null>(
+    (first, v) => (v.effectiveDate > date && (!first || v.effectiveDate < first) ? v.effectiveDate : first),
+    null,
+  );
 }

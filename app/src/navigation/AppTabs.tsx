@@ -1712,7 +1712,7 @@ function FinanceNavigator(): React.ReactElement {
   return (
     <FinanceStack.Navigator screenOptions={stackOptions}>
       <FinanceStack.Screen name="FinanceHome" component={FinanceHomeScreen} options={{ title: STR.finHomeTitle }} />
-      <FinanceStack.Screen name="DailyEntry" component={DailyEntryScreen} options={{ title: STR.finDailyEntryTitle }} />
+      <FinanceStack.Screen name="DailyEntry" component={DailyEntryScreen} options={{ title: STR.finDailyEntryShort }} />
       <FinanceStack.Screen name="StudentFeePlan" component={StudentFeePlanScreen} options={{ title: STR.finFeePlanTitle }} />
       <FinanceStack.Screen name="DailySnapshot" component={DailySnapshotScreen} options={{ title: STR.finSnapshotTitle }} />
       <FinanceStack.Screen name="FeesZakat" component={FeesZakatScreen} options={{ title: STR.finFeesZakatTitle }} />

@@ -26,6 +26,7 @@ import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 import { useConfirm } from "../../state/ConfirmContext";
 import { useToast } from "../../state/ToastContext";
+import SavedFeeLines from "./SavedFeeLines";
 
 export const isUndo = (r: FinanceChangeRowT) => r.request.targetKind === "POSTING" || r.request.targetKind === "QARD";
 
@@ -101,6 +102,7 @@ export default function UndoRequestsScreen(): React.ReactElement {
                 {r.date ? <Muted>{isoDateLabel(r.date)}</Muted> : null}
                 {headText(r) ? <Body>{headText(r)}</Body> : null}
                 {r.personName ? <Body>{r.personName}</Body> : null}
+                {r.feeLines.length ? <SavedFeeLines lines={r.feeLines} payer={r.payer} providerName={r.providerName} /> : null}
                 {r.note ? <Muted>{r.note}</Muted> : null}
                 {r.enteredByName ? <Muted>{`${STR.finEnteredBy}: ${r.enteredByName}`}</Muted> : null}
                 {r.requestedByName ? <Body>{`${STR.finUndoAskedBy}: ${r.requestedByName}`}</Body> : null}

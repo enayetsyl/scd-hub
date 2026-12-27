@@ -2,11 +2,16 @@
 import {
   feeAmountChanged,
   feeLinesTouched,
-  feePaidBefore,
+  changeFee,
+  defaultPlanDate,
+  feePaidFor,
+  feeSaveBlocked,
+  fundPaidHeads,
+  isAnswerFor,
+  laterPlanDate,
   fillFeeLines,
   handFeeLine,
   readFeeForm,
-  type PastFeePosting,
 } from "../../../app/src/lib/financeInput";
 
 const HEADS = [
@@ -78,9 +83,14 @@ describe("readFeeForm", () => {
     expect(readFeeForm([{ ...filled[0], amount: "" }, handFeeLine()], plain).problem).toBe("NOTHING");
   });
 
-  it("keeps the old rules for a hand line", () => {
+  it("drops a hand line with 0 or nothing, and refuses an amount without a head", () => {
+    expect(readFeeForm([filled[0], hand("MEAL", ""), hand("OTHER", "০"), hand(null, "")], plain)).toEqual({
+      lines: [{ head: "TUITION", amount: 1500 }],
+      total: 1500,
+      problem: null,
+    });
+    expect(readFeeForm([hand("MEAL", "0")], plain).problem).toBe("NOTHING");
     expect(readFeeForm([hand(null, "50")], plain).problem).toBe("NO_HEAD");
-    expect(readFeeForm([hand("MEAL", "")], plain).problem).toBe("NO_AMOUNT");
     expect(readFeeForm([{ ...filled[0], amount: "x" }], plain).problem).toBe("BAD_AMOUNT");
   });
 
@@ -100,30 +110,68 @@ describe("readFeeForm", () => {
   });
 });
 
-describe("feePaidBefore", () => {
-  const posting = (id: string, date: string, extra: Partial<PastFeePosting> = {}): PastFeePosting => ({
-    id,
-    date: `${date}T00:00:00.000Z`,
-    reversesPostingId: null,
-    feeLines: [{ head: "TUITION", amount: 500 }],
-    ...extra,
-  });
-  const entry = { date: "2027-03-20", heads: ["TUITION"], payer: null };
+describe("second payment warning", () => {
+  const paid = (payer: string | null) => [{ head: "TUITION", amount: 500, date: "2027-03-02", payer }];
 
-  it("finds the same head in the same month only", () => {
-    const history = [posting("a", "2027-03-02"), posting("b", "2027-02-28"), posting("c", "2027-03-05", { feeLines: [{ head: "MEAL", amount: 1 }] })];
-    expect(feePaidBefore(history, entry)).toEqual([{ head: "TUITION", amount: 500, date: "2027-03-02" }]);
-    expect(feePaidBefore(history, { ...entry, heads: [] })).toEqual([]);
+  it("shows only heads on the form, and keeps the guardian's and the fund's payments apart", () => {
+    expect(feePaidFor(paid(null), { heads: ["TUITION"], payer: null })).toHaveLength(1);
+    expect(feePaidFor(paid(null), { heads: ["MEAL"], payer: null })).toEqual([]);
+    expect(feePaidFor(paid("FUND"), { heads: ["TUITION"], payer: "GUARDIAN" })).toEqual([]);
+    expect(feePaidFor(paid("FUND"), { heads: ["TUITION"], payer: "FUND" })).toHaveLength(1);
+  });
+});
+
+describe("what the screen wires together", () => {
+  const typed = fillFeeLines(HEADS, null, false).map((l, i) => (i ? l : { ...l, amount: "1" }));
+
+  it("ignores an answer for another student or date", () => {
+    const asked = { studentId: "s1", date: "2027-01-05" };
+    expect(isAnswerFor(asked, { ...asked })).toBe(true);
+    expect(isAnswerFor(asked, { ...asked, studentId: "s2" })).toBe(false);
+    expect(isAnswerFor(asked, { ...asked, date: "2027-01-06" })).toBe(false);
+    expect(isAnswerFor(asked, undefined)).toBe(false);
   });
 
-  it("ignores an undone entry and its reversal", () => {
-    const history = [posting("r", "2027-03-02", { reversesPostingId: "a" }), posting("a", "2027-03-02")];
-    expect(feePaidBefore(history, entry)).toEqual([]);
+  it("asks before refilling only when typing would be lost, and No keeps the old choice", async () => {
+    let asked = 0;
+    const no = async () => (asked++, false);
+    expect(await changeFee(null, { date: "2027-01-06" }, no)).toEqual({ byHand: false, feeLines: null });
+    expect(asked).toBe(0);
+    expect(await changeFee(typed, { studentId: "s2" }, no)).toBeNull();
+    expect(asked).toBe(1);
+    expect(await changeFee(typed, { payer: "FUND" }, async () => true)).toEqual({ payer: "FUND", feeLines: null });
   });
 
-  it("keeps the guardian's and the fund's payments apart", () => {
-    const history = [posting("a", "2027-03-02", { payer: "FUND" })];
-    expect(feePaidBefore(history, { ...entry, payer: "GUARDIAN" })).toEqual([]);
-    expect(feePaidBefore(history, { ...entry, payer: "FUND" })).toHaveLength(1);
+  it("forgets the payer with a new student", async () => {
+    expect(await changeFee(null, { studentId: "s2" }, async () => true)).toEqual({ studentId: "s2", payer: null, byHand: false, feeLines: null });
+  });
+
+  it("blocks saving while the plan loads or failed, until retried or typed by hand", () => {
+    expect(feeSaveBlocked({ loading: true, failed: false, byHand: true })).toBe(true);
+    expect(feeSaveBlocked({ loading: false, failed: true, byHand: false })).toBe(true);
+    expect(feeSaveBlocked({ loading: false, failed: true, byHand: true })).toBe(false);
+    expect(feeSaveBlocked({ loading: false, failed: false, byHand: false })).toBe(false);
+  });
+
+  it("shows the guardian the heads the fund pays in full, outside the lines", () => {
+    expect(fundPaidHeads(HEADS, "GUARDIAN")).toEqual([{ head: "REVISION", amount: 600 }]);
+    expect(fundPaidHeads(HEADS, "FUND")).toEqual([]);
+    expect(fundPaidHeads(HEADS, null)).toEqual([]);
+  });
+});
+
+describe("the date a fee version counts from", () => {
+  const versions = [{ effectiveDate: "2027-03-01" }, { effectiveDate: "2027-01-01" }];
+
+  it("is today or the starting version's day, whichever is later", () => {
+    expect(defaultPlanDate("2026-12-27", { effectiveDate: "2027-01-01" })).toBe("2027-01-01");
+    expect(defaultPlanDate("2027-02-01", { effectiveDate: "2027-01-01" })).toBe("2027-02-01");
+    expect(defaultPlanDate("2027-02-01", null)).toBe("2027-02-01");
+  });
+
+  it("knows when a later version already exists", () => {
+    expect(laterPlanDate(versions, "2026-12-27")).toBe("2027-01-01");
+    expect(laterPlanDate(versions, "2027-01-01")).toBe("2027-03-01");
+    expect(laterPlanDate(versions, "2027-03-01")).toBeNull();
   });
 });

@@ -7,6 +7,9 @@ import React, { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useMutation, useQuery } from "urql";
 import { REQUEST_FINANCE_UNDO, FINANCE_DAY_POSTINGS_QUERY, REVERSE_FINANCE_POSTING, type FinanceDayPostingT } from "../../graphql/finance";
+import { latinDigits } from "../../lib/financeInput";
+import SavedFeeLines from "./SavedFeeLines";
+import { latinDate, latinMoney } from "./latin";
 import UndoRowActions from "./UndoRowActions";
 import { Card, Body, Muted, Button, Divider, Loader, Row } from "../../components/ui";
 import { Pager } from "../../components/Pager";
@@ -14,13 +17,10 @@ import { PAGE_SIZE, usePageState } from "../../lib/paging";
 import {
   STR,
   financeExpenseHeadLabel,
-  financeFeeHeadLabel,
   financeIncomeHeadLabel,
   financeModeLabel,
   financePostingKindLabel,
-  isoDateLabel,
   ledgerKindLabel,
-  money,
 } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
@@ -30,7 +30,6 @@ import { useToast } from "../../state/ToastContext";
 
 function headText(e: FinanceDayPostingT): string {
   const p = e.posting;
-  if (p.feeLines?.length) return p.feeLines.map((l) => `${financeFeeHeadLabel(l.head)} ${money(l.amount)}`).join(", ");
   if (p.incomeHead) return financeIncomeHeadLabel(p.incomeHead);
   if (p.expenseHead) return financeExpenseHeadLabel(p.expenseHead);
   return "";
@@ -61,7 +60,7 @@ export default function DayEntries({ date, reloadKey }: { date: string; reloadKe
 
   async function onUndo(e: FinanceDayPostingT): Promise<void> {
     const p = e.posting;
-    const what = `${isoDateLabel(p.date)} · ${financePostingKindLabel(p.kind)} · ${money(p.amount)}`;
+    const what = `${latinDate(p.date)} · ${financePostingKindLabel(p.kind)} · ${latinMoney(p.amount)}`;
     const ok = await confirmAction({
       title: STR.finUndoTitle,
       message: [what, e.salaryLinked ? STR.finUndoSalaryNote : null, e.imported ? STR.finUndoImportedNote : null, STR.finUndoNote]
@@ -91,7 +90,7 @@ export default function DayEntries({ date, reloadKey }: { date: string; reloadKe
   return (
     <Card>
       <Body style={{ fontWeight: "700" }}>{STR.finDayEntries}</Body>
-      {day ? <Muted>{isoDateLabel(day)}</Muted> : null}
+      {day ? <Muted>{latinDate(day)}</Muted> : null}
       {q.fetching && rows.length === 0 ? (
         <Loader label={STR.loading} />
       ) : q.error ? (
@@ -109,8 +108,9 @@ export default function DayEntries({ date, reloadKey }: { date: string; reloadKe
           const student = [e.studentName, e.studentSchoolId].filter(Boolean).join(" · ");
           return (
             <View key={p.id} style={{ marginTop: space(2) }}>
-              <Row label={`${financePostingKindLabel(p.kind)} · ${where}`} value={money(isReversal ? -p.amount : p.amount)} />
+              <Row label={`${financePostingKindLabel(p.kind)} · ${where}`} value={latinMoney(isReversal ? -p.amount : p.amount)} />
               {head ? <Body>{head}</Body> : null}
+              {p.feeLines?.length ? <SavedFeeLines lines={p.feeLines} payer={p.payer} providerName={e.providerName} /> : null}
               {student ? <Body>{student}</Body> : null}
               {/* A reversal's stored note is only the original's database id. */}
               {p.note && !isReversal ? <Muted>{p.note}</Muted> : null}
@@ -136,7 +136,7 @@ export default function DayEntries({ date, reloadKey }: { date: string; reloadKe
           );
         })
       )}
-      <Pager page={page} pageSize={PAGE_SIZE} total={result?.total ?? 0} onPage={setPage} />
+      <Pager page={page} pageSize={PAGE_SIZE} total={result?.total ?? 0} onPage={setPage} digits={latinDigits} />
     </Card>
   );
 }

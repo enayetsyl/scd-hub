@@ -6,17 +6,21 @@ import React, { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { useMutation, useQuery } from "urql";
 import { FINANCE_STUDENT_FEE_HEADS } from "@scd/shared";
-import { SET_STUDENT_FEE_PLAN, STUDENT_FEE_PLAN_PAGE_QUERY } from "../../graphql/finance";
+import { SET_STUDENT_FEE_PLAN, STUDENT_FEE_PLAN_PAGE_QUERY, STUDENT_FEE_PLAN_PENDING_QUERY } from "../../graphql/finance";
 import { Screen, Card, Body, Muted, Button, Field, Row, Notice, Divider, Loader } from "../../components/ui";
 import { DateField } from "../../components/DateField";
 import { FinanceStudentSelect } from "../../components/selects";
 import { Pager } from "../../components/Pager";
 import { usePageState } from "../../lib/paging";
-import { STR, dhakaDateKey, financeFeeHeadLabel, isoDateLabel, money } from "../../lib/labels";
+import { STR, dhakaDateKey, financeFeeHeadLabel } from "../../lib/labels";
+import { latinDate, latinMoney } from "./latin";
 import { friendlyError } from "../../lib/errors";
 import {
+  defaultPlanDate,
   feePlanRows,
+  laterPlanDate,
   latestFeePlan,
+  latinDigits,
   makeSubmitLock,
   readFeePlan,
   type FeePlanProblem,
@@ -26,6 +30,7 @@ import { useColors } from "../../theme";
 import { radius, space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
 import { useToast } from "../../state/ToastContext";
+import { useConfirm } from "../../state/ConfirmContext";
 import { useApprovalAsk } from "./ApprovalAsk";
 
 const HISTORY_PAGE_SIZE = 10;
@@ -74,9 +79,18 @@ function HeadSwitch({ name, on, onPress }: { name: string; on: boolean; onPress:
 
 /** Everything about ONE student. Keyed by the student, so nothing carries over to another. */
 function StudentPlan({ studentId }: { studentId: string }): React.ReactElement {
-  const { can } = useAuth();
+  const { can, role } = useAuth();
   const toast = useToast();
-  const ask = useApprovalAsk();
+  const { confirmAction } = useConfirm();
+  const [pendingQ, reloadPending] = useQuery({
+    query: STUDENT_FEE_PLAN_PENDING_QUERY,
+    variables: { studentId },
+    requestPolicy: "network-only",
+  });
+  const ask = useApprovalAsk(() => reloadPending({ requestPolicy: "network-only" }));
+  const waiting = !!pendingQ.data?.studentFeePlanPending;
+  // Only the Principal saves directly; anyone else would send the same request a second time.
+  const mustWait = role !== "PRINCIPAL" && (waiting || pendingQ.fetching);
   const [, setPlan] = useMutation(SET_STUDENT_FEE_PLAN);
 
   const [formQ, reloadForm] = useQuery({
@@ -93,7 +107,7 @@ function StudentPlan({ studentId }: { studentId: string }): React.ReactElement {
 
   // Until the user touches a row (null), the form follows the starting version.
   const [edited, setEdited] = useState<FeePlanRow[] | null>(null);
-  const [effectiveDate, setEffectiveDate] = useState(() => dhakaDateKey());
+  const [pickedDate, setPickedDate] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [lock] = useState(makeSubmitLock);
@@ -102,6 +116,9 @@ function StudentPlan({ studentId }: { studentId: string }): React.ReactElement {
   const loading = formQ.fetching || formQ.stale || (!formData && !formQ.error);
   const start = latestFeePlan(formData?.studentFeePlanPage.rows ?? []);
   const rows = edited ?? feePlanRows(FINANCE_STUDENT_FEE_HEADS, start);
+  const versions = formData?.studentFeePlanPage.rows ?? [];
+  const effectiveDate = pickedDate ?? defaultPlanDate(dhakaDateKey(), start);
+  const later = laterPlanDate(versions, effectiveDate);
   const history = historyQ.operation?.variables?.studentId === studentId ? historyQ.data?.studentFeePlanPage : undefined;
 
   function setRow(head: string, patch: Partial<FeePlanRow>): void {
@@ -113,6 +130,15 @@ function StudentPlan({ studentId }: { studentId: string }): React.ReactElement {
     setError(null);
     const { heads, problem } = readFeePlan(rows, start);
     if (problem) return setError(problemText(problem));
+    if (later) {
+      const ok = await confirmAction({
+        title: STR.finFeePlanEarlierTitle,
+        message: `${STR.finFeePlanLater} ${latinDate(later)}\n${STR.finFeePlanEarlierBody}`,
+        confirmLabel: STR.finReplaceYes,
+        cancelLabel: STR.finReplaceNo,
+      });
+      if (!ok) return;
+    }
     const variables = { studentId, heads, effectiveDate };
     setBusy(true);
     const res = await setPlan(variables);
@@ -124,7 +150,7 @@ function StudentPlan({ studentId }: { studentId: string }): React.ReactElement {
     }
     toast.show(STR.finFeePlanSaved, "ok");
     setEdited(null);
-    setEffectiveDate(dhakaDateKey());
+    setPickedDate(null);
     setPage(1);
     reloadForm({ requestPolicy: "network-only" });
     reloadHistory({ requestPolicy: "network-only" });
@@ -146,17 +172,19 @@ function StudentPlan({ studentId }: { studentId: string }): React.ReactElement {
                 <HeadSwitch name={name} on={r.on} onPress={() => setRow(r.head, { on: !r.on })} />
               </View>
               {r.on ? (
-                <Field label={STR.finAmount} value={r.amount} onChangeText={(amount) => setRow(r.head, { amount })} keyboardType="number-pad" />
+                <Field label={STR.finAmount} value={r.amount} onChangeText={(amount) => setRow(r.head, { amount: latinDigits(amount) })} keyboardType="number-pad" />
               ) : null}
             </View>
           );
         })}
         <Divider />
-        <DateField label={STR.finFeePlanFrom} value={effectiveDate} onChange={setEffectiveDate} />
+        <DateField label={STR.finFeePlanFrom} value={effectiveDate} onChange={setPickedDate} />
+        {later ? <Notice message={`${STR.finFeePlanLater} ${latinDate(later)}`} tone="warn" /> : null}
+        {waiting ? <Notice message={STR.finFeePlanWaiting} tone="info" /> : null}
         {error ? <Notice message={error} tone="danger" /> : null}
         {ask.card}
         {can("finance_ledger:fee_plan") ? (
-          <Button title={STR.finFeePlanSave} onPress={() => void lock(save)} loading={busy} disabled={busy} />
+          <Button title={STR.finFeePlanSave} onPress={() => void lock(save)} loading={busy} disabled={busy || mustWait} />
         ) : null}
       </Card>
 
@@ -171,17 +199,17 @@ function StudentPlan({ studentId }: { studentId: string }): React.ReactElement {
         ) : (
           history.rows.map((v) => (
             <View key={v.id} style={{ marginTop: space(2) }}>
-              <Body>{`${STR.finFeePlanFrom}: ${isoDateLabel(v.effectiveDate)}`}</Body>
+              <Body>{`${STR.finFeePlanFrom}: ${latinDate(v.effectiveDate)}`}</Body>
               {v.heads
                 .filter((h) => h.active)
                 .map((h) => (
-                  <Row key={h.head} label={financeFeeHeadLabel(h.head)} value={money(h.amount)} />
+                  <Row key={h.head} label={financeFeeHeadLabel(h.head)} value={latinMoney(h.amount)} />
                 ))}
               <Divider />
             </View>
           ))
         )}
-        <Pager page={page} pageSize={HISTORY_PAGE_SIZE} total={history?.total ?? 0} onPage={setPage} />
+        <Pager page={page} pageSize={HISTORY_PAGE_SIZE} total={history?.total ?? 0} onPage={setPage} digits={latinDigits} />
       </Card>
     </>
   );
