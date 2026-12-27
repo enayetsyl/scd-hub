@@ -665,7 +665,80 @@ describe("bank actions: what stays free, and no way around", () => {
     const has = (text: string, parts: string[]) => parts.forEach((x) => expect(text).toContain(x));
     has(await card("ONLINE_SETTLE"), ["রশিদের তারিখ: 2026-01-10", "পরিমাণ: ৳700", "মাধ্যম: ", "টীকা: seen in the passbook"]);
     has(await card("ONLINE_MONTH_SETTLE"), ["মাস: 2026-01", "2টি রশিদ", "মোট পরিমাণ: ৳900", "প্রথম রশিদ: 2026-01-10", "শেষ রশিদ: 2026-01-12", "টীকা: statement lost"]);
-    has(await card("BANK_LINE_IGNORE"), ["তারিখ: 2026-12-03", "বিবরণ: CHEQUE 55", "উত্তোলন: ৳100", "উপেক্ষিত", "যে মিল মুছে যাবে: নেই"]);
+    has(await card("BANK_LINE_IGNORE"), ["তারিখ: 2026-12-03", "বিবরণ: CHEQUE 55", "উত্তোলন: ৳100", "অবস্থা: মেলেনি → বাদ", "যে মিল মুছে যাবে: নেই"]);
     has(await card("BANK_MATCH_CHANGE"), ["তারিখ: 2026-12-03", "উত্তোলন: ৳100", "মিল: 2026-12-03 ৳100 ", " → 2026-12-03 ৳100 "]);
+  });
+});
+
+describe("review fixes on the approval cards", () => {
+  const card = (kind: FinanceChangeTarget, payload: Record<string, unknown>) =>
+    requestChange({ targetKind: kind, payload, reason: "correction" }, office);
+
+  it("hand settle names student, school ID and voucher", async () => {
+    const posting = String((await receipt("2026-01-10", 700))._id);
+    const req = await card("ONLINE_SETTLE", { postingId: posting, note: "seen" });
+    expect(req.details).toEqual(expect.arrayContaining(["শিক্ষার্থী: Syn One · SYN-1", "ভাউচার: V-2026-01-10-700"]));
+    expect(req.summary).toContain("Syn One · SYN-1 · V-2026-01-10-700");
+  });
+
+  it("unsettling a bank-settled receipt shows the whole line, its total and five names", async () => {
+    const ids: Types.ObjectId[] = [];
+    for (let i = 1; i <= 7; i++) {
+      const p = await receipt(`2026-12-0${i}`, 100);
+      await FinancePosting.collection.updateOne({ _id: p._id }, { $set: { "source.student": { schoolId: `SYN-${i}`, name: `Syn ${i}` } } });
+      ids.push(p._id as Types.ObjectId);
+    }
+    await bankRow({ txnDate: d("2026-12-08"), credit: 699, matchStatus: "ONLINE", onlineReceiptIds: ids });
+    const req = await card("ONLINE_UNSETTLE", { postingId: String(ids[0]) });
+    expect(req.details).toEqual(expect.arrayContaining(["অবস্থা: 7টি রশিদ ব্যাংকে এসেছে বলে চিহ্নিত → আবার অপেক্ষায়", "তারিখ: 2026-12-08", "জমা: ৳699", "মোট পরিমাণ: ৳700"]));
+    expect(req.details).toContain("শিক্ষার্থী: Syn 1 · SYN-1, Syn 2 · SYN-2, Syn 3 · SYN-3, Syn 4 · SYN-4, Syn 5 · SYN-5, আরও ২ জন");
+  });
+
+  it("two requests approved at once on one line: only one applies, the other closes as stale", async () => {
+    const lineId = String((await bankRow({ debit: 100 }))._id);
+    const first = String((await bankPosting(100))._id);
+    const second = String((await bankPosting(100))._id);
+    await setManualMatch(lineId, [first], office);
+    const ignore = await card("BANK_LINE_IGNORE", { lineId });
+    const rematch = await card("BANK_MATCH_CHANGE", { lineId, postingIds: [second] });
+    // Hold both approvals until each has passed the "is the line as it was" check.
+    let arrived = 0;
+    let open!: () => void;
+    const both = new Promise<void>((resolve) => (open = resolve));
+    const spies = (["BANK_LINE_IGNORE", "BANK_MATCH_CHANGE"] as const).map((kind) => {
+      const real = CHANGE_HANDLERS[kind].apply;
+      return jest.spyOn(CHANGE_HANDLERS[kind], "apply").mockImplementation(async (...args) => {
+        if (++arrived === 2) open();
+        await both;
+        return real(...args);
+      });
+    });
+    const done = await Promise.allSettled([approve(String(ignore._id), null, principal), approve(String(rematch._id), null, principal)]);
+    spies.forEach((s) => s.mockRestore());
+    expect(done.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect((done.find((r) => r.status === "rejected") as PromiseRejectedResult).reason.message).toBe(STALE_REQUEST);
+    expect([await statusOf(ignore._id), await statusOf(rematch._id)].sort()).toEqual(["APPROVED", "REFUSED"]);
+    const after = (await BankStatementLine.findById(lineId))!;
+    expect([after.matchStatus, after.matchedPostingIds.map(String).join()]).toEqual(done[0].status === "fulfilled" ? ["IGNORED", ""] : ["MANUAL", second]);
+  });
+
+  it("a match change tells two same-day, same-amount entries apart", async () => {
+    const lineId = String((await bankRow({ debit: 100 }))._id);
+    const entry = (note: string) => recordPosting({ date: d("2026-12-03"), kind: "EXPENSE", mode: "BANK", expenseHead: "SALARY", amount: 100, note }, office);
+    const first = String((await entry("first cheque"))._id);
+    const second = String((await entry("second cheque"))._id);
+    await setManualMatch(lineId, [first], office);
+    const text = (await card("BANK_MATCH_CHANGE", { lineId, postingIds: [second] })).details.join("\n");
+    expect(text).toMatch(/first cheque → .*second cheque/);
+  });
+
+  it("uses the screen's words, and does not call a receipt from before the statements waiting", async () => {
+    const posting = String((await receipt("2026-01-10", 700))._id);
+    await bankRow({ txnDate: d("2026-03-05"), credit: 5 });
+    const settle = await card("ONLINE_SETTLE", { postingId: posting, note: "seen" });
+    expect(settle.details).toContain("অবস্থা: স্টেটমেন্টের আগের সময়ের → ব্যাংকে এসেছে বলে হাতে চিহ্ন দেওয়া");
+    const ignore = await card("BANK_LINE_IGNORE", { lineId: String((await bankRow({ debit: 100 }))._id) });
+    expect(ignore.summary).toContain("ব্যাংক লাইন বাদ");
+    expect(ignore.details).toContain("অবস্থা: মেলেনি → বাদ");
   });
 });

@@ -89,6 +89,11 @@ async function settleCutoff(): Promise<Date | null> {
   return fromStatement ?? fromEnv;
 }
 
+/** Is a receipt of this day older than the statements (nothing to match it against)? */
+export async function isBeforeStatements(date: Date): Promise<boolean> {
+  return isBeforeCutoff(date, await settleCutoff());
+}
+
 /** Gateway-fee tolerance: ONLINE_FEE_PCT (default 0.5, capped at 3.5) + ONLINE_FEE_ABS in taka (default 0). */
 export function feeTolerance(): FeeTolerance {
   const num = (v: string | undefined, dflt: number) => (v != null && v.trim() !== "" && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : dflt);

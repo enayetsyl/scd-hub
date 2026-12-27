@@ -27,7 +27,7 @@ import {
   type MatchPosting,
 } from "../bankStatementMatch";
 import { isOnlineBridge, isGatewayLine } from "../onlineSettleMatch";
-import { assertPrincipalForChange } from "./undoGuard";
+import { assertPrincipalForChange, STALE_REQUEST } from "./undoGuard";
 import { writeAudit } from "../../platform/services/AuditService";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
 
@@ -420,6 +420,22 @@ export function lineState(line: Pick<IBankStatementLine, "matchStatus" | "matche
   return JSON.stringify([line.matchStatus, (line.matchedPostingIds ?? []).map(String).sort(), (line.onlineReceiptIds ?? []).map(String).sort()]);
 }
 
+/** Write filter: the line's match fields are still the ones that were read (old lines may lack the arrays). */
+function unchanged(line: Pick<IBankStatementLine, "matchStatus" | "matchedPostingIds" | "onlineReceiptIds">): Record<string, unknown> {
+  const held = (key: string, ids: readonly Types.ObjectId[] | undefined) =>
+    ids?.length ? { [key]: [...ids] } : { [`${key}.0`]: { $exists: false } };
+  return { matchStatus: line.matchStatus, ...held("matchedPostingIds", line.matchedPostingIds), ...held("onlineReceiptIds", line.onlineReceiptIds) };
+}
+
+/** Save the match fields only if nobody moved the line since `filter` was taken. */
+async function writeMatch(filter: Record<string, unknown>, line: IBankStatementLine & { _id: unknown }): Promise<void> {
+  const res = await BankStatementLine.updateOne(
+    { _id: line._id, ...filter },
+    { $set: { matchedPostingIds: [...line.matchedPostingIds], matchStatus: line.matchStatus, statusRank: line.statusRank } },
+  );
+  if (res.matchedCount !== 1) throw new FinanceError(STALE_REQUEST);
+}
+
 export const sameIds = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.map(String).sort().join() === b.map(String).sort().join();
 
 /** May these postings be matched to this line? Returns whether they are all the ONLINE→BANK bridge. */
@@ -449,8 +465,16 @@ export async function checkMatch(line: IBankStatementLine, ids: string[]): Promi
 
 /** Manual match: the chosen BANK postings (empty list = clear the match → UNMATCHED). A first match is
  *  free; removing or replacing one is the Principal's. */
-export async function setManualMatch(lineId: string, postingIds: string[], actor: FinanceActor): Promise<IBankStatementLine> {
+export async function setManualMatch(
+  lineId: string,
+  postingIds: string[],
+  actor: FinanceActor,
+  /** `lineState` of the line as the approval request saw it. */
+  expected?: string,
+): Promise<IBankStatementLine> {
   const line = await loadLine(lineId);
+  if (expected !== undefined && lineState(line) !== expected) throw new FinanceError(STALE_REQUEST);
+  const read = unchanged(line);
   const ids = [...new Set(postingIds.filter((x) => x && x.trim()))];
   const held = (line.matchedPostingIds ?? []).map(String);
   // The same set again (or clearing nothing) changes nothing.
@@ -460,8 +484,9 @@ export async function setManualMatch(lineId: string, postingIds: string[], actor
   if (ids.length > 0) {
     // Atomic: the unique index on matchedPostingIds rejects the write if another line already holds
     // one of these postings (two accountants clicking at once, or an upload landing in between).
-    // A first match must still be the first at the write (two matches sent at once would replace one).
-    const won = await claimLine(lineId, ids, "MANUAL", held.length ? {} : { "matchedPostingIds.0": { $exists: false } }, allBridge);
+    // The line must still be as it was read (two sent at once would replace one another).
+    const won = await claimLine(lineId, ids, "MANUAL", read, allBridge);
+    if (!won && held.length > 0 && lineState(await loadLine(lineId)) !== lineState(line)) throw new FinanceError(STALE_REQUEST);
     if (!won) throw new FinanceError("এই পোস্টিং এইমাত্র অন্য লাইনে মেলানো হয়েছে — a posting was just claimed by another line");
     line.matchedPostingIds = ids.map((id) => new Types.ObjectId(id));
     line.matchStatus = "MANUAL";
@@ -470,7 +495,7 @@ export async function setManualMatch(lineId: string, postingIds: string[], actor
     line.matchedPostingIds = [];
     line.matchStatus = (line.onlineReceiptIds?.length ?? 0) > 0 ? "ONLINE" : "UNMATCHED";
     line.statusRank = BANK_MATCH_STATUS_RANK[line.matchStatus];
-    await line.save();
+    await writeMatch(read, line);
   }
   await writeAudit({
     eventKind: "BANK_STATEMENT_MATCHED",
@@ -509,8 +534,15 @@ export async function setLineNotes(lineId: string, input: LineNotesInput, actor:
 }
 
 /** Ignore a line (e.g. bank charges the books don't carry) or bring it back. */
-export async function setLineIgnored(lineId: string, ignored: boolean, actor: FinanceActor): Promise<IBankStatementLine> {
+export async function setLineIgnored(
+  lineId: string,
+  ignored: boolean,
+  actor: FinanceActor,
+  expected?: string,
+): Promise<IBankStatementLine> {
   const line = await loadLine(lineId);
+  if (expected !== undefined && lineState(line) !== expected) throw new FinanceError(STALE_REQUEST);
+  const read = unchanged(line);
   if (ignored) {
     if ((line.onlineReceiptIds?.length ?? 0) > 0) {
       throw new FinanceError("এই লাইন অনলাইন পেমেন্ট মেলানো — আগে মিল তুলে নিন — it settles online receipts; release them first");
@@ -522,7 +554,7 @@ export async function setLineIgnored(lineId: string, ignored: boolean, actor: Fi
     line.matchStatus = "UNMATCHED";
   }
   line.statusRank = BANK_MATCH_STATUS_RANK[line.matchStatus];
-  await line.save();
+  await writeMatch(read, line);
   await writeAudit({
     eventKind: "BANK_STATEMENT_MATCHED",
     actorId: actor.userId,
