@@ -16,7 +16,7 @@ import { emitFinanceChangeRequested, emitFinanceChangeDecided } from "../../noti
 import { FinanceError, type FinanceActor } from "./FinanceLedgerService";
 import { CHANGE_HANDLERS } from "./changeHandlers";
 import { LOCK_STALE_MS } from "./EximusImportService";
-import { assertPrincipal } from "./undoGuard";
+import { assertPrincipal, STALE_REQUEST } from "./undoGuard";
 
 const REASON_MAX = 500;
 /** How long a running approval keeps others out; an approval cut off by a restart can be resumed after it. */
@@ -36,7 +36,7 @@ export function isStillApplying(req: IFinanceChangeRequest): boolean {
 }
 const ALREADY_OPEN = "এটির একটি অনুরোধ আগেই প্রধান শিক্ষকের অপেক্ষায় আছে";
 const ALREADY_DECIDED = "এই অনুরোধের সিদ্ধান্ত আগেই হয়ে গেছে";
-export const STALE_REQUEST = "অনুরোধের পরে হিসাবটি বদলে গেছে, তাই অনুরোধটি বন্ধ করা হলো। দরকার হলে আবার অনুরোধ করুন।";
+export { STALE_REQUEST };
 const OWN_REQUEST = "নিজের অনুরোধের সিদ্ধান্ত নিজে দেওয়া যায় না";
 
 async function audit(
@@ -241,6 +241,11 @@ export async function approveUndoRequest(id: string, note: string | null, actor:
       if (!stale) resultId = await handler.apply(payload, claimed, actor);
     }
   } catch (err) {
+    // The service's conditional write lost a race: nothing was written by this approval.
+    if ((err as Error).message === STALE_REQUEST) {
+      await closeStale(claimed, actor);
+      throw err;
+    }
     // A failure after all or part of the change was made leaves the request unfinished, to be approved again.
     if ((await handler.applied(claimed, payload, true)) || (await handler.partlyApplied?.(payload, claimed))) {
       await FinanceChangeRequest.updateOne({ _id: claimed._id, ...UNFINISHED }, { $set: { applyingAt: null } });

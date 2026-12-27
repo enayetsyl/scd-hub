@@ -48,6 +48,7 @@ import {
   undoOnlineMonthSettle,
   refreshOnlineAmbiguousLogged,
   assertHandSettleable,
+  isBeforeStatements,
   settleOnlineManual,
   settleOnlineMonthManual,
   monthSettleScope,
@@ -98,6 +99,27 @@ function day(v: unknown): Date {
 }
 
 const dayText = (d: Date) => d.toISOString().slice(0, 10);
+
+/** "name · school ID" of each posting's student, by posting id; postings without one are left out. */
+async function peopleOf(
+  postings: Array<{ _id: unknown; studentId?: unknown; source?: { student?: { name?: string | null; schoolId?: string | null } | null } | null }>,
+): Promise<Map<string, string>> {
+  const students = await Student.find({ _id: { $in: postings.map((p) => p.studentId).filter(Boolean) } }).select("schoolId name nameBn").lean();
+  const out = new Map<string, string>();
+  for (const p of postings) {
+    const s = students.find((x) => String(x._id) === String(p.studentId));
+    const imported = p.source?.student;
+    const who = (s ? [personName(s), s.schoolId] : [imported?.name, imported?.schoolId]).filter(Boolean).join(" · ");
+    if (who) out.set(String(p._id), who);
+  }
+  return out;
+}
+
+/** The first five names, then how many more. */
+function someNames(names: string[]): string {
+  const rest = names.length - 5;
+  return [...names.slice(0, 5), ...(rest > 0 ? [`আরও ${rest.toLocaleString("bn-BD")} জন`] : [])].join(", ");
+}
 
 // --- Undo of a saved row ----------------------------------------------------
 
@@ -354,11 +376,17 @@ const onlineUnsettle: ChangeHandler = {
     const postingId = id(raw.postingId, "পোস্টিং");
     if ((await onlineHoldState(postingId)) === "none") throw new FinanceError("এই রশিদ ব্যাংকে আসা হিসেবে চিহ্নিত নয়");
     const posting = await FinancePosting.findById(postingId).lean();
+    // A bank-settled receipt releases its WHOLE line: the card shows everything that goes with it.
+    const held = await BankStatementLine.findOne({ onlineReceiptIds: new Types.ObjectId(postingId) });
+    const receipts = held ? await FinancePosting.find({ _id: { $in: held.onlineReceiptIds ?? [] } }).sort({ date: 1, _id: 1 }).lean() : [];
+    const names = [...new Set((await peopleOf(receipts)).values())];
+    const total = Math.round(receipts.reduce((t, r) => t + r.amount, 0) * 100) / 100;
     return {
       payload: { postingId, note: opt(raw.note) },
       targetId: postingId,
       details: [
-        change("অবস্থা", "ব্যাংকে এসেছে বলে চিহ্নিত", "আবার অপেক্ষায়"),
+        change("অবস্থা", held ? `${receipts.length}টি রশিদ ব্যাংকে এসেছে বলে চিহ্নিত` : "ব্যাংকে এসেছে বলে চিহ্নিত", "আবার অপেক্ষায়"),
+        ...(held ? [...bankLineLines(held), line("মোট পরিমাণ", taka(total)), line("শিক্ষার্থী", someNames(names))] : []),
         line("রশিদের তারিখ", posting ? dayText(posting.date) : null),
         line("পরিমাণ", posting ? taka(posting.amount) : null),
         line("নোট", opt(raw.note)),
@@ -541,13 +569,19 @@ const onlineSettle: ChangeHandler = {
     const note = str(raw.note).slice(0, 300);
     if (!note) throw new FinanceError("টীকা লিখুন — a note is required");
     const r = await assertHandSettleable(postingId);
+    const posting = await FinancePosting.findById(postingId).lean();
+    const who = (posting ? await peopleOf([posting]) : new Map<string, string>()).get(postingId);
+    const voucherNo = posting?.source?.voucherNo;
+    const before = await isBeforeStatements(r.date);
     return {
       payload: { postingId, note },
       targetId: postingId,
-      summary: `অনলাইন রশিদ ব্যাংকে এসেছে (হাতে) · ${dayText(r.date)}`,
+      summary: [`অনলাইন রশিদ ব্যাংকে এসেছে (হাতে) · ${dayText(r.date)}`, who, voucherNo].filter(Boolean).join(" · "),
       amount: r.amount,
       details: [
-        change("অবস্থা", "অপেক্ষায়", "ব্যাংকে এসেছে (হাতে লেখা)"),
+        change("অবস্থা", before ? "স্টেটমেন্টের আগের সময়ের" : "অপেক্ষায়", "ব্যাংকে এসেছে বলে হাতে চিহ্ন দেওয়া"),
+        line("শিক্ষার্থী", who),
+        line("ভাউচার", voucherNo),
         line("রশিদের তারিখ", dayText(r.date)),
         line("পরিমাণ", taka(r.amount)),
         line("মাধ্যম", label(FINANCE_PAYMENT_MODE_LABELS_BN, r.mode)),
@@ -588,7 +622,7 @@ const onlineMonthSettle: ChangeHandler = {
       amount: total,
       details: [
         line("মাস", month),
-        change("অবস্থা", `${sc.before.length}টি রশিদ স্টেটমেন্টের আগের`, "ব্যাংকে এসেছে (হাতে লেখা)"),
+        change("অবস্থা", `${sc.before.length}টি রশিদ স্টেটমেন্টের আগের`, "ব্যাংকে এসেছে বলে হাতে চিহ্ন দেওয়া"),
         line("মোট পরিমাণ", taka(total)),
         line("প্রথম রশিদ", days[0]),
         line("শেষ রশিদ", days[days.length - 1]),
@@ -632,7 +666,15 @@ const bankLineLines = (l: Awaited<ReturnType<typeof bankLine>>) => [
 async function matchText(ids: readonly unknown[]): Promise<string> {
   if (ids.length === 0) return "";
   const rows = await FinancePosting.find({ _id: { $in: ids.map(String) } }).sort({ date: 1, _id: 1 }).lean();
-  return rows.map((r) => `${dayText(r.date)} ${taka(r.amount)} ${label(FINANCE_POSTING_KIND_LABELS_BN, r.kind)}`).join(", ");
+  const people = await peopleOf(rows);
+  // Voucher, person and note tell apart two entries of one day and amount.
+  return rows
+    .map((r) =>
+      [`${dayText(r.date)} ${taka(r.amount)} ${label(FINANCE_POSTING_KIND_LABELS_BN, r.kind)}`, r.source?.voucherNo, people.get(String(r._id)), r.note]
+        .filter(Boolean)
+        .join(" · "),
+    )
+    .join(", ");
 }
 
 const stateOfLine = async (p: { lineId: string }) => lineState(await bankLine(p.lineId));
@@ -641,16 +683,16 @@ const bankLineIgnore: ChangeHandler = {
   async prepare(raw) {
     const lineId = id(raw.lineId, "লাইন");
     const l = await bankLine(lineId);
-    if (l.matchStatus === "IGNORED") throw new FinanceError("লাইনটি আগেই উপেক্ষা করা হয়েছে");
+    if (l.matchStatus === "IGNORED") throw new FinanceError("লাইনটি আগেই বাদ দেওয়া হয়েছে");
     if ((l.onlineReceiptIds?.length ?? 0) > 0) throw new FinanceError("এই লাইন অনলাইন পেমেন্ট মেলানো — আগে মিল তুলে নিন");
     return {
       payload: { lineId },
       targetId: lineId,
-      summary: `ব্যাংক লাইন উপেক্ষা · ${dayText(l.txnDate)}`,
+      summary: `ব্যাংক লাইন বাদ · ${dayText(l.txnDate)}`,
       amount: l.credit > 0 ? l.credit : l.debit,
       details: [
         ...bankLineLines(l),
-        change("অবস্থা", l.matchedPostingIds.length ? "মেলানো" : "অমিল", "উপেক্ষিত"),
+        change("অবস্থা", l.matchedPostingIds.length ? "মেলানো" : "মেলেনি", "বাদ"),
         line("যে মিল মুছে যাবে", await matchText(l.matchedPostingIds)),
       ],
     };
@@ -659,8 +701,8 @@ const bankLineIgnore: ChangeHandler = {
   async applied(_req, p, resume) {
     return resume && (await bankLine(p.lineId)).matchStatus === "IGNORED" ? p.lineId : null;
   },
-  async apply(p, _req, actor) {
-    await setLineIgnored(p.lineId, true, actor);
+  async apply(p, req, actor) {
+    await setLineIgnored(p.lineId, true, actor, req.snapshot);
     return p.lineId;
   },
 };
@@ -685,8 +727,8 @@ const bankMatchChange: ChangeHandler = {
   async applied(_req, p, resume) {
     return resume && sameIds((await bankLine(p.lineId)).matchedPostingIds, p.postingIds) ? p.lineId : null;
   },
-  async apply(p, _req, actor) {
-    await setManualMatch(p.lineId, p.postingIds, actor);
+  async apply(p, req, actor) {
+    await setManualMatch(p.lineId, p.postingIds, actor, req.snapshot);
     return p.lineId;
   },
 };
