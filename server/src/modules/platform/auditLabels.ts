@@ -450,6 +450,7 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   FINANCE_CHANGE_WITHDRAWN: { bn: "হিসাবে পরিবর্তনের অনুরোধ তুলে নিয়েছেন", en: "Withdrew a money change request", group: "FINANCE" },
   FINANCE_POSTING_REVERSED: { bn: "আর্থিক লেনদেন বিপরীত করেছেন", en: "Reversed a finance posting", group: "FINANCE" },
   FEE_SUPPORT_ALLOCATION_SET: { bn: "ফি সহায়তা বরাদ্দ করেছেন", en: "Set a fee-support allocation", group: "FINANCE" },
+  STUDENT_FEE_PLAN_SET: { bn: "শিক্ষার্থীর ফি খাত ও পরিমাণ ঠিক করেছেন", en: "Set a student's fee heads and amounts", group: "FINANCE" },
   PROVIDER_RECEIPT_RECORDED: { bn: "সহায়তাদাতার প্রাপ্তি লিখেছেন", en: "Recorded a provider receipt", group: "FINANCE" },
   FINANCE_FEE_DUE_CHASED: { bn: "বকেয়া ফি-র তাগাদা দিয়েছেন", en: "Chased a fee due", group: "FINANCE" },
   FINANCE_PARTY_SET: { bn: "লেনদেনের পক্ষ যুক্ত/সম্পাদনা করেছেন", en: "Set a finance counterparty", group: "FINANCE" },

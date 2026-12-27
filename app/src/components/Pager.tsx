@@ -13,11 +13,14 @@ export function Pager({
   pageSize,
   total,
   onPage,
+  digits = (s) => s,
 }: {
   page: number;
   pageSize: number;
   total: number;
   onPage: (page: number) => void;
+  /** Rewrites the page numbers (the fee screens use Latin digits). */
+  digits?: (text: string) => string;
 }): React.ReactElement | null {
   const pageCount = Math.max(1, Math.ceil(total / Math.max(1, pageSize)));
   // D-#761: rows can shrink under the current page (the last item on it was removed,
@@ -32,7 +35,7 @@ export function Pager({
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space(3), marginVertical: space(2) }}>
       <Button title={`‹ ${STR.cnPagePrev}`} variant="secondary" disabled={page <= 1} onPress={() => onPage(Math.max(1, page - 1))} />
       <Muted>
-        {STR.cnPage} {bnNum(page)} / {bnNum(pageCount)}
+        {STR.cnPage} {digits(bnNum(page))} / {digits(bnNum(pageCount))}
       </Muted>
       <Button
         title={`${STR.cnPageNext} ›`}

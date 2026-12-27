@@ -85,12 +85,13 @@ The only gate is `finance:manage`. `actor.role` reaches the services only as the
 | server/src/modules/finance/resolvers/financeLedger.ts:70 | setLedgerOpeningBalance | finance:manage | `finance_ledger:settings` |
 | server/src/modules/finance/resolvers/financePosting.ts:144 | recordFinancePosting | finance:manage | `finance_ledger:create` |
 | server/src/modules/finance/resolvers/financePosting.ts:187 | reverseFinancePosting | finance:manage | `finance_ledger:reverse` |
-| server/src/modules/finance/resolvers/financeChange.ts:139 | requestFinanceChange | new (27 Dec 2026) | the direct change's own permission (`qard:create`, `finance_ledger:settings`, `finance_ledger:create`, `reconciliation:create` incl. bank hand settle, line ignore and match change, `budget:edit`, `fee_support:edit`) |
-| server/src/modules/finance/resolvers/financeChange.ts:119 | requestFinanceUndo | new (27 Dec 2026) | `finance_ledger:request_undo` |
-| server/src/modules/finance/resolvers/financeChange.ts:129 | requestQardIouUndo | new (27 Dec 2026) | `finance_ledger:request_undo` |
-| server/src/modules/finance/resolvers/financeChange.ts:167 | withdrawFinanceChangeRequest | new (27 Dec 2026) | own request only; `finance_ledger:request_undo` for an undo, else the direct change's own permission |
-| server/src/modules/finance/resolvers/financeChange.ts:186 | approveFinanceChangeRequest | new (27 Dec 2026) | `finance_ledger:reverse` + PRINCIPAL role in the service |
-| server/src/modules/finance/resolvers/financeChange.ts:196 | refuseFinanceChangeRequest | new (27 Dec 2026) | `finance_ledger:reverse` + PRINCIPAL role in the service |
+| server/src/modules/finance/resolvers/financeChange.ts:140 | requestFinanceChange | new (27 Dec 2026) | the direct change's own permission (`qard:create`, `finance_ledger:settings`, `finance_ledger:create`, `reconciliation:create` incl. bank hand settle, line ignore and match change, `budget:edit`, `fee_support:edit`, `finance_ledger:fee_plan`) |
+| server/src/modules/finance/resolvers/studentFeePlan.ts | setStudentFeePlan | new (27 Dec 2026) | `finance_ledger:fee_plan`; PRINCIPAL only in the service (others ask: FEE_PLAN_CHANGE) |
+| server/src/modules/finance/resolvers/financeChange.ts:120 | requestFinanceUndo | new (27 Dec 2026) | `finance_ledger:request_undo` |
+| server/src/modules/finance/resolvers/financeChange.ts:130 | requestQardIouUndo | new (27 Dec 2026) | `finance_ledger:request_undo` |
+| server/src/modules/finance/resolvers/financeChange.ts:168 | withdrawFinanceChangeRequest | new (27 Dec 2026) | own request only; `finance_ledger:request_undo` for an undo, else the direct change's own permission |
+| server/src/modules/finance/resolvers/financeChange.ts:187 | approveFinanceChangeRequest | new (27 Dec 2026) | `finance_ledger:reverse` + PRINCIPAL role in the service |
+| server/src/modules/finance/resolvers/financeChange.ts:197 | refuseFinanceChangeRequest | new (27 Dec 2026) | `finance_ledger:reverse` + PRINCIPAL role in the service |
 | server/src/modules/finance/resolvers/qardIou.ts:97 | setFinanceParty | finance:manage | `qard:edit` |
 | server/src/modules/finance/resolvers/qardIou.ts:114 | recordQardIouEntry | finance:manage | `qard:create` |
 | server/src/modules/finance/resolvers/reconciliation.ts:64 | recordReconciliation | finance:manage | `reconciliation:create` |
@@ -214,9 +215,11 @@ All are `authenticated` today. The real gate sits in the services under `server/
 | server/src/modules/finance/resolvers/financePosting.ts:211 | financeMonthToDate | finance:manage | `finance_ledger:view` |
 | server/src/modules/finance/resolvers/financePosting.ts:221 | studentFeeHistory | finance:manage | `finance_ledger:view` |
 | server/src/modules/finance/resolvers/financePosting.ts:231 | hrPayrollNetPayableTotal | finance:manage | `finance_ledger:view` (PII-free aggregate that pre-fills a SALARY posting) |
-| server/src/modules/finance/resolvers/financeChange.ts:221 | financePastDatedPage | new (27 Dec 2026) | `finance_ledger:view` + PRINCIPAL role in the service (query) |
-| server/src/modules/finance/resolvers/financeChange.ts:99 | financeChangeRequestsPage | new (27 Dec 2026) | `finance_ledger:reverse` + PRINCIPAL role in the service (query) |
-| server/src/modules/finance/resolvers/financeChange.ts:109 | financeMyChangeRequestsPage | new (27 Dec 2026) | own requests only; `finance_ledger:request_undo` or a direct change's own permission (query) |
+| server/src/modules/finance/resolvers/studentFeePlan.ts | studentFeeHeads | new (27 Dec 2026) | `finance_ledger:create` (query) |
+| server/src/modules/finance/resolvers/studentFeePlan.ts | studentFeePlanPage | new (27 Dec 2026) | `finance_ledger:create` (query, paged) |
+| server/src/modules/finance/resolvers/financeChange.ts:222 | financePastDatedPage | new (27 Dec 2026) | `finance_ledger:view` + PRINCIPAL role in the service (query) |
+| server/src/modules/finance/resolvers/financeChange.ts:100 | financeChangeRequestsPage | new (27 Dec 2026) | `finance_ledger:reverse` + PRINCIPAL role in the service (query) |
+| server/src/modules/finance/resolvers/financeChange.ts:110 | financeMyChangeRequestsPage | new (27 Dec 2026) | own requests only; `finance_ledger:request_undo` or a direct change's own permission (query) |
 | server/src/modules/finance/resolvers/qardIou.ts:155 | financeParties | finance:manage | `qard:view` |
 | server/src/modules/finance/resolvers/qardIou.ts:164 | qardIouPartyOutstanding | finance:manage | `qard:view` |
 | server/src/modules/finance/resolvers/qardIou.ts:174 | qardIouOverdue | finance:manage | `qard:view` |

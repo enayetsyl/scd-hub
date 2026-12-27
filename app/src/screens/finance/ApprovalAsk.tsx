@@ -22,7 +22,7 @@ interface Pending {
 
 type ServerError = { graphQLErrors?: ReadonlyArray<{ message: string }> } | undefined;
 
-export function useApprovalAsk(): {
+export function useApprovalAsk(onSent?: () => void): {
   /** True when the error was "needs the Principal" and the card is now showing. */
   intercept: (error: ServerError, kind: string, payload: object) => boolean;
   card: React.ReactElement | null;
@@ -51,6 +51,7 @@ export function useApprovalAsk(): {
     if (res.error) return setError(friendlyError(res.error));
     close();
     toast.show(STR.finUndoAsked, "ok");
+    onSent?.();
   }
 
   function intercept(err: ServerError, kind: string, payload: object): boolean {

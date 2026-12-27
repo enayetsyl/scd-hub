@@ -39,6 +39,7 @@ const CHANGE_PERMISSION = {
   BANK_MATCH_CHANGE: "reconciliation:create",
   BUDGET_CHANGE: "budget:edit",
   FEE_SUPPORT_CHANGE: "fee_support:edit",
+  FEE_PLAN_CHANGE: "finance_ledger:fee_plan",
 } as const satisfies Record<string, CataloguePermission>;
 const ASKERS: CataloguePermission[] = [...new Set<CataloguePermission>(Object.values(CHANGE_PERMISSION))];
 
@@ -77,6 +78,15 @@ UndoRequestRef.implement({
   }),
 });
 
+const RowFeeLineRef = builder.objectRef<FinanceChangeRequestRow["feeLines"][number]>("FinanceChangeFeeLine");
+RowFeeLineRef.implement({
+  fields: (t) => ({
+    head: t.exposeString("head"),
+    amount: t.exposeFloat("amount"),
+    setAmount: t.float({ nullable: true, resolve: (l) => l.setAmount }),
+  }),
+});
+
 const UndoRowRef = builder.objectRef<FinanceChangeRequestRow>("FinanceChangeRequestRow");
 UndoRowRef.implement({
   fields: (t) => ({
@@ -92,6 +102,9 @@ UndoRowRef.implement({
     personName: t.string({ nullable: true, resolve: (r) => r.personName }),
     note: t.string({ nullable: true, resolve: (r) => r.note }),
     reversed: t.exposeBoolean("reversed"),
+    payer: t.string({ nullable: true, resolve: (r) => r.payer }),
+    providerName: t.string({ nullable: true, resolve: (r) => r.providerName }),
+    feeLines: t.field({ type: [RowFeeLineRef], resolve: (r) => r.feeLines }),
   }),
 });
 const UndoPageRef = pageRef("FinanceChangeRequestPage", UndoRowRef);

@@ -57,11 +57,12 @@ const SalaryAdjustmentInputRef = builder.inputType("FinanceSalaryAdjustmentInput
 
 // --- Output types -----------------------------------------------------------
 
-const FeeLineRef = builder.objectRef<{ head: string; amount: number }>("FinanceFeeLine");
+const FeeLineRef = builder.objectRef<{ head: string; amount: number; setAmount?: number | null }>("FinanceFeeLine");
 FeeLineRef.implement({
   fields: (t) => ({
     head: t.exposeString("head"),
     amount: t.exposeFloat("amount"),
+    setAmount: t.float({ nullable: true, resolve: (l) => l.setAmount ?? null }),
   }),
 });
 
@@ -79,8 +80,10 @@ PostingRef.implement({
     feeLines: t.field({
       type: [FeeLineRef],
       nullable: true,
-      resolve: (p) => (p.feeLines && p.feeLines.length ? p.feeLines.map((l) => ({ head: l.head, amount: l.amount })) : null),
+      resolve: (p) => (p.feeLines && p.feeLines.length ? p.feeLines.map((l) => ({ head: l.head, amount: l.amount, setAmount: l.setAmount ?? null })) : null),
     }),
+    payer: t.string({ nullable: true, resolve: (p) => p.payer ?? null }),
+    providerId: t.string({ nullable: true, resolve: (p) => (p.providerId ? p.providerId.toString() : null) }),
     incomeHead: t.string({ nullable: true, resolve: (p) => p.incomeHead ?? null }),
     expenseHead: t.string({ nullable: true, resolve: (p) => p.expenseHead ?? null }),
     movementHead: t.string({ nullable: true, resolve: (p) => p.movementHead ?? null }),
@@ -98,6 +101,7 @@ DayPostingRef.implement({
     posting: t.field({ type: PostingRef, resolve: (r) => r.posting }),
     studentName: t.string({ nullable: true, resolve: (r) => r.studentName }),
     studentSchoolId: t.string({ nullable: true, resolve: (r) => r.studentSchoolId }),
+    providerName: t.string({ nullable: true, resolve: (r) => r.providerName }),
     enteredByName: t.string({ nullable: true, resolve: (r) => r.enteredByName }),
     reversed: t.exposeBoolean("reversed"),
     imported: t.exposeBoolean("imported"),
@@ -192,6 +196,7 @@ builder.mutationField("recordFinancePosting", (t) =>
       note: t.arg.string({ required: false }),
       studentId: t.arg.string({ required: false }),
       feeLines: t.arg({ type: [FeeLineInputRef], required: false }),
+      payer: t.arg.string({ required: false, description: "FEE_COLLECTION of a supported student: GUARDIAN or FUND (FINANCE_FEE_PAYERS); required while support is in force on the date." }),
       incomeHead: t.arg.string({ required: false }),
       expenseHead: t.arg.string({ required: false }),
       toLedger: t.arg.string({ required: false }),
@@ -210,6 +215,7 @@ builder.mutationField("recordFinancePosting", (t) =>
           note: args.note ?? null,
           studentId: args.studentId ?? null,
           feeLines: args.feeLines ?? undefined,
+          payer: args.payer ?? null,
           incomeHead: args.incomeHead ?? null,
           expenseHead: args.expenseHead ?? null,
           toLedger: args.toLedger ?? null,

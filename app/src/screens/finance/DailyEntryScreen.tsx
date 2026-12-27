@@ -1,7 +1,8 @@
 /**
  * DailyEntryScreen (FIN-2A, finance:manage) — record a fee collection / other income /
  * expense / transfer via recordFinancePosting. The kind discriminates the required
- * block: FEE_COLLECTION needs a student (picked, never typed) + per-head feeLines; OTHER_INCOME an
+ * block: FEE_COLLECTION needs a student (picked, never typed) + per-head feeLines, filled from the
+ * student's fee plan (FeeLinesCard); OTHER_INCOME an
  * incomeHead; EXPENSE an expenseHead (SALARY may carry a salary base); TRANSFER a mode + toLedger.
  * A save clears the whole entry (date, kind and ledger stay) and says what was saved; the day's
  * entries are listed below, with undo. Every action is re-gated server-side — the Bangla deny
@@ -15,13 +16,14 @@ import {
   FINANCE_PAYMENT_MODES,
   FINANCE_INCOME_HEADS,
   FINANCE_EXPENSE_HEADS,
-  FINANCE_STUDENT_FEE_HEADS,
 } from "@scd/shared";
 import { RECORD_FINANCE_POSTING, FINANCE_STUDENTS_QUERY } from "../../graphql/finance";
-import { Screen, Card, Body, Button, Field, Select, Divider, Notice, Row } from "../../components/ui";
+import { Screen, Card, Body, Button, Field, Select, Divider, Notice } from "../../components/ui";
 import { DateField } from "../../components/DateField";
 import { FinanceStudentSelect } from "../../components/selects";
 import DayEntries from "./DayEntries";
+import { latinDate, latinMoney } from "./latin";
+import FeeLinesCard, { useStudentFees } from "./FeeLinesCard";
 import {
   STR,
   financePostingKindLabel,
@@ -30,8 +32,6 @@ import {
   financeExpenseHeadLabel,
   financeFeeHeadLabel,
   ledgerKindLabel,
-  money,
-  isoDateLabel,
   dhakaDateKey,
 } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
@@ -39,7 +39,40 @@ import { required } from "../../lib/validate";
 import { useToast } from "../../state/ToastContext";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
-import { emptyEntry, isAfterToday, makeKeyKeeper, makeSubmitLock, parseAmount, readFeeLines, type EntryFields } from "../../lib/financeInput";
+import { useConfirm } from "../../state/ConfirmContext";
+import {
+  changeFee,
+  emptyEntry,
+  feePaidFor,
+  feeSaveBlocked,
+  fillFeeLines,
+  isAfterToday,
+  latinDigits,
+  makeKeyKeeper,
+  makeSubmitLock,
+  parseAmount,
+  readFeeForm,
+  type EntryFields,
+  type FeeChange,
+  type FeeFormProblem,
+} from "../../lib/financeInput";
+
+function feeProblemText(problem: FeeFormProblem): string {
+  switch (problem) {
+    case "WHO_PAYS":
+      return STR.finWhoPaysNeeded;
+    case "NO_HEAD":
+      return STR.finFeeLineNoHead;
+    case "BAD_AMOUNT":
+      return STR.finBadAmount;
+    case "DUPLICATE":
+      return STR.finFeeDuplicateHead;
+    case "NOT_COVERED":
+      return STR.finFeeNotCovered;
+    case "NOTHING":
+      return STR.finNoFeeLines;
+  }
+}
 
 export default function DailyEntryScreen(): React.ReactElement {
   const { can } = useAuth();
@@ -52,7 +85,7 @@ export default function DailyEntryScreen(): React.ReactElement {
   const [kind, setKind] = useState<string | null>(null);
   const [mode, setMode] = useState<string | null>(null);
   const [entry, setEntry] = useState<EntryFields>(emptyEntry);
-  const { studentId, feeLines, incomeHead, expenseHead, toLedger, salaryBase, amount, note } = entry;
+  const { studentId, incomeHead, expenseHead, toLedger, salaryBase, amount, note } = entry;
   const set = (patch: Partial<EntryFields>): void => setEntry((e) => ({ ...e, ...patch }));
   /** What the last save wrote, shown until the next one. */
   const [savedText, setSavedText] = useState<string | null>(null);
@@ -66,11 +99,34 @@ export default function DailyEntryScreen(): React.ReactElement {
   const [keys] = useState(makeKeyKeeper);
   /** Set when the answer to a send never came back. */
   const [lost, setLost] = useState(false);
-  const fees = readFeeLines(feeLines);
   const toast = useToast();
+  const { confirmAction } = useConfirm();
 
-  function setFeeRow(i: number, patch: Partial<EntryFields["feeLines"][number]>): void {
-    setEntry((e) => ({ ...e, feeLines: e.feeLines.map((r, idx) => (idx === i ? { ...r, ...patch } : r)) }));
+  const isFee = kind === "FEE_COLLECTION";
+  const fee = useStudentFees(isFee ? studentId : "", date.trim(), saved);
+  const supported = !!fee.data?.fundName;
+  const payer = supported ? entry.payer : null;
+  const feeLines = entry.feeLines ?? fillFeeLines(fee.data?.heads ?? [], payer, supported);
+  const fees = readFeeForm(feeLines, { supported, payer, coverage: fee.data?.coverage ?? [] });
+  const paidBefore = isFee ? feePaidFor(fee.paid, { heads: fees.lines.map((l) => l.head), payer }) : [];
+  const feeBlocked = isFee && feeSaveBlocked({ loading: fee.loading, failed: !!fee.error, byHand: entry.byHand });
+
+  /** Changing the student, date or payer fills the lines again: ask first if that loses typing. */
+  async function refill(change: FeeChange): Promise<boolean> {
+    const patch = await changeFee(entry.feeLines, change, () =>
+      confirmAction({
+        title: STR.finReplaceTitle,
+        message: STR.finReplaceBody,
+        confirmLabel: STR.finReplaceYes,
+        cancelLabel: STR.finReplaceNo,
+      }),
+    );
+    if (patch) set(patch);
+    return !!patch;
+  }
+
+  async function changeDate(next: string): Promise<void> {
+    if (next !== date && (await refill({ date: next }))) setDate(next);
   }
 
   function refuse(errors: Record<string, string>, message: string): void {
@@ -91,12 +147,13 @@ export default function DailyEntryScreen(): React.ReactElement {
     if (firstErrorKey) return refuse(errors, errors[firstErrorKey]);
     if (isAfterToday(date.trim(), today)) return refuse({ date: STR.finFutureDate }, STR.finFutureDate);
 
-    const isFee = kind === "FEE_COLLECTION";
+    // The plan (and the earlier payments) must be on screen before money is saved.
+    if (feeBlocked) return;
     const parsedAmount = isFee ? null : parseAmount(amount);
     const parsedBase = kind === "EXPENSE" && expenseHead === "SALARY" ? parseAmount(salaryBase) : null;
     if (Number.isNaN(parsedAmount) || Number.isNaN(parsedBase)) return refuse({}, STR.finBadAmount);
     if (isFee && fees.problem) {
-      return refuse({}, { NO_HEAD: STR.finFeeLineNoHead, NO_AMOUNT: STR.finFeeLineNoAmount, BAD_AMOUNT: STR.finBadAmount }[fees.problem]);
+      return refuse({}, feeProblemText(fees.problem));
     }
     if (parsedBase !== null && parsedAmount !== null && parsedBase !== parsedAmount) return refuse({}, STR.finSalaryMismatch);
 
@@ -108,6 +165,7 @@ export default function DailyEntryScreen(): React.ReactElement {
       note: note.trim() || null,
       studentId: isFee ? studentId || null : null,
       feeLines: isFee ? fees.lines : null,
+      payer: isFee ? payer : null,
       incomeHead: kind === "OTHER_INCOME" ? incomeHead : null,
       expenseHead: kind === "EXPENSE" ? expenseHead : null,
       toLedger: kind === "TRANSFER" ? toLedger : null,
@@ -133,15 +191,15 @@ export default function DailyEntryScreen(): React.ReactElement {
       setSavedText(
         [
           STR.finRecorded,
-          isoDateLabel(posting.date),
+          latinDate(posting.date),
           financePostingKindLabel(posting.kind),
           financeModeLabel(posting.mode),
           posting.kind === "FEE_COLLECTION" && student ? `${student.name} · ${student.schoolId}` : null,
-          ...(posting.feeLines ?? []).map((l) => `${financeFeeHeadLabel(l.head)} ${money(l.amount)}`),
+          ...(posting.feeLines ?? []).map((l) => `${financeFeeHeadLabel(l.head)} ${latinMoney(l.amount)}`),
           posting.incomeHead ? financeIncomeHeadLabel(posting.incomeHead) : null,
           posting.expenseHead ? financeExpenseHeadLabel(posting.expenseHead) : null,
           posting.toLedger ? ledgerKindLabel(posting.toLedger) : null,
-          money(posting.amount),
+          latinMoney(posting.amount),
         ]
           .filter(Boolean)
           .join(" · "),
@@ -162,7 +220,7 @@ export default function DailyEntryScreen(): React.ReactElement {
         {lost ? <Notice message={STR.finSendLost} tone="warn" /> : null}
         <Card>
           <Body style={{ fontWeight: "700", marginBottom: space(2) }}>{STR.finDailyEntryTitle}</Body>
-          <DateField label={STR.finDate} value={date} onChange={setDate} max={today} error={fieldErrors.date} />
+          <DateField label={STR.finDate} value={date} onChange={(v) => void changeDate(v)} max={today} error={fieldErrors.date} />
           <Select
             label={STR.finKind}
             value={kind}
@@ -171,7 +229,7 @@ export default function DailyEntryScreen(): React.ReactElement {
             placeholder={STR.finPickKind}
           />
           {kind !== "FEE_COLLECTION" ? (
-            <Field label={STR.finAmount} value={amount} onChangeText={(t) => set({ amount: t })} keyboardType="number-pad" />
+            <Field label={STR.finAmount} value={amount} onChangeText={(t) => set({ amount: kind === "EXPENSE" ? t : latinDigits(t) })} keyboardType="number-pad" />
           ) : null}
           <Select
             label={STR.finMode}
@@ -183,21 +241,18 @@ export default function DailyEntryScreen(): React.ReactElement {
           {kind === "FEE_COLLECTION" ? (
             <>
               <Divider />
-              <FinanceStudentSelect label={STR.finStudent} value={studentId} onChange={(v) => set({ studentId: v })} />
-              <Body style={{ fontWeight: "700", marginBottom: space(2) }}>{STR.finFeeLines}</Body>
-              {feeLines.map((r, i) => (
-                <View key={i} style={{ marginBottom: space(2) }}>
-                  <Select
-                    label={STR.finHead}
-                    value={r.head}
-                    options={(FINANCE_STUDENT_FEE_HEADS as readonly string[]).map((h) => ({ label: financeFeeHeadLabel(h), value: h }))}
-                    onChange={(v) => setFeeRow(i, { head: v })}
-                  />
-                  <Field label={STR.finAmount} value={r.amount} onChangeText={(t) => setFeeRow(i, { amount: t })} keyboardType="number-pad" />
-                </View>
-              ))}
-              <Button title={STR.finAddFeeLine} variant="secondary" onPress={() => setEntry((e) => ({ ...e, feeLines: [...e.feeLines, { head: null, amount: "" }] }))} />
-              <Row label={STR.finFeeTotal} value={money(fees.total)} />
+              <FinanceStudentSelect label={STR.finStudent} value={studentId} onChange={(v) => void (v !== studentId && refill({ studentId: v }))} />
+              <FeeLinesCard
+                studentId={studentId}
+                fees={fee}
+                lines={feeLines}
+                payer={payer}
+                total={fees.total}
+                byHand={entry.byHand}
+                onByHand={() => set({ byHand: true })}
+                onPayer={(v) => void (v !== payer && refill({ payer: v }))}
+                onLines={(next) => set({ feeLines: next })}
+              />
             </>
           ) : null}
 
@@ -233,10 +288,19 @@ export default function DailyEntryScreen(): React.ReactElement {
             />
           ) : null}
 
-          <Field label={STR.finNote} value={note} onChangeText={(t) => set({ note: t })} multiline />
+          <Field label={isFee ? STR.finNoteReceipt : STR.finNote} value={note} onChangeText={(t) => set({ note: t })} multiline />
+          {paidBefore.length ? (
+            <Notice
+              tone="warn"
+              message={[
+                STR.finFeeAlreadyPaid,
+                ...paidBefore.map((p) => `${financeFeeHeadLabel(p.head)} ${latinMoney(p.amount)} · ${latinDate(p.date)}`),
+              ].join("\n")}
+            />
+          ) : null}
           <View style={{ marginTop: space(2) }}>
             {can("finance_ledger:create") ? (
-              <Button title={STR.finSubmit} onPress={() => void lock(onSubmit)} loading={busy} disabled={busy} />
+              <Button title={STR.finSubmit} onPress={() => void lock(onSubmit)} loading={busy} disabled={busy || feeBlocked || (isFee && !studentId)} />
             ) : null}
           </View>
         </Card>

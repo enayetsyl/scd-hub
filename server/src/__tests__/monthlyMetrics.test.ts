@@ -347,6 +347,11 @@ describe("MR-1 §5.3 — attendance", () => {
   });
 });
 
+const support = (heads: string[], over: Record<string, unknown> = {}) => ({
+  studentId: "s1", providerId: "p1", coverage: heads.map((head) => ({ head, type: "FULL" })),
+  effectiveDate: new Date(2026, 0, 1), endDate: null as Date | null, status: "ACTIVE", createdAt: new Date(2026, 0, 1), ...over,
+});
+
 describe("MR-1 D-#401 — fees are payments only, and a reversed payment is not one", () => {
   test("a reversal drops BOTH itself and the posting it reverses", () => {
     const original = oid();
@@ -381,13 +386,24 @@ describe("MR-1 D-#401 — fees are payments only, and a reversed payment is not 
   });
 
   test("support is reported as the heads it covers, never as an invented taka figure", () => {
-    const fees = feesMonthOf([], [], [{ coverage: [{ head: "TUITION" }, { head: "EXAM" }], endDate: null }], new Date(2026, 6, 31));
+    const fees = feesMonthOf([], [], [support(["TUITION", "EXAM"])], new Date(2026, 6, 31));
     expect(fees.supportHeads).toEqual(["EXAM", "TUITION"]);
   });
 
   test("an allocation that ended before the month does not count", () => {
-    const fees = feesMonthOf([], [], [{ coverage: [{ head: "TUITION" }], endDate: new Date(2026, 5, 30) }], new Date(2026, 6, 31));
+    const fees = feesMonthOf([], [], [support(["TUITION"], { endDate: new Date(2026, 5, 30) })], new Date(2026, 6, 31));
     expect(fees.supportHeads).toEqual([]);
+  });
+
+  test("support that was ended or replaced is not listed", () => {
+    const heads = (...rows: ReturnType<typeof support>[]) => feesMonthOf([], [], rows, new Date("2026-07-31T23:59:59.999Z")).supportHeads;
+    const old = support(["TUITION"]);
+    expect(heads(old, support(["TUITION"], { status: "ENDED", createdAt: new Date(2026, 5, 1) }))).toEqual([]);
+    expect(heads(old, support(["REVISION"], { createdAt: new Date(2026, 5, 1) }))).toEqual(["REVISION"]);
+    // The later effective day decides, not the row written last.
+    expect(heads(support(["REVISION"], { effectiveDate: new Date(2026, 6, 1) }), support(["TUITION"], { createdAt: new Date(2026, 6, 20) }))).toEqual(["REVISION"]);
+    // Ending on the month's last day still counts for that month.
+    expect(heads(support(["TUITION"], { endDate: new Date("2026-07-31T00:00:00.000Z") }))).toEqual(["TUITION"]);
   });
 
   test("no payments is zero with no latest date — never a fabricated due", () => {

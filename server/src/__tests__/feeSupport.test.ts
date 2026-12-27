@@ -74,6 +74,7 @@ import * as FS from "../modules/finance/services/FeeSupportService";
 import { FinanceError } from "../modules/finance/services/FinanceLedgerService";
 
 const ACTOR = { userId: "office-1", role: "OFFICE" };
+const HEAD = { userId: "head-1", role: "PRINCIPAL" };
 const d = (iso: string) => new Date(iso);
 // valid 24-hex student ids (Types.ObjectId(...) is used in the service filters)
 const STU1 = "0000000000000000000000a1";
@@ -147,6 +148,73 @@ describe("A2. activeAllocationFor", () => {
   });
 });
 
+describe("A3. an ENDED row ends the support", () => {
+  const a = (over: Partial<AllocationLike>): AllocationLike => ({
+    studentId: STU1, providerId: PROV1, coverage: [{ head: "TUITION", type: "FULL" }], effectiveDate: d("2026-06-01"), endDate: null, status: "ACTIVE", createdAt: d("2026-06-01T10:00:00Z"), ...over,
+  });
+  const ended = a({ status: "ENDED", effectiveDate: d("2026-08-01"), createdAt: d("2026-07-20T10:00:00Z") });
+
+  test("from its effective date no older ACTIVE row counts; before it the old one still does", () => {
+    expect(activeAllocationFor([a({}), ended], STU1, d("2026-08-01"))).toBeNull();
+    expect(activeAllocationFor([ended, a({})], STU1, d("2026-09-10"))).toBeNull();
+    expect(activeAllocationFor([a({}), ended], STU1, d("2026-07-31"))).not.toBeNull();
+  });
+
+  test("an ENDED row with its own past end date does not bring the old support back", () => {
+    expect(activeAllocationFor([a({}), { ...ended, endDate: d("2026-08-31") }], STU1, d("2026-09-10"))).toBeNull();
+  });
+
+  test("a later ACTIVE row starts support again", () => {
+    const again = a({ effectiveDate: d("2026-10-01"), createdAt: d("2026-09-25T10:00:00Z") });
+    expect(activeAllocationFor([a({}), ended, again], STU1, d("2026-10-02"))).toBe(again);
+  });
+});
+
+describe("A3b. a later row past its end date does not bring the older one back", () => {
+  const row = (type: string, eff: string, end: string | null, made: string): AllocationLike => ({
+    studentId: STU1, providerId: PROV1, coverage: [{ head: "TUITION", type }], effectiveDate: d(eff), endDate: end ? d(end) : null, status: "ACTIVE", createdAt: d(made),
+  });
+  const list = [row("FULL", "2026-01-01", null, "2026-01-01"), row("HALF", "2026-03-01", "2026-06-30", "2026-02-20")];
+
+  test("FULL, then HALF for March to June: after June there is no support", () => {
+    expect(activeAllocationFor(list, STU1, d("2026-02-28"))?.coverage[0].type).toBe("FULL");
+    expect(activeAllocationFor(list, STU1, d("2026-06-30"))?.coverage[0].type).toBe("HALF");
+    expect(activeAllocationFor(list, STU1, d("2026-07-01"))).toBeNull();
+  });
+});
+
+describe("A3c. the effective date decides, the day a row was written only between equal dates", () => {
+  const row = (type: string, eff: string, made: string, status = "ACTIVE"): AllocationLike => ({
+    studentId: STU1, providerId: PROV1, coverage: [{ head: "TUITION", type }], effectiveDate: d(eff), endDate: null, status, createdAt: d(made),
+  });
+
+  test("an end from July stands, though a June change was written after it", () => {
+    const list = [row("FULL", "2026-01-01", "2026-01-01"), row("FULL", "2026-07-01", "2026-06-20", "ENDED"), row("HALF", "2026-06-01", "2026-06-25")];
+    expect(activeAllocationFor(list, STU1, d("2026-06-15"))?.coverage[0].type).toBe("HALF");
+    expect(activeAllocationFor(list, STU1, d("2026-08-05"))).toBeNull();
+  });
+
+  test("a change scheduled for March rules in March, though January was corrected afterwards", () => {
+    const list = [row("HALF", "2027-03-01", "2026-12-10"), row("FULL", "2027-01-01", "2027-01-05")];
+    expect(activeAllocationFor(list, STU1, d("2027-01-10"))?.coverage[0].type).toBe("FULL");
+    expect(activeAllocationFor(list, STU1, d("2027-03-05"))?.coverage[0].type).toBe("HALF");
+  });
+});
+
+describe("A4. HALF and a named payer", () => {
+  test.each([[1000, 500, 500], [3501, 1750, 1751], [1, 0, 1]])("HALF of %i: fund %i, guardian %i (the odd taka is the guardian's)", (amount, fund, guardian) => {
+    expect(splitFee([{ head: "TUITION", amount }], [{ head: "TUITION", type: "HALF" }])).toMatchObject({ providerDue: fund, guardianDue: guardian });
+  });
+
+  test("a receipt with a payer is never split again", () => {
+    const lines = [{ head: "TUITION", amount: 1750 }, { head: "EXAM_FEE", amount: 100 }];
+    const cov = [{ head: "TUITION", type: "HALF" }];
+    expect(splitFee(lines, cov, "GUARDIAN")).toMatchObject({ providerDue: 0, guardianDue: 1850 });
+    expect(splitFee(lines, cov, "FUND")).toMatchObject({ providerDue: 1850, guardianDue: 0 });
+    expect(splitFee(lines, cov, null)).toMatchObject({ providerDue: 875, guardianDue: 975 });
+  });
+});
+
 // ===========================================================================
 // B. The service
 // ===========================================================================
@@ -170,11 +238,20 @@ describe("B. FeeSupportService", () => {
     seedStudent();
     const row = await FS.setFeeSupportAllocation(
       { studentId: STU1, providerId: PROV1, coverage: [{ head: "TUITION", type: "FULL" }], effectiveDate: d("2026-06-01") },
-      ACTOR,
+      HEAD,
     );
     expect(row.status).toBe("ACTIVE");
     expect(mockAllocs).toHaveLength(1);
     expect(mockAudits.some((x) => x.eventKind === "FEE_SUPPORT_ALLOCATION_SET")).toBe(true);
+  });
+
+  test("even the first support is refused to the Office", async () => {
+    await seedProvider();
+    seedStudent();
+    await expect(
+      FS.setFeeSupportAllocation({ studentId: STU1, providerId: PROV1, coverage: [{ head: "TUITION", type: "HALF" }], effectiveDate: d("2026-06-01") }, ACTOR),
+    ).rejects.toThrow(/প্রধান শিক্ষকের অনুমতি/);
+    expect(mockAllocs).toHaveLength(0);
   });
 
   test("setFeeSupportAllocation rejects an AMOUNT head with no amount + an unknown head", async () => {
@@ -195,6 +272,58 @@ describe("B. FeeSupportService", () => {
     expect(stmt.raised).toBe(800);
     expect(stmt.received).toBe(500);
     expect(stmt.outstanding).toBe(300);
+  });
+
+  test("provider statement: payer FUND counts whole, GUARDIAN nothing, none is split; a fund reversal subtracts", async () => {
+    await seedProvider();
+    seedAlloc([{ head: "TUITION", type: "HALF" }], "2026-06-01");
+    const paid = (amount: number, date: string, payer: string | null, reversed = false) => {
+      seedFee([{ head: "TUITION", amount }], date, reversed);
+      if (payer) Object.assign(mockPostings[mockPostings.length - 1], { payer, providerId: payer === "FUND" ? { toString: () => PROV1 } : undefined });
+    };
+    paid(2000, "2026-06-05", "FUND");
+    paid(1751, "2026-06-05", "GUARDIAN");
+    paid(3501, "2026-06-06", null); // fund 1750
+    paid(200, "2026-06-07", "FUND");
+    paid(200, "2026-06-08", "FUND", true);
+    const stmt = await FS.providerStatement(PROV1);
+    expect(stmt.raised).toBe(3750); // 2000 + 1750 + (200 - 200); split again it would be 3625
+    expect([stmt.received, stmt.outstanding]).toEqual([2000, 1750]); // FUND entries are money that arrived
+    expect(await FS.guardianDueFor(STU1)).toBe(3502); // 1751 named + 1751 of the unnamed receipt
+  });
+
+  test("provider statement stops at an ENDED row, also one naming another provider", async () => {
+    await seedProvider();
+    seedAlloc([{ head: "TUITION", type: "FULL" }], "2026-06-01");
+    seedAlloc([{ head: "TUITION", type: "FULL" }], "2026-07-01");
+    Object.assign(mockAllocs[1], { status: "ENDED", providerId: { toString: () => "0000000000000000000000b2" } });
+    seedFee([{ head: "TUITION", amount: 1000 }], "2026-06-05");
+    seedFee([{ head: "TUITION", amount: 1000 }], "2026-07-05");
+    expect((await FS.providerStatement(PROV1)).raised).toBe(1000);
+  });
+
+  test("a head listed twice in coverage, and an end date on an ENDED row, are refused", async () => {
+    await seedProvider();
+    seedStudent();
+    const base = { studentId: STU1, providerId: PROV1, effectiveDate: d("2026-06-01") };
+    const full = { head: "TUITION", type: "FULL" };
+    await expect(FS.setFeeSupportAllocation({ ...base, coverage: [full, { head: "TUITION", type: "HALF" }] }, HEAD)).rejects.toThrow(/দুবার/);
+    await expect(FS.setFeeSupportAllocation({ ...base, coverage: [full], status: "ENDED", endDate: d("2026-07-01") }, HEAD)).rejects.toThrow(/শেষ তারিখ/);
+    expect(mockAllocs).toHaveLength(0);
+  });
+
+  test("two providers one after the other: each statement holds only its own months", async () => {
+    const second = "0000000000000000000000b2";
+    await seedProvider();
+    mockProviders.push({ _id: { toString: () => second }, name: "Second Fund", active: true } as Row);
+    seedAlloc([{ head: "TUITION", type: "FULL" }], "2026-06-01");
+    seedAlloc([{ head: "TUITION", type: "HALF" }], "2026-08-01");
+    Object.assign(mockAllocs[1], { providerId: { toString: () => second } });
+    seedFee([{ head: "TUITION", amount: 1000 }], "2026-07-05");
+    seedFee([{ head: "TUITION", amount: 1000 }], "2026-08-05");
+    mockReceipts.push({ _id: { toString: () => "rcpt-1" }, providerId: { toString: () => PROV1 }, amount: 400 } as Row);
+    expect(await FS.providerStatement(PROV1)).toMatchObject({ raised: 1000, received: 400, outstanding: 600 });
+    expect(await FS.providerStatement(second)).toMatchObject({ raised: 500, received: 0, outstanding: 500 });
   });
 
   test("recordProviderReceipt appends + audits; rejects bad mode/amount", async () => {

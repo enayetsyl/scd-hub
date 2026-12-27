@@ -808,6 +808,7 @@ export type RevisionStackParamList = {
 export type FinanceStackParamList = {
   FinanceHome: undefined;
   DailyEntry: undefined;
+  StudentFeePlan: undefined;
   DailySnapshot: { date?: string } | undefined;
   FeesZakat: undefined;
   QardIou: undefined;

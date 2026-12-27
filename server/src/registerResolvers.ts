@@ -153,6 +153,7 @@ import "./modules/content/resolvers/planBook";
 import "./modules/finance/resolvers/financeLedger";
 import "./modules/finance/resolvers/financePosting";
 import "./modules/finance/resolvers/feeSupport";
+import "./modules/finance/resolvers/studentFeePlan";
 import "./modules/finance/resolvers/qardIou";
 import "./modules/finance/resolvers/financeChange";
 import "./modules/finance/resolvers/salaryLink";

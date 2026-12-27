@@ -270,3 +270,11 @@ test("days before the app's opening declaration (gapKey) produce no closing row 
   const day05 = checkResult.days.find((d) => d.dateKey === "2027-07-05");
   expect(day05?.closingDifference).toBe(0);
 });
+
+test("an exam fee typed as a student's fee matches the Eximus exam fee income row", async () => {
+  await recordPosting({ date: d("2026-12-13"), kind: "FEE_COLLECTION", mode: "CASH", studentId, feeLines: [{ head: "EXAM_FEE", amount: 250 }] }, actor);
+  const csvText = `${CASH}\n"13-12-2026","Exam Fee","V-9","Sylhet Branch","250.00","","8,750.00"`;
+  const r = await checkEximus({ ...input, csvText, from: "2026-12-13", to: "2026-12-13" });
+  expect(r.eximusOnly.filter((e) => e.voucherNo === "V-9")).toEqual([]);
+  expect(r.appOnly.filter((a) => a.amount === 250)).toEqual([]);
+});
