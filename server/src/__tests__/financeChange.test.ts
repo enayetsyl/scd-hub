@@ -370,10 +370,51 @@ describe("an Eximus import that stops half-way", () => {
       await FinanceImportBatch.updateOne({ _id: p.payload.batchId }, { $set: { status: "APPLYING", applyingAt: at } });
     };
     await stop(new Date());
-    await expect(approve(id, null, principal)).rejects.toThrow(/আগেই/);
+    await expect(approve(id, null, principal)).rejects.toThrow(/কয়েক মিনিট পরে/);
+    const q = "query { financeMyChangeRequestsPage { rows { request { status unfinished stillApplying } } } }";
+    const mine = async () => ((await gql(q, office)).data as any).financeMyChangeRequestsPage.rows[0].request;
+    expect(await mine()).toEqual({ status: "APPROVED", unfinished: true, stillApplying: true });
+    // Longer than other kinds wait: the batch lock is 15 minutes.
+    await stop(new Date(Date.now() - 6 * 60 * 1000));
+    await expect(approve(id, null, principal)).rejects.toThrow(/কয়েক মিনিট পরে/);
     await stop(longAgo());
     expect((await approve(id, null, principal)).resultId).toBeTruthy();
     expect(await p.look()).toBe(8);
+  });
+
+  it("a restart before anything was written gets the full comparison", async () => {
+    const p = await path("EXIMUS_IMPORT");
+    const id = String((await ask("EXIMUS_IMPORT", p))._id);
+    await FinanceChangeRequest.updateOne({ _id: id }, { $set: { status: "APPROVED", applyingAt: longAgo() } });
+    await p.move(); // somebody else imported the same rows meanwhile
+    const moved = await p.look();
+    await expect(approve(id, null, principal)).rejects.toThrow(STALE_REQUEST);
+    expect(await p.look()).toBe(moved);
+  });
+
+  it("an opening written before the stop counts as half-written", async () => {
+    const p = await path("EXIMUS_IMPORT");
+    const req = await ask("EXIMUS_IMPORT", p);
+    const spy = failAfter(0);
+    await expect(approve(String(req._id), null, principal)).rejects.toThrow("disk full");
+    spy.mockRestore();
+    expect(await LedgerOpeningBalance.countDocuments({ importBatchId: new Types.ObjectId(p.payload.batchId as string) })).toBe(1);
+    expect(await statusOf(req._id)).toBe("APPROVED");
+    await approve(String(req._id), null, principal);
+    expect(await p.look()).toBe(8);
+    expect(await LedgerOpeningBalance.countDocuments()).toBe(1);
+  });
+
+  it("other kinds can be resumed after five minutes", async () => {
+    const p = await path("OPENING_BALANCE");
+    const id = String((await ask("OPENING_BALANCE", p))._id);
+    const at = (minutes: number) =>
+      FinanceChangeRequest.updateOne({ _id: id }, { $set: { status: "APPROVED", applyingAt: new Date(Date.now() - minutes * 60 * 1000) } });
+    await at(4);
+    await expect(approve(id, null, principal)).rejects.toThrow(/কয়েক মিনিট পরে/);
+    await at(6);
+    await approve(id, null, principal);
+    expect(await p.look()).toEqual(p.after);
   });
 
   it("a batch cut off long ago can be asked for; a fresh APPLYING one cannot", async () => {
@@ -424,6 +465,18 @@ describe("the approval card shows every field asked for", () => {
     has(await lines("EXIMUS_IMPORT", x.payload), [
       "ফাইল: syn.csv", "লেজার: নগদ", "শাখা: ", "সারি: নতুন 8টি", "মোট জমা: ৳", "মোট খরচ: ৳", "নতুন সারির তারিখ: 20", "বেছে নেওয়া সময়: পুরো ফাইল", "শুরুর ব্যালেন্স: লেখা হবে",
     ]);
+  });
+
+  it("Eximus: counts what came with the file", async () => {
+    const csv = [
+      '"01-01-2026","Opening Balance","Voucher","Branch","Deposit","Withdrawal","5,000.00"',
+      '"03-01-2026","Transfer In from Cash (Syl)To Alpha Bhai","V-2","Sylhet Branch","2,000.00","","7,000.00"',
+    ].join("\n");
+    const { batch } = await dryRun(
+      { csvText: csv, fileName: "q.csv", ledger: "QARD_CONTROL", aliasText: "alias,canonical\nAlpha Bhai,Alpha", openingSplitText: "party,amount\nBeta,300\nDelta,200", sidecarText: "voucher,schoolId\nV-2,SYN-1\nV-3,SYN-1" },
+      office,
+    );
+    has(await lines("EXIMUS_IMPORT", { batchId: String(batch._id) }), ["সাথের তথ্য: নামের বিকল্প 1টি, শুরুর বকেয়ার ভাগ 2টি, শিক্ষার্থী 1জন"]);
   });
 
   it("salary unlink and the two online undos", async () => {

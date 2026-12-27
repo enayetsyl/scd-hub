@@ -33,6 +33,8 @@ export interface ILedgerOpeningBalance extends Document {
   enteredByUserId: Types.ObjectId;
   /** The approved change request that wrote this row (one row per request). */
   changeRequestId?: Types.ObjectId;
+  /** The Eximus import batch that wrote this row. */
+  importBatchId?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -45,6 +47,7 @@ const LedgerOpeningBalanceSchema = new Schema<ILedgerOpeningBalance>(
     note: { type: String, default: null, trim: true },
     enteredByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
     changeRequestId: { type: Schema.Types.ObjectId },
+    importBatchId: { type: Schema.Types.ObjectId },
   },
   { timestamps: true },
 );

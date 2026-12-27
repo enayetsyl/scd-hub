@@ -112,7 +112,7 @@ export default function UndoRequestsScreen(): React.ReactElement {
                   {r.request.status === "PENDING" ? (
                     <Button title={STR.finUndoRefuse} variant="ghost" onPress={() => void decide(r, false)} disabled={busyId !== null} />
                   ) : (
-                    <Muted>{STR.finUndoUnfinished}</Muted>
+                    <Muted>{r.request.stillApplying ? STR.finUndoRetrySoon : STR.finUndoUnfinished}</Muted>
                   )}
                 </View>
               </Card>

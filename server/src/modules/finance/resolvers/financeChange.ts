@@ -19,6 +19,8 @@ import {
   refuseUndoRequest,
   openUndoRequestsPage,
   myChangeRequestsPage,
+  isUnfinished,
+  isStillApplying,
   type FinanceChangeRequestRow,
 } from "../services/FinanceChangeRequestService";
 import { FinanceChangeRequest, type IFinanceChangeRequest } from "../models/FinanceChangeRequest";
@@ -60,6 +62,8 @@ UndoRequestRef.implement({
     targetId: t.string({ resolve: (r) => r.targetId.toString() }),
     reason: t.exposeString("reason"),
     status: t.exposeString("status"),
+    unfinished: t.boolean({ description: "Approved, but the change is not made yet.", resolve: (r) => isUnfinished(r) }),
+    stillApplying: t.boolean({ description: "Unfinished and running: wait a few minutes before approving again.", resolve: (r) => isStillApplying(r) }),
     summary: t.exposeString("summary"),
     details: t.stringList({ resolve: (r) => r.details ?? [] }),
     amount: t.float({ nullable: true, resolve: (r) => r.amount ?? null }),

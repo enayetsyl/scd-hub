@@ -107,8 +107,8 @@ export function assertValidOpening(input: SetOpeningBalanceInput): void {
 export async function setOpeningBalance(
   input: SetOpeningBalanceInput,
   actor: FinanceActor,
-  /** Set by an approval: who asked, and the request it answers. */
-  approved: { enteredByUserId?: string; changeRequestId?: unknown } = {},
+  /** Set by an approval (who asked, and the request it answers) or by an import (its batch). */
+  approved: { enteredByUserId?: string; changeRequestId?: unknown; importBatchId?: unknown } = {},
 ): Promise<ILedgerOpeningBalance> {
   assertValidOpening(input);
   assertPrincipalForChange(actor);
@@ -119,6 +119,7 @@ export async function setOpeningBalance(
     note: input.note ?? null,
     enteredByUserId: approved.enteredByUserId ?? actor.userId,
     ...(approved.changeRequestId ? { changeRequestId: approved.changeRequestId } : {}),
+    ...(approved.importBatchId ? { importBatchId: approved.importBatchId } : {}),
   });
 
   await writeAudit({

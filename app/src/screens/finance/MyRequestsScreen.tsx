@@ -18,7 +18,7 @@ import { headText, isUndo, kindText } from "./UndoRequestsScreen";
 function statusText(r: FinanceChangeRowT): string {
   switch (r.request.status) {
     case "APPROVED":
-      return STR.finReqApproved;
+      return r.request.unfinished ? STR.finReqUnfinished : STR.finReqApproved;
     case "REFUSED":
       return STR.finReqRefused;
     case "WITHDRAWN":

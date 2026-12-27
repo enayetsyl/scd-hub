@@ -39,7 +39,8 @@ import { reversePosting } from "./FinanceSnapshotService";
 import { assertValidEntry, partyOutstanding, recordEntry, reverseEntry } from "./QardIouService";
 import { assertValidBudget, budgetState, setBudgetLine, type SetBudgetLineInput } from "./BudgetService";
 import { setFeeSupportAllocation, assertValidAllocation } from "./FeeSupportService";
-import { apply as applyImport, importState, LOCK_STALE_MS } from "./EximusImportService";
+import { apply as applyImport, importState, parseAliasCsv, LOCK_STALE_MS } from "./EximusImportService";
+import { parseSidecar } from "../eximusImportPlan";
 import { unlinkSalaryPosting } from "./SalaryLinkService";
 import { onlineHoldState, unsettleOnline, undoOnlineMonthSettle, refreshOnlineAmbiguousLogged } from "./OnlineSettlementService";
 import { isAlreadyReversed } from "./undoGuard";
@@ -230,8 +231,18 @@ const openingBalance: ChangeHandler = {
 function eximusLines(s: Awaited<ReturnType<typeof importState>>): string[] {
   const r = s.report;
   const opening = r.qard ? r.qard.opening : r.openingBalance;
+  // What came with the file and steers where the money is booked.
+  const aliases = parseAliasCsv(s.upload.aliasText).pairs.length;
+  const splits = r.qard?.opening?.parties ?? 0;
+  const students = new Set([...parseSidecar(s.upload.sidecarText).map.values()].map((e) => e.schoolId)).size;
+  const extras = [
+    aliases ? `নামের বিকল্প ${aliases}টি` : "",
+    splits ? `শুরুর বকেয়ার ভাগ ${splits}টি` : "",
+    students ? `শিক্ষার্থী ${students}জন` : "",
+  ].filter(Boolean).join(", ");
   return [
     line("ফাইল", s.fileName),
+    ...(extras ? [line("সাথের তথ্য", extras)] : []),
     line("লেজার", label(LEDGER_KIND_LABELS_BN, s.ledger)),
     line("শাখা", s.branch),
     line("সারি", `নতুন ${r.new}টি, আগের ${r.duplicate}টি, অচেনা ${r.unmapped}টি, বাদ ${r.excluded + r.invalid}টি`),
@@ -270,15 +281,14 @@ const eximusImport: ChangeHandler = {
   async unchangedForResume(p, snapshot) {
     return (JSON.parse(snapshot) as unknown[])[0] === uploadHash((await importState(p.batchId)).upload);
   },
-  async partlyApplied(p, req) {
-    const batch = await FinanceImportBatch.findById(p.batchId).select("ledger fileName").lean();
-    if (!batch) return false;
-    const since = { createdAt: { $gte: req.createdAt } };
+  async partlyApplied(p) {
+    // By the batch's own id, never by file name: another upload of the same file is not this one.
+    const id = new Types.ObjectId(p.batchId as string);
     const found = await Promise.all([
-      FinancePosting.exists({ "source.batchId": batch._id }),
-      QardIouEntry.exists({ "source.batchId": batch._id }),
-      LedgerOpeningBalance.exists({ ledger: batch.ledger, note: `Eximus opening (${batch.fileName})`, ...since }),
-      FinanceParty.exists({ note: `Created by Eximus import (${batch.fileName})`, ...since }),
+      FinancePosting.exists({ "source.batchId": id }),
+      QardIouEntry.exists({ "source.batchId": id }),
+      LedgerOpeningBalance.exists({ importBatchId: id }),
+      FinanceParty.exists({ importBatchId: id }),
     ]);
     return found.some(Boolean);
   },
