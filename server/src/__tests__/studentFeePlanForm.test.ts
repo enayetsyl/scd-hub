@@ -1,5 +1,14 @@
 /** The pure part of the "Set student fees" screen. Synthetic data only. */
-import { feePlanRows, latestFeePlan, readFeePlan, type FeePlanVersion } from "../../../app/src/lib/financeInput";
+// The app file is loaded at run time: it lies outside the server's rootDir (same way as attachRows.test.ts).
+type HeadValue = { head: string; active: boolean; amount: number };
+type FeePlanVersion = { effectiveDate: string; heads: HeadValue[] };
+type Row = { head: string; on: boolean; amount: string };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { feePlanRows, latestFeePlan, readFeePlan } = require("../../../app/src/lib/financeInput") as {
+  feePlanRows: (heads: string[], from: FeePlanVersion | null) => Row[];
+  latestFeePlan: <V extends FeePlanVersion>(versions: V[]) => V | null;
+  readFeePlan: (rows: Row[], from: FeePlanVersion | null) => { heads: HeadValue[]; problem: string | null };
+};
 
 const HEADS = ["TUITION", "TRANSPORT", "MEAL"];
 const version: FeePlanVersion = {
