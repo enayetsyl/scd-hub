@@ -103,3 +103,62 @@ export function makeKeyKeeper(): { keyFor: (form: unknown) => string; saved: () 
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Student fee plan form
+// ---------------------------------------------------------------------------
+
+export interface FeePlanHeadValue {
+  head: string;
+  active: boolean;
+  amount: number;
+}
+
+export interface FeePlanVersion {
+  heads: FeePlanHeadValue[];
+  /** YYYY-MM-DD */
+  effectiveDate: string;
+}
+
+export interface FeePlanRow {
+  head: string;
+  on: boolean;
+  amount: string;
+}
+
+export type FeePlanProblem = "NEED_ONE" | "NEED_AMOUNT" | "WHOLE" | "BAD_AMOUNT";
+
+/** The version with the latest effective date; on the same date the first (last written) one. */
+export function latestFeePlan<V extends FeePlanVersion>(versions: readonly V[]): V | null {
+  return versions.reduce<V | null>((best, v) => (!best || v.effectiveDate > best.effectiveDate ? v : best), null);
+}
+
+/** One form row per head, filled from the version the form starts from. */
+export function feePlanRows(heads: readonly string[], from: FeePlanVersion | null): FeePlanRow[] {
+  return heads.map((head) => {
+    const was = from?.heads.find((h) => h.head === head);
+    return { head, on: was?.active ?? false, amount: was && was.amount > 0 ? String(was.amount) : "" };
+  });
+}
+
+/** What to send: every head that is on, and the ones now off that the starting version listed. */
+export function readFeePlan(
+  rows: readonly FeePlanRow[],
+  from: FeePlanVersion | null,
+): { heads: FeePlanHeadValue[]; problem: FeePlanProblem | null } {
+  const heads: FeePlanHeadValue[] = [];
+  let problem: FeePlanProblem | null = rows.some((r) => r.on) ? null : "NEED_ONE";
+  for (const r of rows) {
+    if (!r.on) {
+      const was = from?.heads.find((h) => h.head === r.head);
+      if (was) heads.push({ head: r.head, active: false, amount: was.amount });
+      continue;
+    }
+    const amount = parseAmount(r.amount);
+    if (amount === null || amount === 0) problem ??= "NEED_AMOUNT";
+    else if (Number.isNaN(amount)) problem ??= "BAD_AMOUNT";
+    else if (!Number.isInteger(amount)) problem ??= "WHOLE";
+    else heads.push({ head: r.head, active: true, amount });
+  }
+  return { heads, problem };
+}
