@@ -108,7 +108,10 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
     setError(null);
     const res = await runMonth({ month, note: monthNote });
     setBusy(false);
-    if (res.error) return setError(friendlyError(res.error));
+    if (res.error) {
+      if (ask.intercept(res.error, "ONLINE_MONTH_SETTLE", { month, note: monthNote })) return;
+      return setError(friendlyError(res.error));
+    }
     setMonthNote("");
     setOk(`${STR.finOnlMonthSettleDone} ${res.data?.settleOnlineMonthManual ?? 0}`);
     reload();
@@ -237,7 +240,6 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
                 reload();
               }}
               onError={setError}
-              intercept={ask.intercept}
             />
           ))
         )}
@@ -254,7 +256,6 @@ function ReceiptCard({
   selected,
   onToggleSelect,
   onChanged,
-  intercept,
   onError,
 }: {
   row: OnlineReceiptT;
@@ -263,7 +264,6 @@ function ReceiptCard({
   selected: boolean;
   onToggleSelect: () => void;
   onChanged: () => void;
-  intercept: ReturnType<typeof useApprovalAsk>["intercept"];
   onError: (m: string | null) => void;
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
@@ -271,48 +271,55 @@ function ReceiptCard({
   const [busy, setBusy] = useState(false);
   const [, settle] = useMutation(SETTLE_ONLINE_RECEIPT_MANUAL);
   const [, unsettle] = useMutation(UNSETTLE_ONLINE_RECEIPT);
+  const ask = useApprovalAsk();
 
-  async function run<T extends { error?: unknown }>(p: Promise<T>): Promise<void> {
+  async function run<T extends { error?: unknown }>(p: Promise<T>, change: { kind: string; payload: object }): Promise<void> {
     setBusy(true);
     onError(null);
     const res = await p;
     setBusy(false);
-    if (res.error) return onError(friendlyError(res.error as Parameters<typeof friendlyError>[0]));
+    if (res.error) {
+      if (ask.intercept(res.error as Parameters<typeof ask.intercept>[0], change.kind, change.payload)) return;
+      return onError(friendlyError(res.error as Parameters<typeof friendlyError>[0]));
+    }
     setOpen(false);
     setNote("");
     onChanged();
   }
 
   return (
-    <Card onPress={() => (selectable ? onToggleSelect() : setOpen(!open))} style={row.state === "BEFORE_STATEMENTS" ? { opacity: 0.55 } : undefined}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), alignItems: "center" }}>
-        <Badge text={STATE_LABEL[row.state]()} tone={STATE_TONE[row.state]} />
-        <Body style={{ fontWeight: "700" }}>{money(row.amount)}</Body>
-        <Muted>{row.date.slice(0, 10)}</Muted>
-        {selectable ? <Badge text={selected ? "✓" : "○"} tone={selected ? "ok" : "muted"} /> : null}
-      </View>
-      <Body>{`${row.schoolId ?? "—"}${row.studentName ? ` · ${row.studentName}` : ""}`}</Body>
-      <Muted>{row.head}</Muted>
-      {row.state === "SETTLED" && row.bankDate ? (
-        <Muted>{`${STR.finOnlBankDate}: ${row.bankDate.slice(0, 10)}${row.batchFee > 0 ? ` · ${STR.finOnlFee}: ${money(row.batchFee)}` : ""}${row.batchSize > 1 ? ` · ${row.batchSize}` : ""}`}</Muted>
-      ) : null}
-      {row.state === "SETTLED_MANUAL" ? <Muted>{row.note ?? ""}</Muted> : null}
-      {row.state === "PENDING" && row.ageDays != null ? <Muted>{`${row.ageDays} ${STR.finOnlDays}`}</Muted> : null}
-
-      {open && canWrite ? (
-        <View style={{ marginTop: space(2) }}>
-          <Divider />
-          {row.state === "PENDING" || row.state === "BEFORE_STATEMENTS" ? (
-            <>
-              <Field label={STR.finNote} value={note} onChangeText={setNote} multiline />
-              <Button title={STR.finOnlSettleManual} disabled={busy || note.trim() === ""} onPress={() => run(settle({ postingId: row.postingId, note }))} />
-            </>
-          ) : (
-            <Button title={STR.finOnlUnsettle} variant="ghost" disabled={busy} onPress={() => run(unsettle({ postingId: row.postingId }).then((res) =>
-              intercept(res.error, "ONLINE_UNSETTLE", { postingId: row.postingId }) ? { error: undefined } : res))} />
-          )}
+    <>
+      <Card onPress={() => (selectable ? onToggleSelect() : setOpen(!open))} style={row.state === "BEFORE_STATEMENTS" ? { opacity: 0.55 } : undefined}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), alignItems: "center" }}>
+          <Badge text={STATE_LABEL[row.state]()} tone={STATE_TONE[row.state]} />
+          <Body style={{ fontWeight: "700" }}>{money(row.amount)}</Body>
+          <Muted>{row.date.slice(0, 10)}</Muted>
+          {selectable ? <Badge text={selected ? "✓" : "○"} tone={selected ? "ok" : "muted"} /> : null}
         </View>
-      ) : null}
-    </Card>
+        <Body>{`${row.schoolId ?? "—"}${row.studentName ? ` · ${row.studentName}` : ""}`}</Body>
+        <Muted>{row.head}</Muted>
+        {row.state === "SETTLED" && row.bankDate ? (
+          <Muted>{`${STR.finOnlBankDate}: ${row.bankDate.slice(0, 10)}${row.batchFee > 0 ? ` · ${STR.finOnlFee}: ${money(row.batchFee)}` : ""}${row.batchSize > 1 ? ` · ${row.batchSize}` : ""}`}</Muted>
+        ) : null}
+        {row.state === "SETTLED_MANUAL" ? <Muted>{row.note ?? ""}</Muted> : null}
+        {row.state === "PENDING" && row.ageDays != null ? <Muted>{`${row.ageDays} ${STR.finOnlDays}`}</Muted> : null}
+
+        {open && canWrite ? (
+          <View style={{ marginTop: space(2) }}>
+            <Divider />
+            {row.state === "PENDING" || row.state === "BEFORE_STATEMENTS" ? (
+              <>
+                <Field label={STR.finNote} value={note} onChangeText={setNote} multiline />
+                <Button title={STR.finOnlSettleManual} disabled={busy || note.trim() === ""} onPress={() => run(settle({ postingId: row.postingId, note }), { kind: "ONLINE_SETTLE", payload: { postingId: row.postingId, note } })} />
+              </>
+            ) : (
+              <Button title={STR.finOnlUnsettle} variant="ghost" disabled={busy} onPress={() => run(unsettle({ postingId: row.postingId }), { kind: "ONLINE_UNSETTLE", payload: { postingId: row.postingId } })} />
+            )}
+          </View>
+        ) : null}
+      </Card>
+      {/* Outside the card: a tap in the sheet must not open or close the receipt. */}
+      {ask.card}
+    </>
   );
 }

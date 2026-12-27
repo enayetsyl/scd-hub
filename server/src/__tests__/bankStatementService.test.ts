@@ -141,7 +141,8 @@ describe("matching", () => {
     await expect(setManualMatch(String(dep._id), [String(inFar._id)], ACTOR)).rejects.toThrow(/open BANK posting|direction or date/);
     const ok = await setManualMatch(String(dep._id), [String(inNear._id)], ACTOR);
     expect(ok.matchStatus).toBe("MANUAL");
-    expect(await setManualMatch(String(dep._id), [], ACTOR).then((l) => l.matchStatus)).toBe("UNMATCHED");
+    // Clearing a match is the Principal's (27 Dec 2026).
+    expect(await setManualMatch(String(dep._id), [], { ...ACTOR, role: "PRINCIPAL" }).then((l) => l.matchStatus)).toBe("UNMATCHED");
   });
 
   test("a posting 3 whole days away matches (even late in the day), 4 does not — day arithmetic, not raw ms", async () => {
