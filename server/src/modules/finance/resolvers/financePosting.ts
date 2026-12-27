@@ -101,6 +101,7 @@ DayPostingRef.implement({
     posting: t.field({ type: PostingRef, resolve: (r) => r.posting }),
     studentName: t.string({ nullable: true, resolve: (r) => r.studentName }),
     studentSchoolId: t.string({ nullable: true, resolve: (r) => r.studentSchoolId }),
+    providerName: t.string({ nullable: true, resolve: (r) => r.providerName }),
     enteredByName: t.string({ nullable: true, resolve: (r) => r.enteredByName }),
     reversed: t.exposeBoolean("reversed"),
     imported: t.exposeBoolean("imported"),

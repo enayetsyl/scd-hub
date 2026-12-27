@@ -7,7 +7,16 @@ import type { AppContext } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { FinanceError, type FinanceActor } from "../services/FinanceLedgerService";
-import { setStudentFeePlan, studentFeeHeads, studentFeePlanPage, type StudentFeeHead, type StudentFeeHeads } from "../services/StudentFeePlanService";
+import {
+  setStudentFeePlan,
+  studentFeeHeads,
+  studentFeePaidInMonth,
+  studentFeePlanPage,
+  studentFeePlanPending,
+  type StudentFeeHead,
+  type StudentFeeHeads,
+  type StudentFeePaid,
+} from "../services/StudentFeePlanService";
 import type { FeePlanHead, IStudentFeePlan } from "../models/StudentFeePlan";
 import { CoverageItemRef } from "./feeSupport";
 import { pageRef } from "../../../pageRef";
@@ -76,8 +85,39 @@ FeeHeadsRef.implement({
     fundName: t.string({ nullable: true, resolve: (r) => r.fundName }),
     heads: t.field({ type: [FeeHeadRef], resolve: (r) => r.heads }),
     coverage: t.field({ type: [CoverageItemRef], resolve: (r) => r.coverage }),
+    offHeads: t.stringList({ description: "Heads the plan in force lists as off.", resolve: (r) => r.offHeads }),
+    planStartsOn: t.string({ nullable: true, description: "No plan on the date, but one counts from this later day.", resolve: (r) => r.planStartsOn }),
   }),
 });
+
+const FeePaidRef = builder.objectRef<StudentFeePaid>("FinanceStudentFeePaid");
+FeePaidRef.implement({
+  fields: (t) => ({
+    head: t.exposeString("head"),
+    amount: t.exposeFloat("amount"),
+    date: t.exposeString("date"),
+    payer: t.string({ nullable: true, resolve: (r) => r.payer }),
+  }),
+});
+
+builder.queryField("studentFeePaidInMonth", (t) =>
+  t.field({
+    type: [FeePaidRef],
+    description: "A student's fee money already saved in the month of the date (YYYY-MM-DD, default today). Requires finance_ledger:create.",
+    authScopes: { hasPermission: "finance_ledger:create" },
+    args: { studentId: t.arg.string({ required: true }), date: t.arg.string({ required: false }) },
+    resolve: (_root, args) => studentFeePaidInMonth(args.studentId, onDay(args.date)),
+  }),
+);
+
+builder.queryField("studentFeePlanPending", (t) =>
+  t.boolean({
+    description: "Is a fee plan change for this student waiting for the Principal? Requires finance_ledger:create.",
+    authScopes: { hasPermission: "finance_ledger:create" },
+    args: { studentId: t.arg.string({ required: true }) },
+    resolve: (_root, args) => studentFeePlanPending(args.studentId),
+  }),
+);
 
 builder.queryField("studentFeeHeads", (t) =>
   t.field({

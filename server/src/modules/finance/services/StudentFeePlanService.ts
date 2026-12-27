@@ -6,6 +6,8 @@
 import { FINANCE_STUDENT_FEE_HEADS, FINANCE_STUDENT_FEE_HEAD_LABELS_BN, FINANCE_STUDENT_FEE_HEAD_LABELS_EN } from "@scd/shared";
 import { StudentFeePlan, type FeePlanHead, type IStudentFeePlan } from "../models/StudentFeePlan";
 import { FeeProvider } from "../models/FeeProvider";
+import { FinancePosting } from "../models/FinancePosting";
+import { FinanceChangeRequest } from "../models/FinanceChangeRequest";
 import { providerShare, type CoverageItem } from "../feeSplit";
 import { FinanceError, type FinanceActor } from "./FinanceLedgerService";
 import { requireFinanceStudent } from "./FinanceStudentService";
@@ -116,6 +118,10 @@ export interface StudentFeeHeads {
   heads: StudentFeeHead[];
   /** The support's whole coverage on that date, so a head added by hand can be split too. */
   coverage: CoverageItem[];
+  /** Heads the plan in force lists as off (e.g. no transport). Empty without a plan. */
+  offHeads: string[];
+  /** YYYY-MM-DD: no plan on the date yet, but one counts from this later day. */
+  planStartsOn: string | null;
 }
 
 /** What Daily Entry fills in for a student on a date: the active heads of the plan in force then. */
@@ -139,5 +145,48 @@ export async function studentFeeHeads(studentId: string, date: Date): Promise<St
         guardianPart: h.amount - fundPart,
       };
     });
-  return { planSet: plan !== null, fundName: provider ? provider.nameBn || provider.name : null, heads, coverage };
+  const offHeads = (plan?.heads ?? []).filter((h) => !h.active).map((h) => h.head);
+  const later = plan ? null : await nextFeePlanAfter(id, date);
+  return {
+    planSet: plan !== null,
+    fundName: provider ? provider.nameBn || provider.name : null,
+    heads,
+    coverage,
+    offHeads,
+    planStartsOn: later ? later.effectiveDate.toISOString().slice(0, 10) : null,
+  };
+}
+
+export interface StudentFeePaid {
+  head: string;
+  amount: number;
+  /** YYYY-MM-DD */
+  date: string;
+  payer: string | null;
+}
+
+/**
+ * The fee money already saved for a student in the month of `date`, head by head; undone entries and
+ * their reversals do not count. Only these four fields: it warns Daily Entry before a second payment.
+ */
+export async function studentFeePaidInMonth(studentId: string, date: Date): Promise<StudentFeePaid[]> {
+  await requireFinanceStudent(studentId);
+  const from = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));
+  const to = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1));
+  const rows = await FinancePosting.find({ studentId: studentId.trim(), kind: "FEE_COLLECTION", date: { $gte: from, $lt: to } })
+    .sort({ date: 1, createdAt: 1 })
+    .lean();
+  // A reversal carries the original's date, so both are in the same month.
+  const undone = new Set(rows.map((r) => String(r.reversesPostingId)));
+  return rows
+    .filter((r) => !r.reversesPostingId && !undone.has(String(r._id)))
+    .flatMap((r) =>
+      (r.feeLines ?? []).map((l) => ({ head: l.head, amount: l.amount, date: r.date.toISOString().slice(0, 10), payer: r.payer ?? null })),
+    );
+}
+
+/** Is a fee plan change for this student waiting for the Principal (whoever asked)? */
+export async function studentFeePlanPending(studentId: string): Promise<boolean> {
+  await requireFinanceStudent(studentId);
+  return !!(await FinanceChangeRequest.exists({ targetKind: "FEE_PLAN_CHANGE", targetId: studentId.trim(), status: "PENDING" }));
 }

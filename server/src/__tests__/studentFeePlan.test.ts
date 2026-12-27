@@ -177,7 +177,7 @@ describe("studentFeeHeads", () => {
     expect(await of(rider)).toEqual(["TUITION", "REVISION", "TRANSPORT"]);
     expect(await of(walker)).toEqual(["TUITION"]);
     const none = await student("SYN-3", "Syn New");
-    expect(await studentFeeHeads(none, d("2027-01-05"))).toEqual({ planSet: false, fundName: null, heads: [], coverage: [] });
+    expect(await studentFeeHeads(none, d("2027-01-05"))).toEqual({ planSet: false, fundName: null, heads: [], coverage: [], offHeads: [], planStartsOn: null });
   });
 
   it("splits HALF (odd taka to the guardian), FULL and an AMOUNT above the line", async () => {
@@ -288,5 +288,54 @@ describe("receipts", () => {
     await expect(fee([{ head: "TUITION", amount: 10 }], "FUND", "2027-03-02")).rejects.toThrow(/কোনো ফি সহায়তা নেই/);
     await fee([{ head: "TUITION", amount: 1000 }], null, "2027-03-02");
     expect((await providerStatement(providerId)).raised).toBe(0);
+  });
+});
+
+describe("what Daily Entry is told beside the heads", () => {
+  it("lists only the heads the plan has off, and nothing without a plan", async () => {
+    await plan(rider, [head("TUITION", 1000), head("TRANSPORT", 800, false)], "2027-02-01");
+    expect((await studentFeeHeads(rider, d("2027-02-01"))).offHeads).toEqual(["TRANSPORT"]);
+    expect((await studentFeeHeads(walker, d("2027-02-01")))).toMatchObject({ planSet: false, offHeads: [], planStartsOn: null });
+  });
+
+  it("says from when the fees start for a date before the plan", async () => {
+    await plan(rider, HEADS, "2027-02-01");
+    expect(await studentFeeHeads(rider, d("2027-01-31"))).toMatchObject({ planSet: false, planStartsOn: "2027-02-01" });
+    expect((await studentFeeHeads(rider, d("2027-02-01"))).planStartsOn).toBeNull();
+  });
+
+  it("gives the month's saved money head by head, without undone entries, to fee recorders only", async () => {
+    await fee([{ head: "TUITION", amount: 500 }], null, "2027-01-05");
+    const undone = await fee([{ head: "REVISION", amount: 70 }], null, "2027-01-06");
+    await reversePosting(String(undone._id), principal);
+    await fee([{ head: "TUITION", amount: 9 }], null, "2026-12-31");
+    const query = "query($s: String!) { studentFeePaidInMonth(studentId: $s, date: \"2027-01-20\") { head amount date payer } }";
+    const res = await gql(query, office, { s: rider });
+    expect(res.errors).toBeUndefined();
+    expect(JSON.parse(JSON.stringify(res.data))).toEqual({ studentFeePaidInMonth: [{ head: "TUITION", amount: 500, date: "2027-01-05", payer: null }] });
+    expect((await gql(query, { userId: office.userId, role: "TEACHER" }, { s: rider })).errors).toBeDefined();
+  });
+
+  it("says whether a plan change is waiting for the Principal", async () => {
+    const query = "query($s: String!) { studentFeePlanPending(studentId: $s) }";
+    expect((await gql(query, office, { s: rider })).data?.studentFeePlanPending).toBe(false);
+    await requestChange({ targetKind: "FEE_PLAN_CHANGE", payload: { studentId: rider, heads: HEADS, effectiveDate: "2027-01-01" }, reason: "new fee" }, office);
+    expect((await gql(query, office, { s: rider })).data?.studentFeePlanPending).toBe(true);
+    expect((await gql(query, office, { s: walker })).data?.studentFeePlanPending).toBe(false);
+  });
+
+  it("the day list and the undo card name the payer, the fund and the set amount", async () => {
+    await plan(rider);
+    await support([{ head: "TUITION", type: "HALF" }]);
+    const saved = await fee([{ head: "TUITION", amount: 1000 }], "FUND");
+    const day = await gql("query { financeDayPostingsPage(date: \"2027-01-05\") { rows { providerName posting { payer feeLines { amount setAmount } } } } }", office);
+    expect(JSON.parse(JSON.stringify(day.data))).toEqual({
+      financeDayPostingsPage: { rows: [{ providerName: "উদাহরণ তহবিল", posting: { payer: "FUND", feeLines: [{ amount: 1000, setAmount: 1750 }] } }] },
+    });
+    await requestChange({ targetKind: "POSTING", payload: { targetId: String(saved._id) }, reason: "typo" }, office);
+    const card = await gql("query { financeChangeRequestsPage { rows { payer providerName feeLines { head amount setAmount } } } }", principal);
+    expect(JSON.parse(JSON.stringify(card.data))).toEqual({
+      financeChangeRequestsPage: { rows: [{ payer: "FUND", providerName: "উদাহরণ তহবিল", feeLines: [{ head: "TUITION", amount: 1000, setAmount: 1750 }] }] },
+    });
   });
 });
