@@ -17,7 +17,8 @@ import { Student } from "../modules/foundation/models/Student";
 import { Audit } from "../modules/platform/models/Audit";
 
 let mongo: MongoMemoryServer;
-const actor = { userId: new mongoose.Types.ObjectId().toString(), role: "OFFICE" };
+// Applying an import is the Principal's (27 Dec 2026).
+const actor = { userId: new mongoose.Types.ObjectId().toString(), role: "PRINCIPAL" };
 const d = (k: string): Date => new Date(`${k}T00:00:00.000Z`);
 const SIDECAR = "voucher,id,name\nV-1,SYN-1,Syn One\n";
 
@@ -111,7 +112,7 @@ test("record: figures go to their own collection, never to the reconciliation hi
   // the accountant fixes the typo in the app → the app closing moves, the Eximus figure does NOT → refreshed, not "replaced"
   const typo = await FinancePosting.findOne({ expenseHead: "UTILITIES" });
   const { reversePosting } = await import("../modules/finance/services/FinanceSnapshotService");
-  await reversePosting(String(typo?._id), actor);
+  await reversePosting(String(typo?._id), { ...actor, role: "PRINCIPAL" });
   await recordPosting({ date: d("2026-12-10"), kind: "EXPENSE", mode: "CASH", amount: 1200, expenseHead: "UTILITIES" }, actor);
   const r3 = await recordEximusClosings({ ...input, from: "2026-12-10", to: "2026-12-10" }, actor);
   expect(r3.recorded).toMatchObject({ written: 1, replaced: 0 });

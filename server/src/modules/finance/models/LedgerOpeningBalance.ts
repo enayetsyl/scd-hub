@@ -31,6 +31,8 @@ export interface ILedgerOpeningBalance extends Document {
   note?: string | null;
   /** Who declared the opening (Principal/Office). */
   enteredByUserId: Types.ObjectId;
+  /** The approved change request that wrote this row (one row per request). */
+  changeRequestId?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -42,6 +44,7 @@ const LedgerOpeningBalanceSchema = new Schema<ILedgerOpeningBalance>(
     effectiveDate: { type: Date, required: true },
     note: { type: String, default: null, trim: true },
     enteredByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    changeRequestId: { type: Schema.Types.ObjectId },
   },
   { timestamps: true },
 );
@@ -49,6 +52,8 @@ const LedgerOpeningBalanceSchema = new Schema<ILedgerOpeningBalance>(
 // The authoritative-opening read keys off (ledger, effectiveDate); createdAt breaks
 // ties for a same-date re-declaration (the latest declaration wins).
 LedgerOpeningBalanceSchema.index({ ledger: 1, effectiveDate: -1, createdAt: -1 });
+
+LedgerOpeningBalanceSchema.index({ changeRequestId: 1 }, { unique: true, partialFilterExpression: { changeRequestId: { $type: "objectId" } }, name: "one_row_per_change_request" });
 
 export const LedgerOpeningBalance = model<ILedgerOpeningBalance>(
   "LedgerOpeningBalance",

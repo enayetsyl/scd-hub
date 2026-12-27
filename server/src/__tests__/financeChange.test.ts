@@ -1,0 +1,492 @@
+/**
+ * Money changes need the Principal (owner 27 Dec 2026): the six paths besides undo, and the Principal's
+ * past-dated list. Real in-memory MongoDB and real services; synthetic data only.
+ */
+import mongoose, { Types } from "mongoose";
+import { MongoMemoryServer } from "mongodb-memory-server";
+import { graphql, type ExecutionResult } from "graphql";
+
+const mockEmit = jest.fn().mockResolvedValue({ created: true });
+jest.mock("../modules/notifications/services/NotificationService", () => ({ emit: (input: unknown) => mockEmit(input) }));
+
+import { builder } from "../schema";
+import "../modules/finance/resolvers/eximusImport";
+import "../modules/finance/resolvers/financeChange";
+import "../modules/finance/resolvers/financeLedger";
+import "../modules/finance/resolvers/salaryLink";
+import "../modules/finance/resolvers/onlineSettlement";
+import "../modules/finance/resolvers/qardIou";
+import "../modules/finance/resolvers/budget";
+import "../modules/finance/resolvers/feeSupport";
+import { AcademicYear } from "../modules/foundation/models/AcademicYear";
+import { CHANGE_HANDLERS } from "../modules/finance/services/changeHandlers";
+import { FinancePosting } from "../modules/finance/models/FinancePosting";
+import { QardIouEntry } from "../modules/finance/models/QardIouEntry";
+import { FinanceParty } from "../modules/finance/models/FinanceParty";
+import { FinanceChangeRequest, type FinanceChangeTarget } from "../modules/finance/models/FinanceChangeRequest";
+import { LedgerOpeningBalance } from "../modules/finance/models/LedgerOpeningBalance";
+import { BudgetLine } from "../modules/finance/models/BudgetLine";
+import { FeeSupportAllocation } from "../modules/finance/models/FeeSupportAllocation";
+import { FinanceImportBatch } from "../modules/finance/models/FinanceImportBatch";
+import { SalaryPostingLink } from "../modules/finance/models/SalaryPostingLink";
+import { OnlineManualSettlement } from "../modules/finance/models/OnlineManualSettlement";
+import { BankStatementLine } from "../modules/finance/models/BankStatementLine";
+import { Student } from "../modules/foundation/models/Student";
+import { PayrollRun } from "../modules/hr/models/PayrollRun";
+import { Payslip } from "../modules/hr/models/Payslip";
+import { recordPosting } from "../modules/finance/services/FinanceSnapshotService";
+import { recordEntry } from "../modules/finance/services/QardIouService";
+import { setOpeningBalance } from "../modules/finance/services/FinanceLedgerService";
+import { dryRun, apply } from "../modules/finance/services/EximusImportService";
+import { linkSalaryPostings, unlinkSalaryPosting } from "../modules/finance/services/SalaryLinkService";
+import {
+  settleOnlineManual,
+  settleOnlineMonthManual,
+  monthSettleBatches,
+  unsettleOnline,
+  undoOnlineMonthSettle,
+  flushOnlineRefreshesForTest,
+} from "../modules/finance/services/OnlineSettlementService";
+import { setBudgetLine } from "../modules/finance/services/BudgetService";
+import { createFeeProvider, setFeeSupportAllocation } from "../modules/finance/services/FeeSupportService";
+import {
+  requestChange,
+  approveUndoRequest as approve,
+  refuseUndoRequest as refuse,
+  openUndoRequestsPage,
+  myChangeRequestsPage,
+  withdrawUndoRequest,
+  STALE_REQUEST,
+} from "../modules/finance/services/FinanceChangeRequestService";
+import { pastDatedPage } from "../modules/finance/services/PastDatedService";
+import { SYN_CSV } from "./eximusFixture";
+
+let mongo: MongoMemoryServer;
+const office = { userId: String(new Types.ObjectId()), role: "OFFICE" };
+const principal = { userId: String(new Types.ObjectId()), role: "PRINCIPAL" };
+const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+const NEEDS = /প্রধান শিক্ষকের অনুমতি লাগে/;
+
+builder.mutationField("_financeChangeNoop", (t) => t.boolean({ resolve: () => true }));
+const schema = builder.toSchema();
+const gql = (source: string, who: { userId: string; role: string }, variableValues?: Record<string, unknown>): Promise<ExecutionResult> =>
+  graphql({ schema, source, variableValues, contextValue: { auth: who } }) as Promise<ExecutionResult>;
+
+beforeAll(async () => {
+  mongo = await MongoMemoryServer.create();
+  await mongoose.connect(mongo.getUri());
+  await Promise.all(
+    [FinancePosting, QardIouEntry, FinanceChangeRequest, LedgerOpeningBalance, BudgetLine, FeeSupportAllocation, FinanceImportBatch, SalaryPostingLink, OnlineManualSettlement]
+      .map((m) => m.init()),
+  );
+});
+afterAll(async () => {
+  await mongoose.disconnect();
+  await mongo.stop();
+});
+beforeEach(async () => {
+  await Promise.all(Object.values(mongoose.connection.collections).map((c) => c.deleteMany({})));
+  mockEmit.mockClear();
+});
+afterEach(() => flushOnlineRefreshesForTest());
+
+interface Path {
+  payload: Record<string, unknown>;
+  /** The same change, tried directly by the Office. */
+  direct: () => Promise<unknown>;
+  /** The money data the change touches, as one comparable value. */
+  look: () => Promise<unknown>;
+  before: unknown;
+  after: unknown;
+  /** Somebody else (the Principal) changes the target meanwhile. */
+  move: () => Promise<unknown>;
+}
+
+const receipt = (date: string, amount: number) =>
+  FinancePosting.create({
+    date: d(date), kind: "FEE_COLLECTION", mode: "ONLINE", amount,
+    feeLines: [{ head: "TUITION", amount }], enteredByUserId: office.userId,
+    source: { system: "EXIMUS", ledger: "ONLINE", branch: "Sylhet Branch", voucherNo: `V-${date}-${amount}`, lineNo: 1, dateKey: date, student: { schoolId: "SYN-1", name: "Syn One" } },
+  });
+
+const PATHS: Array<[FinanceChangeTarget, () => Promise<Path>]> = [
+  ["QARD_ADJUSTMENT", async () => {
+    const party = await FinanceParty.create({ name: "Syn Party", kind: "INDIVIDUAL", enteredByUserId: office.userId });
+    const base = { partyId: String(party._id), type: "QARD_E_HASANA", mode: "CASH" };
+    await recordEntry({ ...base, direction: "NEW_DISBURSEMENT", amount: 1000, date: d("2026-12-01") }, office);
+    const payload = { ...base, direction: "ADJUSTMENT", amount: -200, date: "2026-12-03" };
+    return {
+      payload,
+      direct: () => recordEntry({ ...payload, date: d(payload.date) }, office),
+      look: () => QardIouEntry.countDocuments({ amount: -200 }),
+      before: 0,
+      after: 1,
+      move: () => recordEntry({ ...base, direction: "REPAYMENT_RECEIVED", amount: 100, date: d("2026-12-02") }, office),
+    };
+  }],
+  ["OPENING_BALANCE", async () => {
+    const payload = { ledger: "CASH", amount: 500, effectiveDate: "2026-01-01" };
+    return {
+      payload,
+      direct: () => setOpeningBalance({ ...payload, effectiveDate: d("2026-01-01") }, office),
+      look: () => LedgerOpeningBalance.countDocuments({ amount: 500 }),
+      before: 0,
+      after: 1,
+      move: () => setOpeningBalance({ ledger: "CASH", amount: 900, effectiveDate: d("2026-01-01") }, principal),
+    };
+  }],
+  ["EXIMUS_IMPORT", async () => {
+    const file = { csvText: SYN_CSV.replace('"Other Branch"', '"Sylhet Branch"'), fileName: "syn.csv", ledger: "CASH" };
+    const { batch } = await dryRun(file, office); // the dry run stays open to the Office
+    const payload = { batchId: String(batch._id) };
+    return {
+      payload,
+      direct: () => apply(payload.batchId, office),
+      look: () => FinancePosting.countDocuments(),
+      before: 0,
+      after: 8,
+      move: async () => apply(String((await dryRun(file, office)).batch._id), principal),
+    };
+  }],
+  ["SALARY_UNLINK", async () => {
+    const run = await PayrollRun.create({ monthKey: "2026-11", status: "approved_locked", workingDays: 26, preparedBy: new Types.ObjectId(), preparedAt: new Date() });
+    await Payslip.create({ payrollRunId: run._id, staffProfileId: new Types.ObjectId(), monthKey: "2026-11", snapshotName: "Staff 1", category: "teacher", grossSalary: 3000, dayRate: 100, netPay: 3000 });
+    const p = await recordPosting({ date: d("2026-12-03"), kind: "EXPENSE", mode: "BANK", expenseHead: "SALARY", amount: 3000 }, office);
+    const postingId = String(p._id);
+    await linkSalaryPostings(String(run._id), [postingId], null, office);
+    return {
+      payload: { postingId },
+      direct: () => unlinkSalaryPosting(postingId, office),
+      look: () => SalaryPostingLink.countDocuments(),
+      before: 1,
+      after: 0,
+      move: () => unlinkSalaryPosting(postingId, principal),
+    };
+  }],
+  ["ONLINE_UNSETTLE", async () => {
+    const postingId = String((await receipt("2026-01-10", 700))._id);
+    await settleOnlineManual(postingId, "seen in the bank", office);
+    return {
+      payload: { postingId },
+      direct: () => unsettleOnline(postingId, null, office),
+      look: () => OnlineManualSettlement.countDocuments(),
+      before: 1,
+      after: 0,
+      move: () => unsettleOnline(postingId, null, principal),
+    };
+  }],
+  ["ONLINE_MONTH_UNDO", async () => {
+    await receipt("2026-01-10", 700);
+    await receipt("2026-01-12", 200);
+    await BankStatementLine.create({
+      txnDate: d("2026-03-05"), particulars: "ACME PAYMENT GATEWAY CREDIT", instrumentNo: "", debit: 0, credit: 99999, balance: 1, rowNo: 1,
+      importBatch: "b1", importedAt: new Date(), enteredByUserId: office.userId,
+    });
+    await settleOnlineMonthManual("2026-01", "statement lost", office);
+    const batchId = (await monthSettleBatches())[0].batchId;
+    return {
+      payload: { batchId },
+      direct: () => undoOnlineMonthSettle(batchId, office),
+      look: () => OnlineManualSettlement.countDocuments(),
+      before: 2,
+      after: 0,
+      move: () => undoOnlineMonthSettle(batchId, principal),
+    };
+  }],
+  ["BUDGET_CHANGE", async () => {
+    const payload = { academicYearId: String(new Types.ObjectId()), head: "SALARY", kind: "EXPENSE", annualAmount: 2000 };
+    await setBudgetLine({ ...payload, annualAmount: 1000 }, office); // a new line needs no approval
+    return {
+      payload,
+      direct: () => setBudgetLine(payload, office),
+      look: async () => (await BudgetLine.findOne({}))!.annualAmount,
+      before: 1000,
+      after: 2000,
+      move: () => setBudgetLine({ ...payload, annualAmount: 1500 }, principal),
+    };
+  }],
+  ["FEE_SUPPORT_CHANGE", async () => {
+    const studentId = new Types.ObjectId();
+    await Student.collection.insertOne({ _id: studentId, schoolId: "SYN-1", name: "Syn One", active: true });
+    const provider = await createFeeProvider({ name: "Syn Fund" });
+    const payload = { studentId: String(studentId), providerId: String(provider._id), coverage: [{ head: "TUITION", type: "FULL" }], effectiveDate: "2026-12-01" };
+    const set = (who: typeof office) => setFeeSupportAllocation({ ...payload, effectiveDate: d(payload.effectiveDate) }, who);
+    await set(office); // the first declaration needs no approval
+    return {
+      payload,
+      direct: () => set(office),
+      look: () => FeeSupportAllocation.countDocuments(),
+      before: 1,
+      after: 2,
+      move: () => set(principal),
+    };
+  }],
+];
+
+const ask = (kind: FinanceChangeTarget, p: Path) => requestChange({ targetKind: kind, payload: p.payload, reason: "correction" }, office);
+const statusOf = async (id: unknown) => (await FinanceChangeRequest.findById(id))!.status;
+
+describe.each(PATHS)("%s", (kind, setup) => {
+  it("the Office cannot do it directly; asking changes nothing; refusing changes nothing", async () => {
+    const p = await setup();
+    await expect(p.direct()).rejects.toThrow(NEEDS);
+    const req = await ask(kind, p);
+    expect(await p.look()).toEqual(p.before);
+    await expect(ask(kind, p)).rejects.toThrow(/আগেই/);
+    await expect(approve(String(req._id), null, office)).rejects.toThrow(/প্রধান শিক্ষক/);
+    await refuse(String(req._id), "no", principal);
+    expect(await p.look()).toEqual(p.before);
+    expect(await statusOf(req._id)).toBe("REFUSED");
+  });
+
+  it("approval applies it once, also on a double tap; a resumed approval does not apply twice", async () => {
+    const p = await setup();
+    const req = await ask(kind, p);
+    const id = String(req._id);
+    const taps = await Promise.allSettled([approve(id, null, principal), approve(id, null, principal)]);
+    expect(taps.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(await p.look()).toEqual(p.after);
+    expect(await statusOf(id)).toBe("APPROVED");
+    await expect(approve(id, null, principal)).rejects.toThrow(/আগেই/);
+    // Stopped after the change, before it was recorded.
+    await FinanceChangeRequest.updateOne({ _id: req._id }, { $set: { resultId: null, applyingAt: null } });
+    expect((await openUndoRequestsPage({}, principal)).total).toBe(1);
+    expect((await approve(id, null, principal)).resultId).toBeTruthy();
+    expect(await p.look()).toEqual(p.after);
+    expect((await openUndoRequestsPage({}, principal)).total).toBe(0);
+  });
+
+  it("a target that moved since the request closes it and is not applied", async () => {
+    const p = await setup();
+    const req = await ask(kind, p);
+    await p.move();
+    const moved = await p.look();
+    await expect(approve(String(req._id), null, principal)).rejects.toThrow(STALE_REQUEST);
+    expect(await p.look()).toEqual(moved);
+    expect(await statusOf(req._id)).toBe("REFUSED");
+  });
+});
+
+describe("who may ask", () => {
+  const m = 'mutation($kind: String!, $payload: String!) { requestFinanceChange(kind: $kind, payload: $payload, reason: "typo") { id summary } }';
+  const vars = { kind: "OPENING_BALANCE", payload: JSON.stringify({ ledger: "CASH", amount: 5, effectiveDate: "2026-01-01" }) };
+
+  it("needs what the direct change needed; the Principal does it directly; undo kinds have their own door", async () => {
+    expect((await gql(m, { ...office, role: "TEACHER" }, vars)).errors).toBeDefined();
+    expect((await gql(m, principal, vars)).errors?.[0].message).toMatch(/সরাসরি/);
+    expect((await gql(m, office, { kind: "POSTING", payload: "{}" })).errors).toBeDefined();
+    expect((await gql(m, office, { kind: "OPENING_BALANCE", payload: "[1" })).errors).toBeDefined();
+  });
+});
+
+describe("past-dated entries", () => {
+  const row = (date: string, typed: string, extra: Record<string, unknown> = {}) =>
+    FinancePosting.collection.insertOne({ date: d(date), createdAt: new Date(typed), kind: "EXPENSE", mode: "CASH", amount: 10, enteredByUserId: new Types.ObjectId(office.userId), source: { system: "APP" }, ...extra });
+
+  it("lists hand-typed late rows by the Dhaka day, newest typed first, by entry month, for the Principal", async () => {
+    await row("2026-12-03", "2026-12-03T10:00:00Z"); // same day
+    await row("2026-12-03", "2026-12-03T19:00:00Z", { amount: 1 }); // already 4 Dec in Dhaka
+    await row("2026-11-30", "2026-12-05T04:00:00Z", { amount: 2 });
+    await row("2026-11-01", "2026-12-06T04:00:00Z", { source: { system: "EXIMUS" } });
+    await row("2026-11-01", "2026-12-06T04:00:00Z", { reversesPostingId: new Types.ObjectId() });
+    await QardIouEntry.collection.insertOne({ date: d("2026-12-01"), createdAt: new Date("2026-12-07T04:00:00Z"), direction: "NEW_DISBURSEMENT", amount: 3, enteredByUserId: new Types.ObjectId(office.userId), source: { system: "APP" } });
+    const all = await pastDatedPage({}, principal);
+    expect(all.rows.map((r) => [r.table, r.amount, r.daysLate])).toEqual([["QARD", 3, 6], ["POSTING", 2, 5], ["POSTING", 1, 1]]);
+    expect(all.total).toBe(3);
+    expect((await pastDatedPage({ month: "2026-11" }, principal)).rows.map((r) => r.amount)).toEqual([2]);
+    expect((await pastDatedPage({ page: 2, pageSize: 2 }, principal)).rows.map((r) => r.amount)).toEqual([1]);
+    await expect(pastDatedPage({ month: "2026-13" }, principal)).rejects.toThrow();
+    await expect(pastDatedPage({}, office)).rejects.toThrow(/প্রধান শিক্ষক/);
+    expect((await gql("query { financePastDatedPage { total } }", office)).errors).toBeDefined();
+  });
+});
+
+/** The office holding every extra a person can be given short of being the Principal. */
+const loaded = {
+  ...office,
+  additionalTemplates: ["PRINCIPAL"],
+  grantedPermissions: [
+    "finance_ledger:settings", "finance_ledger:create", "finance_ledger:reverse", "qard:create",
+    "reconciliation:create", "budget:edit", "fee_support:edit",
+  ],
+};
+
+const DIRECT: Partial<Record<FinanceChangeTarget, string>> = {
+  QARD_ADJUSTMENT: "mutation($partyId: String!, $type: String!, $direction: String!, $amount: Float!, $date: String!, $mode: String!) { recordQardIouEntry(partyId: $partyId, type: $type, direction: $direction, amount: $amount, date: $date, mode: $mode) { id } }",
+  OPENING_BALANCE: "mutation($ledger: String!, $amount: Float!, $effectiveDate: String!) { setLedgerOpeningBalance(ledger: $ledger, amount: $amount, effectiveDate: $effectiveDate) { __typename } }",
+  EXIMUS_IMPORT: "mutation($batchId: String!) { financeImportEximusApply(batchId: $batchId) { __typename } }",
+  SALARY_UNLINK: "mutation($postingId: String!) { unlinkSalaryPosting(postingId: $postingId) }",
+  ONLINE_UNSETTLE: "mutation($postingId: String!) { unsettleOnlineReceipt(postingId: $postingId) }",
+  ONLINE_MONTH_UNDO: "mutation($batchId: String!) { undoOnlineMonthSettle(batchId: $batchId) }",
+  BUDGET_CHANGE: "mutation($academicYearId: String!, $head: String!, $kind: String!, $annualAmount: Float!) { setBudgetLine(academicYearId: $academicYearId, head: $head, kind: $kind, annualAmount: $annualAmount) { id } }",
+  FEE_SUPPORT_CHANGE: "mutation($studentId: String!, $providerId: String!, $coverage: [FinanceCoverageItemInput!]!, $effectiveDate: String!) { setFeeSupportAllocation(studentId: $studentId, providerId: $providerId, coverage: $coverage, effectiveDate: $effectiveDate) { id } }",
+};
+
+describe("the direct mutations, over GraphQL", () => {
+  it.each(PATHS)("%s: the Office with extra grants is refused and nothing changes", async (kind, setup) => {
+    const p = await setup();
+    const res = await gql(DIRECT[kind]!, loaded, p.payload);
+    expect(res.errors?.[0].message).toMatch(NEEDS);
+    expect(await p.look()).toEqual(p.before);
+  });
+});
+
+const path = (kind: FinanceChangeTarget) => PATHS.find(([k]) => k === kind)![1]();
+
+describe("an Eximus import that stops half-way", () => {
+  const failAfter = (n: number) => {
+    const real = FinancePosting.insertMany.bind(FinancePosting) as (docs: unknown[]) => Promise<unknown>;
+    return jest.spyOn(FinancePosting, "insertMany").mockImplementationOnce((async (docs: unknown[]) => {
+      await real(docs.slice(0, n));
+      throw new Error("disk full");
+    }) as never);
+  };
+  const longAgo = () => new Date(Date.now() - 17 * 60 * 1000);
+
+  it("a partial insert stays with the Principal, and approving again adds only the rest", async () => {
+    const p = await path("EXIMUS_IMPORT");
+    const id = String((await ask("EXIMUS_IMPORT", p))._id);
+    const spy = failAfter(3);
+    await expect(approve(id, null, principal)).rejects.toThrow("disk full");
+    spy.mockRestore();
+    expect(await p.look()).toBe(3);
+    expect(await statusOf(id)).toBe("APPROVED");
+    expect((await openUndoRequestsPage({}, principal)).total).toBe(1);
+    await expect(refuse(id, null, principal)).rejects.toThrow(/আগেই/);
+    expect((await approve(id, null, principal)).resultId).toBeTruthy();
+    expect(await p.look()).toBe(8);
+    expect((await FinanceImportBatch.findById(p.payload.batchId))!.status).toBe("APPLIED");
+  });
+
+  it("a restart mid-apply: resumed after the lock, not before", async () => {
+    const p = await path("EXIMUS_IMPORT");
+    const id = String((await ask("EXIMUS_IMPORT", p))._id);
+    const spy = failAfter(3);
+    await expect(approve(id, null, principal)).rejects.toThrow("disk full");
+    spy.mockRestore();
+    // As a restart leaves it: nothing put back, both locks still held.
+    const stop = async (at: Date) => {
+      await FinanceChangeRequest.updateOne({ _id: id }, { $set: { applyingAt: at } });
+      await FinanceImportBatch.updateOne({ _id: p.payload.batchId }, { $set: { status: "APPLYING", applyingAt: at } });
+    };
+    await stop(new Date());
+    await expect(approve(id, null, principal)).rejects.toThrow(/আগেই/);
+    await stop(longAgo());
+    expect((await approve(id, null, principal)).resultId).toBeTruthy();
+    expect(await p.look()).toBe(8);
+  });
+
+  it("a batch cut off long ago can be asked for; a fresh APPLYING one cannot", async () => {
+    const p = await path("EXIMUS_IMPORT");
+    const lock = (at: Date) => FinanceImportBatch.updateOne({ _id: p.payload.batchId }, { $set: { status: "APPLYING", applyingAt: at } });
+    await lock(new Date());
+    await expect(ask("EXIMUS_IMPORT", p)).rejects.toThrow(/এখন চলছে/);
+    await lock(longAgo());
+    await approve(String((await ask("EXIMUS_IMPORT", p))._id), null, principal);
+    expect(await p.look()).toBe(8);
+  });
+});
+
+describe("the chg: client key", () => {
+  it("is refused from a client, and a row carrying it does not make an approval do nothing", async () => {
+    const p = await path("QARD_ADJUSTMENT");
+    const req = await ask("QARD_ADJUSTMENT", p);
+    const clientKey = `chg:${String(req._id)}`;
+    const entry = { partyId: p.payload.partyId as string, type: "QARD_E_HASANA", mode: "CASH", direction: "NEW_DISBURSEMENT", amount: 1, date: d("2026-12-01") };
+    await expect(recordEntry({ ...entry, clientKey }, office)).rejects.toThrow(/বৈধ নয়/);
+    // A row already holding the key (saved before this rule): the approval looks for its own request id.
+    await QardIouEntry.collection.insertOne({ ...entry, partyId: new Types.ObjectId(entry.partyId), enteredByUserId: new Types.ObjectId(office.userId), clientKey, createdAt: new Date() });
+    const state = await CHANGE_HANDLERS.QARD_ADJUSTMENT.state(JSON.parse(req.payload));
+    await FinanceChangeRequest.updateOne({ _id: req._id }, { $set: { snapshot: state } });
+    await approve(String(req._id), null, principal);
+    expect(await p.look()).toBe(1);
+  });
+});
+
+describe("the approval card shows every field asked for", () => {
+  const lines = async (kind: FinanceChangeTarget, payload: Record<string, unknown>) =>
+    (await requestChange({ targetKind: kind, payload, reason: "correction" }, office)).details.join("\n");
+  const has = (text: string, parts: string[]) => parts.forEach((x) => expect(text).toContain(x));
+
+  it("Qard/IOU, opening balance", async () => {
+    const q = await path("QARD_ADJUSTMENT");
+    has(await lines("QARD_ADJUSTMENT", { ...q.payload, dueDate: "2027-01-05", note: "waived part" }), [
+      "পক্ষ: Syn Party", "ধরন: ", "দিক: ", "বকেয়া: ৳1,000 → ৳800", "পরিমাণ: ৳-200", "তারিখ: 2026-12-03", "মাধ্যম: ", "ফেরতের তারিখ: 2027-01-05", "নোট: waived part",
+    ]);
+    await setOpeningBalance({ ledger: "CASH", amount: 900, effectiveDate: d("2026-01-01") }, principal);
+    has(await lines("OPENING_BALANCE", { ledger: "CASH", amount: 500, effectiveDate: "2026-02-01", note: "recount" }), [
+      "লেজার: নগদ", "শুরুর ব্যালেন্স: ৳900 → ৳500", "কার্যকর তারিখ: 2026-02-01", "নোট: recount",
+    ]);
+  });
+
+  it("Eximus: file, money in and out, date window, opening balance", async () => {
+    const x = await path("EXIMUS_IMPORT");
+    has(await lines("EXIMUS_IMPORT", x.payload), [
+      "ফাইল: syn.csv", "লেজার: নগদ", "শাখা: ", "সারি: নতুন 8টি", "মোট জমা: ৳", "মোট খরচ: ৳", "নতুন সারির তারিখ: 20", "বেছে নেওয়া সময়: পুরো ফাইল", "শুরুর ব্যালেন্স: লেখা হবে",
+    ]);
+  });
+
+  it("salary unlink and the two online undos", async () => {
+    const s = await path("SALARY_UNLINK");
+    has(await lines("SALARY_UNLINK", s.payload), ["পেরোল রান: 2026-11 → যুক্ত থাকবে না", "তারিখ: 2026-12-03", "পরিমাণ: ৳3,000", "মাধ্যম: "]);
+    const u = await path("ONLINE_UNSETTLE");
+    has(await lines("ONLINE_UNSETTLE", { ...u.payload, note: "wrong receipt" }), ["অবস্থা: ", "রশিদের তারিখ: 2026-01-10", "পরিমাণ: ৳700", "নোট: wrong receipt"]);
+    await mongoose.connection.collections.onlinemanualsettlements.deleteMany({});
+    await mongoose.connection.collections.financepostings.deleteMany({});
+    await mongoose.connection.collections.bankstatementlines.deleteMany({});
+    const m = await path("ONLINE_MONTH_UNDO");
+    has(await lines("ONLINE_MONTH_UNDO", m.payload), ["মাস: 2026-01", "2টি রশিদ", "মোট পরিমাণ: ৳900"]);
+  });
+
+  it("budget: kind, amounts, monthly overrides (kept when none are sent, said when wiped), note", async () => {
+    const year = await AcademicYear.collection.insertOne({ label: "2027" });
+    const base = { academicYearId: String(year.insertedId), head: "SALARY", kind: "EXPENSE" };
+    await setBudgetLine({ ...base, annualAmount: 1000, monthlyOverrides: { "2027-01": 90 }, note: "old" }, office);
+    const again = async (extra: Record<string, unknown>) => {
+      await FinanceChangeRequest.deleteMany({});
+      return lines("BUDGET_CHANGE", { ...base, annualAmount: 2000, ...extra });
+    };
+    has(await again({ note: "new" }), ["শিক্ষাবর্ষ: 2027", "খাত: ", "ধরন: ", "বার্ষিক পরিমাণ: ৳1,000 → ৳2,000", "2027-01 ৳90 (আগেরটাই থাকবে)", "নোট: old → new"]);
+    has(await again({ monthlyOverrides: [{ monthKey: "2027-02", amount: 70 }] }), ["2027-01 ৳90 → 2027-02 ৳70", "নোট: old → নেই"]);
+    has(await again({ monthlyOverrides: {} }), ["2027-01 ৳90 → সব মুছে যাবে"]);
+    await setBudgetLine({ ...base, annualAmount: 1100 }, principal);
+    expect(Object.fromEntries((await BudgetLine.findOne({}))!.monthlyOverrides as Map<string, number>)).toEqual({ "2027-01": 90 });
+  });
+
+  it("fee support: what the student has now and every field asked for", async () => {
+    const f = await path("FEE_SUPPORT_CHANGE");
+    const other = await createFeeProvider({ name: "Syn Trust" });
+    has(await lines("FEE_SUPPORT_CHANGE", { ...f.payload, providerId: String(other._id), coverage: [{ head: "TUITION", type: "AMOUNT", amount: 300 }], endDate: "2027-06-30", status: "ENDED", note: "moved" }), [
+      "শিক্ষার্থী: ", "SYN-1", "প্রদানকারী: Syn Fund → Syn Trust", "খাত: ", "৳300", "কার্যকর তারিখ: 2026-12-01 → 2026-12-01", "শেষ তারিখ: নেই → 2027-06-30", "অবস্থা: ", "নোট: নেই → moved",
+    ]);
+  });
+});
+
+describe("notices and one's own list", () => {
+  it("a notice carries the kind and amount only; a stale close does not say nothing changed", async () => {
+    const p = await path("FEE_SUPPORT_CHANGE");
+    await mongoose.connection.collections.users.insertOne({ _id: new Types.ObjectId(principal.userId), role: "PRINCIPAL", active: true, name: "Syn Principal" });
+    const req = await ask("FEE_SUPPORT_CHANGE", p);
+    await p.move();
+    await expect(approve(String(req._id), null, principal)).rejects.toThrow(STALE_REQUEST);
+    const sent = mockEmit.mock.calls.map(([e]) => `${e.titleBn} ${e.bodyBn}`);
+    expect(sent).toHaveLength(2);
+    for (const text of sent) expect(text).not.toMatch(/Syn|SYN-1|correction/);
+    expect(sent[1]).toContain("কার্যকর করা হয়নি");
+    expect(sent[1]).not.toContain("আগের মতোই");
+  });
+
+  it("lists one's own requests of every state, paged, and an open one can be taken back", async () => {
+    const p = await path("OPENING_BALANCE");
+    const first = await ask("OPENING_BALANCE", p);
+    await refuse(String(first._id), "no", principal);
+    const second = await ask("OPENING_BALANCE", p);
+    const page = await myChangeRequestsPage({ page: 1, pageSize: 1 }, office);
+    expect([page.total, page.rows[0].request.status]).toEqual([2, "PENDING"]);
+    await withdrawUndoRequest(String(second._id), office);
+    expect((await myChangeRequestsPage({}, office)).rows.map((r) => r.request.status)).toEqual(["WITHDRAWN", "REFUSED"]);
+    expect((await myChangeRequestsPage({}, principal)).total).toBe(0);
+    const res = await gql("query { financeMyChangeRequestsPage { total rows { request { status details decisionNote } } } }", office);
+    expect(res.errors).toBeUndefined();
+  });
+});

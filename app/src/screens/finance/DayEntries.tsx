@@ -1,12 +1,13 @@
 /**
  * DayEntries — the chosen day's postings under Daily Entry (finance_ledger:view), paged, with the
- * undo (finance_ledger:reverse) behind a confirm. An undo appends a reversing entry on the SAME
+ * undo (Principal only; others ask — UndoRowActions) behind a confirm. An undo appends a reversing entry on the SAME
  * day; the original is never edited. A reversed entry and a reversal are marked and have no undo.
  */
 import React, { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useMutation, useQuery } from "urql";
-import { FINANCE_DAY_POSTINGS_QUERY, REVERSE_FINANCE_POSTING, type FinanceDayPostingT } from "../../graphql/finance";
+import { REQUEST_FINANCE_UNDO, FINANCE_DAY_POSTINGS_QUERY, REVERSE_FINANCE_POSTING, type FinanceDayPostingT } from "../../graphql/finance";
+import UndoRowActions from "./UndoRowActions";
 import { Card, Body, Muted, Button, Divider, Loader, Row } from "../../components/ui";
 import { Pager } from "../../components/Pager";
 import { PAGE_SIZE, usePageState } from "../../lib/paging";
@@ -36,7 +37,8 @@ function headText(e: FinanceDayPostingT): string {
 }
 
 export default function DayEntries({ date, reloadKey }: { date: string; reloadKey: number }): React.ReactElement {
-  const { can } = useAuth();
+  const { can, role } = useAuth();
+  const isPrincipal = role === "PRINCIPAL";
   const { confirmAction } = useConfirm();
   const toast = useToast();
   const day = date.trim();
@@ -48,6 +50,7 @@ export default function DayEntries({ date, reloadKey }: { date: string; reloadKe
     requestPolicy: "cache-and-network",
   });
   const [, reverse] = useMutation(REVERSE_FINANCE_POSTING);
+  const [, ask] = useMutation(REQUEST_FINANCE_UNDO);
   const [busyId, setBusyId] = useState<string | null>(null);
   const result = q.data?.financeDayPostingsPage;
   const rows = result?.rows ?? [];
@@ -75,6 +78,14 @@ export default function DayEntries({ date, reloadKey }: { date: string; reloadKe
     else toast.show(STR.finUndone, "ok");
     // Also after a refusal: someone else may have undone it meanwhile.
     refetch({ requestPolicy: "network-only" });
+  }
+
+  async function onAsk(id: string, reason: string): Promise<boolean> {
+    const res = await ask({ postingId: id, reason });
+    if (res.error) toast.show(friendlyError(res.error), "danger");
+    else toast.show(STR.finUndoAsked, "ok");
+    refetch({ requestPolicy: "network-only" });
+    return !res.error;
   }
 
   return (
@@ -107,8 +118,18 @@ export default function DayEntries({ date, reloadKey }: { date: string; reloadKe
               {e.imported ? <Muted>{STR.finImported}</Muted> : null}
               {isReversal ? <Muted>{STR.finIsReversal}</Muted> : null}
               {e.reversed ? <Muted>{STR.finReversedMark}</Muted> : null}
-              {can("finance_ledger:reverse") && !isReversal && !e.reversed ? (
-                <Button title={STR.finUndo} variant="ghost" onPress={() => void onUndo(e)} loading={busyId === p.id} disabled={busyId !== null} />
+              {!isReversal && !e.reversed ? (
+                <UndoRowActions
+                  isPrincipal={isPrincipal}
+                  canAsk={can("finance_ledger:request_undo")}
+                  requestId={e.undoRequestId}
+                  requestMine={e.undoRequestMine}
+                  busy={busyId === p.id}
+                  disabled={busyId !== null}
+                  onUndo={() => void onUndo(e)}
+                  onAsk={(reason) => onAsk(p.id, reason)}
+                  onChanged={() => refetch({ requestPolicy: "network-only" })}
+                />
               ) : null}
               <Divider />
             </View>

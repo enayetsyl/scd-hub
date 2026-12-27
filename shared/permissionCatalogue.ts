@@ -766,8 +766,9 @@ export const FEATURE_CATALOGUE = {
     actions: {
       view: { en: "Daily books", bn: "দৈনিক হিসাব দেখা", desc: "Snapshot, month-to-date, balances, fee history, net-pay aggregate", teacher: false, office: true, flags: [] },
       create: { en: "Record income / expense", bn: "আয়-ব্যয় লেখা", desc: "Append a posting", teacher: false, office: true, flags: [] },
-      reverse: { en: "Reverse an entry", bn: "ভুল এন্ট্রি উল্টানো", desc: "Append a negating posting", teacher: false, office: true, flags: [] },
-      settings: { en: "Opening balance", bn: "শুরুর ব্যালান্স ঠিক করা", desc: "Effective-dated opening per ledger", teacher: false, office: true, flags: [] },
+      reverse: { en: "Undo an entry (Principal only)", bn: "ভুল এন্ট্রি উল্টানো (শুধু প্রধান শিক্ষক)", desc: "Append a negating posting; only the Principal can, whatever this switch says", teacher: false, office: true, flags: [] },
+      request_undo: { en: "Ask to undo an entry", bn: "এন্ট্রি বাতিলের অনুরোধ", desc: "Ask the Principal to undo a daily-book or Qard entry, or take the request back", teacher: false, office: true, flags: [] },
+      settings: { en: "Opening balance", bn: "শুরুর ব্যালান্স ঠিক করা", desc: "Effective-dated opening per ledger; a change needs the Principal", teacher: false, office: true, flags: [] },
       remind: { en: "Fee-due reminder", bn: "বকেয়া ফির রিমাইন্ডার", desc: "wa.me + push to the guardian", teacher: false, office: true, flags: [] },
     },
   },
@@ -785,7 +786,7 @@ export const FEATURE_CATALOGUE = {
     bn: "বাজেট",
     actions: {
       view: { en: "View budget", bn: "বাজেট দেখা", desc: "Lines, budget vs actual, surplus/deficit", teacher: false, office: true, flags: [] },
-      edit: { en: "Set budget", bn: "বাজেট ঠিক করা", desc: "Upsert a year × head line", teacher: false, office: true, flags: [] },
+      edit: { en: "Set budget", bn: "বাজেট ঠিক করা", desc: "Upsert a year × head line; changing a line needs the Principal", teacher: false, office: true, flags: [] },
     },
   },
   fee_support: {
@@ -794,7 +795,7 @@ export const FEATURE_CATALOGUE = {
     bn: "যাকাত ও ফি সহায়তা",
     actions: {
       view: { en: "View fee support", bn: "সহায়তার হিসাব দেখা", desc: "Providers; provider statement", teacher: false, office: true, flags: [] },
-      edit: { en: "Providers & allocations", bn: "দাতা ও সহায়তা ঠিক করা", desc: "Create a provider; set a student's allocation", teacher: false, office: true, flags: [] },
+      edit: { en: "Providers & allocations", bn: "দাতা ও সহায়তা ঠিক করা", desc: "Create a provider; set a student's allocation; changing support needs the Principal", teacher: false, office: true, flags: [] },
       create: { en: "Record provider payment", bn: "দাতার টাকা জমা লেখা", desc: "Record a receipt", teacher: false, office: true, flags: [] },
     },
   },
@@ -1401,7 +1402,7 @@ export const LEGACY_PERMISSION_EXPANSION: Record<string, { any: readonly Catalog
   "observation:review": { any: ["classroom_observation:review","free_mixing_review:review"] },
   "observation:read": { any: ["classroom_observation:view"] },
   "observation:manage": { any: ["classroom_observation:assign","classroom_observation:edit","classroom_observation:publish","classroom_observation:schedule","classroom_observation:settings","classroom_observation:view_reports","free_mixing_review:view_all"] },
-  "finance:manage": { any: ["finance_ledger:view","finance_ledger:create","finance_ledger:reverse","finance_ledger:settings","finance_ledger:remind","finance_reports:view","budget:view","budget:edit","fee_support:view","fee_support:edit","fee_support:create","qard:view","qard:create","qard:edit","reconciliation:view","reconciliation:create"] },
+  "finance:manage": { any: ["finance_ledger:view","finance_ledger:create","finance_ledger:reverse","finance_ledger:request_undo","finance_ledger:settings","finance_ledger:remind","finance_reports:view","budget:view","budget:edit","fee_support:view","fee_support:edit","fee_support:create","qard:view","qard:create","qard:edit","reconciliation:view","reconciliation:create"] },
   "report:release": { any: [], adminTemplate: ["monthly_report:view_all","monthly_report:create","monthly_report:export","monthly_report:release"] },
   "book:read": { any: ["book_production:view"] },
   "book:author": { any: ["book_production:author"] },

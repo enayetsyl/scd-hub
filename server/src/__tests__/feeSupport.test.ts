@@ -47,6 +47,7 @@ function makeModel(store: Row[], prefix: string) {
       return Promise.resolve(row);
     },
     find: (q: Record<string, unknown> = {}) => query(store.filter((r) => matches(r, q))),
+    exists: (q: Record<string, unknown> = {}) => Promise.resolve(store.find((r) => matches(r, q)) ?? null),
     findById: (id: string) => ({ lean: () => Promise.resolve(store.find((r) => r._id.toString() === id) ?? null), then: (res: (v: unknown) => unknown) => Promise.resolve(store.find((r) => r._id.toString() === id) ?? null).then(res) }),
   };
 }

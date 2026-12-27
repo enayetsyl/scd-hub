@@ -97,13 +97,13 @@ describe("D-#1004 — a second salary in one month", () => {
     const second = await recordPosting(sal("2026-10-28", 500000), { userId: b, role: "OFFICE" });
     expect(await entries()).toEqual([["SALARY_ENTERED_TWICE", b, 2, "EXPLANATION_DUE"]]);
     // Reversing the duplicate is the same mistake — no second (FINANCE_REVERSAL) entry.
-    await reversePosting(String(second._id), { userId: a, role: "OFFICE" });
+    await reversePosting(String(second._id), { userId: a, role: "PRINCIPAL" });
     expect((await entries()).map((r) => r[0])).toEqual(["SALARY_ENTERED_TWICE"]);
     // With the duplicate reversed, a later salary that month is again the only live one besides the first.
     await StaffMistake.deleteMany({});
     await StaffMistakeNote.deleteMany({});
     const first = await FinancePosting.findOne({ amount: 500000, reversesPostingId: null, date: new Date("2026-10-05T00:00:00Z") }).lean();
-    await reversePosting(String(first!._id), { userId: b, role: "OFFICE" });
+    await reversePosting(String(first!._id), { userId: b, role: "PRINCIPAL" });
     await StaffMistake.deleteMany({});
     await recordPosting(sal("2026-10-30", 480000), { userId: b, role: "OFFICE" });
     expect(await entries()).toEqual([]);

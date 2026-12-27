@@ -43,6 +43,8 @@ jest.mock("../modules/finance/onlineSettleMatch", () => {
 let mongo: MongoMemoryServer;
 const userId = new Types.ObjectId();
 const ACTOR: FinanceActor = { userId: userId.toString(), role: "OFFICE" };
+// Changing money data is the Principal's (27 Dec 2026).
+const HEAD: FinanceActor = { userId: ACTOR.userId, role: "PRINCIPAL" };
 const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
 beforeAll(async () => {
@@ -121,7 +123,7 @@ describe("acceptance scenario", () => {
     const never = await receipt("2026-11-20", 1234);
     const manual = await receipt("2026-11-21", 400);
     const reversedR = await receipt("2026-11-22", 250);
-    await reversePosting(id(reversedR), ACTOR);
+    await reversePosting(id(reversedR), { ...ACTOR, role: "PRINCIPAL" });
     // another branch's online money never appears
     await FinancePosting.create({ date: d("2026-11-02"), kind: "FEE_COLLECTION", mode: "ONLINE", amount: 999, feeLines: [{ head: "TUITION", amount: 999 }], enteredByUserId: userId, source: { system: "EXIMUS", ledger: "ONLINE", branch: "Other Branch", voucherNo: "X1", lineNo: 1, dateKey: "2026-11-02" } });
     const lBatch = await credit("2026-11-05", 4990); // 5000 − 10 fee (0.2 %)
@@ -186,7 +188,7 @@ describe("acceptance scenario", () => {
   test("reversing a settled receipt releases its whole bank line; unsettle does the same", async () => {
     const s = await seed();
     await autoSettleOnline(ACTOR);
-    await reversePosting(id(s.batch[1]), ACTOR);
+    await reversePosting(id(s.batch[1]), { ...ACTOR, role: "PRINCIPAL" });
     const line = (await BankStatementLine.findById(s.lBatch._id))!;
     expect(line.onlineReceiptIds ?? []).toHaveLength(0);
     expect(line.matchStatus).toBe("UNMATCHED");
@@ -196,9 +198,9 @@ describe("acceptance scenario", () => {
     expect(await autoSettleOnline(ACTOR)).toMatchObject({ settled: 0 });
 
     // unsettle of the single's receipt releases its line
-    expect(await unsettleOnline(id(s.single), null, ACTOR)).toBe(1);
+    expect(await unsettleOnline(id(s.single), null, HEAD)).toBe(1);
     expect((await BankStatementLine.findById(s.lSingle._id))!.matchStatus).toBe("UNMATCHED");
-    await expect(unsettleOnline(id(s.single), null, ACTOR)).rejects.toThrow();
+    await expect(unsettleOnline(id(s.single), null, HEAD)).rejects.toThrow();
   });
 
   test("a hand settlement is removed on reversal; manual settle needs a note and one writer wins", async () => {
@@ -206,7 +208,7 @@ describe("acceptance scenario", () => {
     await expect(settleOnlineManual(id(s.manual), "  ", ACTOR)).rejects.toThrow(/note/i);
     await settleOnlineManual(id(s.manual), "ok", ACTOR);
     await expect(settleOnlineManual(id(s.manual), "again", ACTOR)).rejects.toThrow();
-    await reversePosting(id(s.manual), ACTOR);
+    await reversePosting(id(s.manual), { ...ACTOR, role: "PRINCIPAL" });
     expect(await OnlineManualSettlement.countDocuments()).toBe(0);
     await autoSettleOnline(ACTOR);
     await expect(settleOnlineManual(id(s.single), "x", ACTOR)).rejects.toThrow(/already settled/i); // bank line holds it
@@ -249,7 +251,7 @@ describe("one claim model with the bank statement (S2)", () => {
     expect((line.onlineReceiptIds ?? []).map(String)).toEqual([id(r)]);
     expect([await ledgerBalanceAsOf("ONLINE", d("2026-12-31")), await ledgerBalanceAsOf("BANK", d("2026-12-31"))]).toEqual([online0, bank0]);
 
-    await reversePosting(id(transfer), ACTOR);
+    await reversePosting(id(transfer), { ...ACTOR, role: "PRINCIPAL" });
     const after = (await BankStatementLine.findById(l._id))!;
     // the money is still on the statement: the receipts stay settled, the line is ONLINE again (item 6)
     expect(after.matchStatus).toBe("ONLINE");
@@ -357,7 +359,7 @@ describe("fix round — only gateway lines (S3) and the bridge (S2)", () => {
     expect((after.onlineReceiptIds ?? []).map(String)).toEqual([id(r)]);
 
     // reversing the bridge keeps the receipts: the money is still on the statement → ONLINE again
-    await reversePosting(id(bridge), ACTOR);
+    await reversePosting(id(bridge), { ...ACTOR, role: "PRINCIPAL" });
     const rel = (await BankStatementLine.findById(online._id))!;
     expect(rel.matchStatus).toBe("ONLINE");
     expect(rel.matchedPostingIds).toHaveLength(0);
@@ -452,11 +454,11 @@ describe("fix round — cut-off, month settle, ages", () => {
     expect(batches).toHaveLength(1);
     expect(batches[0]).toMatchObject({ count: 3, note: "hand", month: "2026-01" });
     expect((await onlineTotals()).beforeStatementsCount).toBe(0);
-    await expect(undoOnlineMonthSettle("nope", ACTOR)).rejects.toThrow();
-    expect(await undoOnlineMonthSettle(batches[0].batchId, ACTOR)).toBe(3);
+    await expect(undoOnlineMonthSettle("nope", HEAD)).rejects.toThrow();
+    expect(await undoOnlineMonthSettle(batches[0].batchId, HEAD)).toBe(3);
     expect(await OnlineManualSettlement.countDocuments({})).toBe(0);
     expect((await onlineTotals()).beforeStatementsCount).toBe(3);
-    await expect(undoOnlineMonthSettle(batches[0].batchId, ACTOR)).rejects.toThrow(/not found|already/i);
+    await expect(undoOnlineMonthSettle(batches[0].batchId, HEAD)).rejects.toThrow(/not found|already/i);
     expect(await Audit.countDocuments({ "meta.undoMonthSettle": true })).toBe(1);
     // both audit rows (settle, undo) point at the batch with targetKind OnlineManualSettlement
     const rows = await Audit.find({ targetKind: "OnlineManualSettlement", targetId: new Types.ObjectId(batches[0].batchId) }).lean();
@@ -547,7 +549,7 @@ describe("fix round — cost and reversal re-match", () => {
     expect(((await BankStatementLine.findById(l._id))!.onlineReceiptIds ?? []).map(String)).toEqual([id(r1)]);
     const r2 = await receipt("2026-11-03", 1000); // arrived later; ambiguous with r1 while r1 was free? no — r1 is held, so r2 simply waits
     expect((await onlineTotals(null, d("2026-12-11"))).pendingTotal).toBe(1000);
-    await reversePosting(id(r1), ACTOR);
+    await reversePosting(id(r1), { ...ACTOR, role: "PRINCIPAL" });
     const line = (await BankStatementLine.findById(l._id))!;
     expect((line.onlineReceiptIds ?? []).map(String)).toEqual([id(r2)]); // re-matched at once, no button
     expect(line.matchStatus).toBe("ONLINE");
@@ -641,7 +643,7 @@ describe("fix round 3", () => {
       // each call resolves while the refresh is still blocked on `gate`
       await settleOnlineManual(id(r1), "paid", ACTOR);
       await settleOnlineToLine(id(l), [id(r2)], ACTOR);
-      expect(await unsettleOnline(id(r1), null, ACTOR)).toBe(1);
+      expect(await unsettleOnline(id(r1), null, HEAD)).toBe(1);
       expect(up).toHaveBeenCalled();
     } finally {
       release();

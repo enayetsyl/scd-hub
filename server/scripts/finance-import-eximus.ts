@@ -21,6 +21,7 @@ import { connectDb, disconnectDb } from "../src/db";
 import { FinancePosting } from "../src/modules/finance/models/FinancePosting";
 import { QardIouEntry } from "../src/modules/finance/models/QardIouEntry";
 import { FinanceImportBatch } from "../src/modules/finance/models/FinanceImportBatch";
+import { User } from "../src/modules/foundation/models/User";
 import { dryRun, apply, previewImport } from "../src/modules/finance/services/EximusImportService";
 
 function arg(name: string): string | undefined {
@@ -72,7 +73,14 @@ async function main(): Promise<void> {
     await FinancePosting.init();
     await QardIouEntry.init();
     await FinanceImportBatch.init();
-    const actor = { userId: actorId, role: "PRINCIPAL" };
+    // Importing money is the Principal's: the named user must really be an active one.
+    const user = await User.findById(actorId).select("role active").lean();
+    if (!user?.active || user.role !== "PRINCIPAL") {
+      console.error("APPLY=1 refused: ACTOR_USER_ID is not an active Principal.");
+      await disconnectDb().catch(() => undefined);
+      process.exit(2);
+    }
+    const actor = { userId: actorId, role: user.role };
     const { batch, report } = await dryRun(input, actor);
     console.log(JSON.stringify(report, null, 2));
     const r = await apply(batch._id.toString(), actor);

@@ -42,6 +42,8 @@ export interface IQardIouEntry extends Document {
   source?: IFinanceSource;
   /** The form's own key, so a send repeated after a lost connection saves once. */
   clientKey?: string;
+  /** The approved change request that wrote this entry. */
+  changeRequestId?: Types.ObjectId;
   enteredByUserId: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -69,6 +71,7 @@ const QardIouEntrySchema = new Schema<IQardIouEntry>(
     reversesEntryId: { type: Schema.Types.ObjectId, ref: "QardIouEntry", default: null },
     source: { type: FinanceSourceSchema, default: () => ({ system: "APP" }) },
     clientKey: { type: String },
+    changeRequestId: { type: Schema.Types.ObjectId, ref: "FinanceChangeRequest" },
     enteredByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },
   { timestamps: true },
@@ -86,6 +89,12 @@ QardIouEntrySchema.index(
 QardIouEntrySchema.index(
   { enteredByUserId: 1, clientKey: 1 },
   { unique: true, partialFilterExpression: { clientKey: { $type: "string" } }, name: "client_key_once" },
+);
+
+// An approval writes its entry once.
+QardIouEntrySchema.index(
+  { changeRequestId: 1 },
+  { unique: true, partialFilterExpression: { changeRequestId: { $type: "objectId" } }, name: "one_row_per_change_request" },
 );
 
 export const QardIouEntry = model<IQardIouEntry>("QardIouEntry", QardIouEntrySchema);
