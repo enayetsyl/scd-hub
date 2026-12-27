@@ -1,5 +1,11 @@
 /** The pure part of the fee lines on Daily Entry. Synthetic data only. */
-import {
+// The app file is loaded at run time: it lies outside the server's rootDir (same way as attachRows.test.ts).
+type Line = { head: string | null; amount: string; set: number | null; other: number };
+type Head = { head: string; amount: number; fundPart: number; guardianPart: number };
+type Paid = { head: string; amount: number; date: string; payer: string | null };
+type Day = { effectiveDate: string };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const {
   feeAmountChanged,
   feeLinesTouched,
   changeFee,
@@ -12,7 +18,23 @@ import {
   fillFeeLines,
   handFeeLine,
   readFeeForm,
-} from "../../../app/src/lib/financeInput";
+} = require("../../../app/src/lib/financeInput") as {
+  feeAmountChanged: (line: Line) => boolean;
+  feeLinesTouched: (lines: Line[] | null) => boolean;
+  changeFee: (lines: Line[] | null, change: object, ask: () => Promise<boolean>) => Promise<object | null>;
+  defaultPlanDate: (today: string, start: Day | null) => string;
+  feePaidFor: (paid: Paid[], entry: { heads: string[]; payer: string | null }) => Paid[];
+  feeSaveBlocked: (s: { loading: boolean; failed: boolean; byHand: boolean }) => boolean;
+  fundPaidHeads: (heads: Head[], payer: string | null) => { head: string; amount: number }[];
+  isAnswerFor: (asked: { studentId: string; date: string }, answered: { studentId?: string; date?: string | null } | undefined) => boolean;
+  laterPlanDate: (versions: Day[], date: string) => string | null;
+  fillFeeLines: (heads: Head[], payer: string | null, supported: boolean) => Line[];
+  handFeeLine: () => Line;
+  readFeeForm: (
+    form: Line[],
+    opts: { supported: boolean; payer: string | null; coverage: { head: string }[] },
+  ) => { lines: { head: string; amount: number }[]; total: number; problem: string | null };
+};
 
 const HEADS = [
   { head: "TUITION", amount: 1500, fundPart: 1000, guardianPart: 500 },
