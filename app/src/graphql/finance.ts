@@ -85,6 +85,8 @@ export const LEDGER_BALANCE_AS_OF_QUERY = gql<
 export interface FinanceFeeLineT {
   head: string;
   amount: number;
+  /** The amount set in the student's fee plan when the entry was made; null = no plan then. */
+  setAmount?: number | null;
 }
 export interface FinancePostingT {
   id: string;
@@ -101,10 +103,12 @@ export interface FinancePostingT {
   toLedger: string | null;
   salaryBaseAmount: number | null;
   reversesPostingId: string | null;
+  /** GUARDIAN | FUND, for a student with fee support; null otherwise. */
+  payer?: string | null;
   createdAt: string;
 }
 
-const POSTING_FIELDS = `id date kind mode amount note studentId feeLines { head amount } incomeHead expenseHead movementHead toLedger salaryBaseAmount reversesPostingId createdAt`;
+const POSTING_FIELDS = `id date kind mode amount note studentId feeLines { head amount setAmount } incomeHead expenseHead movementHead toLedger salaryBaseAmount reversesPostingId payer createdAt`;
 
 export interface FeeLineInput {
   head: string;
@@ -130,6 +134,7 @@ export const RECORD_FINANCE_POSTING = gql<
     toLedger?: string | null;
     salaryBaseAmount?: number | null;
     salaryAdjustments?: SalaryAdjustmentInput[] | null;
+    payer?: string | null;
     clientKey?: string | null;
   }
 >`
@@ -137,12 +142,12 @@ export const RECORD_FINANCE_POSTING = gql<
     $date: String!, $kind: String!, $mode: String!, $amount: Float, $note: String,
     $studentId: String, $feeLines: [FinanceFeeLineInput!], $incomeHead: String, $expenseHead: String,
     $toLedger: String, $salaryBaseAmount: Float, $salaryAdjustments: [FinanceSalaryAdjustmentInput!],
-    $clientKey: String
+    $payer: String, $clientKey: String
   ) {
     recordFinancePosting(
       date: $date, kind: $kind, mode: $mode, amount: $amount, note: $note,
       studentId: $studentId, feeLines: $feeLines, incomeHead: $incomeHead, expenseHead: $expenseHead,
-      toLedger: $toLedger, salaryBaseAmount: $salaryBaseAmount, salaryAdjustments: $salaryAdjustments, clientKey: $clientKey
+      toLedger: $toLedger, salaryBaseAmount: $salaryBaseAmount, salaryAdjustments: $salaryAdjustments, payer: $payer, clientKey: $clientKey
     ) { ${POSTING_FIELDS} }
   }
 `;
@@ -1017,6 +1022,64 @@ export interface FinanceStudentT {
 export const FINANCE_STUDENTS_QUERY = gql<{ financeStudents: FinanceStudentT[] }, NoVars>`
   query FinanceStudents {
     financeStudents { id schoolId name nameBn classNameBn active }
+  }
+`;
+
+// Student fee plan (owner 27 Dec 2026): the heads and amounts set for one student, by effective date.
+export interface FeePlanHeadT {
+  head: string;
+  active: boolean;
+  amount: number;
+}
+export interface StudentFeePlanT {
+  id: string;
+  studentId: string;
+  heads: FeePlanHeadT[];
+  /** YYYY-MM-DD */
+  effectiveDate: string;
+  approvedAt: string;
+}
+export interface StudentFeeHeadT {
+  head: string;
+  amount: number;
+  fundPart: number;
+  guardianPart: number;
+}
+export interface StudentFeeHeadsT {
+  planSet: boolean;
+  /** The fund that supports the student on that date; null = no support. */
+  fundName: string | null;
+  heads: StudentFeeHeadT[];
+  coverage: { head: string; type: string; amount: number | null }[];
+}
+
+export const STUDENT_FEE_HEADS_QUERY = gql<{ studentFeeHeads: StudentFeeHeadsT }, { studentId: string; date?: string | null }>`
+  query StudentFeeHeads($studentId: String!, $date: String) {
+    studentFeeHeads(studentId: $studentId, date: $date) {
+      planSet fundName
+      heads { head amount fundPart guardianPart }
+      coverage { head type amount }
+    }
+  }
+`;
+
+const FEE_PLAN_FIELDS = `id studentId heads { head active amount } effectiveDate approvedAt`;
+
+export const STUDENT_FEE_PLAN_PAGE_QUERY = gql<
+  { studentFeePlanPage: { total: number; rows: StudentFeePlanT[] } },
+  { studentId: string; page?: number | null; pageSize?: number | null }
+>`
+  query StudentFeePlanPage($studentId: String!, $page: Int, $pageSize: Int) {
+    studentFeePlanPage(studentId: $studentId, page: $page, pageSize: $pageSize) { total rows { ${FEE_PLAN_FIELDS} } }
+  }
+`;
+
+export const SET_STUDENT_FEE_PLAN = gql<
+  { setStudentFeePlan: StudentFeePlanT },
+  { studentId: string; heads: FeePlanHeadT[]; effectiveDate?: string | null }
+>`
+  mutation SetStudentFeePlan($studentId: String!, $heads: [FinanceFeePlanHeadInput!]!, $effectiveDate: String) {
+    setStudentFeePlan(studentId: $studentId, heads: $heads, effectiveDate: $effectiveDate) { ${FEE_PLAN_FIELDS} }
   }
 `;
 
