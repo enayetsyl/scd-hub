@@ -3,7 +3,7 @@
  * the lines of the receipt. The screen owns the lines; nothing here saves anything.
  */
 import React, { useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { useQuery } from "urql";
 import { FINANCE_FEE_PAYERS, FINANCE_STUDENT_FEE_HEADS } from "@scd/shared";
 import { STUDENT_FEE_HEADS_QUERY, STUDENT_FEE_PAID_QUERY, type StudentFeeHeadsT } from "../../graphql/finance";
@@ -146,7 +146,7 @@ export default function FeeLinesCard({
               <View
                 style={{ flex: 1, justifyContent: "center", paddingHorizontal: space(3), borderRadius: radius.md, backgroundColor: c.primaryContainer }}
               >
-                <Text style={{ color: c.onPrimaryContainer }}>{financeFeeHeadLabel(line.head)}</Text>
+                <Body style={{ color: c.onPrimaryContainer }}>{financeFeeHeadLabel(line.head)}</Body>
               </View>
               {/* Takes back the Field's own bottom margin. */}
               <View style={{ width: 130, marginBottom: -space(4) }}>

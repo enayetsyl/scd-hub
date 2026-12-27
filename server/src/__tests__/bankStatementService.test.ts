@@ -27,7 +27,8 @@ import type { FinanceActor } from "../modules/finance/services/FinanceLedgerServ
 
 let mongo: MongoMemoryServer;
 const userId = new Types.ObjectId();
-const ACTOR: FinanceActor = { userId: userId.toString(), role: "OFFICE" };
+// A statement is applied at once for the Principal only (owner 27 Dec 2026); others ask (statementApproval.test.ts).
+const ACTOR: FinanceActor = { userId: userId.toString(), role: "PRINCIPAL" };
 const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
 beforeAll(async () => {
@@ -273,12 +274,13 @@ describe("permissions — every bank-statement resolver is gated", () => {
 
   test("reads the expected fields", () => {
     expect(hits.map((h) => h.name).sort()).toEqual(
-      ["autoMatchBankStatement", "bankStatementCandidates", "bankStatementLinesPage", "bankStatementSummary", "ignoreBankStatementLine", "importBankStatement", "previewBankStatementImport", "setBankStatementMatch", "updateBankStatementLine"].sort(),
+      ["autoMatchBankStatement", "bankStatementCandidates", "bankStatementLinesPage", "bankStatementPendingNotes", "bankStatementPendingUploadsPage", "bankStatementRequestLines", "bankStatementSummary", "ignoreBankStatementLine", "importBankStatement", "previewBankStatementImport", "setBankStatementMatch", "updateBankStatementLine"].sort(),
     );
   });
-  test.each([0, 1, 2, 3, 4, 5, 6, 7, 8])("field #%i names its permission (queries: view, mutations: create) and no role check", (i) => {
-    if (!hits[i]) return;
-    const want = hits[i].kind === "query" ? "reconciliation:view" : "reconciliation:create";
+  test.each([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])("field #%i names its permission (queries: view, mutations: create) and no role check", (i) => {
+    expect(hits[i]).toBeDefined();
+    // The stored file of a waiting upload is the Principal's to read.
+    const want = hits[i].name === "bankStatementRequestLines" ? "finance_ledger:reverse" : hits[i].kind === "query" ? "reconciliation:view" : "reconciliation:create";
     expect(body(i)).toContain(`authScopes: { hasPermission: "${want}" }`);
     expect(body(i)).not.toMatch(/isAdminStaff|role\s*===/);
   });
