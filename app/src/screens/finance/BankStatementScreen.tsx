@@ -51,6 +51,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return out;
 }
 import { useApprovalAsk } from "./ApprovalAsk";
+import { bankLineAmounts } from "./StatementRequestLines";
 
 const STATUS_LABEL: Record<BankMatchStatusT, () => string> = {
   UNMATCHED: () => STR.finBankStmtUnmatched,
@@ -353,7 +354,7 @@ function LineCard({
     onChanged();
   }
 
-  const amount = line.credit > 0 ? `+ ${money(line.credit)}` : `− ${money(line.debit)}`;
+  const amount = bankLineAmounts(line);
 
   return (
     <>
