@@ -9,11 +9,14 @@
  *   head not covered → guardian-due += amount
  *   FULL            → provider-due += amount
  *   AMOUNT v        → provider-due += min(v, amount); guardian-due += amount − min(v, amount)
+ *   HALF            → provider-due += floor(amount / 2); guardian-due += the rest
+ *
+ * A receipt that names its payer is already one side's money: it is never split again.
  */
 
 export interface CoverageItem {
   head: string;
-  type: string; // FULL | AMOUNT
+  type: string; // FULL | AMOUNT | HALF
   amount?: number | null;
 }
 export interface FeeLine {
@@ -27,9 +30,17 @@ export interface FeeSplit {
   perLine: Array<{ head: string; amount: number; providerDue: number; guardianDue: number }>;
 }
 
+/** The provider's part of one amount under one head's coverage (none ⇒ 0). */
+export function providerShare(amount: number, cov: CoverageItem | undefined): number {
+  if (cov?.type === "FULL") return amount;
+  if (cov?.type === "HALF") return Math.floor(amount / 2);
+  if (cov?.type === "AMOUNT") return Math.max(0, Math.min(cov.amount ?? 0, amount));
+  return 0;
+}
+
 /** Split a fee's lines into provider-due / guardian-due against a coverage list. An empty
  *  / absent coverage ⇒ the whole gross is guardian-due (no active allocation). */
-export function splitFee(feeLines: readonly FeeLine[], coverage: readonly CoverageItem[] = []): FeeSplit {
+export function splitFee(feeLines: readonly FeeLine[], coverage: readonly CoverageItem[] = [], payer?: string | null): FeeSplit {
   const byHead = new Map<string, CoverageItem>();
   for (const c of coverage) byHead.set(c.head, c);
 
@@ -40,16 +51,7 @@ export function splitFee(feeLines: readonly FeeLine[], coverage: readonly Covera
 
   for (const line of feeLines) {
     gross += line.amount;
-    const cov = byHead.get(line.head);
-    let p = 0;
-    if (cov) {
-      if (cov.type === "FULL") {
-        p = line.amount;
-      } else if (cov.type === "AMOUNT") {
-        const cap = cov.amount ?? 0;
-        p = Math.max(0, Math.min(cap, line.amount));
-      }
-    }
+    const p = payer === "FUND" ? line.amount : payer === "GUARDIAN" ? 0 : providerShare(line.amount, byHead.get(line.head));
     const g = line.amount - p;
     providerDue += p;
     guardianDue += g;
@@ -71,9 +73,9 @@ export interface AllocationLike {
 }
 
 /**
- * PURE: the active allocation for a student on `asOf` — the latest by `createdAt` among
- * the student's rows with `effectiveDate ≤ asOf`, status ACTIVE, and not ended
- * (`endDate` null or ≥ asOf). null if none.
+ * PURE: the active allocation for a student on `asOf`. One row decides: among those with
+ * `effectiveDate ≤ asOf` the latest effective day, between equal days the one written last (the same
+ * rule as the fee plan). ENDED, or past its `endDate`, means no support; no other row comes back.
  */
 export function activeAllocationFor<T extends AllocationLike>(
   allocations: readonly T[],
@@ -83,10 +85,10 @@ export function activeAllocationFor<T extends AllocationLike>(
   let best: T | null = null;
   for (const a of allocations) {
     if (a.studentId !== studentId) continue;
-    if (a.status !== "ACTIVE") continue;
     if (a.effectiveDate.getTime() > asOf.getTime()) continue;
-    if (a.endDate != null && a.endDate.getTime() < asOf.getTime()) continue;
-    if (best === null || a.createdAt.getTime() > best.createdAt.getTime()) best = a;
+    const later = best === null ? 1 : a.effectiveDate.getTime() - best.effectiveDate.getTime() || a.createdAt.getTime() - best.createdAt.getTime();
+    if (later > 0) best = a;
   }
-  return best;
+  if (best === null || best.status !== "ACTIVE") return null;
+  return best.endDate != null && best.endDate.getTime() < asOf.getTime() ? null : best;
 }

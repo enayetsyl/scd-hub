@@ -24,6 +24,7 @@ import {
   FINANCE_POSTING_KINDS,
   FINANCE_PAYMENT_MODES,
   FINANCE_STUDENT_FEE_HEADS,
+  FINANCE_FEE_PAYERS,
   FINANCE_INCOME_HEADS,
   FINANCE_EXPENSE_HEADS,
   FINANCE_LEDGER_MOVEMENT_HEADS,
@@ -34,6 +35,8 @@ import { FinanceSourceSchema, EXIMUS_SOURCE_INDEX, EXIMUS_SOURCE_INDEX_OPTS, typ
 export interface IFeeLine {
   head: string;
   amount: number;
+  /** The student's approved plan amount for this head when it was entered (server-written). */
+  setAmount?: number;
 }
 export interface ISalaryAdjustment {
   label: string;
@@ -51,6 +54,10 @@ export interface IFinancePosting extends Document {
   // --- FEE_COLLECTION ---------------------------------------------------------
   studentId?: Types.ObjectId | null;
   feeLines?: IFeeLine[];
+  /** Whose money, for a supported student; absent = the older kind, split by the coverage. */
+  payer?: string;
+  /** The provider of a FUND receipt (server-written). */
+  providerId?: Types.ObjectId;
   // --- OTHER_INCOME / EXPENSE / TRANSFER --------------------------------------
   incomeHead?: string | null;
   expenseHead?: string | null;
@@ -74,6 +81,7 @@ const FeeLineSchema = new Schema<IFeeLine>(
   {
     head: { type: String, required: true, enum: FINANCE_STUDENT_FEE_HEADS as unknown as string[] },
     amount: { type: Number, required: true },
+    setAmount: { type: Number },
   },
   { _id: false },
 );
@@ -95,6 +103,8 @@ const FinancePostingSchema = new Schema<IFinancePosting>(
     note: { type: String, default: null, trim: true },
     studentId: { type: Schema.Types.ObjectId, ref: "Student", default: null },
     feeLines: { type: [FeeLineSchema], default: undefined },
+    payer: { type: String, enum: FINANCE_FEE_PAYERS as unknown as string[] },
+    providerId: { type: Schema.Types.ObjectId, ref: "FeeProvider" },
     incomeHead: { type: String, default: null, enum: [...FINANCE_INCOME_HEADS, null] as unknown as string[] },
     expenseHead: { type: String, default: null, enum: [...FINANCE_EXPENSE_HEADS, null] as unknown as string[] },
     movementHead: { type: String, default: null, enum: [...FINANCE_LEDGER_MOVEMENT_HEADS, null] as unknown as string[] },

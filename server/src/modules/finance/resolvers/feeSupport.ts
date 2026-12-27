@@ -39,7 +39,7 @@ function parseDate(value: string): Date {
 // --- Input types ------------------------------------------------------------
 
 const CoverageItemInputRef = builder.inputType("FinanceCoverageItemInput", {
-  description: "One per-head coverage entry (head ∈ FINANCE_STUDENT_FEE_HEADS; type FULL|AMOUNT; amount for AMOUNT).",
+  description: "One per-head coverage entry (head ∈ FINANCE_STUDENT_FEE_HEADS; type FULL|AMOUNT|HALF; amount for AMOUNT).",
   fields: (t) => ({
     head: t.string({ required: true }),
     type: t.string({ required: true }),
@@ -61,7 +61,7 @@ ProviderRef.implement({
   }),
 });
 
-const CoverageItemRef = builder.objectRef<{ head: string; type: string; amount?: number | null }>("FinanceCoverageItem");
+export const CoverageItemRef = builder.objectRef<{ head: string; type: string; amount?: number | null }>("FinanceCoverageItem");
 CoverageItemRef.implement({
   fields: (t) => ({
     head: t.exposeString("head"),
@@ -100,7 +100,7 @@ ReceiptRef.implement({
 
 const StatementRef = builder.objectRef<ProviderStatement>("FinanceProviderStatement");
 StatementRef.implement({
-  description: "A provider's owed-vs-paid (derived): Σ provider-due raised vs Σ receipts (J-FIN2-6).",
+  description: "A provider's owed-vs-paid (derived): Σ provider-due raised vs received = FUND entries in the daily book + ProviderReceipts (J-FIN2-6).",
   fields: (t) => ({
     providerId: t.exposeString("providerId"),
     providerName: t.exposeString("providerName"),
@@ -145,7 +145,8 @@ builder.mutationField("setFeeSupportAllocation", (t) =>
     type: AllocationRef,
     description:
       "Declare a student's fee-support allocation (effective-dated, append-only — a change is a NEW row). " +
-      "Coverage is per-head FULL|AMOUNT. Requires fee_support:edit. Audited FEE_SUPPORT_ALLOCATION_SET.",
+      "Coverage is per-head FULL|AMOUNT|HALF. PRINCIPAL only, the first one too (others: requestFinanceChange " +
+      "FEE_SUPPORT_CHANGE). Requires fee_support:edit. Audited FEE_SUPPORT_ALLOCATION_SET.",
     authScopes: { hasPermission: "fee_support:edit" },
     args: {
       studentId: t.arg.string({ required: true }),
@@ -175,7 +176,7 @@ builder.mutationField("setFeeSupportAllocation", (t) =>
 builder.mutationField("recordProviderReceipt", (t) =>
   t.field({
     type: ReceiptRef,
-    description: "Record a provider's payment against its receivable. Requires fee_support:create. Audited PROVIDER_RECEIPT_RECORDED.",
+    description: "Record a provider's payment that is NOT entered as a FUND fee entry (never both: it would count twice). Requires fee_support:create. Audited PROVIDER_RECEIPT_RECORDED.",
     authScopes: { hasPermission: "fee_support:create" },
     args: {
       providerId: t.arg.string({ required: true }),

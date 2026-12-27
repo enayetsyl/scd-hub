@@ -3720,6 +3720,7 @@ export const FINANCE_CHANGE_KINDS = [
   "BANK_MATCH_CHANGE",
   "BUDGET_CHANGE",
   "FEE_SUPPORT_CHANGE",
+  "FEE_PLAN_CHANGE",
   "BANK_STATEMENT_IMPORT",
   "BANK_LINE_NOTES",
 ] as const;
@@ -3739,6 +3740,7 @@ export const FINANCE_CHANGE_KIND_LABELS_BN: Record<FinanceChangeKind, string> = 
   BANK_MATCH_CHANGE: "ব্যাংক লাইনের মিল বদল",
   BUDGET_CHANGE: "বাজেট বদল",
   FEE_SUPPORT_CHANGE: "ফি সহায়তা বদল",
+  FEE_PLAN_CHANGE: "শিক্ষার্থীর ফি খাত ও পরিমাণ",
   BANK_STATEMENT_IMPORT: "ব্যাংক স্টেটমেন্ট আপলোড",
   BANK_LINE_NOTES: "ব্যাংক লাইনের তথ্য বদল",
 };
@@ -3757,6 +3759,7 @@ export const FINANCE_CHANGE_KIND_LABELS_EN: Record<FinanceChangeKind, string> = 
   BANK_MATCH_CHANGE: "Change a bank line match",
   BUDGET_CHANGE: "Budget change",
   FEE_SUPPORT_CHANGE: "Fee support change",
+  FEE_PLAN_CHANGE: "Student fee heads and amounts",
   BANK_STATEMENT_IMPORT: "Bank statement upload",
   BANK_LINE_NOTES: "Change bank line details",
 };
@@ -3829,8 +3832,8 @@ export const FINANCE_INCOME_HEAD_LABELS_EN: Record<FinanceIncomeHead, string> = 
   OTHER: "Other",
 };
 
-/** The 7 per-child student-fee heads (FIN-1 §4; REQ §3 — RATIFIED D-#247). The
- *  per-child split at fee posting (FIN-2); OTHER carries a free-text label then. */
+/** The per-child student-fee heads (FIN-1 §4; REQ §3 — RATIFIED D-#247; EXAM_FEE added
+ *  27 Dec 2026). The per-child split at fee posting (FIN-2); OTHER carries a free-text label then. */
 export const FINANCE_STUDENT_FEE_HEADS = [
   "ADMISSION",
   "SESSION",
@@ -3839,6 +3842,7 @@ export const FINANCE_STUDENT_FEE_HEADS = [
   "REVISION",
   "TRANSPORT",
   "APPLICATION_FORM_PROSPECTUS",
+  "EXAM_FEE",
   "OTHER",
 ] as const;
 export type FinanceStudentFeeHead = (typeof FINANCE_STUDENT_FEE_HEADS)[number];
@@ -3850,6 +3854,7 @@ export const FINANCE_STUDENT_FEE_HEAD_LABELS_BN: Record<FinanceStudentFeeHead, s
   REVISION: "রিভিশন",
   TRANSPORT: "পরিবহন",
   APPLICATION_FORM_PROSPECTUS: "আবেদন ফরম ও প্রসপেক্টাস",
+  EXAM_FEE: "পরীক্ষা ফি",
   OTHER: "অন্যান্য",
 };
 export const FINANCE_STUDENT_FEE_HEAD_LABELS_EN: Record<FinanceStudentFeeHead, string> = {
@@ -3860,6 +3865,7 @@ export const FINANCE_STUDENT_FEE_HEAD_LABELS_EN: Record<FinanceStudentFeeHead, s
   REVISION: "Revision",
   TRANSPORT: "Transport",
   APPLICATION_FORM_PROSPECTUS: "Application Form & Prospectus",
+  EXAM_FEE: "Exam fee",
   OTHER: "Other",
 };
 
@@ -4035,16 +4041,32 @@ export const FINANCE_POSTING_KIND_LABELS_EN: Record<FinancePostingKind, string> 
 // current SCD usage is FULL or a ৳-AMOUNT cap.)
 
 /** Per-head coverage type on a fee-support allocation (FIN-2B §3.B). FULL = the
- *  provider pays the head's whole posted amount; AMOUNT = up to a ৳ cap per posting. */
-export const FEE_COVERAGE_TYPES = ["FULL", "AMOUNT"] as const;
+ *  provider pays the head's whole posted amount; AMOUNT = up to a ৳ cap per posting;
+ *  HALF = half of the line in whole taka (an odd taka is the guardian's). */
+export const FEE_COVERAGE_TYPES = ["FULL", "AMOUNT", "HALF"] as const;
 export type FeeCoverageType = (typeof FEE_COVERAGE_TYPES)[number];
 export const FEE_COVERAGE_TYPE_LABELS_BN: Record<FeeCoverageType, string> = {
   FULL: "সম্পূর্ণ",
   AMOUNT: "নির্দিষ্ট পরিমাণ",
+  HALF: "অর্ধেক",
 };
 export const FEE_COVERAGE_TYPE_LABELS_EN: Record<FeeCoverageType, string> = {
   FULL: "Full",
   AMOUNT: "Fixed amount",
+  HALF: "Half",
+};
+
+/** Whose money a fee receipt is, when the student has fee support (27 Dec 2026). A receipt
+ *  without it is the older kind: the statement splits it by the coverage. */
+export const FINANCE_FEE_PAYERS = ["GUARDIAN", "FUND"] as const;
+export type FinanceFeePayer = (typeof FINANCE_FEE_PAYERS)[number];
+export const FINANCE_FEE_PAYER_LABELS_BN: Record<FinanceFeePayer, string> = {
+  GUARDIAN: "অভিভাবক",
+  FUND: "ফান্ড",
+};
+export const FINANCE_FEE_PAYER_LABELS_EN: Record<FinanceFeePayer, string> = {
+  GUARDIAN: "Guardian",
+  FUND: "Fund",
 };
 
 /** Fee-support allocation lifecycle (FIN-2B §3.B). Append-only effective-dated rows;

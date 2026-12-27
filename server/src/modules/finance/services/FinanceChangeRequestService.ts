@@ -4,6 +4,7 @@
  */
 import { Types } from "mongoose";
 import { FinanceChangeRequest, type IFinanceChangeRequest, type FinanceChangeTarget } from "../models/FinanceChangeRequest";
+import { FeeProvider } from "../models/FeeProvider";
 import { FinancePosting } from "../models/FinancePosting";
 import { QardIouEntry } from "../models/QardIouEntry";
 import { FinanceParty } from "../models/FinanceParty";
@@ -317,6 +318,10 @@ export interface FinanceChangeRequestRow {
   note: string | null;
   /** Already undone (the request can then only be closed). */
   reversed: boolean;
+  /** A fee receipt: who paid, the fund's name, and its lines. */
+  payer: string | null;
+  providerName: string | null;
+  feeLines: { head: string; amount: number; setAmount: number | null }[];
 }
 
 /** The open requests (and unfinished approvals), newest first, paged (D-#761) — the Principal's list. */
@@ -350,13 +355,15 @@ async function decorate(rows: IFinanceChangeRequest[]): Promise<FinanceChangeReq
     FinancePosting.find({ reversesPostingId: { $in: idsOf("POSTING") } }).select("reversesPostingId").lean(),
     QardIouEntry.find({ reversesEntryId: { $in: idsOf("QARD") } }).select("reversesEntryId").lean(),
   ]);
-  const [users, students, parties] = await Promise.all([
+  const [users, students, parties, providers] = await Promise.all([
     User.find({ _id: { $in: [...rows.map((r) => r.requestedByUserId), ...postings.map((p) => p.enteredByUserId), ...entries.map((e) => e.enteredByUserId)] } })
       .select("name")
       .lean(),
     Student.find({ _id: { $in: postings.map((p) => p.studentId).filter(Boolean) } }).select("schoolId name nameBn").lean(),
     FinanceParty.find({ _id: { $in: entries.map((e) => e.partyId) } }).select("name nameBn").lean(),
+    FeeProvider.find({ _id: { $in: postings.map((p) => p.providerId).filter(Boolean) } }).select("name nameBn").lean(),
   ]);
+  const providerOf = new Map(providers.map((x) => [String(x._id), x.nameBn || x.name]));
   const postingOf = new Map(postings.map((p) => [String(p._id), p]));
   const entryOf = new Map(entries.map((e) => [String(e._id), e]));
   const userOf = new Map(users.map((u) => [String(u._id), u.name]));
@@ -385,6 +392,9 @@ async function decorate(rows: IFinanceChangeRequest[]): Promise<FinanceChangeReq
       personName: s ? [personName(s), s.schoolId].join(" · ") : e ? partyOf.get(String(e.partyId)) ?? null : p?.source?.student?.name ?? null,
       note: row?.note ?? null,
       reversed: reversed.has(id),
+      payer: p?.payer ?? null,
+      providerName: p?.providerId ? providerOf.get(String(p.providerId)) ?? null : null,
+      feeLines: (p?.feeLines ?? []).map((l) => ({ head: l.head, amount: l.amount, setAmount: l.setAmount ?? null })),
     };
   });
 }

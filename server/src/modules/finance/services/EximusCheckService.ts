@@ -121,6 +121,9 @@ function assertCheckInput(input: EximusCheckInput): void {
   if (input.from && input.to && input.from > input.to) throw new FinanceError("from is after to");
 }
 
+/** Exam fee is one head, whether it was typed as a student's fee or as other income. */
+const sameHead = (key: string): string => (key === "INC:EXAM_FEE" ? "FEE:EXAM_FEE" : key);
+
 /** The comparable head key of an Eximus row; `excluded` rows are a known difference, never compared. */
 function eximusKey(row: EximusRow, ledger: string): { excluded: boolean; compare: boolean; key: string | null } {
   if (isControl(ledger)) return { excluded: false, compare: row.deposit !== row.withdrawal, key: "QARD" };
@@ -135,7 +138,7 @@ function eximusKey(row: EximusRow, ledger: string): { excluded: boolean; compare
     case "FEE_COLLECTION":
       return { excluded: false, compare: true, key: `FEE:${rule.feeHead ?? "OTHER"}` };
     case "OTHER_INCOME":
-      return { excluded: false, compare: true, key: `INC:${rule.incomeHead ?? "OTHER"}` };
+      return { excluded: false, compare: true, key: sameHead(`INC:${rule.incomeHead ?? "OTHER"}`) };
     case "EXPENSE":
       return { excluded: false, compare: true, key: `EXP:${rule.expenseHead ?? "OTHER"}` };
     case "TRANSFER":
@@ -268,7 +271,7 @@ function appItems(app: AppData, ledger: string, openingKey: string): { items: Ap
         const lines = p.feeLines && p.feeLines.length ? p.feeLines : [{ head: "OTHER", amount: p.amount }];
         lines.forEach((l, j) => items.push({ ...base, id: `${p._id}:${i}:${j}`, delta: round2(sgn * l.amount), key: `FEE:${l.head}`, label: `${p.kind} ${l.head}${p.note ? ` — ${p.note}` : ""}` }));
       } else {
-        const key = p.kind === "OTHER_INCOME" ? `INC:${p.incomeHead ?? "OTHER"}` : p.kind === "EXPENSE" ? `EXP:${p.expenseHead ?? "OTHER"}` : "XFER";
+        const key = p.kind === "OTHER_INCOME" ? sameHead(`INC:${p.incomeHead ?? "OTHER"}`) : p.kind === "EXPENSE" ? `EXP:${p.expenseHead ?? "OTHER"}` : "XFER";
         items.push({ ...base, id: `${p._id}:${i}`, delta: round2(e.delta), key, label: `${p.kind} ${key.split(":")[1] ?? ""}${p.note ? ` — ${p.note}` : ""}`.trim() });
       }
     });

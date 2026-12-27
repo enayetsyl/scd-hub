@@ -420,6 +420,7 @@ import ListenStudentScreen from "../screens/revision/ListenStudentScreen";
 import RevisionReleaseScreen from "../screens/revision/RevisionReleaseScreen";
 import FinanceHomeScreen from "../screens/finance/FinanceHomeScreen";
 import DailyEntryScreen from "../screens/finance/DailyEntryScreen";
+import StudentFeePlanScreen from "../screens/finance/StudentFeePlanScreen";
 import DailySnapshotScreen from "../screens/finance/DailySnapshotScreen";
 import FeesZakatScreen from "../screens/finance/FeesZakatScreen";
 import QardIouScreen from "../screens/finance/QardIouScreen";
@@ -1711,7 +1712,8 @@ function FinanceNavigator(): React.ReactElement {
   return (
     <FinanceStack.Navigator screenOptions={stackOptions}>
       <FinanceStack.Screen name="FinanceHome" component={FinanceHomeScreen} options={{ title: STR.finHomeTitle }} />
-      <FinanceStack.Screen name="DailyEntry" component={DailyEntryScreen} options={{ title: STR.finDailyEntryTitle }} />
+      <FinanceStack.Screen name="DailyEntry" component={DailyEntryScreen} options={{ title: STR.finDailyEntryShort }} />
+      <FinanceStack.Screen name="StudentFeePlan" component={StudentFeePlanScreen} options={{ title: STR.finFeePlanTitle }} />
       <FinanceStack.Screen name="DailySnapshot" component={DailySnapshotScreen} options={{ title: STR.finSnapshotTitle }} />
       <FinanceStack.Screen name="FeesZakat" component={FeesZakatScreen} options={{ title: STR.finFeesZakatTitle }} />
       <FinanceStack.Screen name="QardIou" component={QardIouScreen} options={{ title: STR.finQardIouTitle }} />

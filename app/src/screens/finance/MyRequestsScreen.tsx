@@ -13,6 +13,7 @@ import { STR, isoDateLabel, money } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 import { useToast } from "../../state/ToastContext";
+import SavedFeeLines from "./SavedFeeLines";
 import { headText, isUndo, kindText } from "./UndoRequestsScreen";
 
 function statusText(r: FinanceChangeRowT): string {
@@ -68,6 +69,7 @@ export default function MyRequestsScreen(): React.ReactElement {
               {r.date ? <Muted>{isoDateLabel(r.date)}</Muted> : null}
               {headText(r) ? <Body>{headText(r)}</Body> : null}
               {r.personName ? <Body>{r.personName}</Body> : null}
+              {r.feeLines.length ? <SavedFeeLines lines={r.feeLines} payer={r.payer} providerName={r.providerName} /> : null}
               <Body>{`${isUndo(r) ? STR.finUndoReason : STR.finChangeReason}: ${r.request.reason}`}</Body>
               <Body style={{ fontWeight: "700" }}>{statusText(r)}</Body>
               {r.request.decisionNote ? <Muted>{r.request.decisionNote}</Muted> : null}
