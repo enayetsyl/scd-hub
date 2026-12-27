@@ -141,3 +141,63 @@ export const IGNORE_BANK_STATEMENT_LINE = gql<
     ignoreBankStatementLine(lineId: $lineId, ignored: $ignored) { ${LINE_FIELDS} }
   }
 `;
+
+// --- Waiting for the Principal (owner 27 Dec 2026) ---------------------------
+
+export interface BankStatementPendingT {
+  requestId: string;
+  targetId: string;
+  filename: string | null;
+  requestedByName: string | null;
+  createdAt: string;
+}
+
+const PENDING_FIELDS = `requestId targetId filename requestedByName createdAt`;
+
+export const BANK_STATEMENT_PENDING_UPLOADS_QUERY = gql<
+  { bankStatementPendingUploadsPage: { rows: BankStatementPendingT[]; total: number; page: number; pageSize: number } },
+  { page: number; pageSize: number }
+>`
+  query BankStatementPendingUploads($page: Int, $pageSize: Int) {
+    bankStatementPendingUploadsPage(page: $page, pageSize: $pageSize) { rows { ${PENDING_FIELDS} } total page pageSize }
+  }
+`;
+
+export const BANK_STATEMENT_PENDING_NOTES_QUERY = gql<
+  { bankStatementPendingNotes: BankStatementPendingT[] },
+  { lineIds: string[] }
+>`
+  query BankStatementPendingNotes($lineIds: [String!]!) {
+    bankStatementPendingNotes(lineIds: $lineIds) { ${PENDING_FIELDS} }
+  }
+`;
+
+export interface BankStatementFileLineT {
+  txnDate: string;
+  particulars: string;
+  instrumentNo: string;
+  debit: number;
+  credit: number;
+  balance: number;
+  isNew: boolean;
+}
+
+export interface BankStatementWarningT {
+  key: string;
+  code: "CHAIN" | "BEFORE" | "AFTER" | "INSIDE" | "BACKWARDS" | "FUTURE" | "BOTH" | "NOTHING" | "SKIPPED";
+  from: string | null;
+  to: string | null;
+}
+
+export const BANK_STATEMENT_REQUEST_LINES_QUERY = gql<
+  { bankStatementRequestLines: { total: number; page: number; pageSize: number; rows: BankStatementFileLineT[]; warnings: BankStatementWarningT[] } },
+  { requestId: string; page: number; pageSize: number }
+>`
+  query BankStatementRequestLines($requestId: String!, $page: Int, $pageSize: Int) {
+    bankStatementRequestLines(requestId: $requestId, page: $page, pageSize: $pageSize) {
+      total page pageSize
+      rows { txnDate particulars instrumentNo debit credit balance isNew }
+      warnings { key code from to }
+    }
+  }
+`;
