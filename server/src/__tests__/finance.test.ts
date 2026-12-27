@@ -79,6 +79,8 @@ jest.mock("../modules/platform/services/AuditService", () => ({
 import * as FIN from "../modules/finance/services/FinanceLedgerService";
 
 const ACTOR = { userId: "office-1", role: "OFFICE" };
+// Changing money data is the Principal's (27 Dec 2026).
+const HEAD = { ...ACTOR, role: "PRINCIPAL" };
 
 beforeEach(() => {
   mockStore.length = 0;
@@ -146,7 +148,7 @@ describe("B. FinanceLedgerService", () => {
   test("J-FIN1-1 setOpeningBalance appends a row + audits FINANCE_OPENING_BALANCE_SET", async () => {
     const row = await FIN.setOpeningBalance(
       { ledger: "CASH", amount: 5000, effectiveDate: d("2026-06-01"), note: "cutover" },
-      ACTOR,
+      HEAD,
     );
     expect(row.ledger).toBe("CASH");
     expect(row.amount).toBe(5000);
@@ -163,29 +165,29 @@ describe("B. FinanceLedgerService", () => {
   });
 
   test("J-FIN1-3 a correction APPENDS (never overwrites) — both rows retained, latest authoritative", async () => {
-    await FIN.setOpeningBalance({ ledger: "CASH", amount: 5000, effectiveDate: d("2026-06-01") }, ACTOR);
-    await FIN.setOpeningBalance({ ledger: "CASH", amount: 5200, effectiveDate: d("2026-06-01") }, ACTOR);
+    await FIN.setOpeningBalance({ ledger: "CASH", amount: 5000, effectiveDate: d("2026-06-01") }, HEAD);
+    await FIN.setOpeningBalance({ ledger: "CASH", amount: 5200, effectiveDate: d("2026-06-01") }, HEAD);
     expect(mockStore).toHaveLength(2); // append-only — the prior row is kept
     expect(await FIN.ledgerBalanceAsOf("CASH", d("2026-06-15"))).toBe(5200); // latest wins
   });
 
   test("validation: unknown ledger / non-finite amount / bad date are rejected (Bangla 422)", async () => {
     await expect(
-      FIN.setOpeningBalance({ ledger: "NOPE", amount: 1, effectiveDate: d("2026-06-01") }, ACTOR),
+      FIN.setOpeningBalance({ ledger: "NOPE", amount: 1, effectiveDate: d("2026-06-01") }, HEAD),
     ).rejects.toThrow(FIN.FinanceError);
     await expect(
-      FIN.setOpeningBalance({ ledger: "CASH", amount: Infinity, effectiveDate: d("2026-06-01") }, ACTOR),
+      FIN.setOpeningBalance({ ledger: "CASH", amount: Infinity, effectiveDate: d("2026-06-01") }, HEAD),
     ).rejects.toThrow(FIN.FinanceError);
     await expect(
-      FIN.setOpeningBalance({ ledger: "CASH", amount: 1, effectiveDate: new Date("not-a-date") }, ACTOR),
+      FIN.setOpeningBalance({ ledger: "CASH", amount: 1, effectiveDate: new Date("not-a-date") }, HEAD),
     ).rejects.toThrow(FIN.FinanceError);
     expect(mockStore).toHaveLength(0);
     expect(mockAudits).toHaveLength(0);
   });
 
   test("J-FIN1-2 openingBalances returns the 5-ledger vector (un-declared ⇒ 0)", async () => {
-    await FIN.setOpeningBalance({ ledger: "CASH", amount: 5000, effectiveDate: d("2026-06-01") }, ACTOR);
-    await FIN.setOpeningBalance({ ledger: "BANK", amount: 9000, effectiveDate: d("2026-06-01") }, ACTOR);
+    await FIN.setOpeningBalance({ ledger: "CASH", amount: 5000, effectiveDate: d("2026-06-01") }, HEAD);
+    await FIN.setOpeningBalance({ ledger: "BANK", amount: 9000, effectiveDate: d("2026-06-01") }, HEAD);
     const vec = await FIN.openingBalances(d("2026-06-15"));
     expect(vec.map((b) => b.ledger).sort()).toEqual([...LEDGER_KINDS].sort());
     const byLedger = Object.fromEntries(vec.map((b) => [b.ledger, b.amount]));
@@ -197,7 +199,7 @@ describe("B. FinanceLedgerService", () => {
   });
 
   test("ledgerBalanceAsOf seam: opening before the effective date is 0, at/after is the amount", async () => {
-    await FIN.setOpeningBalance({ ledger: "ONLINE", amount: 1500, effectiveDate: d("2026-06-10") }, ACTOR);
+    await FIN.setOpeningBalance({ ledger: "ONLINE", amount: 1500, effectiveDate: d("2026-06-10") }, HEAD);
     expect(await FIN.ledgerBalanceAsOf("ONLINE", d("2026-06-09"))).toBe(0);
     expect(await FIN.ledgerBalanceAsOf("ONLINE", d("2026-06-10"))).toBe(1500);
   });

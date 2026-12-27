@@ -52,6 +52,7 @@ import { monthRange } from "./BankStatementService";
 export { gatewayPattern, DEFAULT_GATEWAY_PATTERN };
 import { writeAudit } from "../../platform/services/AuditService";
 import { pageOf, type Page, type PageArgs } from "../../../lib/paging";
+import { assertPrincipalForChange } from "./undoGuard";
 
 /** BEFORE_STATEMENTS: dated before the first uploaded statement line (− 5 days) or ONLINE_SETTLE_FROM — nothing to match against, so not "pending". */
 export type OnlineState = "PENDING" | "SETTLED" | "SETTLED_MANUAL" | "BEFORE_STATEMENTS";
@@ -86,6 +87,11 @@ async function settleCutoff(): Promise<Date | null> {
   const fromEnv = settleFromEnv();
   if (fromStatement && fromEnv) return fromStatement > fromEnv ? fromStatement : fromEnv;
   return fromStatement ?? fromEnv;
+}
+
+/** Is a receipt of this day older than the statements (nothing to match it against)? */
+export async function isBeforeStatements(date: Date): Promise<boolean> {
+  return isBeforeCutoff(date, await settleCutoff());
 }
 
 /** Gateway-fee tolerance: ONLINE_FEE_PCT (default 0.5, capped at 3.5) + ONLINE_FEE_ABS in taka (default 0). */
@@ -148,6 +154,16 @@ async function holdsByReceipt(): Promise<Map<string, LineHold>> {
     }
   }
   return m;
+}
+
+/** How a receipt is settled now: by hand, by which bank line (with whom), or "none". */
+export async function onlineHoldState(postingId: string): Promise<string> {
+  const [hand, line] = await Promise.all([
+    OnlineManualSettlement.findOne({ postingId: oid(postingId) }).select("_id"),
+    BankStatementLine.findOne({ onlineReceiptIds: oid(postingId) }).select("_id onlineReceiptIds"),
+  ]);
+  if (!hand && !line) return "none";
+  return [hand ? String(hand._id) : "", line ? String(line._id) : "", ...(line?.onlineReceiptIds ?? []).map(String).sort()].join("|");
 }
 
 export interface OnlineReceiptRow {
@@ -537,14 +553,33 @@ async function loadReceipt(postingId: string): Promise<ReceiptDoc> {
   return r;
 }
 
-/** Hand-settle ONE receipt ("reached the bank", with a note). */
-export async function settleOnlineManual(postingId: string, note: string, actor: FinanceActor): Promise<void> {
+/** A live receipt no bank line holds, or the refusal. */
+export async function assertHandSettleable(postingId: string): Promise<{ date: Date; amount: number; mode: string }> {
+  const receipt = await loadReceipt(postingId);
+  if ((await holdsByReceipt()).has(postingId)) throw new FinanceError("এই রশিদ ইতিমধ্যে ব্যাংক লাইনে মেলানো — already settled by a bank line");
+  if (await OnlineManualSettlement.exists({ postingId: oid(postingId) })) throw new FinanceError("এই রশিদ ইতিমধ্যে হাতে মেলানো — already settled by hand");
+  return { date: receipt.date, amount: receipt.amount, mode: "ONLINE" };
+}
+
+/** Hand-settle ONE receipt ("reached the bank", with a note). No statement line proves it: the Principal's. */
+export async function settleOnlineManual(
+  postingId: string,
+  note: string,
+  actor: FinanceActor,
+  approved: { enteredByUserId?: string; changeRequestId?: Types.ObjectId } = {},
+): Promise<void> {
+  assertPrincipalForChange(actor);
   const clean = (note ?? "").trim().slice(0, 300);
   if (!clean) throw new FinanceError("টীকা লিখুন — a note is required");
-  await loadReceipt(postingId);
-  if ((await holdsByReceipt()).has(postingId)) throw new FinanceError("এই রশিদ ইতিমধ্যে ব্যাংক লাইনে মেলানো — already settled by a bank line");
+  await assertHandSettleable(postingId);
   try {
-    await OnlineManualSettlement.create({ postingId: oid(postingId), note: clean, settledAt: dhakaDateAtUtcMidnight(new Date()), settledByUserId: oid(actor.userId) });
+    await OnlineManualSettlement.create({
+      postingId: oid(postingId),
+      note: clean,
+      settledAt: dhakaDateAtUtcMidnight(new Date()),
+      settledByUserId: oid(approved.enteredByUserId ?? actor.userId),
+      ...(approved.changeRequestId ? { changeRequestId: approved.changeRequestId } : {}),
+    });
   } catch (e) {
     if (isDuplicateKey(e)) throw new FinanceError("এই রশিদ ইতিমধ্যে হাতে মেলানো — already settled by hand");
     throw e;
@@ -563,6 +598,7 @@ export async function settleOnlineManual(postingId: string, note: string, actor:
  * WHOLE bank line (the line's receipts stand or fall together — the credit no longer adds up otherwise).
  */
 export async function unsettleOnline(postingId: string, note: string | null | undefined, actor: FinanceActor): Promise<number> {
+  assertPrincipalForChange(actor);
   if (!postingId || !isValidObjectId(postingId)) throw new FinanceError("পোস্টিং বৈধ নয় — invalid posting id");
   let released = 0;
   const man = await OnlineManualSettlement.deleteOne({ postingId: oid(postingId) });
@@ -632,7 +668,7 @@ async function rematchLine(lineId: string): Promise<boolean> {
   return claim(l, m.receiptIds, m.feeCents, "AUTO");
 }
 
-async function monthSettleScope(month: string) {
+export async function monthSettleScope(month: string) {
   const { from, to } = monthRange(month);
   const rows = (await allRows()).filter((r) => r.date >= from && r.date <= to);
   const before = rows.filter((r) => r.state === "BEFORE_STATEMENTS");
@@ -648,18 +684,27 @@ async function monthSettleScope(month: string) {
  * month has a PENDING receipt or has statement lines: that money can be matched, so it must not be waved
  * through. One audit row. The batch can be undone as a whole (undoOnlineMonthSettle). Returns the count.
  */
-export async function settleOnlineMonthManual(month: string, note: string, actor: FinanceActor): Promise<number> {
+export async function settleOnlineMonthManual(
+  month: string,
+  note: string,
+  actor: FinanceActor,
+  /** Set by an approval: who asked, the batch id (the request's) and the receipts that were shown. */
+  approved: { enteredByUserId?: string; batchId?: Types.ObjectId; only?: string[] } = {},
+): Promise<number> {
+  assertPrincipalForChange(actor);
   const clean = (note ?? "").trim().slice(0, 300);
   if (!clean) throw new FinanceError("টীকা লিখুন — a note is required");
   const sc = await monthSettleScope(month);
   if (sc.hasStatementLines) throw new FinanceError("এই মাসের ব্যাংক স্টেটমেন্ট আছে — মিলিয়ে নিন, হাতে একসাথে নয় — this month has statement lines; match them instead");
   if (sc.pendingCount > 0) throw new FinanceError(`এই মাসে ${sc.pendingCount}টি অপেক্ষমাণ রশিদ আছে — আগে সেগুলো মেলান — this month still has ${sc.pendingCount} pending receipt(s)`);
-  const batchId = new Types.ObjectId();
+  const batchId = approved.batchId ?? new Types.ObjectId();
+  const only = approved.only ? new Set(approved.only) : null;
   const settledAt = dhakaDateAtUtcMidnight(new Date());
   const made: string[] = [];
   for (const r of sc.before) {
+    if (only && !only.has(r.postingId)) continue;
     try {
-      await OnlineManualSettlement.create({ postingId: oid(r.postingId), note: clean, settledAt, settledByUserId: oid(actor.userId), batchId, month });
+      await OnlineManualSettlement.create({ postingId: oid(r.postingId), note: clean, settledAt, settledByUserId: oid(approved.enteredByUserId ?? actor.userId), batchId, month });
       made.push(r.postingId);
     } catch (e) {
       if (isDuplicateKey(e)) continue;
@@ -706,6 +751,7 @@ export async function monthSettleBatches(month?: string | null): Promise<MonthSe
 
 /** Undo a month settle as a whole: its receipts go back to BEFORE_STATEMENTS / PENDING. Audited. Returns how many. */
 export async function undoOnlineMonthSettle(batchId: string, actor: FinanceActor): Promise<number> {
+  assertPrincipalForChange(actor);
   if (!batchId || !isValidObjectId(batchId)) throw new FinanceError("ব্যাচ বৈধ নয় — invalid batch id");
   const res = await OnlineManualSettlement.deleteMany({ batchId: oid(batchId) });
   const n = res.deletedCount ?? 0;

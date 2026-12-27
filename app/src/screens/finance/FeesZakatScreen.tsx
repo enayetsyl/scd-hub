@@ -34,10 +34,12 @@ import { friendlyError } from "../../lib/errors";
 import { parseAmount } from "../../lib/financeInput";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
+import { useApprovalAsk } from "./ApprovalAsk";
 
 type CoverageRow = { head: string | null; type: string | null; amount: string };
 
 export default function FeesZakatScreen(): React.ReactElement {
+  const ask = useApprovalAsk();
   const { can } = useAuth();
   const [providersQ, refetchProviders] = useQuery({ query: FEE_PROVIDERS_QUERY, variables: {} });
   const providers = providersQ.data?.feeProviders ?? [];
@@ -117,15 +119,19 @@ export default function FeesZakatScreen(): React.ReactElement {
     if (cov.length === 0) return setError(STR.errGeneric);
     if (cov.some((c) => Number.isNaN(c.amount))) return setError(STR.finBadAmount);
     setBusy(true);
-    const res = await setAllocation({
+    const variables = {
       studentId: allocStudentId,
       providerId: allocProviderId,
       coverage: cov,
       effectiveDate: effectiveDate.trim(),
       status: "ACTIVE",
-    });
+    };
+    const res = await setAllocation(variables);
     setBusy(false);
-    if (res.error) return setError(friendlyError(res.error));
+    if (res.error) {
+      if (ask.intercept(res.error, "FEE_SUPPORT_CHANGE", variables)) return;
+      return setError(friendlyError(res.error));
+    }
     setOk(STR.finAllocationSet);
   }
 
@@ -151,6 +157,7 @@ export default function FeesZakatScreen(): React.ReactElement {
       <ScrollView contentContainerStyle={{ padding: space(4) }} keyboardShouldPersistTaps="handled">
         {ok ? <Notice message={ok} tone="ok" /> : null}
         {error ? <Notice message={error} tone="danger" /> : null}
+        {ask.card}
 
         {/* Providers */}
         <Card>

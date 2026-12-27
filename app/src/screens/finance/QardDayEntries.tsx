@@ -1,11 +1,12 @@
 /**
  * QardDayEntries — the chosen day's Qard/IOU entries under the register form (qard:view), paged,
- * with the same undo as Daily Entry (finance_ledger:reverse, behind a confirm).
+ * with the same undo / ask-for-undo as Daily Entry.
  */
 import React, { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useMutation, useQuery } from "urql";
-import { QARD_IOU_DAY_ENTRIES_QUERY, REVERSE_QARD_IOU_ENTRY, type QardIouDayEntryT } from "../../graphql/finance";
+import { REQUEST_QARD_IOU_UNDO, QARD_IOU_DAY_ENTRIES_QUERY, REVERSE_QARD_IOU_ENTRY, type QardIouDayEntryT } from "../../graphql/finance";
+import UndoRowActions from "./UndoRowActions";
 import { Card, Body, Muted, Button, Divider, Loader, Row } from "../../components/ui";
 import { Pager } from "../../components/Pager";
 import { PAGE_SIZE, usePageState } from "../../lib/paging";
@@ -17,7 +18,8 @@ import { useConfirm } from "../../state/ConfirmContext";
 import { useToast } from "../../state/ToastContext";
 
 export default function QardDayEntries({ date, reloadKey }: { date: string; reloadKey: number }): React.ReactElement {
-  const { can } = useAuth();
+  const { can, role } = useAuth();
+  const isPrincipal = role === "PRINCIPAL";
   const { confirmAction } = useConfirm();
   const toast = useToast();
   const day = date.trim();
@@ -29,6 +31,7 @@ export default function QardDayEntries({ date, reloadKey }: { date: string; relo
     requestPolicy: "cache-and-network",
   });
   const [, reverse] = useMutation(REVERSE_QARD_IOU_ENTRY);
+  const [, ask] = useMutation(REQUEST_QARD_IOU_UNDO);
   const [busyId, setBusyId] = useState<string | null>(null);
   const result = q.data?.qardIouDayEntriesPage;
   const rows = result?.rows ?? [];
@@ -55,6 +58,14 @@ export default function QardDayEntries({ date, reloadKey }: { date: string; relo
     refetch({ requestPolicy: "network-only" });
   }
 
+  async function onAsk(id: string, reason: string): Promise<boolean> {
+    const res = await ask({ entryId: id, reason });
+    if (res.error) toast.show(friendlyError(res.error), "danger");
+    else toast.show(STR.finUndoAsked, "ok");
+    refetch({ requestPolicy: "network-only" });
+    return !res.error;
+  }
+
   return (
     <Card>
       <Body style={{ fontWeight: "700" }}>{STR.finDayEntries}</Body>
@@ -78,8 +89,18 @@ export default function QardDayEntries({ date, reloadKey }: { date: string; relo
               {row.imported ? <Muted>{STR.finImported}</Muted> : null}
               {isReversal ? <Muted>{STR.finIsReversal}</Muted> : null}
               {row.reversed ? <Muted>{STR.finReversedMark}</Muted> : null}
-              {can("finance_ledger:reverse") && !isReversal && !row.reversed ? (
-                <Button title={STR.finUndo} variant="ghost" onPress={() => void onUndo(row)} loading={busyId === e.id} disabled={busyId !== null} />
+              {!isReversal && !row.reversed ? (
+                <UndoRowActions
+                  isPrincipal={isPrincipal}
+                  canAsk={can("finance_ledger:request_undo")}
+                  requestId={row.undoRequestId}
+                  requestMine={row.undoRequestMine}
+                  busy={busyId === e.id}
+                  disabled={busyId !== null}
+                  onUndo={() => void onUndo(row)}
+                  onAsk={(reason) => onAsk(e.id, reason)}
+                  onChanged={() => refetch({ requestPolicy: "network-only" })}
+                />
               ) : null}
               <Divider />
             </View>

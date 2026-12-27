@@ -58,6 +58,8 @@ import * as QS from "../modules/finance/services/QardIouService";
 import { ledgerBalanceAsOf, FinanceError } from "../modules/finance/services/FinanceLedgerService";
 
 const ACTOR = { userId: "office-1", role: "OFFICE" };
+// Changing money data is the Principal's (27 Dec 2026).
+const HEAD = { ...ACTOR, role: "PRINCIPAL" };
 const d = (iso: string) => new Date(iso);
 const PARTY1 = "0000000000000000000000c1";
 
@@ -149,7 +151,7 @@ describe("B. QardIouService + the seam fold", () => {
   test("recordEntry validation: disburse must be > 0; ADJUSTMENT may be negative; bad type/mode rejected", async () => {
     seedParty();
     await expect(QS.recordEntry({ partyId: PARTY1, type: "QARD_E_HASANA", direction: "NEW_DISBURSEMENT", amount: -5, date: d("2026-06-01"), mode: "CASH" }, ACTOR)).rejects.toThrow(FinanceError);
-    const adj = await QS.recordEntry({ partyId: PARTY1, type: "QARD_E_HASANA", direction: "ADJUSTMENT", amount: -300, date: d("2026-06-01"), mode: "CASH" }, ACTOR);
+    const adj = await QS.recordEntry({ partyId: PARTY1, type: "QARD_E_HASANA", direction: "ADJUSTMENT", amount: -300, date: d("2026-06-01"), mode: "CASH" }, HEAD);
     expect(adj.amount).toBe(-300);
     await expect(QS.recordEntry({ partyId: PARTY1, type: "NOPE", direction: "ADJUSTMENT", amount: 1, date: d("2026-06-01"), mode: "CASH" }, ACTOR)).rejects.toThrow(FinanceError);
     expect(mockAudits.some((a) => a.eventKind === "QARD_IOU_ENTRY_RECORDED")).toBe(true);

@@ -243,6 +243,10 @@ export type AuditEventKind =
   | "FINANCE_IMPORT_APPLIED"      // an Eximus export batch written into the finance ledgers (finance adoption S1; counts in meta)
   | "SALARY_POSTING_LINKED"       // SALARY expense postings linked to an HR payroll run (finance adoption S5, D-#1726; ids in meta, no per-staff data)
   | "SALARY_POSTING_UNLINKED"     // a SALARY posting's link to a payroll run removed (S5, D-#1726)
+  | "FINANCE_CHANGE_REQUESTED"      // somebody other than the Principal asked to undo a money row (owner 27 Dec 2026)
+  | "FINANCE_CHANGE_APPROVED"       // the Principal approved (meta.direct: undid the row without opening the request)
+  | "FINANCE_CHANGE_REFUSED"        // the Principal refused, or the row was already undone
+  | "FINANCE_CHANGE_WITHDRAWN"      // the requester took the request back
   | "FINANCE_POSTING_REVERSED"    // a reversing posting appended against an original (a correction, never an edit/delete — FIN-2A, J-FIN2-2, D-#224)
   | "FEE_SUPPORT_ALLOCATION_SET"  // a zakat/3rd-party fee-support allocation declared/re-declared (effective-dated, append-only — Finance FIN-2B, §3.B, D-#226)
   | "PROVIDER_RECEIPT_RECORDED"   // a fee-support provider's payment against its receivable recorded (Finance FIN-2B, §3.B/J-FIN2-6)

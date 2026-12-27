@@ -16,6 +16,7 @@ import { PayrollRun } from "../../hr/models/PayrollRun";
 import { Payslip } from "../../hr/models/Payslip";
 import { FinanceError, type FinanceActor } from "./FinanceLedgerService";
 import { writeAudit } from "../../platform/services/AuditService";
+import { assertPrincipalForChange } from "./undoGuard";
 
 /** Salaries are often paid early in the next month. */
 export const SALARY_LINK_WINDOW_DAYS = 10;
@@ -269,6 +270,7 @@ async function closeSecondSalaryMistakes(runId: Types.ObjectId, linked: Types.Ob
 }
 
 export async function unlinkSalaryPosting(postingId: string, actor: FinanceActor): Promise<boolean> {
+  assertPrincipalForChange(actor);
   const pid = assertId(postingId, "পোস্টিং");
   const link = await SalaryPostingLink.findOneAndDelete({ postingId: pid }).lean();
   if (!link) return false;

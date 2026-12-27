@@ -25,6 +25,7 @@ import { sumLedgerDelta, type PostingLike } from "../postingMath";
 import { sumQardDelta, type QardEntryLike } from "../qardIouMath";
 import { writeAudit } from "../../platform/services/AuditService";
 import { dhakaDayKey, endOfDhakaDay } from "../../../lib/dhakaDay";
+import { assertPrincipalForChange } from "./undoGuard";
 
 /** A write-time rejection surfaced to the caller as a Bangla message (the "422" shape). */
 export class FinanceError extends Error {}
@@ -87,7 +88,7 @@ export function openingFor(
   return best ? best.amount : 0;
 }
 
-function assertValidInput(input: SetOpeningBalanceInput): void {
+export function assertValidOpening(input: SetOpeningBalanceInput): void {
   if (!LEDGER_SET.has(input.ledger)) {
     throw new FinanceError(`অজানা লেজার: ${input.ledger}`);
   }
@@ -106,14 +107,19 @@ function assertValidInput(input: SetOpeningBalanceInput): void {
 export async function setOpeningBalance(
   input: SetOpeningBalanceInput,
   actor: FinanceActor,
+  /** Set by an approval (who asked, and the request it answers) or by an import (its batch). */
+  approved: { enteredByUserId?: string; changeRequestId?: unknown; importBatchId?: unknown } = {},
 ): Promise<ILedgerOpeningBalance> {
-  assertValidInput(input);
+  assertValidOpening(input);
+  assertPrincipalForChange(actor);
   const row = await LedgerOpeningBalance.create({
     ledger: input.ledger,
     amount: input.amount,
     effectiveDate: input.effectiveDate,
     note: input.note ?? null,
-    enteredByUserId: actor.userId,
+    enteredByUserId: approved.enteredByUserId ?? actor.userId,
+    ...(approved.changeRequestId ? { changeRequestId: approved.changeRequestId } : {}),
+    ...(approved.importBatchId ? { importBatchId: approved.importBatchId } : {}),
   });
 
   await writeAudit({

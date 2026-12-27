@@ -169,7 +169,7 @@ export async function seedFin() {
 
   // ── Finance books (example amounts) ────────────────────────────────────────
   for (const [ledger, amount] of [["CASH", 50000], ["BANK", 200000], ["ONLINE", 10000]] as const) {
-    await setOpeningBalance({ ledger, amount, effectiveDate: new Date("2026-01-01"), note: "উদাহরণ প্রারম্ভিক ব্যালান্স" }, office);
+    await setOpeningBalance({ ledger, amount, effectiveDate: new Date("2026-01-01"), note: "উদাহরণ প্রারম্ভিক ব্যালান্স" }, { userId: principal, role: "PRINCIPAL" });
   }
   const provider = await createFeeProvider({ name: "Example Zakat Fund", nameBn: "উদাহরণ যাকাত তহবিল", contact: "01900000001" });
   const supported = base.students.c5[0].toString();

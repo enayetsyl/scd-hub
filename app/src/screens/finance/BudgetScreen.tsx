@@ -26,8 +26,10 @@ import { friendlyError } from "../../lib/errors";
 import { parseAmount } from "../../lib/financeInput";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
+import { useApprovalAsk } from "./ApprovalAsk";
 
 export default function BudgetScreen(): React.ReactElement {
+  const ask = useApprovalAsk();
   const { can } = useAuth();
   const [, setLine] = useMutation(SET_BUDGET_LINE);
 
@@ -80,15 +82,19 @@ export default function BudgetScreen(): React.ReactElement {
     const parsed = parseAmount(annualAmount);
     if (parsed === null || Number.isNaN(parsed)) return setError(STR.finBadAmount);
     setBusy(true);
-    const res = await setLine({
+    const variables = {
       academicYearId: academicYearId.trim(),
       head,
       kind,
       annualAmount: parsed,
       note: note.trim() || null,
-    });
+    };
+    const res = await setLine(variables);
     setBusy(false);
-    if (res.error) return setError(friendlyError(res.error));
+    if (res.error) {
+      if (ask.intercept(res.error, "BUDGET_CHANGE", variables)) return;
+      return setError(friendlyError(res.error));
+    }
     setOk(STR.finBudgetSaved);
     setAnnualAmount("");
     setNote("");
@@ -99,6 +105,7 @@ export default function BudgetScreen(): React.ReactElement {
       <ScrollView contentContainerStyle={{ padding: space(4) }} keyboardShouldPersistTaps="handled">
         {ok ? <Notice message={ok} tone="ok" /> : null}
         {error ? <Notice message={error} tone="danger" /> : null}
+        {ask.card}
 
         <Card>
           <Body style={{ fontWeight: "700", marginBottom: space(2) }}>{STR.finSetBudgetLine}</Body>

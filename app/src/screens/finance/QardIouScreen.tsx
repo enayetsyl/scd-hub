@@ -37,8 +37,10 @@ import { isAfterToday, makeKeyKeeper, makeSubmitLock, parseAmount } from "../../
 import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
+import { useApprovalAsk } from "./ApprovalAsk";
 
 export default function QardIouScreen(): React.ReactElement {
+  const ask = useApprovalAsk();
   const { can } = useAuth();
   const [partiesQ, refetchParties] = useQuery({ query: FINANCE_PARTIES_QUERY, variables: {} });
   const parties = partiesQ.data?.financeParties ?? [];
@@ -131,6 +133,7 @@ export default function QardIouScreen(): React.ReactElement {
     const res = await recordEntry({ ...variables, clientKey: keys.keyFor(variables) });
     setBusy(false);
     if (res.error) {
+      if (ask.intercept(res.error, "QARD_ADJUSTMENT", variables)) return;
       if (res.error.networkError) {
         setLost(true);
         setSaved((n) => n + 1);
@@ -157,6 +160,7 @@ export default function QardIouScreen(): React.ReactElement {
         {ok ? <Notice message={ok} tone="ok" /> : null}
         {lost ? <Notice message={STR.finSendLost} tone="warn" /> : null}
         {error ? <Notice message={error} tone="danger" /> : null}
+        {ask.card}
 
         {/* Parties */}
         <Card>

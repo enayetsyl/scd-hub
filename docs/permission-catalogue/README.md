@@ -741,8 +741,9 @@ Caught mistakes per person with their reason and the reviewer's decision (`docs/
 |---|---|---|---|---|---|---|---|
 | `finance_ledger:view` | Daily books | দৈনিক হিসাব দেখা | Snapshot, month-to-date, balances, fee history, net-pay aggregate | — | on | | finance:manage |
 | `finance_ledger:create` | Record income / expense | আয়-ব্যয় লেখা | Append a posting | — | on | | finance:manage |
-| `finance_ledger:reverse` | Reverse an entry | ভুল এন্ট্রি উল্টানো | Append a negating posting | — | on | | finance:manage |
-| `finance_ledger:settings` | Opening balance | শুরুর ব্যালান্স ঠিক করা | Effective-dated opening per ledger | — | on | | finance:manage |
+| `finance_ledger:reverse` | Undo an entry (Principal only) | ভুল এন্ট্রি উল্টানো (শুধু প্রধান শিক্ষক) | Append a negating posting; only the Principal can, whatever this switch says | — | on | | finance:manage |
+| `finance_ledger:request_undo` | Ask to undo an entry | এন্ট্রি বাতিলের অনুরোধ | Ask the Principal to undo a daily-book or Qard entry, or take the request back | — | on | | finance:manage |
+| `finance_ledger:settings` | Opening balance | শুরুর ব্যালান্স ঠিক করা | Effective-dated opening per ledger; a change needs the Principal | — | on | | finance:manage |
 | `finance_ledger:remind` | Fee-due reminder | বকেয়া ফির রিমাইন্ডার | wa.me + push to the guardian | — | on | | finance:manage |
 
 #### `finance_reports`, `budget`, `fee_support`, `qard`, `reconciliation`
@@ -750,9 +751,9 @@ Caught mistakes per person with their reason and the reviewer's decision (`docs/
 |---|---|---|---|---|---|---|---|
 | `finance_reports:view` | Finance reports | আয়-ব্যয়ের রিপোর্ট দেখা | Monthly report, year KPIs, YTD statement, trends | — | on | | finance:manage |
 | `budget:view` | View budget | বাজেট দেখা | Lines, budget vs actual, surplus/deficit | — | on | | finance:manage |
-| `budget:edit` | Set budget | বাজেট ঠিক করা | Upsert a year × head line | — | on | | finance:manage |
+| `budget:edit` | Set budget | বাজেট ঠিক করা | Upsert a year × head line; changing a line needs the Principal | — | on | | finance:manage |
 | `fee_support:view` | View fee support | সহায়তার হিসাব দেখা | Providers; provider statement | — | on | | finance:manage |
-| `fee_support:edit` | Providers & allocations | দাতা ও সহায়তা ঠিক করা | Create a provider; set a শিক্ষার্থী's allocation | — | on | | finance:manage |
+| `fee_support:edit` | Providers & allocations | দাতা ও সহায়তা ঠিক করা | Create a provider; set a student's allocation; changing support needs the Principal | — | on | | finance:manage |
 | `fee_support:create` | Record provider payment | দাতার টাকা জমা লেখা | Record a receipt | — | on | | finance:manage |
 | `qard:view` | Qard register | কর্জের হিসাব দেখা | Parties, outstanding, overdue, entries | — | on | | finance:manage |
 | `qard:create` | Record qard movement | কর্জ দেওয়া বা ফেরত লেখা | Disbursement, repayment, adjustment | — | on | | finance:manage |

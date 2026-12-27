@@ -6,7 +6,7 @@
  * danger variant when tone="danger". 48dp targets via the shared Button.
  */
 import React from "react";
-import { Modal, Pressable, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "./ui";
 import { STR } from "../lib/labels";
@@ -42,7 +42,12 @@ export function ConfirmSheet({
         <Pressable style={styles.backdrop} onPress={onCancel} accessibilityLabel={STR.cancel} />
         <View style={[styles.sheet, { paddingBottom: insets.bottom + space(4) }]}>
           <Text style={styles.title}>{title ?? STR.confirmTitle}</Text>
-          {message ? <Text style={styles.message}>{message}</Text> : null}
+          {/* A long message scrolls; the title and both buttons stay on a small phone. */}
+          {message ? (
+            <ScrollView style={styles.messageScroll}>
+              <Text style={styles.message}>{message}</Text>
+            </ScrollView>
+          ) : null}
           <View style={styles.buttons}>
             <Button title={cancelLabel ?? STR.cancel} variant="secondary" onPress={onCancel} style={styles.button} />
             <Button
@@ -80,7 +85,9 @@ const useStyles = makeStyles((colors) => ({
     width: "100%",
     maxWidth: 520,
     alignSelf: "center",
+    maxHeight: "90%",
   },
+  messageScroll: { flexGrow: 0, flexShrink: 1 },
   title: { ...typeScale.sectionTitle, color: colors.textPrimary, marginBottom: space(2) },
   message: { ...typeScale.body, color: colors.textSecondary, marginBottom: space(2) },
   buttons: { flexDirection: "row", gap: space(3), marginTop: space(3) },

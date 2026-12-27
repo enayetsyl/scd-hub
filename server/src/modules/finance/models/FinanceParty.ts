@@ -17,6 +17,8 @@ export interface IFinanceParty extends Document {
   note?: string | null;
   active: boolean;
   enteredByUserId: Types.ObjectId;
+  /** The Eximus import batch that wrote this row. */
+  importBatchId?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -30,6 +32,7 @@ const FinancePartySchema = new Schema<IFinanceParty>(
     note: { type: String, default: null, trim: true },
     active: { type: Boolean, required: true, default: true },
     enteredByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    importBatchId: { type: Schema.Types.ObjectId },
   },
   { timestamps: true },
 );

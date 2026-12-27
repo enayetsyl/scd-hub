@@ -19,6 +19,9 @@ import { QardIouEntry, type IQardIouEntry } from "../models/QardIouEntry";
 import { FinanceError, type FinanceActor } from "./FinanceLedgerService";
 import { endOfDhakaDay } from "../../../lib/dhakaDay";
 import { cleanClientKey } from "../clientKey";
+import { alreadyReversedError, assertPrincipal, assertPrincipalForChange } from "./undoGuard";
+import { closeOpenUndoRequest } from "./undoRequestClose";
+import { openUndoRequestsFor } from "./undoRequestLookup";
 import {
   partyOutstanding as partyOutstandingPure,
   overdueList as overdueListPure,
@@ -92,14 +95,7 @@ export interface RecordEntryInput {
   clientKey?: string | null;
 }
 
-/**
- * Append a register movement (J-FIN3-1/2/4). disburse/repay require amount > 0; an
- * ADJUSTMENT amount is SIGNED non-zero (opening = +, write-off = −). Audited
- * QARD_IOU_ENTRY_RECORDED. A reversal sets `reversesEntryId` (never an edit/delete).
- */
-export async function recordEntry(input: RecordEntryInput, actor: FinanceActor): Promise<IQardIouEntry> {
-  // A reversal copies the original exactly; only `reverseEntry` may write one.
-  if (input.reversesEntryId) throw new FinanceError("উল্টো এন্ট্রি হাতে লেখা যায় না — তালিকা থেকে ‘বাতিল করুন’ চাপুন");
+export function assertValidEntry(input: RecordEntryInput): void {
   if (!TYPE_SET.has(input.type)) throw new FinanceError(`অজানা টাইপ: ${input.type}`);
   if (!DIRECTION_SET.has(input.direction)) throw new FinanceError(`অজানা দিকনির্দেশ: ${input.direction}`);
   if (!MODE_SET.has(input.mode)) throw new FinanceError(`অজানা মোড: ${input.mode}`);
@@ -108,8 +104,27 @@ export async function recordEntry(input: RecordEntryInput, actor: FinanceActor):
   if (input.direction !== "ADJUSTMENT" && input.amount <= 0) {
     throw new FinanceError("প্রদান/ফেরতের পরিমাণ অবশ্যই ধনাত্মক");
   }
+}
+
+/**
+ * Append a register movement (J-FIN3-1/2/4). disburse/repay require amount > 0; an
+ * ADJUSTMENT amount is SIGNED non-zero (opening = +, write-off = −). Audited
+ * QARD_IOU_ENTRY_RECORDED. A reversal sets `reversesEntryId` (never an edit/delete).
+ */
+export async function recordEntry(
+  input: RecordEntryInput,
+  actor: FinanceActor,
+  /** Set by an approval: the person who asked is the one who entered it. */
+  approved: { enteredByUserId?: string; changeRequestId?: Types.ObjectId } = {},
+): Promise<IQardIouEntry> {
+  // A reversal copies the original exactly; only `reverseEntry` may write one.
+  if (input.reversesEntryId) throw new FinanceError("উল্টো এন্ট্রি হাতে লেখা যায় না — তালিকা থেকে ‘বাতিল করুন’ চাপুন");
+  assertValidEntry(input);
+  // A minus adjustment takes money off a balance: that is a change, not a new entry.
+  if (input.direction === "ADJUSTMENT" && input.amount < 0) assertPrincipalForChange(actor);
+  const enteredByUserId = approved.enteredByUserId ?? actor.userId;
   const clientKey = cleanClientKey(input.clientKey);
-  const saved = () => (clientKey ? QardIouEntry.findOne({ enteredByUserId: actor.userId, clientKey }) : null);
+  const saved = () => (clientKey ? QardIouEntry.findOne({ enteredByUserId, clientKey }) : null);
   const earlier = await saved();
   if (earlier) return earlier;
   const party = await FinanceParty.findById(input.partyId).lean();
@@ -119,6 +134,7 @@ export async function recordEntry(input: RecordEntryInput, actor: FinanceActor):
   try {
     row = await QardIouEntry.create({
       ...(clientKey ? { clientKey } : {}),
+      ...(approved.changeRequestId ? { changeRequestId: approved.changeRequestId } : {}),
       partyId: input.partyId,
       type: input.type,
       direction: input.direction,
@@ -128,7 +144,7 @@ export async function recordEntry(input: RecordEntryInput, actor: FinanceActor):
       dueDate: input.dueDate ?? null,
       schedule: input.schedule && input.schedule.length ? input.schedule : undefined,
       note: input.note ?? null,
-      enteredByUserId: actor.userId,
+      enteredByUserId,
     });
   } catch (err) {
     // Two sends of one form at once: the index lets one in; the other gets that row.
@@ -198,15 +214,16 @@ export async function partyEntries(partyId: string): Promise<IQardIouEntry[]> {
 /**
  * Reverse an entry: append a copy on the SAME date that negates it (`reversesEntryId`). The
  * original stays. Refused for a reversal and for an entry already reversed; the unique index
- * `reverses_entry_once` holds the latter when two calls race.
+ * `reverses_entry_once` holds the latter when two calls race. PRINCIPAL only (owner 27 Dec 2026).
  */
 export async function reverseEntry(entryId: string, actor: FinanceActor): Promise<IQardIouEntry> {
+  assertPrincipal(actor);
   if (!entryId || !Types.ObjectId.isValid(entryId)) throw new FinanceError("এন্ট্রি বৈধ নয়");
   const original = await QardIouEntry.findById(entryId);
   if (!original) throw new FinanceError("এন্ট্রি পাওয়া যায়নি");
   if (original.reversesEntryId != null) throw new FinanceError("একটি উল্টো এন্ট্রি আবার বাতিল করা যায় না");
   const done = "এই এন্ট্রি ইতিমধ্যে বাতিল করা হয়েছে";
-  if (await QardIouEntry.findOne({ reversesEntryId: original._id }).lean()) throw new FinanceError(done);
+  if (await QardIouEntry.findOne({ reversesEntryId: original._id }).lean()) throw alreadyReversedError(done);
   let row: IQardIouEntry;
   try {
     row = await QardIouEntry.create({
@@ -225,7 +242,7 @@ export async function reverseEntry(entryId: string, actor: FinanceActor): Promis
       enteredByUserId: actor.userId,
     });
   } catch (err) {
-    if ((err as { code?: number }).code === 11000) throw new FinanceError(done);
+    if ((err as { code?: number }).code === 11000) throw alreadyReversedError(done);
     throw err;
   }
   // An undone entry gives its form key back, so sending the same form again saves a new entry.
@@ -238,6 +255,7 @@ export async function reverseEntry(entryId: string, actor: FinanceActor): Promis
     targetKind: "QardIouEntry",
     meta: { reversesEntryId: original._id.toString(), partyId: String(original.partyId), type: row.type, direction: row.direction, amount: row.amount },
   });
+  await closeOpenUndoRequest("QARD", entryId, String(row._id), actor);
   return row;
 }
 
@@ -247,10 +265,13 @@ export interface DayQardRow {
   enteredByName: string | null;
   reversed: boolean;
   imported: boolean;
+  /** An undo request waiting for the Principal, and whether the viewer sent it. */
+  undoRequestId: string | null;
+  undoRequestMine: boolean;
 }
 
 /** One day's register entries, newest first, paged (D-#761). */
-export async function dayEntriesPage(dateKey: string, args: PageArgs): Promise<Page<DayQardRow>> {
+export async function dayEntriesPage(dateKey: string, args: PageArgs, viewerId?: string): Promise<Page<DayQardRow>> {
   const from = new Date(`${dateKey}T00:00:00.000Z`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || Number.isNaN(from.getTime())) throw new FinanceError(`তারিখ বৈধ নয়: ${dateKey}`);
   return queryPage<IQardIouEntry, DayQardRow>(
@@ -259,10 +280,11 @@ export async function dayEntriesPage(dateKey: string, args: PageArgs): Promise<P
     { createdAt: -1, _id: -1 },
     args,
     async (rows) => {
-      const [reversals, parties, users] = await Promise.all([
+      const [reversals, parties, users, open] = await Promise.all([
         QardIouEntry.find({ reversesEntryId: { $in: rows.map((r) => r._id) } }).select("reversesEntryId").lean(),
         FinanceParty.find({ _id: { $in: rows.map((r) => r.partyId) } }).select("name nameBn").lean(),
         User.find({ _id: { $in: rows.map((r) => r.enteredByUserId) } }).select("name").lean(),
+        openUndoRequestsFor("QARD", rows.map((r) => r._id)),
       ]);
       const reversed = new Set(reversals.map((r) => String(r.reversesEntryId)));
       const partyOf = new Map(parties.map((x) => [String(x._id), x.nameBn || x.name]));
@@ -273,6 +295,8 @@ export async function dayEntriesPage(dateKey: string, args: PageArgs): Promise<P
         enteredByName: userOf.get(String(entry.enteredByUserId)) ?? null,
         reversed: reversed.has(String(entry._id)),
         imported: !!entry.source && entry.source.system !== "APP",
+        undoRequestId: open.get(String(entry._id))?.id ?? null,
+        undoRequestMine: !!viewerId && open.get(String(entry._id))?.requestedBy === viewerId,
       }));
     },
   );

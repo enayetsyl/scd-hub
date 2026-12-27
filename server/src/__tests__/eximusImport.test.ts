@@ -13,7 +13,8 @@ import { recordReconciliation } from "../modules/finance/services/Reconciliation
 import { SYN_CSV } from "./eximusFixture";
 
 let mongo: MongoMemoryServer;
-const actor = { userId: new mongoose.Types.ObjectId().toString(), role: "OFFICE" };
+// Applying an import is the Principal's (27 Dec 2026).
+const actor = { userId: new mongoose.Types.ObjectId().toString(), role: "PRINCIPAL" };
 const SIDECAR = "voucher,id,name\nV-1001,SYN-1,Syn One\nV-1004,SYN-2,Syn Two\n";
 const single = SYN_CSV.replace('"Other Branch"', '"Sylhet Branch"'); // single-branch variant (opening is then ours)
 
@@ -234,8 +235,8 @@ describe("later files, locks, reversals (fix round)", () => {
     await apply(d.batch._id.toString(), actor);
     const o1 = await FinancePosting.findOne({ "source.voucherNo": "V-R1" });
     const o2 = await FinancePosting.findOne({ "source.voucherNo": "V-R2" });
-    const rev1 = await reversePosting(String(o1!._id), actor);
-    const rev2 = await reversePosting(String(o2!._id), actor); // two reversals: no unique-key clash
+    const rev1 = await reversePosting(String(o1!._id), { ...actor, role: "PRINCIPAL" });
+    const rev2 = await reversePosting(String(o2!._id), { ...actor, role: "PRINCIPAL" }); // two reversals: no unique-key clash
     expect(rev1.source).toMatchObject({ system: "EXIMUS", ledger: "CASH", student: { schoolId: "SYN-R" } });
     expect(rev1.source?.batchId).toBeTruthy();
     expect(rev1.source?.voucherNo).toBeNull();

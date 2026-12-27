@@ -102,6 +102,8 @@ DayPostingRef.implement({
     reversed: t.exposeBoolean("reversed"),
     imported: t.exposeBoolean("imported"),
     salaryLinked: t.exposeBoolean("salaryLinked"),
+    undoRequestId: t.string({ nullable: true, resolve: (r) => r.undoRequestId }),
+    undoRequestMine: t.exposeBoolean("undoRequestMine"),
   }),
 });
 const DayPostingPageRef = pageRef("FinanceDayPostingPage", DayPostingRef);
@@ -226,7 +228,7 @@ builder.mutationField("reverseFinancePosting", (t) =>
     type: PostingRef,
     description:
       "Reverse a posting — appends a linked negating posting (the original is never edited/deleted). " +
-      "Requires finance_ledger:reverse. Audited FINANCE_POSTING_REVERSED.",
+      "PRINCIPAL only (others: requestFinanceUndo). Requires finance_ledger:reverse. Audited FINANCE_POSTING_REVERSED.",
     authScopes: { hasPermission: "finance_ledger:reverse" },
     args: { postingId: t.arg.string({ required: true }) },
     resolve: (_root, args, ctx) => reversePosting(args.postingId, actorOf(ctx)),
@@ -283,7 +285,7 @@ builder.queryField("financeDayPostingsPage", (t) =>
     description: "One day's postings (YYYY-MM-DD), newest entry first, paged. Requires finance_ledger:view.",
     authScopes: { hasPermission: "finance_ledger:view" },
     args: { date: t.arg.string({ required: true }), page: t.arg.int({ required: false }), pageSize: t.arg.int({ required: false }) },
-    resolve: (_root, args) => dayPostingsPage(args.date, { page: args.page, pageSize: args.pageSize }),
+    resolve: (_root, args, ctx) => dayPostingsPage(args.date, { page: args.page, pageSize: args.pageSize }, actorOf(ctx).userId),
   }),
 );
 
