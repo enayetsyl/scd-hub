@@ -167,7 +167,11 @@ async function finishApproval(req: IFinanceChangeRequest, resultId: string, acto
     { new: true },
   );
   if (!done) return (await FinanceChangeRequest.findById(req._id))!;
-  await audit("FINANCE_CHANGE_APPROVED", done, actor, { note: done.decisionNote ?? null, resultId });
+  await audit("FINANCE_CHANGE_APPROVED", done, actor, {
+    note: done.decisionNote ?? null,
+    resultId,
+    ...(done.acceptedWarnings?.length ? { acceptedWarnings: done.acceptedWarnings } : {}),
+  });
   await notifyDecided(done, "APPROVED");
   return done;
 }
@@ -197,6 +201,27 @@ async function closeStale(req: IFinanceChangeRequest, actor: FinanceActor): Prom
   await notifyDecided(req, "STALE");
 }
 
+/** The kind's own check before an approval is taken; returns the warnings the approver accepted. */
+async function confirmWarnings(
+  req: IFinanceChangeRequest,
+  resume: boolean,
+  actor: FinanceActor,
+  shown: string[] | null,
+): Promise<string[] | void> {
+  const handler = CHANGE_HANDLERS[req.targetKind];
+  if (!handler.confirm) return;
+  const payload = JSON.parse(req.payload);
+  // A resumed approval skips the check only once something was written: that much was already accepted.
+  if (resume && ((await handler.applied(req, payload, true)) || (await handler.partlyApplied?.(payload, req)))) return;
+  try {
+    return await handler.confirm(payload, req, shown);
+  } catch (err) {
+    // Nothing is written: the request waits again, to be approved (or refused) knowingly.
+    if (resume) await reopen(req, actor);
+    throw err;
+  }
+}
+
 /**
  * Approve: claim the request, check the target is as it was, then make the change. An approval left
  * unfinished can be approved again; a change already made is recorded, not made twice.
@@ -209,13 +234,20 @@ export async function approveUndoRequest(
   shownWarnings: string[] | null = null,
 ): Promise<IFinanceChangeRequest> {
   assertPrincipal(actor);
+  const { targetKind } = await loadRequest(id);
+  const run = () => approveNow(id, note, actor, shownWarnings);
+  const { exclusive } = CHANGE_HANDLERS[targetKind];
+  return exclusive ? exclusive(run) : run();
+}
+
+async function approveNow(id: string, note: string | null, actor: FinanceActor, shownWarnings: string[] | null): Promise<IFinanceChangeRequest> {
   const req = await loadRequest(id);
   if (isStillApplying(req)) throw new FinanceError(STILL_APPLYING);
   const resume = isUnfinished(req);
   if (req.status !== "PENDING" && !resume) throw new FinanceError(ALREADY_DECIDED);
   if (String(req.requestedByUserId) === actor.userId) throw new FinanceError(OWN_REQUEST);
   const decisionNote = note?.trim().slice(0, REASON_MAX) || null;
-  if (!resume) await CHANGE_HANDLERS[req.targetKind].confirm?.(JSON.parse(req.payload), req, shownWarnings);
+  const accepted = await confirmWarnings(req, resume, actor, shownWarnings);
   const claimed = await FinanceChangeRequest.findOneAndUpdate(
     { _id: req._id, ...(resume ? { ...UNFINISHED, applyingAt: req.applyingAt ?? null } : { status: "PENDING" }) },
     {
@@ -225,6 +257,7 @@ export async function approveUndoRequest(
         decidedAt: new Date(),
         applyingAt: new Date(),
         ...(decisionNote ? { decisionNote } : {}),
+        ...(accepted ? { acceptedWarnings: accepted } : {}),
       },
     },
     { new: true },

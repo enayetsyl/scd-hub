@@ -21,6 +21,7 @@ const WARNING_TEXT: Record<BankStatementWarningT["code"], () => string> = {
   INSIDE: () => STR.finBankStmtWarnInside,
   BACKWARDS: () => STR.finBankStmtWarnBackwards,
   FUTURE: () => STR.finBankStmtWarnFuture,
+  BOTH: () => STR.finBankStmtWarnBoth,
   NOTHING: () => STR.finBankStmtWarnNothing,
   SKIPPED: () => STR.finBankStmtWarnSkipped,
 };
@@ -30,6 +31,10 @@ function warningText(w: BankStatementWarningT): string {
   const dates = !w.from ? "" : w.from === w.to || !w.to ? isoDateLabel(w.from) : `${isoDateLabel(w.from)} – ${isoDateLabel(w.to)}`;
   return [WARNING_TEXT[w.code](), dates].filter(Boolean).join(" · ");
 }
+
+/** Money in and money out; a row that carries both shows both. */
+const amounts = (l: { debit: number; credit: number }): string =>
+  [l.credit ? `+ ${money(l.credit)}` : "", l.debit ? `− ${money(l.debit)}` : ""].filter(Boolean).join(" · ");
 
 /** What the card is showing, sent back with the approval. */
 export interface ShownWarnings {
@@ -90,7 +95,7 @@ export function StatementRequestLines({
           {rows.map((l, i) => (
             <View key={`${page}-${i}`}>
               <Divider />
-              <Body style={{ fontWeight: "700" }}>{`${l.credit > 0 ? `+ ${money(l.credit)}` : `− ${money(l.debit)}`} · ${isoDateLabel(l.txnDate)}`}</Body>
+              <Body style={{ fontWeight: "700" }}>{`${amounts(l)} · ${isoDateLabel(l.txnDate)}`}</Body>
               <Body>{[l.particulars, l.instrumentNo].filter(Boolean).join(" · ")}</Body>
               <Muted>{`${STR.finBankStmtBalance}: ${money(l.balance)} · ${l.isNew ? STR.finBankStmtLineNew : STR.finBankStmtLineSaved}`}</Muted>
             </View>

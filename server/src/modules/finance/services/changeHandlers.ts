@@ -70,6 +70,7 @@ import {
   type LineNotesInput,
 } from "./BankStatementService";
 import { BankStatementUpload } from "../models/BankStatementUpload";
+import { withStatementImportLock } from "./statementImportLock";
 import { BankStatementLine } from "../models/BankStatementLine";
 import { isAlreadyReversed } from "./undoGuard";
 import { taka, label, line, change } from "./changeLines";
@@ -98,7 +99,9 @@ export interface ChangeHandler {
   apply(payload: any, req: IFinanceChangeRequest, actor: FinanceActor): Promise<string>;
   /** Run before an approval is taken: throws when something new must be read first. `shown` = the warning
    *  keys the approver's card showed (null: an app that sends none). */
-  confirm?(payload: any, req: IFinanceChangeRequest, shown: string[] | null): Promise<void>;
+  confirm?(payload: any, req: IFinanceChangeRequest, shown: string[] | null): Promise<string[] | void>;
+  /** Runs a whole approval alone, so that nothing else writes between its check and its write. */
+  exclusive?<T>(run: () => Promise<T>): Promise<T>;
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
@@ -797,14 +800,19 @@ const bankStatementImport: ChangeHandler = {
     };
   },
   state: statementState,
+  exclusive: withStatementImportLock,
   async confirm(p, req, shown) {
     // A changed set of new lines is for the stale check, not for a warning.
     if ((await statementState(p)) !== req.snapshot) return;
     const seen = new Set(shown ?? (p.warnings as string[] | undefined) ?? []);
-    const added = (await reviewStatement(await storedStatement(p.sha256))).warnings.filter((w) => !seen.has(warningKey(w)));
+    const { warnings } = await reviewStatement(await storedStatement(p.sha256));
+    const added = warnings.filter((w) => !seen.has(warningKey(w)));
     if (added.length) {
-      throw new FinanceError(`নতুন সতর্কতা দেখা দিয়েছে: ${added.map(warningTextBn).join("; ")}। দেখে নিন, তারপরও চাইলে আবার অনুমতি দিন।`);
+      // An app that sends nothing cannot show the new warning: it has to be updated.
+      const next = shown ? "দেখে নিন, তারপরও চাইলে আবার অনুমতি দিন।" : "সতর্কতা দেখে অনুমতি দিতে অ্যাপ আপডেট করুন।";
+      throw new FinanceError(`নতুন সতর্কতা দেখা দিয়েছে: ${added.map(warningTextBn).join("; ")}। ${next}`);
     }
+    return warnings.map(warningKey);
   },
   async applied(req, p) {
     return (await BankStatementUpload.exists({ sha256: p.sha256, appliedRequestIds: req._id })) ? String(req._id) : null;

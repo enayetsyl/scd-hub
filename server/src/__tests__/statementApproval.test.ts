@@ -16,7 +16,7 @@ import { BankStatementLine } from "../modules/finance/models/BankStatementLine";
 import { BankStatementUpload } from "../modules/finance/models/BankStatementUpload";
 import { FinanceChangeRequest } from "../modules/finance/models/FinanceChangeRequest";
 import { Audit } from "../modules/platform/models/Audit";
-import { applyStatementImport, reviewStatement, setLineNotes } from "../modules/finance/services/BankStatementService";
+import { applyStatementImport, reviewStatement, setLineNotes, statementBalanceForDate } from "../modules/finance/services/BankStatementService";
 import { statementRequestLines } from "../modules/finance/services/BankStatementPendingService";
 import {
   requestChange,
@@ -290,6 +290,49 @@ describe("statement warnings, against the saved lines on both sides", () => {
     expect([first.total, first.pageSize, first.rows.length, first.rows[0].particulars]).toEqual([120, 50, 50, "Line 1"]);
     expect([last.rows.length, last.rows[19].particulars]).toEqual([20, "Line 120"]);
     expect((await gql(q, office, { id, p: 1 })).errors).toBeDefined();
+  });
+});
+
+describe("approvals side by side, resumed approvals, the day's balance", () => {
+  const wipe = () => Promise.all(Object.values(mongoose.connection.collections).map((c) => c.deleteMany({})));
+
+  it("two files approved at the same moment: the second is checked against what the first wrote (10 times)", async () => {
+    for (let i = 0; i < 10; i++) {
+      await wipe();
+      await save(...JAN);
+      const honest = String((await askUpload(csv(...FEB), "feb.csv"))._id);
+      const forged = String((await askUpload(csv("25/01/2026,,Forged,,,900,2100"), "forged.csv"))._id);
+      const res = await Promise.allSettled([approve(honest, null, principal, []), approve(forged, null, principal, [])]);
+      expect(res.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      expect(String((res.find((r) => r.status === "rejected") as PromiseRejectedResult).reason)).toMatch(/নতুন সতর্কতা/);
+      expect(await FinanceChangeRequest.countDocuments({ status: "PENDING" })).toBe(1);
+    }
+  });
+
+  it("a resumed approval with nothing written is checked again and stays open", async () => {
+    await save(...JAN);
+    const id = String((await askUpload(csv("25/01/2026,,Forged,,,900,2100"), "forged.csv"))._id);
+    // Cut off after the claim, before any line went in.
+    await FinanceChangeRequest.updateOne({ _id: id }, { $set: { status: "APPROVED", resultId: null, applyingAt: null } });
+    await save(...FEB);
+    await expect(approve(id, null, principal)).rejects.toThrow(/অ্যাপ আপডেট করুন/);
+    expect(await statusOf(id)).toBe("PENDING");
+    expect(await count()).toBe(4);
+    const now = await warningsOf(id);
+    await approve(id, null, principal, now);
+    expect(await count()).toBe(5);
+    const audit = (await Audit.findOne({ eventKind: "FINANCE_CHANGE_APPROVED" }).lean())!;
+    expect(audit.meta!.acceptedWarnings).toEqual(now);
+  });
+
+  it("the day's balance follows the running balance, not the upload order", async () => {
+    await save("10/01/2026,,Second,,,100,1200");
+    await save("10/01/2026,,First,,,100,1100");
+    expect((await statementBalanceForDate("2026-01-10"))!.balance).toBe(1200);
+  });
+
+  it("a row with money both in and out is warned about", async () => {
+    expect(await reviewCodes(csv("05/06/2026,,Both,,50,100,1100"))).toEqual(["BOTH"]);
   });
 });
 

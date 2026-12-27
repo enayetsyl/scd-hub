@@ -28,6 +28,7 @@ import {
 } from "../bankStatementMatch";
 import { isOnlineBridge, isGatewayLine } from "../onlineSettleMatch";
 import { assertPrincipalForChange, STALE_REQUEST } from "./undoGuard";
+import { withStatementImportLock } from "./statementImportLock";
 import { writeAudit } from "../../platform/services/AuditService";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
@@ -168,7 +169,7 @@ const movement = (l: { debit: number; credit: number }) => cents(l.credit) - cen
 /** The balance the bank held before this line. */
 const openingCents = (l: { debit: number; credit: number; balance: number }) => cents(l.balance) - movement(l);
 
-export type StatementWarningCode = "CHAIN" | "BEFORE" | "AFTER" | "INSIDE" | "BACKWARDS" | "FUTURE" | "NOTHING" | "SKIPPED";
+export type StatementWarningCode = "CHAIN" | "BEFORE" | "AFTER" | "INSIDE" | "BACKWARDS" | "FUTURE" | "BOTH" | "NOTHING" | "SKIPPED";
 
 export interface StatementWarning {
   code: StatementWarningCode;
@@ -187,6 +188,7 @@ const WARNING_BN: Record<StatementWarningCode, string> = {
   INSIDE: "আগেই সংরক্ষিত সময়ের ভেতরে নতুন লাইন ঢুকছে",
   BACKWARDS: "ফাইলে তারিখ আগে-পিছে আছে",
   FUTURE: "আজকের পরের তারিখ আছে",
+  BOTH: "একই সারিতে জমা ও উত্তোলন দুটোই লেখা আছে",
   NOTHING: "ফাইলটি কিছুই বদলাবে না — কোনো নতুন লাইন নেই",
   SKIPPED: "কিছু সারি পড়া যায়নি",
 };
@@ -222,6 +224,12 @@ async function savedTimeline(from: Date, to: Date): Promise<SavedLine[]> {
     let j = i;
     while (j < rows.length && rows[j].txnDate.getTime() === rows[i].txnDate.getTime()) j++;
     const day = rows.slice(i, j);
+    const prev = out[out.length - 1];
+    const follows = (l: SavedLine, before: SavedLine) => openingCents(l) === cents(before.balance);
+    // Upload order stays when it already adds up.
+    const addsUp =
+      day.every((l, n) => n === 0 || follows(l, day[n - 1])) && (!prev || follows(day[0], prev) || !day.some((l) => follows(l, prev)));
+    if (addsUp) out.push(...day.splice(0));
     while (day.length) {
       const last = out[out.length - 1];
       let k = last ? day.findIndex((l) => openingCents(l) === cents(last.balance)) : -1;
@@ -308,10 +316,12 @@ export async function reviewStatement(fileBase64: string) {
   const backwards = lines.filter((l, i) => i > 0 && l.txnDate < lines[i - 1].txnDate);
   const today = dhakaDayKey(new Date());
   const future = lines.filter((l) => dateKeyOf(l.txnDate) > today);
+  const both = lines.filter((l) => l.debit !== 0 && l.credit !== 0);
   const all: StatementWarning[] = [
     ...(broken.length ? [spanWarning("CHAIN", broken)] : []),
     ...(backwards.length ? [spanWarning("BACKWARDS", backwards)] : []),
     ...(future.length ? [spanWarning("FUTURE", future)] : []),
+    ...(both.length ? [spanWarning("BOTH", both)] : []),
     ...(await neighbourWarnings(byDate, isNew)),
     ...(fresh.length ? [] : [{ code: "NOTHING" as const, from: null, to: null }]),
     ...(lines.skipped ? [{ code: "SKIPPED" as const, from: String(lines.skipped), to: null }] : []),
@@ -342,6 +352,17 @@ export async function applyStatementImport(
 ): Promise<StatementImportResult> {
   // A statement is money data: the Principal uploads, everybody else asks (owner 27 Dec 2026).
   assertPrincipalForChange(actor);
+  // An approval already holds the lock around its check and this write.
+  if (approved) return writeStatement(fileBase64, filename, actor, approved);
+  return withStatementImportLock(() => writeStatement(fileBase64, filename, actor));
+}
+
+async function writeStatement(
+  fileBase64: string,
+  filename: string,
+  actor: FinanceActor,
+  approved?: { batchId: string; enteredByUserId: string },
+): Promise<StatementImportResult> {
   const preview = await previewStatementImport(fileBase64, filename);
   const lines = await readFile(fileBase64);
   const { fresh } = await splitNewAndDuplicate(lines);
@@ -804,14 +825,17 @@ export interface StatementBalance {
  * ONLY when an upload covers the day — a LATER-dated line exists (the statement ran past it;
  * the file's to-date is its last line's date, so that is the whole of "inside an uploaded
  * period"). A day after the newest line is NOT covered → null, so the "upload the statement"
- * message fires instead of a stale figure. Within a day the latest upload / highest row wins.
+ * message fires instead of a stale figure. Within a day the running balance decides the order (savedTimeline).
  * null = no line on or before the date, or the day is past the uploaded periods.
  */
 export async function statementBalanceForDate(dateKey: string): Promise<StatementBalance | null> {
   const end = new Date(`${dateKey}T23:59:59.999Z`);
   if (Number.isNaN(end.getTime())) throw new FinanceError(`তারিখ বৈধ নয়: ${dateKey}`);
-  const last = await BankStatementLine.findOne({ txnDate: { $lte: end } }).sort({ txnDate: -1, importedAt: -1, rowNo: -1 });
-  if (!last) return null;
+  const newest = await BankStatementLine.findOne({ txnDate: { $lte: end } }).sort({ txnDate: -1 }).select("txnDate");
+  if (!newest) return null;
+  // The last line of that day in the bank's order (the same order the upload warnings use).
+  const day = await savedTimeline(newest.txnDate, newest.txnDate);
+  const last = day.filter((l) => l.txnDate.getTime() === newest.txnDate.getTime()).pop()!;
   const lineDate = dateKeyOf(last.txnDate);
   if (lineDate === dateKey) return { balance: last.balance, source: "STATEMENT", lineDate };
   const covered = await BankStatementLine.exists({ txnDate: { $gt: end } });

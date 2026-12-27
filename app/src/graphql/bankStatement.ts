@@ -184,7 +184,7 @@ export interface BankStatementFileLineT {
 
 export interface BankStatementWarningT {
   key: string;
-  code: "CHAIN" | "BEFORE" | "AFTER" | "INSIDE" | "BACKWARDS" | "FUTURE" | "NOTHING" | "SKIPPED";
+  code: "CHAIN" | "BEFORE" | "AFTER" | "INSIDE" | "BACKWARDS" | "FUTURE" | "BOTH" | "NOTHING" | "SKIPPED";
   from: string | null;
   to: string | null;
 }
