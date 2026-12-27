@@ -74,6 +74,11 @@ describe("A. budgetMath", () => {
     expect(monthsBetween(d("2026-01-15"), d("2026-04-02"))).toEqual(["2026-01", "2026-02", "2026-03", "2026-04"]);
   });
 
+  test("an exam fee line counts under the exam fee income head", () => {
+    const agg = aggregateActuals([{ kind: "FEE_COLLECTION", date: d("2027-01-05"), amount: 100, feeLines: [{ head: "EXAM_FEE", amount: 100 }] }]);
+    expect([...agg.income.keys()]).toEqual(["EXAM_FEE"]);
+  });
+
   test("monthlyTarget = override ?? annual/12 (J-FIN5-1/2)", () => {
     expect(monthlyTarget(1200, null, "2026-03")).toBe(100);
     expect(monthlyTarget(1200, { "2026-03": 500 }, "2026-03")).toBe(500);

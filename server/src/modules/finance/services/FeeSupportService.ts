@@ -83,6 +83,7 @@ function assertCoverage(coverage: CoverageItem[]): void {
   if (!Array.isArray(coverage) || coverage.length === 0) {
     throw new FinanceError("অন্তত একটি কভারেজ খাত প্রয়োজন");
   }
+  if (new Set(coverage.map((c) => c.head)).size !== coverage.length) throw new FinanceError("একই ফি খাত দুবার দেওয়া হয়েছে");
   for (const c of coverage) {
     if (!FEE_HEAD_SET.has(c.head)) throw new FinanceError(`অজানা ফি খাত: ${c.head}`);
     if (!COVERAGE_TYPE_SET.has(c.type)) throw new FinanceError(`অজানা কভারেজ টাইপ: ${c.type}`);
@@ -97,21 +98,24 @@ export async function assertValidAllocation(input: SetAllocationInput): Promise<
     throw new FinanceError("কার্যকর তারিখ বৈধ নয়");
   }
   assertCoverage(input.coverage);
+  if (input.status === "ENDED" && input.endDate) {
+    throw new FinanceError("সহায়তা ‘সমাপ্ত’ করলে শেষ তারিখ দেবেন না — কার্যকর তারিখ থেকেই বন্ধ হয়");
+  }
   await requireFinanceStudent(input.studentId);
   if (!Types.ObjectId.isValid(input.providerId)) throw new FinanceError("প্রদানকারী পাওয়া যায়নি");
   const provider = await FeeProvider.findById(input.providerId).lean();
   if (!provider) throw new FinanceError("প্রদানকারী পাওয়া যায়নি");
 }
 
-/** Declare (append) a fee-support allocation. A change is a NEW dated row (D-#226), and the Principal's:
- *  anything after a student's first allocation replaces what they get. */
+/** Declare (append) a fee-support allocation. A change is a NEW dated row (D-#226). Every row, a student's
+ *  first included, is the Principal's (owner 27 Dec 2026): others ask with a FEE_SUPPORT_CHANGE request. */
 export async function setFeeSupportAllocation(
   input: SetAllocationInput,
   actor: FinanceActor,
   approved: { enteredByUserId?: string; changeRequestId?: unknown } = {},
 ): Promise<IFeeSupportAllocation> {
   await assertValidAllocation(input);
-  if (await FeeSupportAllocation.exists({ studentId: input.studentId })) assertPrincipalForChange(actor);
+  assertPrincipalForChange(actor);
 
   const row = await FeeSupportAllocation.create({
     studentId: input.studentId,
@@ -150,6 +154,11 @@ async function loadAllocations(filter: Record<string, unknown> = {}): Promise<Ar
     status: r.status,
     createdAt: new Date(r.createdAt),
   }));
+}
+
+/** The student's support in force on a date, or null. */
+export async function activeSupportFor(studentId: string, date: Date): Promise<(AllocationLike & { providerId: string }) | null> {
+  return activeAllocationFor(await loadAllocations({ studentId: new Types.ObjectId(studentId) }), studentId, date);
 }
 
 // --- Provider receipts ------------------------------------------------------
@@ -198,23 +207,29 @@ interface FeePostingLite {
   date: Date;
   feeLines: FeeLine[];
   reversed: boolean;
+  /** Set on a receipt that names whose money it is; then it is never split. */
+  payer: string | null;
+  providerId: string | null;
 }
 
 /** Load FEE_COLLECTION postings (with student + lines) as the pure shape. */
 async function loadFeePostings(filter: Record<string, unknown> = {}): Promise<FeePostingLite[]> {
   const rows = await FinancePosting.find({ kind: "FEE_COLLECTION", studentId: { $ne: null }, ...filter }).lean<
-    Array<{ studentId: Types.ObjectId; date: Date; feeLines?: FeeLine[]; reversesPostingId?: unknown }>
+    Array<{ studentId: Types.ObjectId; date: Date; feeLines?: FeeLine[]; reversesPostingId?: unknown; payer?: string | null; providerId?: Types.ObjectId | null }>
   >();
   return rows.map((r) => ({
     studentId: r.studentId.toString(),
     date: new Date(r.date),
     feeLines: r.feeLines ?? [],
     reversed: r.reversesPostingId != null,
+    payer: r.payer ?? null,
+    providerId: r.providerId ? r.providerId.toString() : null,
   }));
 }
 
 /** The provider-due raised against a student's fee postings (derived via splitFee on the
- *  allocation active on each posting's date). A reversal subtracts. */
+ *  allocation active on each posting's date). A receipt with a payer counts whole for the
+ *  provider it names (FUND) or not at all (GUARDIAN). A reversal subtracts. */
 function providerDueForStudent(
   postings: readonly FeePostingLite[],
   allocations: readonly (AllocationLike & { providerId: string })[],
@@ -224,9 +239,9 @@ function providerDueForStudent(
   let due = 0;
   for (const p of postings) {
     if (p.studentId !== studentId) continue;
-    const alloc = activeAllocationFor(allocations, studentId, p.date);
-    if (!alloc || alloc.providerId !== providerId) continue;
-    const split = splitFee(p.feeLines, alloc.coverage);
+    const alloc = p.payer ? null : activeAllocationFor(allocations, studentId, p.date);
+    if ((p.payer ? p.providerId : alloc?.providerId) !== providerId) continue;
+    const split = splitFee(p.feeLines, alloc?.coverage ?? [], p.payer);
     due += p.reversed ? -split.providerDue : split.providerDue;
   }
   return due;
@@ -256,7 +271,7 @@ export async function totalGuardianDueOutstanding(asOf: Date = new Date()): Prom
   let due = 0;
   for (const p of postings) {
     const alloc = activeAllocationFor(allocations, p.studentId, p.date);
-    const split = splitFee(p.feeLines, alloc?.coverage ?? []);
+    const split = splitFee(p.feeLines, alloc?.coverage ?? [], p.payer);
     due += p.reversed ? -split.guardianDue : split.guardianDue;
   }
   return due;
@@ -267,15 +282,20 @@ export async function providerStatement(providerId: string): Promise<ProviderSta
   const provider = await FeeProvider.findById(providerId).lean<{ name: string }>();
   if (!provider) throw new FinanceError("প্রদানকারী পাওয়া যায়নি");
 
-  const allocations = await loadAllocations({ providerId });
-  const studentIds = [...new Set(allocations.map((a) => a.studentId))];
+  const studentIds = [...new Set((await loadAllocations({ providerId })).map((a) => a.studentId))];
+  // All their rows: a later row of another provider, or an ENDED one, closes this provider's.
+  const allocations = studentIds.length ? await loadAllocations({ studentId: { $in: studentIds.map((s) => new Types.ObjectId(s)) } }) : [];
   const postings = studentIds.length ? await loadFeePostings({ studentId: { $in: studentIds.map((s) => new Types.ObjectId(s)) } }) : [];
 
   let raised = 0;
   for (const sid of studentIds) raised += providerDueForStudent(postings, allocations, sid, providerId);
 
   const receipts = await ProviderReceipt.find({ providerId }).lean<Array<{ amount: number }>>();
-  const received = receipts.reduce((s, r) => s + r.amount, 0);
+  // A FUND entry in the daily book is money that has arrived; a ProviderReceipt is for money not entered there.
+  const entered = postings
+    .filter((p) => p.payer === "FUND" && p.providerId === providerId)
+    .reduce((s, p) => s + (p.reversed ? -1 : 1) * splitFee(p.feeLines, [], p.payer).providerDue, 0);
+  const received = receipts.reduce((s, r) => s + r.amount, entered);
 
   return { providerId, providerName: provider.name, raised, received, outstanding: raised - received };
 }
@@ -295,7 +315,7 @@ export async function guardianDueFor(studentId: string): Promise<number> {
   let due = 0;
   for (const p of postings) {
     const alloc = activeAllocationFor(allocations, studentId, p.date);
-    const split = splitFee(p.feeLines, alloc?.coverage ?? []);
+    const split = splitFee(p.feeLines, alloc?.coverage ?? [], p.payer);
     due += p.reversed ? -split.guardianDue : split.guardianDue;
   }
   return due;

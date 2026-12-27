@@ -20,6 +20,7 @@ type Nav = NativeStackNavigationProp<FinanceStackParamList>;
 const ASKS = [
   "finance_ledger:request_undo",
   "finance_ledger:create",
+  "finance_ledger:fee_plan",
   "finance_ledger:settings",
   "qard:create",
   "reconciliation:create",
@@ -46,6 +47,9 @@ export default function FinanceHomeScreen(): React.ReactElement {
             ) : null}
             {can("finance_ledger:create") ? (
               <Button title={STR.finDailyEntryNav} onPress={() => nav.navigate("DailyEntry")} />
+            ) : null}
+            {can("finance_ledger:fee_plan") && can("finance_ledger:create") ? (
+              <Button title={STR.finFeePlanNav} variant="secondary" onPress={() => nav.navigate("StudentFeePlan")} />
             ) : null}
             {can("finance_ledger:view") ? (
               <Button title={STR.finSnapshotNav} variant="secondary" onPress={() => nav.navigate("DailySnapshot")} />

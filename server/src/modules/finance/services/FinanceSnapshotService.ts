@@ -11,6 +11,9 @@ import { releaseOnlineForReversedReceipt } from "./OnlineSettlementService";
 import {
   FINANCE_PAYMENT_MODES,
   FINANCE_STUDENT_FEE_HEADS,
+  FINANCE_FEE_PAYERS,
+  FINANCE_STUDENT_FEE_HEAD_LABELS_BN,
+  FINANCE_STUDENT_FEE_HEAD_LABELS_EN,
   FINANCE_INCOME_HEADS,
   FINANCE_EXPENSE_HEADS,
   LEDGER_KINDS,
@@ -36,6 +39,9 @@ import { linkSalaryPostings, monthStart, salaryRemainder } from "./SalaryLinkSer
 import { SalaryRunLock } from "../models/SalaryRunLock";
 import { SalaryPostingLink } from "../models/SalaryPostingLink";
 import { requireFinanceStudent } from "./FinanceStudentService";
+import { activeSupportFor } from "./FeeSupportService";
+import { feePlanOn } from "./StudentFeePlanService";
+import { providerShare } from "../feeSplit";
 import { cleanClientKey } from "../clientKey";
 import { alreadyReversedError, assertPrincipal } from "./undoGuard";
 import { closeOpenUndoRequest } from "./undoRequestClose";
@@ -43,6 +49,7 @@ import { Types } from "mongoose";
 
 const MODE_SET = new Set<string>(FINANCE_PAYMENT_MODES);
 const FEE_HEAD_SET = new Set<string>(FINANCE_STUDENT_FEE_HEADS);
+const PAYER_SET = new Set<string>(FINANCE_FEE_PAYERS);
 const INCOME_HEAD_SET = new Set<string>(FINANCE_INCOME_HEADS);
 const EXPENSE_HEAD_SET = new Set<string>(FINANCE_EXPENSE_HEADS);
 /** All 5 ledgers flow into the snapshot — Cash/Bank/Online (FIN-2A) + the Qard/IOU
@@ -66,6 +73,8 @@ export interface RecordPostingInput {
   note?: string | null;
   studentId?: string | null;
   feeLines?: FeeLineInput[];
+  /** FEE_COLLECTION of a supported student: GUARDIAN or FUND. */
+  payer?: string | null;
   incomeHead?: string | null;
   expenseHead?: string | null;
   toLedger?: string | null;
@@ -101,6 +110,8 @@ function buildPostingDoc(input: RecordPostingInput, actor: FinanceActor): Record
   const clientKey = cleanClientKey(input.clientKey);
   if (clientKey) base.clientKey = clientKey;
 
+  if (input.payer && input.kind !== "FEE_COLLECTION") throw new FinanceError("‘কে দিচ্ছেন’ শুধু ফি আদায়ে লাগে");
+
   switch (input.kind) {
     case "FEE_COLLECTION": {
       if (!input.studentId) throw new FinanceError("ফি আদায়ে শিক্ষার্থী প্রয়োজন");
@@ -111,7 +122,15 @@ function buildPostingDoc(input: RecordPostingInput, actor: FinanceActor): Record
         assertPositive(l.amount, "ফি লাইন পরিমাণ");
       }
       const amount = lines.reduce((s, l) => s + l.amount, 0);
-      return { ...base, studentId: input.studentId, feeLines: lines, amount };
+      if (input.payer && !PAYER_SET.has(input.payer)) throw new FinanceError(`অজানা পরিশোধকারী: ${input.payer}`);
+      // Only what was typed: setAmount and providerId are the server's (stampFee).
+      return {
+        ...base,
+        studentId: input.studentId,
+        feeLines: lines.map((l) => ({ head: l.head, amount: l.amount })),
+        amount,
+        ...(input.payer ? { payer: input.payer } : {}),
+      };
     }
     case "OTHER_INCOME": {
       if (!input.incomeHead || !INCOME_HEAD_SET.has(input.incomeHead)) {
@@ -168,6 +187,41 @@ function buildPostingDoc(input: RecordPostingInput, actor: FinanceActor): Record
   }
 }
 
+/**
+ * What the server itself writes on a fee receipt. Each line's `setAmount` is what was expected of this
+ * receipt: the plan amount in force on its date, or with a payer only that payer's part of it. A FUND
+ * receipt also gets the provider, and may hold only heads the fund covers on that date. While support
+ * is in force the payer must be named (an app too old to send it is refused).
+ */
+async function stampFee(doc: Record<string, unknown>, studentId: string): Promise<void> {
+  const date = doc.date as Date;
+  const payer = doc.payer as string | undefined;
+  const lines = doc.feeLines as FeeLineInput[];
+  const [plan, support] = await Promise.all([feePlanOn(studentId, date), activeSupportFor(studentId, date)]);
+  if (support && !payer) {
+    throw new FinanceError("এই শিক্ষার্থীর ফি সহায়তা আছে, তাই ‘কে দিচ্ছেন’ (অভিভাবক / ফান্ড) বলতে হবে — অ্যাপটি আপডেট করে আবার লিখুন");
+  }
+  const covered = new Map((support?.coverage ?? []).map((c) => [c.head, c]));
+  if (payer === "FUND") {
+    if (!support) throw new FinanceError("এই তারিখে শিক্ষার্থীর কোনো ফি সহায়তা নেই — ‘অভিভাবক’ বেছে নিন");
+    const other = lines.find((l) => !covered.has(l.head));
+    if (other) {
+      const head = other.head as keyof typeof FINANCE_STUDENT_FEE_HEAD_LABELS_BN;
+      throw new FinanceError(
+        `ফান্ড “${FINANCE_STUDENT_FEE_HEAD_LABELS_BN[head]}” খাত দেয় না — অভিভাবকের রশিদে লিখুন / the fund does not cover ${FINANCE_STUDENT_FEE_HEAD_LABELS_EN[head]}`,
+      );
+    }
+    doc.providerId = support.providerId;
+  }
+  const set = new Map((plan?.heads ?? []).filter((h) => h.active).map((h) => [h.head, h.amount]));
+  doc.feeLines = lines.map((l) => {
+    const amount = set.get(l.head);
+    if (amount === undefined) return l;
+    const fund = providerShare(amount, covered.get(l.head));
+    return { ...l, setAmount: payer === "FUND" ? fund : payer === "GUARDIAN" ? amount - fund : amount };
+  });
+}
+
 /** Per-run lock shared by every path that posts a SALARY for a run (D-#1726). */
 async function withRunLock<T>(runId: string, fn: () => Promise<T>): Promise<T> {
   const lockKey = new Types.ObjectId(runId);
@@ -195,7 +249,10 @@ export async function recordPosting(
   const saved = await savedByClientKey(input.clientKey, actor);
   if (saved) return saved;
   const doc = buildPostingDoc(input, actor);
-  if (input.kind === "FEE_COLLECTION") await requireFinanceStudent(input.studentId);
+  if (input.kind === "FEE_COLLECTION") {
+    await requireFinanceStudent(input.studentId);
+    await stampFee(doc, input.studentId!);
+  }
   const runId = opts.salaryRunId || null;
   if (!runId) return writePosting(doc, actor, null);
   // S5: a SALARY posting entered for a payroll run is linked to it at once (the sanctioned
@@ -376,6 +433,8 @@ async function appendReversal(postingId: string, actor: FinanceActor): Promise<I
     note: `Reversal of ${original._id.toString()}`,
     studentId: original.studentId ?? null,
     feeLines: original.feeLines,
+    payer: original.payer,
+    providerId: original.providerId,
     incomeHead: original.incomeHead ?? null,
     expenseHead: original.expenseHead ?? null,
     movementHead: original.movementHead ?? null,
