@@ -16,7 +16,8 @@ import { BankStatementLine } from "../modules/finance/models/BankStatementLine";
 import { BankStatementUpload } from "../modules/finance/models/BankStatementUpload";
 import { FinanceChangeRequest } from "../modules/finance/models/FinanceChangeRequest";
 import { Audit } from "../modules/platform/models/Audit";
-import { applyStatementImport, setLineNotes } from "../modules/finance/services/BankStatementService";
+import { applyStatementImport, reviewStatement, setLineNotes } from "../modules/finance/services/BankStatementService";
+import { statementRequestLines } from "../modules/finance/services/BankStatementPendingService";
 import {
   requestChange,
   approveUndoRequest as approve,
@@ -77,6 +78,7 @@ describe("statement upload", () => {
       expect.arrayContaining(["ফাইল: june.csv", "সময়: 2026-06-01 থেকে 2026-06-02", "সারি: নতুন 2টি, আগের 0টি", "মোট জমা: ৳1,000", "মোট উত্তোলন: ৳50", "শুরুর ব্যালেন্স: ৳10,000", "শেষ ব্যালেন্স: ৳10,950"]),
     );
     expect(req.details.join()).not.toContain("সতর্কতা");
+    expect(JSON.parse(req.payload).warnings).toEqual([]);
   });
 
   it("approval writes exactly the stored file, once, on a double tap too", async () => {
@@ -138,19 +140,6 @@ describe("statement upload", () => {
     ).rejects.toThrow(/সরাসরি/);
   });
 
-  it("warns on a broken balance chain, a gap from the saved lines, and a file that changes nothing", async () => {
-    await applyStatementImport(FILE, "june.csv", principal);
-    const gap = await askUpload(csv("05/06/2026,05/06/2026,Deposit,,,100,99100"), "gap.csv");
-    expect(gap.details.join("\n")).toContain("শেষ সংরক্ষিত লাইনের");
-    const broken = await askUpload(csv("03/06/2026,,Deposit,,,100,11050", "04/06/2026,,Deposit,,,100,12000"), "broken.csv");
-    expect(broken.details.join("\n")).toContain("চলতি ব্যালেন্স");
-    expect(broken.details.join("\n")).not.toContain("শেষ সংরক্ষিত লাইনের");
-    const nothing = await askUpload(FILE, "june.csv");
-    expect(nothing.details.join("\n")).toContain("কিছুই বদলাবে না");
-    await approve(String(nothing._id), null, principal);
-    expect(await count()).toBe(2);
-  });
-
   it("approval takes no file from the client; only the Principal reads the stored lines", async () => {
     const id = String((await askUpload())._id);
     const other = csv("09/06/2026,09/06/2026,Forged,,,999999,999999");
@@ -171,6 +160,136 @@ describe("statement upload", () => {
     expect(plain(waiting.data?.bankStatementPendingUploadsPage)).toEqual({ total: 1, rows: [{ filename: "june.csv", requestId: id }] });
     await approve(id, null, principal);
     expect((await BankStatementLine.find().lean()).map((l) => l.particulars).sort()).toEqual(["Deposit", "Fee"]);
+  });
+});
+
+/** What the approval card shows for a waiting upload: the warnings as they stand now. */
+const warningsOf = async (requestId: string) =>
+  (await statementRequestLines(requestId, {}, principal)).warnings.map((w) => w.key);
+const codes = (keys: string[]) => [...new Set(keys.map((k) => k.split(":")[0]))].sort();
+const reviewCodes = async (file: string) => (await reviewStatement(file)).warnings.map((w) => w.code).sort();
+const save = (...rows: string[]) => applyStatementImport(csv(...rows), "saved.csv", principal);
+
+const JAN = ["05/01/2026,,Jan A,,,100,1100", "20/01/2026,,Jan B,,,100,1200"];
+const FEB = ["05/02/2026,,Feb A,,,100,1300", "20/02/2026,,Feb B,,,100,1400"];
+const MAR = ["05/03/2026,,Mar A,,,100,1500", "20/03/2026,,Mar B,,,100,1600"];
+
+describe("statement warnings, against the saved lines on both sides", () => {
+  it("an honest back-filled month gives no warning, nor does a later month or the rest of a part-saved day", async () => {
+    await save(...JAN, ...MAR);
+    expect(await reviewCodes(csv(...FEB))).toEqual([]);
+    // With the saved lines around it in the file too.
+    expect(await reviewCodes(csv(JAN[1], ...FEB, MAR[0]))).toEqual([]);
+    expect(await reviewCodes(csv("05/04/2026,,Apr,,,100,1700"))).toEqual([]);
+    expect(await reviewCodes(csv("20/03/2026,,Mar C,,,100,1700"))).toEqual([]);
+    expect(await reviewCodes(csv("05/12/2025,,Dec,,,100,1000"))).toEqual([]);
+  });
+
+  it("a day back-filled after its later lines is still read in balance order", async () => {
+    await save("10/01/2026,,Second,,,100,1200");
+    await save("10/01/2026,,First,,,100,1100");
+    expect(await reviewCodes(csv("11/01/2026,,Next day,,,100,1300"))).toEqual([]);
+  });
+
+  it("a backdated line whose balance fits the newest line is warned about", async () => {
+    await save(...JAN, ...MAR);
+    expect(await reviewCodes(csv("06/01/2026,,Forged,,,100,1700"))).toEqual(["AFTER", "BEFORE", "INSIDE"]);
+    // Before everything saved: only the line after it can be checked.
+    expect(await reviewCodes(csv("01/12/2025,,Forged,,,100,1700"))).toEqual(["AFTER"]);
+    const inside = (await reviewStatement(csv("06/01/2026,,Forged,,,100,1200"))).warnings;
+    expect(inside.map((w) => w.code)).toContain("INSIDE");
+    expect(inside[0]).toMatchObject({ from: "2026-01-06", to: "2026-01-06" });
+  });
+
+  it("warns on a future date, dates going backwards, a broken chain and a file that changes nothing", async () => {
+    expect(await reviewCodes(csv("05/06/2090,,Deposit,,,100,1100"))).toEqual(["FUTURE"]);
+    expect(await reviewCodes(csv("05/06/2026,,A,,,100,1100", "03/06/2026,,B,,,100,1200", "07/06/2026,,C,,,100,1300"))).toEqual(["BACKWARDS"]);
+    expect(await reviewCodes(csv("05/06/2026,,A,,,100,1100", "06/06/2026,,B,,,100,5000"))).toEqual(["CHAIN"]);
+    await save(...JAN);
+    expect(await reviewCodes(csv(...JAN))).toEqual(["NOTHING"]);
+  });
+
+  it("a newest-first file is turned round first", async () => {
+    await save(...JAN, ...MAR);
+    expect(await reviewCodes(csv(FEB[1], FEB[0]))).toEqual([]);
+    expect(await reviewCodes(csv(MAR[1], MAR[0], FEB[1], FEB[0]))).toEqual([]);
+  });
+
+  it("two files waiting together, the second forged: its new warning stops the approval until it was shown", async () => {
+    await save(...JAN);
+    const honest = String((await askUpload(csv(...FEB), "feb.csv"))._id);
+    const forged = String((await askUpload(csv("25/01/2026,,Forged,,,900,2100"), "forged.csv"))._id);
+    expect(await warningsOf(forged)).toEqual([]);
+    await approve(honest, null, principal);
+    const now = await warningsOf(forged);
+    expect(codes(now)).toEqual(["AFTER", "INSIDE"]);
+    // The card still showed none; so does an app that sends nothing.
+    await expect(approve(forged, null, principal, [])).rejects.toThrow(/নতুন সতর্কতা.*পরের সংরক্ষিত/);
+    await expect(approve(forged, null, principal)).rejects.toThrow(/নতুন সতর্কতা/);
+    expect(await statusOf(forged)).toBe("PENDING");
+    expect(await count()).toBe(4);
+    const m = "mutation($id: String!, $w: [String!]) { approveFinanceChangeRequest(requestId: $id, shownWarnings: $w) { status } }";
+    expect((await gql(m, principal, { id: forged, w: now })).errors).toBeUndefined();
+    expect(await count()).toBe(5);
+  });
+
+  it("an honest later month sent before an earlier one is approved does not go stale", async () => {
+    await save(...JAN);
+    const march = String((await askUpload(csv(...MAR), "mar.csv"))._id);
+    const feb = String((await askUpload(csv(...FEB), "feb.csv"))._id);
+    expect(codes(await warningsOf(march))).toEqual(["BEFORE"]);
+    await approve(feb, null, principal);
+    expect(await warningsOf(march)).toEqual([]);
+    await approve(march, null, principal, []);
+    expect(await count()).toBe(6);
+  });
+
+  it("the other order: the later month approved first, knowingly, then the earlier one is clean", async () => {
+    await save(...JAN);
+    const march = String((await askUpload(csv(...MAR), "mar.csv"))._id);
+    const feb = String((await askUpload(csv(...FEB), "feb.csv"))._id);
+    await approve(march, null, principal);
+    expect(await warningsOf(feb)).toEqual([]);
+    await approve(feb, null, principal);
+    expect(await count()).toBe(6);
+  });
+
+  it("the same file can be sent again after a refusal and after an approval", async () => {
+    await refuse(String((await askUpload())._id), "no", principal);
+    await approve(String((await askUpload())._id), null, principal);
+    const again = await askUpload();
+    expect(again.details.join()).toContain("কিছুই বদলাবে না");
+    await approve(String(again._id), null, principal);
+    expect(await count()).toBe(2);
+    expect(await BankStatementUpload.countDocuments()).toBe(1);
+  });
+
+  it("a cut-off with only some lines in is finished, and the audit counts the whole batch", async () => {
+    const id = String((await askUpload())._id);
+    const real = BankStatementLine.insertMany.bind(BankStatementLine) as (docs: unknown[]) => Promise<unknown>;
+    const spy = jest.spyOn(BankStatementLine, "insertMany").mockImplementationOnce((async (docs: unknown[]) => {
+      await real(docs.slice(0, 1));
+      throw new Error("disk full");
+    }) as never);
+    await expect(approve(id, null, principal)).rejects.toThrow("disk full");
+    spy.mockRestore();
+    expect(await count()).toBe(1);
+    expect(await statusOf(id)).toBe("APPROVED");
+    await approve(id, null, principal);
+    expect(await count()).toBe(2);
+    const audit = (await Audit.findOne({ eventKind: "BANK_STATEMENT_IMPORTED" }).lean())!;
+    expect(audit.meta).toMatchObject({ inserted: 2, duplicates: 0 });
+  });
+
+  it("every line of a long file can be read, 50 a page", async () => {
+    const rows = Array.from({ length: 120 }, (_, i) => `01/06/2026,,Line ${i + 1},,,10,${1000 + (i + 1) * 10}`);
+    const id = String((await askUpload(csv(...rows), "long.csv"))._id);
+    const q = "query($id: String!, $p: Int) { bankStatementRequestLines(requestId: $id, page: $p, pageSize: 500) { total pageSize rows { particulars } } }";
+    const page = async (p: number) => plain((await gql(q, principal, { id, p })).data?.bankStatementRequestLines);
+    const [first, last] = [await page(1), await page(3)];
+    expect([first.total, first.pageSize, first.rows.length, first.rows[0].particulars]).toEqual([120, 50, 50, "Line 1"]);
+    expect([last.rows.length, last.rows[19].particulars]).toEqual([20, "Line 120"]);
+    expect((await gql(q, office, { id, p: 1 })).errors).toBeDefined();
   });
 });
 
