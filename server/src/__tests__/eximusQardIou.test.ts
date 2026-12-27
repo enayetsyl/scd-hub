@@ -69,7 +69,8 @@ const IOU = [
 ].join("\n");
 
 let mongo: MongoMemoryServer;
-const actor = { userId: new mongoose.Types.ObjectId().toString(), role: "OFFICE" };
+// Applying an import is the Principal's (27 Dec 2026).
+const actor = { userId: new mongoose.Types.ObjectId().toString(), role: "PRINCIPAL" };
 
 beforeAll(async () => {
   mongo = await MongoMemoryServer.create();

@@ -27,6 +27,7 @@ import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
 import { useConfirm } from "../../state/ConfirmContext";
+import { useApprovalAsk } from "./ApprovalAsk";
 
 const MODES = ["BANK", "CASH"] as const;
 
@@ -49,6 +50,7 @@ function PostingLine(props: {
 }
 
 export default function SalaryLinkScreen(): React.ReactElement {
+  const ask = useApprovalAsk();
   const { can } = useAuth();
   const nav = useNavigation();
   const [year, setYear] = useState(() => Number(dateKey().slice(0, 4)));
@@ -71,12 +73,13 @@ export default function SalaryLinkScreen(): React.ReactElement {
   const months = q.data?.financeSalaryYear ?? [];
   const canWrite = can("finance_ledger:create");
 
-  async function run(fn: () => Promise<{ error?: unknown }>, message: string, lostMessage?: string): Promise<void> {
+  async function run(fn: () => Promise<{ error?: unknown; asked?: boolean }>, message: string, lostMessage?: string): Promise<void> {
     setError(null);
     setOk(null);
     setBusy(true);
     const res = await fn();
     setBusy(false);
+    if (res.asked) return; // the ask card has taken over
     if (res.error) {
       const error = res.error as NonNullable<Parameters<typeof friendlyError>[0]>;
       return setError(lostMessage && error.networkError ? lostMessage : friendlyError(error));
@@ -126,6 +129,7 @@ export default function SalaryLinkScreen(): React.ReactElement {
       <ScrollView contentContainerStyle={{ padding: space(4) }} keyboardShouldPersistTaps="handled">
         {ok ? <Notice message={ok} tone="ok" /> : null}
         {error ? <Notice message={error} tone="danger" /> : null}
+        {ask.card}
 
         <Card>
           <Body style={{ fontWeight: "700" }}>{STR.finSalTitle}</Body>
@@ -174,7 +178,10 @@ export default function SalaryLinkScreen(): React.ReactElement {
                       p={p}
                       busy={busy}
                       actionTitle={STR.finSalUnlink}
-                      onAction={canWrite ? () => run(() => unlink({ postingId: p.id }), STR.finSalUnlinkedOk) : null}
+                      onAction={canWrite ? () => run(async () => {
+                        const res = await unlink({ postingId: p.id });
+                        return ask.intercept(res.error, "SALARY_UNLINK", { postingId: p.id }) ? { error: undefined, asked: true } : res;
+                      }, STR.finSalUnlinkedOk) : null}
                     />
                   ))}
                 </View>

@@ -21,6 +21,8 @@ export interface IBudgetLine extends Document {
   monthlyOverrides?: Map<string, number> | Record<string, number> | null;
   note?: string | null;
   enteredByUserId: Types.ObjectId;
+  /** The last approved change request applied to this line. */
+  changeRequestId?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -34,6 +36,7 @@ const BudgetLineSchema = new Schema<IBudgetLine>(
     monthlyOverrides: { type: Map, of: Number, default: undefined },
     note: { type: String, default: null, trim: true },
     enteredByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    changeRequestId: { type: Schema.Types.ObjectId },
   },
   { timestamps: true },
 );

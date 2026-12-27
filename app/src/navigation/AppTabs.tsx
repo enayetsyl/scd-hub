@@ -430,6 +430,9 @@ import BankStatementScreen from "../screens/finance/BankStatementScreen";
 import OnlinePaymentsScreen from "../screens/finance/OnlinePaymentsScreen";
 import BudgetScreen from "../screens/finance/BudgetScreen";
 import FinanceDashboardScreen from "../screens/finance/FinanceDashboardScreen";
+import UndoRequestsScreen from "../screens/finance/UndoRequestsScreen";
+import MyRequestsScreen from "../screens/finance/MyRequestsScreen";
+import PastDatedScreen from "../screens/finance/PastDatedScreen";
 import HrHomeScreen from "../screens/hr/HrHomeScreen";
 import MyLeaveScreen from "../screens/hr/MyLeaveScreen";
 import MyRecordScreen from "../screens/hr/MyRecordScreen";
@@ -1719,6 +1722,9 @@ function FinanceNavigator(): React.ReactElement {
       <FinanceStack.Screen name="OnlinePayments" component={OnlinePaymentsScreen} options={{ title: STR.finOnlTitle }} />
       <FinanceStack.Screen name="Budget" component={BudgetScreen} options={{ title: STR.finBudgetTitle }} />
       <FinanceStack.Screen name="FinanceDashboard" component={FinanceDashboardScreen} options={{ title: STR.finDashboardTitle }} />
+      <FinanceStack.Screen name="UndoRequests" component={UndoRequestsScreen} options={{ title: STR.finUndoRequestsTitle }} />
+      <FinanceStack.Screen name="MyRequests" component={MyRequestsScreen} options={{ title: STR.finReqTitle }} />
+      <FinanceStack.Screen name="PastDated" component={PastDatedScreen} options={{ title: STR.finPastDatedTitle }} />
     </FinanceStack.Navigator>
   );
 }

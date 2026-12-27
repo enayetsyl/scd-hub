@@ -30,6 +30,8 @@ import { salaryMonth, salaryYear, linkSalaryPostings, unlinkSalaryPosting } from
 
 let mongo: MongoMemoryServer;
 const actor = { userId: new Types.ObjectId().toString(), role: "OFFICE" } as { userId: string; role: "OFFICE" } as never as { userId: string; role: string };
+// Changing money data is the Principal's (27 Dec 2026).
+const head = { userId: actor.userId, role: "PRINCIPAL" };
 const runIds: Record<string, string> = {};
 
 beforeAll(async () => {
@@ -114,7 +116,7 @@ describe("salary ↔ payroll run", () => {
     expect(await FinancePosting.countDocuments({ expenseHead: "SALARY", date: { $gte: new Date("2026-10-01") } })).toBe(2);
 
     // A reversed posting drops out and reopens the difference.
-    await reversePosting(String(i1._id), actor);
+    await reversePosting(String(i1._id), { ...actor, role: "PRINCIPAL" });
     const oct2 = await salaryMonth("2026-10");
     expect(oct2.linkedTotal).toBe(2500);
     expect(oct2.difference).toBe(1500);
@@ -165,12 +167,12 @@ describe("salary ↔ payroll run", () => {
     await expect(linkSalaryPostings(runIds["2026-08"], [String(other._id)], null, actor)).rejects.toThrow();
     await expect(linkSalaryPostings(runIds["2026-08"], ["not-an-id"], null, actor)).rejects.toThrow();
 
-    expect(await unlinkSalaryPosting(String(p._id), actor)).toBe(true);
-    expect(await unlinkSalaryPosting(String(p._id), actor)).toBe(false);
+    expect(await unlinkSalaryPosting(String(p._id), head)).toBe(true);
+    expect(await unlinkSalaryPosting(String(p._id), head)).toBe(false);
     expect(await linkSalaryPostings(runIds["2026-09"], [String(p._id)], null, actor)).toBe(1); // re-link elsewhere
     // a reversed posting cannot be linked
     const q = await salary("2026-10-02T00:00:00Z", 10);
-    await reversePosting(String(q._id), actor);
+    await reversePosting(String(q._id), { ...actor, role: "PRINCIPAL" });
     await expect(linkSalaryPostings(runIds["2026-10"], [String(q._id)], null, actor)).rejects.toThrow();
   });
 });

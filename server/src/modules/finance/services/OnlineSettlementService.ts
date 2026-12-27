@@ -52,6 +52,7 @@ import { monthRange } from "./BankStatementService";
 export { gatewayPattern, DEFAULT_GATEWAY_PATTERN };
 import { writeAudit } from "../../platform/services/AuditService";
 import { pageOf, type Page, type PageArgs } from "../../../lib/paging";
+import { assertPrincipalForChange } from "./undoGuard";
 
 /** BEFORE_STATEMENTS: dated before the first uploaded statement line (− 5 days) or ONLINE_SETTLE_FROM — nothing to match against, so not "pending". */
 export type OnlineState = "PENDING" | "SETTLED" | "SETTLED_MANUAL" | "BEFORE_STATEMENTS";
@@ -148,6 +149,16 @@ async function holdsByReceipt(): Promise<Map<string, LineHold>> {
     }
   }
   return m;
+}
+
+/** How a receipt is settled now: by hand, by which bank line (with whom), or "none". */
+export async function onlineHoldState(postingId: string): Promise<string> {
+  const [hand, line] = await Promise.all([
+    OnlineManualSettlement.findOne({ postingId: oid(postingId) }).select("_id"),
+    BankStatementLine.findOne({ onlineReceiptIds: oid(postingId) }).select("_id onlineReceiptIds"),
+  ]);
+  if (!hand && !line) return "none";
+  return [hand ? String(hand._id) : "", line ? String(line._id) : "", ...(line?.onlineReceiptIds ?? []).map(String).sort()].join("|");
 }
 
 export interface OnlineReceiptRow {
@@ -563,6 +574,7 @@ export async function settleOnlineManual(postingId: string, note: string, actor:
  * WHOLE bank line (the line's receipts stand or fall together — the credit no longer adds up otherwise).
  */
 export async function unsettleOnline(postingId: string, note: string | null | undefined, actor: FinanceActor): Promise<number> {
+  assertPrincipalForChange(actor);
   if (!postingId || !isValidObjectId(postingId)) throw new FinanceError("পোস্টিং বৈধ নয় — invalid posting id");
   let released = 0;
   const man = await OnlineManualSettlement.deleteOne({ postingId: oid(postingId) });
@@ -706,6 +718,7 @@ export async function monthSettleBatches(month?: string | null): Promise<MonthSe
 
 /** Undo a month settle as a whole: its receipts go back to BEFORE_STATEMENTS / PENDING. Audited. Returns how many. */
 export async function undoOnlineMonthSettle(batchId: string, actor: FinanceActor): Promise<number> {
+  assertPrincipalForChange(actor);
   if (!batchId || !isValidObjectId(batchId)) throw new FinanceError("ব্যাচ বৈধ নয় — invalid batch id");
   const res = await OnlineManualSettlement.deleteMany({ batchId: oid(batchId) });
   const n = res.deletedCount ?? 0;

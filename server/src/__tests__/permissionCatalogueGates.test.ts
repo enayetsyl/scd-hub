@@ -125,6 +125,9 @@ const ROLE_CHECK_BASELINE: Record<string, number> = {
   // refused on every support-profile resolver WHATEVER is stored — a target-protection guard, so a
   // stale or mistaken grant can never leak a child's profile. The only role check in the feature.
   "modules/support-profile/services/supportAccess.ts": 1,
+  // Undo of saved money (owner 27 Dec 2026): only the Principal reverses, whatever switches are stored
+  // (undoGuard.ts). This one refuses a Principal filing a request to themselves.
+  "modules/finance/services/FinanceChangeRequestService.ts": 1,
   "middleware/authz.ts": 6,
   "modules/attendance/services/AttendanceReminderService.ts": 1,
   "modules/foundation/services/ImpersonationService.ts": 2,

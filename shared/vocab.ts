@@ -1715,6 +1715,9 @@ export const NOTIFICATION_KINDS = [
   // RF-2 (owner 25 Nov 2026): a reviewer asks to change a gold (Principal-approved) plan/question, and the
   // Principal's decision comes back. One kind, both directions; tap -> the Review tab.
   "REVIEW_GOLD_CHANGE",
+  // Money changes (owner 27 Dec 2026): only the Principal changes saved money; the ask and the answer.
+  "FINANCE_CHANGE_REQUEST",
+  "FINANCE_CHANGE_DECIDED",
   // EF-1 (D-#1690, owner 28 Nov 2026): the seat plan of an exam day is published -> invigilators, support
   // teachers and the guardians of seated children. Tap -> teacher: my exam duty; guardian: the child's routine.
   "EXAM_SEAT_PLAN_PUBLISHED",
@@ -1834,6 +1837,8 @@ export const NOTIFICATION_KIND_LABELS_BN: Record<NotificationKind, string> = {
   AS_WEEK_PENDING_REMINDER: "অ্যাসাইনমেন্ট সপ্তাহ নিশ্চিত করা বাকি",
   REVIEW_DAILY_STATS: "আজকের পর্যালোচনার হিসাব",
   REVIEW_GOLD_CHANGE: "চূড়ান্তের পরিবর্তন",
+  FINANCE_CHANGE_REQUEST: "হিসাবে পরিবর্তনের অনুরোধ",
+  FINANCE_CHANGE_DECIDED: "পরিবর্তনের অনুরোধের উত্তর",
   EXAM_SEAT_PLAN_PUBLISHED: "পরীক্ষার কক্ষ ও আসন",
   EXAM_SEAT_PLAN_COMMENT: "আসন পরিকল্পনায় মন্তব্য",
   EXAM_PAPER_REVIEW_SUBMITTED: "প্রশ্নপত্রের রিভিউ জমা",
@@ -1946,6 +1951,8 @@ export const NOTIFICATION_KIND_LABELS_EN: Record<NotificationKind, string> = {
   AS_WEEK_PENDING_REMINDER: "Assignment week not confirmed",
   REVIEW_DAILY_STATS: "Today's review statistics",
   REVIEW_GOLD_CHANGE: "Change to a finalised item",
+  FINANCE_CHANGE_REQUEST: "Request to change money data",
+  FINANCE_CHANGE_DECIDED: "Answer to a change request",
   EXAM_SEAT_PLAN_PUBLISHED: "Exam room and seat",
   EXAM_SEAT_PLAN_COMMENT: "Comment on an exam seat plan",
   EXAM_PAPER_REVIEW_SUBMITTED: "Exam paper review submitted",
@@ -3697,6 +3704,48 @@ export const LEDGER_KIND_LABELS_EN: Record<LedgerKind, string> = {
 
 /** The 3 finance movement modes (FIN-1 §4; REQ §3). DISTINCT from the HR
  *  PAYMENT_METHODS enum (salary disbursement) — finance uses its own namespaced set. */
+/** What a money change request can be about (owner 27 Dec 2026). POSTING / QARD = undo of a saved row. */
+export const FINANCE_CHANGE_KINDS = [
+  "POSTING",
+  "QARD",
+  "QARD_ADJUSTMENT",
+  "OPENING_BALANCE",
+  "EXIMUS_IMPORT",
+  "SALARY_UNLINK",
+  "ONLINE_UNSETTLE",
+  "ONLINE_MONTH_UNDO",
+  "BUDGET_CHANGE",
+  "FEE_SUPPORT_CHANGE",
+] as const;
+export type FinanceChangeKind = (typeof FINANCE_CHANGE_KINDS)[number];
+export const FINANCE_CHANGE_KIND_LABELS_BN: Record<FinanceChangeKind, string> = {
+  POSTING: "খাতার এন্ট্রি বাতিল",
+  QARD: "ধার/IOU এন্ট্রি বাতিল",
+  QARD_ADJUSTMENT: "ধার/IOU বিয়োগ সমন্বয়",
+  OPENING_BALANCE: "শুরুর ব্যালেন্স",
+  EXIMUS_IMPORT: "Eximus আমদানি",
+  SALARY_UNLINK: "বেতনের এন্ট্রি আলাদা করা",
+  ONLINE_UNSETTLE: "ব্যাংক-মিল তুলে নেওয়া",
+  ONLINE_MONTH_UNDO: "মাসের হাতে মেলানো ফেরানো",
+  BUDGET_CHANGE: "বাজেট বদল",
+  FEE_SUPPORT_CHANGE: "ফি সহায়তা বদল",
+};
+export const FINANCE_CHANGE_KIND_LABELS_EN: Record<FinanceChangeKind, string> = {
+  POSTING: "Undo a daily-book entry",
+  QARD: "Undo a Qard/IOU entry",
+  QARD_ADJUSTMENT: "Qard/IOU minus adjustment",
+  OPENING_BALANCE: "Opening balance",
+  EXIMUS_IMPORT: "Eximus import",
+  SALARY_UNLINK: "Unlink a salary entry",
+  ONLINE_UNSETTLE: "Undo a bank match",
+  ONLINE_MONTH_UNDO: "Undo a month's hand settle",
+  BUDGET_CHANGE: "Budget change",
+  FEE_SUPPORT_CHANGE: "Fee support change",
+};
+/** The server's answer to anybody but the Principal; the app matches it to offer "ask the Principal". */
+export const FINANCE_NEEDS_APPROVAL_BN =
+  "এই পরিবর্তনের জন্য প্রধান শিক্ষকের অনুমতি লাগে — অ্যাপ আপডেট করে অনুরোধ পাঠান, অথবা প্রধান শিক্ষককে জানান";
+
 export const FINANCE_PAYMENT_MODES = ["CASH", "BANK", "ONLINE"] as const;
 export type FinancePaymentMode = (typeof FINANCE_PAYMENT_MODES)[number];
 export const FINANCE_PAYMENT_MODE_LABELS_BN: Record<FinancePaymentMode, string> = {

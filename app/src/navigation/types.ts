@@ -835,6 +835,9 @@ export type FinanceStackParamList = {
   OnlinePayments: undefined;
   Budget: undefined;
   FinanceDashboard: undefined;
+  UndoRequests: undefined;
+  MyRequests: undefined;
+  PastDated: undefined;
 };
 
 export type AdminStackParamList = {

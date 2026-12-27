@@ -6,6 +6,7 @@
  *
  * Identity/operational plane; NO corpus path (ADR-005).
  */
+import { Types } from "mongoose";
 import {
   FINANCE_EXPENSE_HEADS,
   FINANCE_INCOME_HEADS,
@@ -31,6 +32,7 @@ import {
   type HeadVariance,
 } from "../budgetMath";
 import { writeAudit } from "../../platform/services/AuditService";
+import { assertPrincipalForChange } from "./undoGuard";
 
 const EXPENSE_SET = new Set<string>(FINANCE_EXPENSE_HEADS);
 const INCOME_SET = new Set<string>(FINANCE_INCOME_HEADS);
@@ -55,9 +57,7 @@ function snapshot(line: IBudgetLine) {
   return { annualAmount: line.annualAmount, monthlyOverrides: overridesToObject(line.monthlyOverrides), note: line.note ?? null };
 }
 
-/** Set (upsert) a budget line for (year, head). Validates head ∈ the kind's enum; audited
- *  prior+new (the budget's history, D-#101 pattern). */
-export async function setBudgetLine(input: SetBudgetLineInput, actor: FinanceActor): Promise<IBudgetLine> {
+export function assertValidBudget(input: SetBudgetLineInput): void {
   if (!KIND_SET.has(input.kind)) throw new FinanceError(`অজানা বাজেট ধরন: ${input.kind}`);
   if (isPassThroughHead(input.head)) throw new FinanceError("যাকাত পাস-থ্রু — স্কুলের বাজেটে ধরা হয় না");
   const validHead = input.kind === "EXPENSE" ? EXPENSE_SET.has(input.head) : INCOME_SET.has(input.head);
@@ -68,16 +68,35 @@ export async function setBudgetLine(input: SetBudgetLineInput, actor: FinanceAct
       if (!Number.isFinite(v)) throw new FinanceError("মাসিক ওভাররাইড বৈধ নয়");
     }
   }
+}
+
+/** What a line holds now (compared when a change to it is approved). */
+export async function budgetState(academicYearId: string, head: string): Promise<string> {
+  const line = await BudgetLine.findOne({ academicYearId, head });
+  return line ? JSON.stringify({ kind: line.kind, ...snapshot(line) }) : "none";
+}
+
+/** Set (upsert) a budget line for (year, head). Validates head ∈ the kind's enum; audited
+ *  prior+new (the budget's history, D-#101 pattern). Changing an existing line is the Principal's. */
+export async function setBudgetLine(
+  input: SetBudgetLineInput,
+  actor: FinanceActor,
+  approved: { changeRequestId?: Types.ObjectId } = {},
+): Promise<IBudgetLine> {
+  assertValidBudget(input);
 
   const existing = await BudgetLine.findOne({ academicYearId: input.academicYearId, head: input.head });
   const prior = existing ? snapshot(existing) : null;
+  if (existing) assertPrincipalForChange(actor);
 
   let line: IBudgetLine;
   if (existing) {
     existing.kind = input.kind;
     existing.annualAmount = input.annualAmount;
-    existing.monthlyOverrides = input.monthlyOverrides ?? undefined;
+    // None sent (the app sends none) keeps the monthly amounts; an empty set clears them.
+    if (input.monthlyOverrides) existing.monthlyOverrides = input.monthlyOverrides;
     existing.note = input.note ?? null;
+    if (approved.changeRequestId) existing.changeRequestId = approved.changeRequestId;
     line = await existing.save();
   } else {
     line = await BudgetLine.create({

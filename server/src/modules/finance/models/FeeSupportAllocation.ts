@@ -32,6 +32,8 @@ export interface IFeeSupportAllocation extends Document {
   status: string;
   note?: string | null;
   enteredByUserId: Types.ObjectId;
+  /** The approved change request that wrote this row (one row per request). */
+  changeRequestId?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -55,6 +57,7 @@ const FeeSupportAllocationSchema = new Schema<IFeeSupportAllocation>(
     status: { type: String, required: true, enum: FEE_SUPPORT_ALLOCATION_STATUSES as unknown as string[], default: "ACTIVE" },
     note: { type: String, default: null, trim: true },
     enteredByUserId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    changeRequestId: { type: Schema.Types.ObjectId },
   },
   { timestamps: true },
 );
@@ -62,6 +65,8 @@ const FeeSupportAllocationSchema = new Schema<IFeeSupportAllocation>(
 // Active-allocation resolution keys off (student, effectiveDate, createdAt).
 FeeSupportAllocationSchema.index({ studentId: 1, effectiveDate: -1, createdAt: -1 });
 FeeSupportAllocationSchema.index({ providerId: 1 });
+
+FeeSupportAllocationSchema.index({ changeRequestId: 1 }, { unique: true, partialFilterExpression: { changeRequestId: { $type: "objectId" } }, name: "one_row_per_change_request" });
 
 export const FeeSupportAllocation = model<IFeeSupportAllocation>(
   "FeeSupportAllocation",

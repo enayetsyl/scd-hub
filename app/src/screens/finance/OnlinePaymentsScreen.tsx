@@ -31,6 +31,7 @@ import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
 import { useConfirm } from "../../state/ConfirmContext";
+import { useApprovalAsk } from "./ApprovalAsk";
 
 const STATE_LABEL: Record<OnlineStateT, () => string> = {
   PENDING: () => STR.finOnlPending,
@@ -41,6 +42,7 @@ const STATE_LABEL: Record<OnlineStateT, () => string> = {
 const STATE_TONE: Record<OnlineStateT, "danger" | "ok" | "info" | "muted"> = { PENDING: "danger", SETTLED: "ok", SETTLED_MANUAL: "info", BEFORE_STATEMENTS: "muted" };
 
 export default function OnlinePaymentsScreen(): React.ReactElement {
+  const ask = useApprovalAsk();
   const { can } = useAuth();
   const canWrite = can("reconciliation:create");
 
@@ -118,7 +120,10 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
     setError(null);
     const res = await runUndoMonth({ batchId });
     setBusy(false);
-    if (res.error) return setError(friendlyError(res.error));
+    if (res.error) {
+      if (ask.intercept(res.error, "ONLINE_MONTH_UNDO", { batchId })) return;
+      return setError(friendlyError(res.error));
+    }
     setOk(`${STR.finOnlMonthUndoDone} ${res.data?.undoOnlineMonthSettle ?? 0}`);
     reload();
   }
@@ -141,6 +146,7 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
       <ScrollView contentContainerStyle={{ padding: space(4) }} keyboardShouldPersistTaps="handled">
         {ok ? <Notice message={ok} tone="ok" /> : null}
         {error ? <Notice message={error} tone="danger" /> : null}
+        {ask.card}
 
         <Card>
           <Body style={{ fontWeight: "700" }}>{STR.finOnlNotInBank}</Body>
@@ -231,6 +237,7 @@ export default function OnlinePaymentsScreen(): React.ReactElement {
                 reload();
               }}
               onError={setError}
+              intercept={ask.intercept}
             />
           ))
         )}
@@ -247,6 +254,7 @@ function ReceiptCard({
   selected,
   onToggleSelect,
   onChanged,
+  intercept,
   onError,
 }: {
   row: OnlineReceiptT;
@@ -255,6 +263,7 @@ function ReceiptCard({
   selected: boolean;
   onToggleSelect: () => void;
   onChanged: () => void;
+  intercept: ReturnType<typeof useApprovalAsk>["intercept"];
   onError: (m: string | null) => void;
 }): React.ReactElement {
   const [open, setOpen] = useState(false);
@@ -299,7 +308,8 @@ function ReceiptCard({
               <Button title={STR.finOnlSettleManual} disabled={busy || note.trim() === ""} onPress={() => run(settle({ postingId: row.postingId, note }))} />
             </>
           ) : (
-            <Button title={STR.finOnlUnsettle} variant="ghost" disabled={busy} onPress={() => run(unsettle({ postingId: row.postingId }))} />
+            <Button title={STR.finOnlUnsettle} variant="ghost" disabled={busy} onPress={() => run(unsettle({ postingId: row.postingId }).then((res) =>
+              intercept(res.error, "ONLINE_UNSETTLE", { postingId: row.postingId }) ? { error: undefined } : res))} />
           )}
         </View>
       ) : null}

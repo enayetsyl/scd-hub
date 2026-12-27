@@ -36,6 +36,7 @@ import { renderTemplate } from "../../templates/services/MessageTemplateService"
 import { emitFinanceFeeDue } from "../../notifications/services/emitters";
 import { writeAudit } from "../../platform/services/AuditService";
 import { personName } from "../../../lib/personName";
+import { assertPrincipalForChange } from "./undoGuard";
 
 const FEE_HEAD_SET = new Set<string>(FINANCE_STUDENT_FEE_HEADS);
 const COVERAGE_TYPE_SET = new Set<string>(FEE_COVERAGE_TYPES);
@@ -91,11 +92,7 @@ function assertCoverage(coverage: CoverageItem[]): void {
   }
 }
 
-/** Declare (append) a fee-support allocation. A change is a NEW dated row (D-#226). */
-export async function setFeeSupportAllocation(
-  input: SetAllocationInput,
-  actor: FinanceActor,
-): Promise<IFeeSupportAllocation> {
+export async function assertValidAllocation(input: SetAllocationInput): Promise<void> {
   if (!(input.effectiveDate instanceof Date) || Number.isNaN(input.effectiveDate.getTime())) {
     throw new FinanceError("কার্যকর তারিখ বৈধ নয়");
   }
@@ -104,6 +101,17 @@ export async function setFeeSupportAllocation(
   if (!Types.ObjectId.isValid(input.providerId)) throw new FinanceError("প্রদানকারী পাওয়া যায়নি");
   const provider = await FeeProvider.findById(input.providerId).lean();
   if (!provider) throw new FinanceError("প্রদানকারী পাওয়া যায়নি");
+}
+
+/** Declare (append) a fee-support allocation. A change is a NEW dated row (D-#226), and the Principal's:
+ *  anything after a student's first allocation replaces what they get. */
+export async function setFeeSupportAllocation(
+  input: SetAllocationInput,
+  actor: FinanceActor,
+  approved: { enteredByUserId?: string; changeRequestId?: unknown } = {},
+): Promise<IFeeSupportAllocation> {
+  await assertValidAllocation(input);
+  if (await FeeSupportAllocation.exists({ studentId: input.studentId })) assertPrincipalForChange(actor);
 
   const row = await FeeSupportAllocation.create({
     studentId: input.studentId,
@@ -113,7 +121,8 @@ export async function setFeeSupportAllocation(
     endDate: input.endDate ?? null,
     status: input.status === "ENDED" ? "ENDED" : "ACTIVE",
     note: input.note ?? null,
-    enteredByUserId: actor.userId,
+    enteredByUserId: approved.enteredByUserId ?? actor.userId,
+    ...(approved.changeRequestId ? { changeRequestId: approved.changeRequestId } : {}),
   });
 
   await writeAudit({

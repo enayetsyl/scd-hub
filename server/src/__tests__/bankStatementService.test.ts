@@ -205,7 +205,7 @@ describe("range edges, atomic claim, reversal", () => {
     const p = await bankPosting("2026-06-10", 1500);
     await applyStatementImport(csv("10/06/2026,,Dep,,,1500,2500"), "a.csv", ACTOR);
     expect((await BankStatementLine.findOne())!.matchStatus).toBe("AUTO");
-    await reversePosting(String(p._id), ACTOR);
+    await reversePosting(String(p._id), { ...ACTOR, role: "PRINCIPAL" });
     const line = (await BankStatementLine.findOne())!;
     expect(line.matchStatus).toBe("UNMATCHED");
     expect(line.statusRank).toBe(0);
@@ -222,7 +222,7 @@ describe("range edges, atomic claim, reversal", () => {
     await applyStatementImport(csv("10/06/2026,,Dep,,,500,1500", "10/06/2026,,Other,,,50,1550"), "a.csv", ACTOR);
     const multi = (await BankStatementLine.findOne({ credit: 500 }))!;
     expect(multi.matchedPostingIds).toHaveLength(2);
-    await reversePosting(String(p1._id), ACTOR);
+    await reversePosting(String(p1._id), { ...ACTOR, role: "PRINCIPAL" });
     expect((await BankStatementLine.findOne({ credit: 500 }))!.matchStatus).toBe("UNMATCHED");
     expect((await BankStatementLine.findOne({ credit: 500 }))!.matchedPostingIds).toHaveLength(0);
     expect((await BankStatementLine.findOne({ credit: 50 }))!.matchStatus).toBe("AUTO");
