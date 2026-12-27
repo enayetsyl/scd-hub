@@ -27,7 +27,10 @@ export const isAfterToday = (day: string, today: string): boolean => day > today
 /** The fields that belong to ONE entry — everything a save must clear. Date, kind and ledger stay. */
 export interface EntryFields {
   studentId: string;
-  feeLines: { head: string | null; amount: string }[];
+  /** Who is paying, for a student with fee support. */
+  payer: string | null;
+  /** null = not touched yet: the form shows what the fee plan gives. */
+  feeLines: FeeFormLine[] | null;
   incomeHead: string | null;
   expenseHead: string | null;
   toLedger: string | null;
@@ -37,7 +40,8 @@ export interface EntryFields {
 }
 export const emptyEntry = (): EntryFields => ({
   studentId: "",
-  feeLines: [{ head: null, amount: "" }],
+  payer: null,
+  feeLines: null,
   incomeHead: null,
   expenseHead: null,
   toLedger: null,
@@ -64,7 +68,7 @@ export function makeSubmitLock(): (save: () => Promise<void>) => Promise<void> {
  * The typed fee lines as they will be sent. A wholly empty row is skipped; a row with only one of
  * head and amount is refused, so typed money is never dropped without a word.
  */
-export function readFeeLines(rows: EntryFields["feeLines"]): {
+export function readFeeLines(rows: readonly { head: string | null; amount: string }[]): {
   lines: { head: string; amount: number }[];
   total: number;
   problem: "NO_HEAD" | "NO_AMOUNT" | "BAD_AMOUNT" | null;
@@ -161,4 +165,102 @@ export function readFeePlan(
     else heads.push({ head: r.head, active: true, amount });
   }
   return { heads, problem };
+}
+
+// ---------------------------------------------------------------------------
+// Daily Entry — the fee lines of one receipt
+// ---------------------------------------------------------------------------
+
+export interface FeeHeadDue {
+  head: string;
+  amount: number;
+  fundPart: number;
+  guardianPart: number;
+}
+
+export interface FeeFormLine {
+  head: string | null;
+  amount: string;
+  /** What the plan sets for this payer; null = a line added by hand. */
+  set: number | null;
+  /** The other payer's part of the same head; 0 without fee support. */
+  other: number;
+}
+
+export const handFeeLine = (): FeeFormLine => ({ head: null, amount: "", set: null, other: 0 });
+
+/** The plan's lines as filled in. A supported student has none until the payer is chosen. */
+export function fillFeeLines(heads: readonly FeeHeadDue[], payer: string | null, supported: boolean): FeeFormLine[] {
+  if (supported && !payer) return [];
+  return heads.flatMap((h) => {
+    const part = !supported ? h.amount : payer === "FUND" ? h.fundPart : h.guardianPart;
+    const other = !supported ? 0 : payer === "FUND" ? h.guardianPart : h.fundPart;
+    return part > 0 ? [{ head: h.head, amount: String(part), set: part, other }] : [];
+  });
+}
+
+/** A filled amount that differs from the plan's. An empty box is "not paid", not a change. */
+export function feeAmountChanged(line: FeeFormLine): boolean {
+  if (line.set === null) return false;
+  const amount = parseAmount(line.amount);
+  return amount !== null && !Number.isNaN(amount) && amount !== line.set;
+}
+
+/** Would filling the lines again lose something the user did? */
+export function feeLinesTouched(lines: readonly FeeFormLine[] | null): boolean {
+  return (lines ?? []).some((l) => l.set === null || parseAmount(l.amount) !== l.set);
+}
+
+export type FeeFormProblem = "WHO_PAYS" | "NO_HEAD" | "NO_AMOUNT" | "BAD_AMOUNT" | "DUPLICATE" | "NOT_COVERED" | "NOTHING";
+
+/** What to send. A plan line left empty or 0 is dropped; a hand line follows readFeeLines. */
+export function readFeeForm(
+  form: readonly FeeFormLine[],
+  opts: { supported: boolean; payer: string | null; coverage: readonly { head: string }[] },
+): { lines: { head: string; amount: number }[]; total: number; problem: FeeFormProblem | null } {
+  const lines: { head: string; amount: number }[] = [];
+  let problem: FeeFormProblem | null = opts.supported && !opts.payer ? "WHO_PAYS" : null;
+  for (const row of form) {
+    if (row.set === null) {
+      const read = readFeeLines([row]);
+      problem ??= read.problem;
+      lines.push(...read.lines);
+      continue;
+    }
+    const amount = parseAmount(row.amount);
+    if (Number.isNaN(amount)) problem ??= "BAD_AMOUNT";
+    else if (amount && row.head) lines.push({ head: row.head, amount });
+  }
+  if (new Set(lines.map((l) => l.head)).size !== lines.length) problem ??= "DUPLICATE";
+  if (opts.supported && opts.payer === "FUND" && lines.some((l) => !opts.coverage.some((c) => c.head === l.head))) {
+    problem ??= "NOT_COVERED";
+  }
+  if (lines.length === 0) problem ??= "NOTHING";
+  return { lines, total: lines.reduce((sum, l) => sum + l.amount, 0), problem };
+}
+
+export interface PastFeePosting {
+  id: string;
+  date: string;
+  payer?: string | null;
+  reversesPostingId: string | null;
+  feeLines: readonly { head: string; amount: number }[] | null;
+}
+
+/**
+ * Money already saved for one of these heads in the month of `date`. Undone entries do not count,
+ * and the guardian's and the fund's parts of a head are two different payments.
+ */
+export function feePaidBefore(
+  history: readonly PastFeePosting[],
+  entry: { date: string; heads: readonly string[]; payer: string | null },
+): { head: string; amount: number; date: string }[] {
+  const undone = new Set(history.map((p) => p.reversesPostingId));
+  const month = entry.date.slice(0, 7);
+  return history
+    .filter((p) => !p.reversesPostingId && !undone.has(p.id) && p.date.slice(0, 7) === month)
+    .filter((p) => !p.payer || !entry.payer || p.payer === entry.payer)
+    .flatMap((p) =>
+      (p.feeLines ?? []).filter((l) => entry.heads.includes(l.head)).map((l) => ({ head: l.head, amount: l.amount, date: p.date.slice(0, 10) })),
+    );
 }

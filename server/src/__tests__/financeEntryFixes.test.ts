@@ -252,7 +252,7 @@ describe("amount boxes", () => {
 
 describe("Daily Entry after a save", () => {
   it("every field of the entry is cleared (date, kind and ledger are not part of it)", () => {
-    expect(form.emptyEntry()).toEqual({ studentId: "", feeLines: [{ head: null, amount: "" }], incomeHead: null, expenseHead: null, toLedger: null, salaryBase: "", amount: "", note: "" });
+    expect(form.emptyEntry()).toEqual({ studentId: "", payer: null, feeLines: null, incomeHead: null, expenseHead: null, toLedger: null, salaryBase: "", amount: "", note: "" });
     const s = screen("DailyEntryScreen.tsx");
     expect(s).toContain("setEntry(emptyEntry())");
     expect(s).toContain("lock(onSubmit)");
