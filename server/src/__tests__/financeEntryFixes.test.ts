@@ -224,7 +224,10 @@ const form = require("../../../app/src/lib/financeInput") as {
   makeSubmitLock: () => (save: () => Promise<void>) => Promise<void>;
   latinDigits: (text: string) => string;
   makeKeyKeeper: () => { keyFor: (f: unknown) => string; saved: () => void };
-  readFeeLines: (rows: Array<{ head: string | null; amount: string }>) => { problem: string | null };
+  readFeeForm: (
+    rows: Array<{ head: string | null; amount: string; set: number | null; other: number }>,
+    opts: { supported: boolean; payer: string | null; coverage: { head: string }[] },
+  ) => { lines: { head: string; amount: number }[]; total: number; problem: string | null };
 };
 const screen = (name: string) => readFileSync(path.join(__dirname, "../../../app/src/screens/finance", name), "utf8");
 
@@ -252,7 +255,7 @@ describe("amount boxes", () => {
 
 describe("Daily Entry after a save", () => {
   it("every field of the entry is cleared (date, kind and ledger are not part of it)", () => {
-    expect(form.emptyEntry()).toEqual({ studentId: "", feeLines: [{ head: null, amount: "" }], incomeHead: null, expenseHead: null, toLedger: null, salaryBase: "", amount: "", note: "" });
+    expect(form.emptyEntry()).toEqual({ studentId: "", payer: null, byHand: false, feeLines: null, incomeHead: null, expenseHead: null, toLedger: null, salaryBase: "", amount: "", note: "" });
     const s = screen("DailyEntryScreen.tsx");
     expect(s).toContain("setEntry(emptyEntry())");
     expect(s).toContain("lock(onSubmit)");
@@ -447,15 +450,13 @@ describe("day in and out after an undo", () => {
 });
 
 describe("no typed money is dropped", () => {
-  it("a half-filled fee line is refused; an empty one is skipped", () => {
-    expect(form.readFeeLines([{ head: "TUITION", amount: "৫০০" }, { head: null, amount: "" }])).toEqual({
-      lines: [{ head: "TUITION", amount: 500 }],
-      total: 500,
-      problem: null,
-    });
-    expect(form.readFeeLines([{ head: null, amount: "500" }]).problem).toBe("NO_HEAD");
-    expect(form.readFeeLines([{ head: "TUITION", amount: " " }]).problem).toBe("NO_AMOUNT");
-    expect(form.readFeeLines([{ head: "TUITION", amount: "5o" }]).problem).toBe("BAD_AMOUNT");
+  it("a fee amount without a head is refused; an empty or unreadable one is never sent", () => {
+    const line = (head: string | null, amount: string) => ({ head, amount, set: null, other: 0 });
+    const read = (rows: ReturnType<typeof line>[]) => form.readFeeForm(rows, { supported: false, payer: null, coverage: [] });
+    expect(read([line("TUITION", "৫০০"), line(null, "")])).toEqual({ lines: [{ head: "TUITION", amount: 500 }], total: 500, problem: null });
+    expect(read([line(null, "500")]).problem).toBe("NO_HEAD");
+    expect(read([line("TUITION", " ")]).problem).toBe("NOTHING");
+    expect(read([line("TUITION", "5o")]).problem).toBe("BAD_AMOUNT");
   });
 
   it("a salary base that differs from the amount is refused", async () => {
@@ -500,7 +501,7 @@ describe("student search and the undo question", () => {
     for (const name of ["DayEntries.tsx", "QardDayEntries.tsx"]) {
       expect(screen(name)).toContain("cancelLabel: STR.finUndoKeep");
       expect(screen(name)).toContain("confirmLabel: STR.finUndoYes");
-      expect(screen(name)).toMatch(/money\(isReversal \? -/);
+      expect(screen(name)).toMatch(/[mM]oney\(isReversal \? -/);
     }
   });
 });

@@ -18,6 +18,7 @@ import "../modules/finance/resolvers/onlineSettlement";
 import "../modules/finance/resolvers/qardIou";
 import "../modules/finance/resolvers/budget";
 import "../modules/finance/resolvers/feeSupport";
+import "../modules/finance/resolvers/studentFeePlan";
 import "../modules/finance/resolvers/bankStatement";
 import { setLineIgnored, setManualMatch, setLineNotes, autoMatchRange } from "../modules/finance/services/BankStatementService";
 import { AcademicYear } from "../modules/foundation/models/AcademicYear";
@@ -29,6 +30,8 @@ import { FinanceChangeRequest, type FinanceChangeTarget } from "../modules/finan
 import { LedgerOpeningBalance } from "../modules/finance/models/LedgerOpeningBalance";
 import { BudgetLine } from "../modules/finance/models/BudgetLine";
 import { FeeSupportAllocation } from "../modules/finance/models/FeeSupportAllocation";
+import { StudentFeePlan } from "../modules/finance/models/StudentFeePlan";
+import { setStudentFeePlan } from "../modules/finance/services/StudentFeePlanService";
 import { FinanceImportBatch } from "../modules/finance/models/FinanceImportBatch";
 import { SalaryPostingLink } from "../modules/finance/models/SalaryPostingLink";
 import { OnlineManualSettlement } from "../modules/finance/models/OnlineManualSettlement";
@@ -78,7 +81,7 @@ beforeAll(async () => {
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());
   await Promise.all(
-    [FinancePosting, QardIouEntry, FinanceChangeRequest, LedgerOpeningBalance, BudgetLine, FeeSupportAllocation, FinanceImportBatch, SalaryPostingLink, OnlineManualSettlement]
+    [FinancePosting, QardIouEntry, FinanceChangeRequest, LedgerOpeningBalance, BudgetLine, FeeSupportAllocation, FinanceImportBatch, SalaryPostingLink, OnlineManualSettlement, StudentFeePlan]
       .map((m) => m.init()),
   );
 });
@@ -272,7 +275,7 @@ const PATHS: Array<[FinanceChangeTarget, () => Promise<Path>]> = [
     const provider = await createFeeProvider({ name: "Syn Fund" });
     const payload = { studentId: String(studentId), providerId: String(provider._id), coverage: [{ head: "TUITION", type: "FULL" }], effectiveDate: "2026-12-01" };
     const set = (who: typeof office) => setFeeSupportAllocation({ ...payload, effectiveDate: d(payload.effectiveDate) }, who);
-    await set(office); // the first declaration needs no approval
+    await set(principal); // every declaration, the first included, is the Principal's
     return {
       payload,
       direct: () => set(office),
@@ -280,6 +283,19 @@ const PATHS: Array<[FinanceChangeTarget, () => Promise<Path>]> = [
       before: 1,
       after: 2,
       move: () => set(principal),
+    };
+  }],
+  ["FEE_PLAN_CHANGE", async () => {
+    const studentId = new Types.ObjectId();
+    await Student.collection.insertOne({ _id: studentId, schoolId: "SYN-1", name: "Syn One", active: true });
+    const payload = { studentId: String(studentId), heads: [{ head: "TUITION", active: true, amount: 3000 }] };
+    return {
+      payload,
+      direct: () => setStudentFeePlan(payload, office),
+      look: () => StudentFeePlan.countDocuments(),
+      before: 0,
+      after: 1,
+      move: () => setStudentFeePlan(payload, principal),
     };
   }],
 ];
@@ -368,7 +384,7 @@ const loaded = {
   additionalTemplates: ["PRINCIPAL"],
   grantedPermissions: [
     "finance_ledger:settings", "finance_ledger:create", "finance_ledger:reverse", "qard:create",
-    "reconciliation:create", "budget:edit", "fee_support:edit",
+    "reconciliation:create", "budget:edit", "fee_support:edit", "finance_ledger:fee_plan",
   ],
 };
 
@@ -385,6 +401,7 @@ const DIRECT: Partial<Record<FinanceChangeTarget, string>> = {
   BANK_MATCH_CHANGE: "mutation($lineId: String!, $postingIds: [String!]!) { setBankStatementMatch(lineId: $lineId, postingIds: $postingIds) { id } }",
   BUDGET_CHANGE: "mutation($academicYearId: String!, $head: String!, $kind: String!, $annualAmount: Float!) { setBudgetLine(academicYearId: $academicYearId, head: $head, kind: $kind, annualAmount: $annualAmount) { id } }",
   FEE_SUPPORT_CHANGE: "mutation($studentId: String!, $providerId: String!, $coverage: [FinanceCoverageItemInput!]!, $effectiveDate: String!) { setFeeSupportAllocation(studentId: $studentId, providerId: $providerId, coverage: $coverage, effectiveDate: $effectiveDate) { id } }",
+  FEE_PLAN_CHANGE: "mutation($studentId: String!, $heads: [FinanceFeePlanHeadInput!]!) { setStudentFeePlan(studentId: $studentId, heads: $heads) { id } }",
 };
 
 describe("the direct mutations, over GraphQL", () => {
@@ -574,9 +591,20 @@ describe("the approval card shows every field asked for", () => {
   it("fee support: what the student has now and every field asked for", async () => {
     const f = await path("FEE_SUPPORT_CHANGE");
     const other = await createFeeProvider({ name: "Syn Trust" });
-    has(await lines("FEE_SUPPORT_CHANGE", { ...f.payload, providerId: String(other._id), coverage: [{ head: "TUITION", type: "AMOUNT", amount: 300 }], endDate: "2027-06-30", status: "ENDED", note: "moved" }), [
+    has(await lines("FEE_SUPPORT_CHANGE", { ...f.payload, providerId: String(other._id), coverage: [{ head: "TUITION", type: "AMOUNT", amount: 300 }], endDate: "2027-06-30", status: "ACTIVE", note: "moved" }), [
       "শিক্ষার্থী: ", "SYN-1", "প্রদানকারী: Syn Fund → Syn Trust", "খাত: ", "৳300", "কার্যকর তারিখ: 2026-12-01 → 2026-12-01", "শেষ তারিখ: নেই → 2027-06-30", "অবস্থা: ", "নোট: নেই → moved",
     ]);
+  });
+});
+
+describe("fee support card", () => {
+  it("shows as present the row in force on the asked day, not one scheduled for later", async () => {
+    const f = await path("FEE_SUPPORT_CHANGE");
+    const { studentId, providerId } = f.payload as { studentId: string; providerId: string };
+    await setFeeSupportAllocation({ studentId, providerId, coverage: [{ head: "TUITION", type: "HALF" }], effectiveDate: d("2027-03-01") }, principal);
+    const text = await requestChange({ targetKind: "FEE_SUPPORT_CHANGE", payload: { ...f.payload, note: "typo" }, reason: "correction" }, office);
+    expect(text.details).toContain("খাত: টিউশন সম্পূর্ণ → টিউশন সম্পূর্ণ");
+    expect(text.details).toContain("কার্যকর তারিখ: 2026-12-01 → 2026-12-01");
   });
 });
 

@@ -173,16 +173,6 @@ export async function seedFin() {
   }
   const provider = await createFeeProvider({ name: "Example Zakat Fund", nameBn: "উদাহরণ যাকাত তহবিল", contact: "01900000001" });
   const supported = base.students.c5[0].toString();
-  await setFeeSupportAllocation(
-    {
-      studentId: supported,
-      providerId: provider._id.toString(),
-      coverage: [{ head: "TUITION", type: "FULL" }],
-      effectiveDate: new Date("2026-01-01"),
-      status: "ACTIVE",
-    },
-    office,
-  );
   const postings = [
     { date: day("2026-11-02"), kind: "FEE_COLLECTION", mode: "CASH", studentId: supported, feeLines: [{ head: "TUITION", amount: 1500 }], note: "উদাহরণ: নভেম্বরের টিউশন" },
     { date: day("2026-11-02"), kind: "OTHER_INCOME", mode: "CASH", incomeHead: "SADAKA", amount: 5000, note: "উদাহরণ: সাদাকা" },
@@ -192,6 +182,17 @@ export async function seedFin() {
     { date: day("2026-11-05"), kind: "OTHER_INCOME", mode: "ONLINE", incomeHead: "BOOKS_STATIONERIES", amount: 2400, note: "উদাহরণ: বই বিক্রি" },
   ];
   for (const p of postings) await recordPosting(p, office);
+  // Declared after the sample entries: an entry without a payer is refused while support is in force.
+  await setFeeSupportAllocation(
+    {
+      studentId: supported,
+      providerId: provider._id.toString(),
+      coverage: [{ head: "TUITION", type: "FULL" }],
+      effectiveDate: new Date("2026-01-01"),
+      status: "ACTIVE",
+    },
+    { userId: principal, role: "PRINCIPAL" },
+  );
   await recordProviderReceipt({ providerId: provider._id.toString(), amount: 1000, date: day("2026-11-05"), mode: "BANK", note: "উদাহরণ" }, office);
 
   const family = await setParty({ name: "Example Family", nameBn: "উদাহরণ পরিবার", kind: "INDIVIDUAL", contact: "01900000002" }, office);

@@ -71,7 +71,7 @@ Only SELF actions sit outside the equality. They are on for everyone.
 | `observation:review` | any | `classroom_observation:review`, `free_mixing_review:review` | |
 | `observation:read` | any | `classroom_observation:view` | |
 | `observation:manage` | any | `classroom_observation:assign`, `classroom_observation:edit`, `classroom_observation:publish`, `classroom_observation:schedule`, `classroom_observation:settings`, `classroom_observation:view_reports`, `free_mixing_review:view_all` | `view_reports` rating fields were primary-role P/O |
-| `finance:manage` | any | `finance_ledger:view`, `finance_ledger:create`, `finance_ledger:reverse`, `finance_ledger:request_undo`, `finance_ledger:settings`, `finance_ledger:remind`, `finance_reports:view`, `budget:view`, `budget:edit`, `fee_support:view`, `fee_support:edit`, `fee_support:create`, `qard:view`, `qard:create`, `qard:edit`, `reconciliation:view`, `reconciliation:create` | |
+| `finance:manage` | any | `finance_ledger:view`, `finance_ledger:create`, `finance_ledger:reverse`, `finance_ledger:request_undo`, `finance_ledger:fee_plan`, `finance_ledger:settings`, `finance_ledger:remind`, `finance_reports:view`, `budget:view`, `budget:edit`, `fee_support:view`, `fee_support:edit`, `fee_support:create`, `qard:view`, `qard:create`, `qard:edit`, `reconciliation:view`, `reconciliation:create` | |
 | `report:release` | admin template | `monthly_report:view_all`, `monthly_report:create`, `monthly_report:export`, `monthly_report:release` | today: report:release ∧ isAdminStaff. A teacher holding report:release had nothing. |
 | `report:release` | any (TEACHER context) | — | |
 | `book:read` | any | `book_production:view` | |
