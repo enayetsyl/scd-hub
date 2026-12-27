@@ -32,6 +32,20 @@ stale() {   # stale <marker> <pathspec...>: true when HEAD differs from the mark
   local rc=0; git diff --quiet "$rev" HEAD -- "$@" || rc=$?
   [ "$rc" -ne 0 ]   # 0 = unchanged (fresh); 1 = changed; anything else (a git error) also counts as stale
 }
+# One build at a time on this VM (27 Dec 2026): prod and dev deploys started together, two server builds ran side by
+# side (each can take up to the 6 GB cap below) and the VM hung for 29 minutes. The second deploy now waits BEFORE it
+# touches its checkout. Every env uses the same lock file. The lock is held until the script ends (a rollback builds
+# again) and the kernel frees it even after a kill. While it is held, the file names the env that is building; other
+# heavy jobs on the VM can test it with `flock -n -s`.
+BUILD_LOCK="${SCD_DEPLOY_LOCK:-/tmp/scdhub-deploy-build.lock}"
+take_build_lock() {
+  exec 8>>"$BUILD_LOCK"
+  if ! flock -n 8; then
+    say "another deploy is running ($(cat "$BUILD_LOCK" 2>/dev/null || true)) — waiting up to 30 min for $BUILD_LOCK"
+    flock -w "${SCD_DEPLOY_LOCK_WAIT:-1800}" 8 || { say "the other deploy did not finish in time — nothing was changed; run this deploy again"; exit 1; }
+  fi
+  echo "$ENV pid $$ $(date '+%F %T')" > "$BUILD_LOCK"
+}
 build() {
   # The server's `tsc --build` needs more than Node's default heap on a smaller machine: Node
   # sizes it from RAM, so the 24 GB VM gets ~4 GB but an 8 GB host gets ~2 GB, and the build
@@ -149,6 +163,7 @@ healthy() {
   return 1
 }
 
+take_build_lock
 cd "$DIR"
 PREV="$(git rev-parse HEAD)"
 say "previous=$PREV"
