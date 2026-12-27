@@ -5,7 +5,7 @@
  * came from + the Eximus receipt no, or ignore it. View = reconciliation:view; upload /
  * match = reconciliation:create (re-gated server-side).
  */
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ScrollView, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { useQuery, useMutation } from "urql";
@@ -19,6 +19,9 @@ import {
   SET_BANK_STATEMENT_MATCH,
   UPDATE_BANK_STATEMENT_LINE,
   IGNORE_BANK_STATEMENT_LINE,
+  BANK_STATEMENT_PENDING_UPLOADS_QUERY,
+  BANK_STATEMENT_PENDING_NOTES_QUERY,
+  type BankStatementPendingT,
   type BankStatementLineT,
   type BankStatementPreviewT,
   type BankMatchStatusT,
@@ -28,7 +31,7 @@ import { UploadDropZone } from "../../components/UploadDropZone";
 import { Pager } from "../../components/Pager";
 import { usePageState, PAGE_SIZE } from "../../lib/paging";
 import { dateKey } from "../../lib/dates";
-import { STR, money } from "../../lib/labels";
+import { STR, isoDateLabel, money } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
@@ -65,8 +68,10 @@ const STATUS_TONE: Record<BankMatchStatusT, "danger" | "ok" | "info" | "muted"> 
 };
 
 export default function BankStatementScreen(): React.ReactElement {
-  const { can } = useAuth();
+  const { can, role } = useAuth();
   const canWrite = can("reconciliation:create");
+  // Only the Principal's upload is applied at once; everybody else's waits (the server enforces it).
+  const isPrincipal = role === "PRINCIPAL";
 
   const [month, setMonth] = useState(() => dateKey().slice(0, 7));
   const [status, setStatus] = useState<BankMatchStatusT | "">("");
@@ -87,6 +92,20 @@ export default function BankStatementScreen(): React.ReactElement {
   });
   const lines = linesQ.data?.bankStatementLinesPage?.rows ?? [];
   const summary = summaryQ.data?.bankStatementSummary;
+  const [uploadsQ, refetchUploads] = useQuery({
+    query: BANK_STATEMENT_PENDING_UPLOADS_QUERY,
+    variables: { page: 1, pageSize: PAGE_SIZE },
+    requestPolicy: "cache-and-network",
+  });
+  const waiting = uploadsQ.data?.bankStatementPendingUploadsPage;
+  const lineIds = lines.map((l) => l.id);
+  const [notesQ, refetchNotes] = useQuery({
+    query: BANK_STATEMENT_PENDING_NOTES_QUERY,
+    variables: { lineIds },
+    pause: lineIds.length === 0,
+    requestPolicy: "cache-and-network",
+  });
+  const notesWaiting = new Map((notesQ.data?.bankStatementPendingNotes ?? []).map((p) => [p.targetId, p]));
 
   const [, runPreview] = useMutation(PREVIEW_BANK_STATEMENT_IMPORT);
   const [, runImport] = useMutation(IMPORT_BANK_STATEMENT);
@@ -100,7 +119,15 @@ export default function BankStatementScreen(): React.ReactElement {
   const [ok, setOk] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
 
+  const askUpload = useApprovalAsk(() => {
+    setFileBase64(null);
+    setPreview(null);
+    setFileName("");
+    refetchUploads({ requestPolicy: "network-only" });
+  });
+
   function reload(): void {
+    refetchNotes({ requestPolicy: "network-only" });
     refetchLines({ requestPolicy: "network-only" });
     refetchSummary({ requestPolicy: "network-only" });
   }
@@ -140,6 +167,7 @@ export default function BankStatementScreen(): React.ReactElement {
 
   async function onImport(): Promise<void> {
     if (!fileBase64) return;
+    if (!isPrincipal) return askUpload.open("BANK_STATEMENT_IMPORT", { fileBase64, filename: fileName });
     setBusy(true);
     setError(null);
     const res = await runImport({ fileBase64, filename: fileName });
@@ -184,9 +212,21 @@ export default function BankStatementScreen(): React.ReactElement {
                 <Row label={STR.finBankStmtWouldMatch} value={String(preview.wouldAutoMatch)} />
                 <Row label={STR.finBankStmtDebit} value={money(preview.totalDebit)} />
                 <Row label={STR.finBankStmtCredit} value={money(preview.totalCredit)} />
-                <Button title={STR.finBankStmtImport} onPress={onImport} loading={busy} disabled={busy || preview.newRows === 0} />
+                <Button title={isPrincipal ? STR.finBankStmtImport : STR.finSendForApproval} onPress={onImport} loading={busy} disabled={busy || preview.newRows === 0} />
               </View>
             ) : null}
+          </Card>
+        ) : null}
+
+        {waiting && waiting.total > 0 ? (
+          <Card>
+            <Body style={{ fontWeight: "700" }}>{`${STR.finBankStmtPendingTitle} (${waiting.total})`}</Body>
+            {waiting.rows.map((p) => (
+              <View key={p.requestId} style={{ marginTop: space(2) }}>
+                <Body>{p.filename ?? ""}</Body>
+                <Muted>{pendingBy(p)}</Muted>
+              </View>
+            ))}
           </Card>
         ) : null}
 
@@ -222,6 +262,8 @@ export default function BankStatementScreen(): React.ReactElement {
               key={l.id}
               line={l}
               canWrite={canWrite}
+              isPrincipal={isPrincipal}
+              pending={notesWaiting.get(l.id) ?? null}
               open={openId === l.id}
               onToggle={() => setOpenId(openId === l.id ? null : l.id)}
               onChanged={reload}
@@ -231,13 +273,20 @@ export default function BankStatementScreen(): React.ReactElement {
         )}
         <Pager page={page} pageSize={PAGE_SIZE} total={linesQ.data?.bankStatementLinesPage?.total ?? 0} onPage={setPage} />
       </ScrollView>
+      {askUpload.card}
     </Screen>
   );
 }
 
+/** "Waiting for the Principal · who · when". */
+const pendingBy = (p: BankStatementPendingT): string =>
+  [STR.finUndoWaiting, p.requestedByName, isoDateLabel(p.createdAt)].filter(Boolean).join(" · ");
+
 function LineCard({
   line,
   canWrite,
+  isPrincipal,
+  pending,
   open,
   onToggle,
   onChanged,
@@ -245,6 +294,8 @@ function LineCard({
 }: {
   line: BankStatementLineT;
   canWrite: boolean;
+  isPrincipal: boolean;
+  pending: BankStatementPendingT | null;
   open: boolean;
   onToggle: () => void;
   onChanged: () => void;
@@ -258,7 +309,30 @@ function LineCard({
   const [, setMatch] = useMutation(SET_BANK_STATEMENT_MATCH);
   const [, updateLine] = useMutation(UPDATE_BANK_STATEMENT_LINE);
   const [, ignoreLine] = useMutation(IGNORE_BANK_STATEMENT_LINE);
-  const ask = useApprovalAsk();
+  // After a request is sent the fields show what is really saved again.
+  const showSaved = (): void => {
+    setClaimedBy(line.claimedBy ?? "");
+    setEximusNo(line.eximusReceiptNo ?? "");
+    setNote(line.note ?? "");
+  };
+  useEffect(showSaved, [line.claimedBy, line.eximusReceiptNo, line.note]);
+  const ask = useApprovalAsk(() => {
+    showSaved();
+    onChanged();
+  });
+  // Only what was edited is sent: a field somebody else filled meanwhile is not cleared by this save.
+  const edited: { claimedBy?: string; eximusReceiptNo?: string; note?: string } = {};
+  if (claimedBy.trim() !== (line.claimedBy ?? "")) edited.claimedBy = claimedBy;
+  if (eximusNo.trim() !== (line.eximusReceiptNo ?? "")) edited.eximusReceiptNo = eximusNo;
+  if (note.trim() !== (line.note ?? "")) edited.note = note;
+  // Changing or clearing a filled claimant or receipt no is the Principal's (the server enforces it).
+  const needsApproval =
+    !isPrincipal && ((edited.claimedBy !== undefined && !!line.claimedBy) || (edited.eximusReceiptNo !== undefined && !!line.eximusReceiptNo));
+  const saveNotes = (): void => {
+    const change = { lineId: line.id, ...edited };
+    if (needsApproval) return ask.open("BANK_LINE_NOTES", change);
+    void run(updateLine(change), { kind: "BANK_LINE_NOTES", payload: change });
+  };
   const [candQ] = useQuery({
     query: BANK_STATEMENT_CANDIDATES_QUERY,
     variables: { lineId: line.id },
@@ -293,6 +367,7 @@ function LineCard({
         {line.claimedBy ? <Muted>{`${STR.finBankStmtClaimedBy}: ${line.claimedBy}`}</Muted> : null}
         {line.matchedPostingIds.length > 0 ? <Muted>{`${line.matchedPostingIds.length} ${STR.finBankStmtMatched}`}</Muted> : null}
         <Muted>{`${STR.finBankStmtBalance}: ${money(line.balance)}`}</Muted>
+        {pending ? <Muted>{`${STR.finBankStmtNotesPending} · ${pendingBy(pending)}`}</Muted> : null}
 
         {open && canWrite ? (
           <View style={{ marginTop: space(2) }}>
@@ -301,10 +376,10 @@ function LineCard({
             <Field label={STR.finBankStmtEximusNo} value={eximusNo} onChangeText={setEximusNo} />
             <Field label={STR.finNote} value={note} onChangeText={setNote} multiline />
             <Button
-              title={STR.finBankStmtSaveNotes}
+              title={needsApproval ? STR.finSendForApproval : STR.finBankStmtSaveNotes}
               variant="secondary"
-              disabled={busy}
-              onPress={() => run(updateLine({ lineId: line.id, claimedBy, eximusReceiptNo: eximusNo, note }))}
+              disabled={busy || Object.keys(edited).length === 0 || (needsApproval && !!pending)}
+              onPress={saveNotes}
             />
             {line.matchStatus !== "IGNORED" ? (
               <View style={{ marginTop: space(2) }}>

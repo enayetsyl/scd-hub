@@ -22,9 +22,11 @@ interface Pending {
 
 type ServerError = { graphQLErrors?: ReadonlyArray<{ message: string }> } | undefined;
 
-export function useApprovalAsk(): {
+export function useApprovalAsk(onSent?: () => void): {
   /** True when the error was "needs the Principal" and the card is now showing. */
   intercept: (error: ServerError, kind: string, payload: object) => boolean;
+  /** Show the card straight away, when the screen already knows this needs the Principal. */
+  open: (kind: string, payload: object) => void;
   card: React.ReactElement | null;
 } {
   const toast = useToast();
@@ -51,12 +53,17 @@ export function useApprovalAsk(): {
     if (res.error) return setError(friendlyError(res.error));
     close();
     toast.show(STR.finUndoAsked, "ok");
+    onSent?.();
+  }
+
+  function open(kind: string, payload: object): void {
+    setPending({ kind, payload });
+    setError(null);
   }
 
   function intercept(err: ServerError, kind: string, payload: object): boolean {
     if (!err?.graphQLErrors?.some((e) => e.message === FINANCE_NEEDS_APPROVAL_BN)) return false;
-    setPending({ kind, payload });
-    setError(null);
+    open(kind, payload);
     return true;
   }
 
@@ -81,7 +88,7 @@ export function useApprovalAsk(): {
     </Modal>
   ) : null;
 
-  return { intercept, card };
+  return { intercept, open, card };
 }
 
 const useStyles = makeStyles((colors) => ({

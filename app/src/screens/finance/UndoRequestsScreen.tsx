@@ -23,6 +23,7 @@ import {
   qardIouTypeLabel,
 } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
+import { StatementRequestLines } from "./StatementRequestLines";
 import { space } from "../../theme/tokens";
 import { useConfirm } from "../../state/ConfirmContext";
 import { useToast } from "../../state/ToastContext";
@@ -106,6 +107,7 @@ export default function UndoRequestsScreen(): React.ReactElement {
                 {r.requestedByName ? <Body>{`${STR.finUndoAskedBy}: ${r.requestedByName}`}</Body> : null}
                 <Body>{`${isUndo(r) ? STR.finUndoReason : STR.finChangeReason}: ${r.request.reason}`}</Body>
                 {r.reversed ? <Muted>{STR.finReversedMark}</Muted> : null}
+                {r.request.targetKind === "BANK_STATEMENT_IMPORT" ? <StatementRequestLines requestId={id} /> : null}
                 <View style={{ marginTop: space(2), gap: space(2) }}>
                   <Field label={STR.finUndoDecisionNote} value={notes[id] ?? ""} onChangeText={(t) => setNotes((n) => ({ ...n, [id]: t }))} />
                   <Button title={STR.finUndoApprove} onPress={() => void decide(r, true)} loading={busyId === id} disabled={busyId !== null} />
