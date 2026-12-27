@@ -143,11 +143,24 @@ FileLineRef.implement({
     isNew: t.exposeBoolean("isNew"),
   }),
 });
+const WarningRef = builder.objectRef<StatementRequestLines["warnings"][number]>("BankStatementWarning");
+WarningRef.implement({
+  description: "Something to read before allowing an upload. from/to are line dates (SKIPPED: from = number of rows).",
+  fields: (t) => ({
+    key: t.exposeString("key"),
+    code: t.exposeString("code"),
+    from: t.string({ nullable: true, resolve: (r) => r.from }),
+    to: t.string({ nullable: true, resolve: (r) => r.to }),
+  }),
+});
 const FileLinesRef = builder.objectRef<StatementRequestLines>("BankStatementRequestLines");
 FileLinesRef.implement({
   fields: (t) => ({
     total: t.exposeInt("total"),
+    page: t.exposeInt("page"),
+    pageSize: t.exposeInt("pageSize"),
     rows: t.field({ type: [FileLineRef], resolve: (r) => r.rows }),
+    warnings: t.field({ type: [WarningRef], resolve: (r) => r.warnings }),
   }),
 });
 
@@ -176,10 +189,10 @@ builder.queryField("bankStatementPendingNotes", (t) =>
 builder.queryField("bankStatementRequestLines", (t) =>
   t.field({
     type: FileLinesRef,
-    description: "The first 50 lines (new ones first) of the stored file of an upload request. PRINCIPAL only.",
+    description: "The lines (new ones first, paged, 50 at most) of the stored file of an upload request, with the warnings as they stand now. PRINCIPAL only.",
     authScopes: { hasPermission: "finance_ledger:reverse" },
-    args: { requestId: t.arg.string({ required: true }) },
-    resolve: (_root, args, ctx) => statementRequestLines(args.requestId, actorOf(ctx)),
+    args: { requestId: t.arg.string({ required: true }), page: t.arg.int({ required: false }), pageSize: t.arg.int({ required: false }) },
+    resolve: (_root, args, ctx) => statementRequestLines(args.requestId, { page: args.page, pageSize: args.pageSize }, actorOf(ctx)),
   }),
 );
 

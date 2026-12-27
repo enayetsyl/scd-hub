@@ -61,6 +61,8 @@ import {
   setManualMatch,
   applyStatementImport,
   reviewStatement,
+  warningKey,
+  warningTextBn,
   noteChanges,
   notesNeedPrincipal,
   notesState,
@@ -94,6 +96,9 @@ export interface ChangeHandler {
   /** True when an apply of this request left rows behind (it must then be finished, not reopened). */
   partlyApplied?(payload: any, req: IFinanceChangeRequest): Promise<boolean>;
   apply(payload: any, req: IFinanceChangeRequest, actor: FinanceActor): Promise<string>;
+  /** Run before an approval is taken: throws when something new must be read first. `shown` = the warning
+   *  keys the approver's card showed (null: an app that sends none). */
+  confirm?(payload: any, req: IFinanceChangeRequest, shown: string[] | null): Promise<void>;
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
@@ -773,14 +778,9 @@ const bankStatementImport: ChangeHandler = {
       // The same file sent twice at once: the other send stored it.
       if ((err as { code?: number }).code !== 11000) throw err;
     }
-    const warnings = [
-      r.balanceAddsUp ? "" : "সতর্কতা: ফাইলের ভেতরের চলতি ব্যালেন্স যোগ-বিয়োগে মেলে না",
-      r.continuesFromSaved ? "" : "সতর্কতা: নতুন লাইনগুলো শেষ সংরক্ষিত লাইনের ব্যালেন্স থেকে শুরু হয়নি",
-      r.newRows ? "" : "সতর্কতা: ফাইলটি কিছুই বদলাবে না — কোনো নতুন লাইন নেই",
-      r.skippedRows ? `সতর্কতা: ${r.skippedRows}টি সারি পড়া যায়নি` : "",
-    ].filter(Boolean);
+    const warnings = r.warnings.map((w) => `সতর্কতা (পাঠানোর সময়): ${warningTextBn(w)}`);
     return {
-      payload: { sha256, filename },
+      payload: { sha256, filename, warnings: r.warnings.map(warningKey) },
       targetId: sha256,
       summary: `ব্যাংক স্টেটমেন্ট আপলোড · ${filename} · ${r.fromDate} থেকে ${r.toDate} · নতুন ${r.newRows}টি`,
       amount: null,
@@ -797,6 +797,15 @@ const bankStatementImport: ChangeHandler = {
     };
   },
   state: statementState,
+  async confirm(p, req, shown) {
+    // A changed set of new lines is for the stale check, not for a warning.
+    if ((await statementState(p)) !== req.snapshot) return;
+    const seen = new Set(shown ?? (p.warnings as string[] | undefined) ?? []);
+    const added = (await reviewStatement(await storedStatement(p.sha256))).warnings.filter((w) => !seen.has(warningKey(w)));
+    if (added.length) {
+      throw new FinanceError(`নতুন সতর্কতা দেখা দিয়েছে: ${added.map(warningTextBn).join("; ")}। দেখে নিন, তারপরও চাইলে আবার অনুমতি দিন।`);
+    }
+  },
   async applied(req, p) {
     return (await BankStatementUpload.exists({ sha256: p.sha256, appliedRequestIds: req._id })) ? String(req._id) : null;
   },

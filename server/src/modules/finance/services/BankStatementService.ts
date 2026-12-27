@@ -30,6 +30,7 @@ import { isOnlineBridge, isGatewayLine } from "../onlineSettleMatch";
 import { assertPrincipalForChange, STALE_REQUEST } from "./undoGuard";
 import { writeAudit } from "../../platform/services/AuditService";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
+import { dhakaDayKey } from "../../../lib/dhakaDay";
 
 const DAY_MS = 86_400_000;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -159,42 +160,175 @@ export async function previewStatementImport(fileBase64: string, filename: strin
   };
 }
 
-/** How many of a file's lines the approval card's viewer shows. */
-export const REVIEW_LINES_MAX = 50;
+/** Lines on one page of the approval card's viewer. */
+export const REVIEW_PAGE_SIZE = 50;
 
 const cents = (n: number) => Math.round(n * 100);
-const movement = (l: ParsedStatementLine) => cents(l.credit) - cents(l.debit);
+const movement = (l: { debit: number; credit: number }) => cents(l.credit) - cents(l.debit);
+/** The balance the bank held before this line. */
+const openingCents = (l: { debit: number; credit: number; balance: number }) => cents(l.balance) - movement(l);
+
+export type StatementWarningCode = "CHAIN" | "BEFORE" | "AFTER" | "INSIDE" | "BACKWARDS" | "FUTURE" | "NOTHING" | "SKIPPED";
+
+export interface StatementWarning {
+  code: StatementWarningCode;
+  /** YYYY-MM-DD of the first and last line concerned (SKIPPED: `from` is the number of rows). */
+  from: string | null;
+  to: string | null;
+}
+
+/** What a shown warning is remembered and compared by. */
+export const warningKey = (w: StatementWarning): string => `${w.code}:${w.from ?? ""}:${w.to ?? ""}`;
+
+const WARNING_BN: Record<StatementWarningCode, string> = {
+  CHAIN: "ফাইলের ভেতরে ব্যালেন্সের হিসাব মেলে না",
+  BEFORE: "আগের সংরক্ষিত লাইনের ব্যালেন্সের সাথে মেলে না",
+  AFTER: "পরের সংরক্ষিত লাইনের ব্যালেন্সের সাথে মেলে না",
+  INSIDE: "আগেই সংরক্ষিত সময়ের ভেতরে নতুন লাইন ঢুকছে",
+  BACKWARDS: "ফাইলে তারিখ আগে-পিছে আছে",
+  FUTURE: "আজকের পরের তারিখ আছে",
+  NOTHING: "ফাইলটি কিছুই বদলাবে না — কোনো নতুন লাইন নেই",
+  SKIPPED: "কিছু সারি পড়া যায়নি",
+};
+
+export function warningTextBn(w: StatementWarning): string {
+  if (w.code === "SKIPPED") return `${w.from}টি সারি পড়া যায়নি`;
+  const dates = !w.from ? "" : w.from === w.to ? ` (${w.from})` : ` (${w.from} থেকে ${w.to})`;
+  return `${WARNING_BN[w.code]}${dates}`;
+}
+
+function spanWarning(code: StatementWarningCode, lines: ReadonlyArray<{ txnDate: Date }>): StatementWarning {
+  const keys = lines.map((l) => dateKeyOf(l.txnDate)).sort();
+  return { code, from: keys[0], to: keys[keys.length - 1] };
+}
+
+type SavedLine = Pick<IBankStatementLine, "txnDate" | "instrumentNo" | "debit" | "credit" | "balance" | "occurrence" | "rowNo" | "importedAt">;
+
+/**
+ * The saved lines from the last saved day before `from` to the first saved day after `to`, in the bank's
+ * order. Inside a day the running balance decides (upload order says nothing once a day was back-filled).
+ */
+async function savedTimeline(from: Date, to: Date): Promise<SavedLine[]> {
+  const [before, after] = await Promise.all([
+    BankStatementLine.findOne({ txnDate: { $lt: from } }).sort({ txnDate: -1 }).select("txnDate"),
+    BankStatementLine.findOne({ txnDate: { $gt: to } }).sort({ txnDate: 1 }).select("txnDate"),
+  ]);
+  const rows = await BankStatementLine.find({ txnDate: { $gte: before?.txnDate ?? from, $lte: after?.txnDate ?? to } })
+    .sort({ txnDate: 1, importedAt: 1, rowNo: 1 })
+    .select("txnDate instrumentNo debit credit balance occurrence rowNo importedAt")
+    .lean<SavedLine[]>();
+  const out: SavedLine[] = [];
+  for (let i = 0; i < rows.length; ) {
+    let j = i;
+    while (j < rows.length && rows[j].txnDate.getTime() === rows[i].txnDate.getTime()) j++;
+    const day = rows.slice(i, j);
+    while (day.length) {
+      const last = out[out.length - 1];
+      let k = last ? day.findIndex((l) => openingCents(l) === cents(last.balance)) : -1;
+      // No line follows on: start with one that no other line of the day leads to.
+      if (k < 0) k = day.findIndex((l) => !day.some((o) => o !== l && cents(o.balance) === openingCents(l)));
+      out.push(...day.splice(Math.max(k, 0), 1));
+    }
+    i = j;
+  }
+  return out;
+}
+
+/**
+ * Each run of new lines against the saved line just before it and just after it. `lines` is the file
+ * in date order. An honest back-filled period fits both sides and gives nothing.
+ */
+async function neighbourWarnings(lines: ReadonlyArray<ParsedStatementLine>, fresh: ReadonlySet<ParsedStatementLine>): Promise<StatementWarning[]> {
+  const added = lines.filter((l) => fresh.has(l));
+  if (added.length === 0) return [];
+  const saved = await savedTimeline(added[0].txnDate, added[added.length - 1].txnDate);
+  const twinAt = new Map(saved.map((l, i) => [statementLineKey({ ...l, occurrence: l.occurrence ?? 0 }), i]));
+  const twins = lines.map((l) => (fresh.has(l) ? undefined : twinAt.get(statementLineKey(l))));
+
+  // A slot s is the gap before saved[s]. The dates bound it, and so do the file's own saved lines around the new one.
+  const runs: Array<{ lo: number; hi: number; lines: ParsedStatementLine[] }> = [];
+  const nextTwins: Array<number | undefined> = [];
+  for (let i = lines.length - 1; i >= 0; i--) nextTwins[i] = twins[i + 1] ?? nextTwins[i + 1];
+  // Both lists are in date order: how many saved lines are dated before / up to the line in hand.
+  let before = 0;
+  let upTo = 0;
+  let prevTwin: number | undefined;
+  lines.forEach((l, i) => {
+    if (!fresh.has(l)) {
+      prevTwin = twins[i] ?? prevTwin;
+      return;
+    }
+    const t = l.txnDate.getTime();
+    while (before < saved.length && saved[before].txnDate.getTime() < t) before++;
+    while (upTo < saved.length && saved[upTo].txnDate.getTime() <= t) upTo++;
+    let lo = before;
+    let hi = upTo;
+    const nextTwin = nextTwins[i];
+    const lo2 = Math.max(lo, prevTwin === undefined ? lo : prevTwin + 1);
+    const hi2 = Math.min(hi, nextTwin === undefined ? hi : nextTwin);
+    if (lo2 <= hi2) [lo, hi] = [lo2, hi2];
+    const run = runs[runs.length - 1];
+    if (run && run.lo === lo && run.hi === hi) run.lines.push(l);
+    else runs.push({ lo, hi, lines: [l] });
+  });
+
+  // Where the dates leave a choice (a day partly saved), take the place the balances point to.
+  const placed: Array<{ slot: number; lines: ParsedStatementLine[] }> = [];
+  for (const r of runs) {
+    const slots = Array.from({ length: r.hi - r.lo + 1 }, (_, i) => r.lo + i);
+    const follows = (s: number) => s > 0 && cents(saved[s - 1].balance) === openingCents(r.lines[0]);
+    const leads = (s: number) => s < saved.length && cents(r.lines[r.lines.length - 1].balance) === openingCents(saved[s]);
+    const gap = (s: number) => s === saved.length || openingCents(saved[s]) !== cents(saved[s - 1].balance);
+    const slot = slots.find((s) => follows(s) && gap(s)) ?? slots.find(follows) ?? slots.find(leads) ?? r.hi;
+    const last = placed[placed.length - 1];
+    if (last && last.slot === slot) last.lines.push(...r.lines);
+    else placed.push({ slot, lines: [...r.lines] });
+  }
+
+  return placed.flatMap(({ slot, lines: run }) => {
+    const prev = slot > 0 ? saved[slot - 1] : null;
+    const next = slot < saved.length ? saved[slot] : null;
+    const out: StatementWarning[] = [];
+    if (prev && openingCents(run[0]) !== cents(prev.balance)) out.push(spanWarning("BEFORE", run));
+    if (next && cents(run[run.length - 1].balance) !== openingCents(next)) out.push(spanWarning("AFTER", run));
+    if (prev && next && openingCents(next) === cents(prev.balance)) out.push(spanWarning("INSIDE", run));
+    return out;
+  });
+}
 
 /** What the Principal reads before allowing an upload: the file as parsed, against what is saved now. Writes nothing. */
 export async function reviewStatement(fileBase64: string) {
   const lines = await readFile(fileBase64);
   const { fresh } = await splitNewAndDuplicate(lines);
-  const first = lines[0];
-  const openingBalance = lines.openingBalance ?? (cents(first.balance) - movement(first)) / 100;
-  let before = cents(openingBalance);
-  let adds = true;
-  for (const l of lines) {
-    if (before + movement(l) !== cents(l.balance)) adds = false;
-    before = cents(l.balance);
-  }
-  const last = await BankStatementLine.findOne().sort({ txnDate: -1, importedAt: -1, rowNo: -1 }).select("balance");
-  const continues = fresh.length === 0 || !last || cents(fresh[0].balance) - movement(fresh[0]) === cents(last.balance);
-  const sum = (k: "debit" | "credit") => lines.reduce((t, l) => t + cents(l[k]), 0) / 100;
+  const openingBalance = lines.openingBalance ?? openingCents(lines[0]) / 100;
   const isNew = new Set(fresh);
+  // The parser has already turned a newest-first file round; this keeps the file's order inside one date.
+  const byDate = [...lines].sort((a, b) => a.txnDate.getTime() - b.txnDate.getTime());
+  const broken = lines.filter((l, i) => openingCents(l) !== (i === 0 ? cents(openingBalance) : cents(lines[i - 1].balance)));
+  const backwards = lines.filter((l, i) => i > 0 && l.txnDate < lines[i - 1].txnDate);
+  const today = dhakaDayKey(new Date());
+  const future = lines.filter((l) => dateKeyOf(l.txnDate) > today);
+  const all: StatementWarning[] = [
+    ...(broken.length ? [spanWarning("CHAIN", broken)] : []),
+    ...(backwards.length ? [spanWarning("BACKWARDS", backwards)] : []),
+    ...(future.length ? [spanWarning("FUTURE", future)] : []),
+    ...(await neighbourWarnings(byDate, isNew)),
+    ...(fresh.length ? [] : [{ code: "NOTHING" as const, from: null, to: null }]),
+    ...(lines.skipped ? [{ code: "SKIPPED" as const, from: String(lines.skipped), to: null }] : []),
+  ];
+  const sum = (k: "debit" | "credit") => lines.reduce((t, l) => t + cents(l[k]), 0) / 100;
   return {
     lines: lines.map((l) => ({ ...l, isNew: isNew.has(l) })),
     newKeys: fresh.map(statementLineKey).sort(),
     newRows: fresh.length,
     duplicateRows: lines.length - fresh.length,
-    skippedRows: lines.skipped ?? 0,
-    fromDate: dateKeyOf(new Date(Math.min(...lines.map((l) => l.txnDate.getTime())))),
-    toDate: dateKeyOf(new Date(Math.max(...lines.map((l) => l.txnDate.getTime())))),
+    fromDate: dateKeyOf(byDate[0].txnDate),
+    toDate: dateKeyOf(byDate[byDate.length - 1].txnDate),
     totalCredit: sum("credit"),
     totalDebit: sum("debit"),
     openingBalance,
     closingBalance: lines[lines.length - 1].balance,
-    balanceAddsUp: adds,
-    continuesFromSaved: continues,
+    warnings: [...new Map(all.map((w) => [warningKey(w), w])).values()],
   };
 }
 
@@ -237,15 +371,18 @@ export async function applyStatementImport(
   }
   const times = lines.map((l) => l.txnDate.getTime());
   const autoMatched = await autoMatchRange(new Date(Math.min(...times)), new Date(Math.max(...times)));
+  // By the batch's own lines: an approval finished after a cut-off reports what it wrote in all.
+  if (approved) inserted = await BankStatementLine.countDocuments({ importBatch: batchId });
+  const duplicates = approved ? preview.totalRows - inserted : preview.duplicateRows;
   await writeAudit({
     eventKind: "BANK_STATEMENT_IMPORTED",
     actorId: actor.userId,
     actorRole: actor.role,
     targetId: new Types.ObjectId(batchId),
     targetKind: "BankStatementLine",
-    meta: { filename, inserted, duplicates: preview.duplicateRows, autoMatched },
+    meta: { filename, inserted, duplicates, autoMatched },
   });
-  return { ...preview, batchId, inserted, autoMatched };
+  return { ...preview, duplicateRows: duplicates, batchId, inserted, autoMatched };
 }
 
 /** S3's lines: already settling online receipts, or gateway money by their particulars — only the bridge transfer may take them. */

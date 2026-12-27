@@ -7,7 +7,7 @@ import { FinanceChangeRequest, type IFinanceChangeRequest } from "../models/Fina
 import { User } from "../../foundation/models/User";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
 import { FinanceError, type FinanceActor } from "./FinanceLedgerService";
-import { reviewStatement, REVIEW_LINES_MAX } from "./BankStatementService";
+import { reviewStatement, warningKey, REVIEW_PAGE_SIZE, type StatementWarning } from "./BankStatementService";
 import { storedStatement } from "./changeHandlers";
 import { assertPrincipal } from "./undoGuard";
 
@@ -52,15 +52,28 @@ export async function pendingLineNotes(lineIds: string[]): Promise<PendingBankCh
 
 export interface StatementRequestLines {
   total: number;
+  page: number;
+  pageSize: number;
   rows: Awaited<ReturnType<typeof reviewStatement>>["lines"];
+  /** As they stand now, not as they were when the request was sent. */
+  warnings: Array<StatementWarning & { key: string }>;
 }
 
-/** The stored file's lines, new ones first, the first 50. */
-export async function statementRequestLines(requestId: string, actor: FinanceActor): Promise<StatementRequestLines> {
+/** The stored file's lines, new ones first, one page; with the warnings as they stand now. */
+export async function statementRequestLines(requestId: string, args: PageArgs, actor: FinanceActor): Promise<StatementRequestLines> {
   assertPrincipal(actor);
   const req = requestId && isValidObjectId(requestId) ? await FinanceChangeRequest.findById(requestId) : null;
   if (!req || req.targetKind !== "BANK_STATEMENT_IMPORT") throw new FinanceError("অনুরোধ পাওয়া যায়নি");
   const { sha256 } = JSON.parse(req.payload) as { sha256: string };
-  const { lines } = await reviewStatement(await storedStatement(sha256));
-  return { total: lines.length, rows: [...lines].sort((a, b) => Number(b.isNew) - Number(a.isNew)).slice(0, REVIEW_LINES_MAX) };
+  const review = await reviewStatement(await storedStatement(sha256));
+  const page = Math.max(1, Math.floor(args.page ?? 1));
+  const pageSize = Math.min(REVIEW_PAGE_SIZE, Math.max(1, Math.floor(args.pageSize ?? REVIEW_PAGE_SIZE)));
+  const ordered = [...review.lines].sort((a, b) => Number(b.isNew) - Number(a.isNew));
+  return {
+    total: ordered.length,
+    page,
+    pageSize,
+    rows: ordered.slice((page - 1) * pageSize, page * pageSize),
+    warnings: review.warnings.map((w) => ({ ...w, key: warningKey(w) })),
+  };
 }

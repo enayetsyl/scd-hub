@@ -190,8 +190,12 @@ builder.mutationField("approveFinanceChangeRequest", (t) =>
     type: UndoRequestRef,
     description: "Approve: makes the change that was asked for. PRINCIPAL only. Audited FINANCE_CHANGE_APPROVED.",
     authScopes: { hasPermission: "finance_ledger:reverse" },
-    args: { requestId: t.arg.string({ required: true }), note: t.arg.string({ required: false }) },
-    resolve: (_root, args, ctx) => approveUndoRequest(args.requestId, args.note ?? null, actorOf(ctx)),
+    args: {
+      requestId: t.arg.string({ required: true }),
+      note: t.arg.string({ required: false }),
+      shownWarnings: t.arg.stringList({ required: false }),
+    },
+    resolve: (_root, args, ctx) => approveUndoRequest(args.requestId, args.note ?? null, actorOf(ctx), args.shownWarnings ?? null),
   }),
 );
 

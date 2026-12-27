@@ -201,7 +201,13 @@ async function closeStale(req: IFinanceChangeRequest, actor: FinanceActor): Prom
  * Approve: claim the request, check the target is as it was, then make the change. An approval left
  * unfinished can be approved again; a change already made is recorded, not made twice.
  */
-export async function approveUndoRequest(id: string, note: string | null, actor: FinanceActor): Promise<IFinanceChangeRequest> {
+export async function approveUndoRequest(
+  id: string,
+  note: string | null,
+  actor: FinanceActor,
+  /** The warning keys the approver's card showed, where the kind has warnings. */
+  shownWarnings: string[] | null = null,
+): Promise<IFinanceChangeRequest> {
   assertPrincipal(actor);
   const req = await loadRequest(id);
   if (isStillApplying(req)) throw new FinanceError(STILL_APPLYING);
@@ -209,6 +215,7 @@ export async function approveUndoRequest(id: string, note: string | null, actor:
   if (req.status !== "PENDING" && !resume) throw new FinanceError(ALREADY_DECIDED);
   if (String(req.requestedByUserId) === actor.userId) throw new FinanceError(OWN_REQUEST);
   const decisionNote = note?.trim().slice(0, REASON_MAX) || null;
+  if (!resume) await CHANGE_HANDLERS[req.targetKind].confirm?.(JSON.parse(req.payload), req, shownWarnings);
   const claimed = await FinanceChangeRequest.findOneAndUpdate(
     { _id: req._id, ...(resume ? { ...UNFINISHED, applyingAt: req.applyingAt ?? null } : { status: "PENDING" }) },
     {
