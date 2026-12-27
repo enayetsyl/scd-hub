@@ -39,6 +39,8 @@ const CHANGE_PERMISSION = {
   BANK_MATCH_CHANGE: "reconciliation:create",
   BUDGET_CHANGE: "budget:edit",
   FEE_SUPPORT_CHANGE: "fee_support:edit",
+  BANK_STATEMENT_IMPORT: "reconciliation:create",
+  BANK_LINE_NOTES: "reconciliation:create",
 } as const satisfies Record<string, CataloguePermission>;
 const ASKERS: CataloguePermission[] = [...new Set<CataloguePermission>(Object.values(CHANGE_PERMISSION))];
 

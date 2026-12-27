@@ -25,6 +25,13 @@ import {
   type PostingCandidateRow,
 } from "../services/BankStatementService";
 import { pageRef } from "../../../pageRef";
+import {
+  pendingStatementUploadsPage,
+  pendingLineNotes,
+  statementRequestLines,
+  type PendingBankChange,
+  type StatementRequestLines,
+} from "../services/BankStatementPendingService";
 
 function actorOf(ctx: AppContext): FinanceActor {
   if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
@@ -111,7 +118,70 @@ CandidateRef.implement({
   }),
 });
 
+const PendingRef = builder.objectRef<PendingBankChange>("BankStatementPendingChange");
+PendingRef.implement({
+  description: "A statement upload or a line change waiting for the Principal.",
+  fields: (t) => ({
+    requestId: t.exposeID("requestId"),
+    targetId: t.exposeString("targetId"),
+    filename: t.string({ nullable: true, resolve: (r) => r.filename }),
+    requestedByName: t.string({ nullable: true, resolve: (r) => r.requestedByName }),
+    createdAt: t.string({ resolve: (r) => r.createdAt }),
+  }),
+});
+const PendingPageRef = pageRef("BankStatementPendingPage", PendingRef);
+
+const FileLineRef = builder.objectRef<StatementRequestLines["rows"][number]>("BankStatementRequestLine");
+FileLineRef.implement({
+  fields: (t) => ({
+    txnDate: t.string({ resolve: (r) => r.txnDate.toISOString() }),
+    particulars: t.exposeString("particulars"),
+    instrumentNo: t.exposeString("instrumentNo"),
+    debit: t.exposeFloat("debit"),
+    credit: t.exposeFloat("credit"),
+    balance: t.exposeFloat("balance"),
+    isNew: t.exposeBoolean("isNew"),
+  }),
+});
+const FileLinesRef = builder.objectRef<StatementRequestLines>("BankStatementRequestLines");
+FileLinesRef.implement({
+  fields: (t) => ({
+    total: t.exposeInt("total"),
+    rows: t.field({ type: [FileLineRef], resolve: (r) => r.rows }),
+  }),
+});
+
 // --- Queries (reconciliation:view) ------------------------------------------
+
+builder.queryField("bankStatementPendingUploadsPage", (t) =>
+  t.field({
+    type: PendingPageRef,
+    description: "Statement uploads waiting for the Principal, newest first, paged. Requires reconciliation:view.",
+    authScopes: { hasPermission: "reconciliation:view" },
+    args: { page: t.arg.int({ required: false }), pageSize: t.arg.int({ required: false }) },
+    resolve: (_root, args) => pendingStatementUploadsPage({ page: args.page, pageSize: args.pageSize }),
+  }),
+);
+
+builder.queryField("bankStatementPendingNotes", (t) =>
+  t.field({
+    type: [PendingRef],
+    description: "Line-detail changes waiting for the Principal, for the lines shown. Requires reconciliation:view.",
+    authScopes: { hasPermission: "reconciliation:view" },
+    args: { lineIds: t.arg.stringList({ required: true }) },
+    resolve: (_root, args) => pendingLineNotes(args.lineIds),
+  }),
+);
+
+builder.queryField("bankStatementRequestLines", (t) =>
+  t.field({
+    type: FileLinesRef,
+    description: "The first 50 lines (new ones first) of the stored file of an upload request. PRINCIPAL only.",
+    authScopes: { hasPermission: "finance_ledger:reverse" },
+    args: { requestId: t.arg.string({ required: true }) },
+    resolve: (_root, args, ctx) => statementRequestLines(args.requestId, actorOf(ctx)),
+  }),
+);
 
 builder.queryField("bankStatementLinesPage", (t) =>
   t.field({
@@ -165,7 +235,7 @@ builder.mutationField("previewBankStatementImport", (t) =>
 builder.mutationField("importBankStatement", (t) =>
   t.field({
     type: ImportRef,
-    description: "Apply a bank statement upload: new lines inserted (a re-upload never duplicates), then auto-matched. Audited. Requires reconciliation:create.",
+    description: "Apply a bank statement upload: new lines inserted (a re-upload never duplicates), then auto-matched. Audited. PRINCIPAL only; others send requestFinanceChange(BANK_STATEMENT_IMPORT). Requires reconciliation:create.",
     authScopes: { hasPermission: "reconciliation:create" },
     args: { fileBase64: t.arg.string({ required: true }), filename: t.arg.string({ required: false }) },
     resolve: async (_root, args, ctx) => {
@@ -201,7 +271,7 @@ builder.mutationField("setBankStatementMatch", (t) =>
 builder.mutationField("updateBankStatementLine", (t) =>
   t.field({
     type: LineRef,
-    description: "Set who a deposit came from, the Eximus receipt no and a note (omit = leave, empty = clear). Requires reconciliation:create.",
+    description: "Set who a deposit came from, the Eximus receipt no and a note (omit = leave, empty = clear). Changing or clearing a filled claimant or receipt no is the Principal's. Requires reconciliation:create.",
     authScopes: { hasPermission: "reconciliation:create" },
     args: {
       lineId: t.arg.string({ required: true }),

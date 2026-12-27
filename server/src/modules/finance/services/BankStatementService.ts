@@ -159,16 +159,59 @@ export async function previewStatementImport(fileBase64: string, filename: strin
   };
 }
 
+/** How many of a file's lines the approval card's viewer shows. */
+export const REVIEW_LINES_MAX = 50;
+
+const cents = (n: number) => Math.round(n * 100);
+const movement = (l: ParsedStatementLine) => cents(l.credit) - cents(l.debit);
+
+/** What the Principal reads before allowing an upload: the file as parsed, against what is saved now. Writes nothing. */
+export async function reviewStatement(fileBase64: string) {
+  const lines = await readFile(fileBase64);
+  const { fresh } = await splitNewAndDuplicate(lines);
+  const first = lines[0];
+  const openingBalance = lines.openingBalance ?? (cents(first.balance) - movement(first)) / 100;
+  let before = cents(openingBalance);
+  let adds = true;
+  for (const l of lines) {
+    if (before + movement(l) !== cents(l.balance)) adds = false;
+    before = cents(l.balance);
+  }
+  const last = await BankStatementLine.findOne().sort({ txnDate: -1, importedAt: -1, rowNo: -1 }).select("balance");
+  const continues = fresh.length === 0 || !last || cents(fresh[0].balance) - movement(fresh[0]) === cents(last.balance);
+  const sum = (k: "debit" | "credit") => lines.reduce((t, l) => t + cents(l[k]), 0) / 100;
+  const isNew = new Set(fresh);
+  return {
+    lines: lines.map((l) => ({ ...l, isNew: isNew.has(l) })),
+    newKeys: fresh.map(statementLineKey).sort(),
+    newRows: fresh.length,
+    duplicateRows: lines.length - fresh.length,
+    skippedRows: lines.skipped ?? 0,
+    fromDate: dateKeyOf(new Date(Math.min(...lines.map((l) => l.txnDate.getTime())))),
+    toDate: dateKeyOf(new Date(Math.max(...lines.map((l) => l.txnDate.getTime())))),
+    totalCredit: sum("credit"),
+    totalDebit: sum("debit"),
+    openingBalance,
+    closingBalance: lines[lines.length - 1].balance,
+    balanceAddsUp: adds,
+    continuesFromSaved: continues,
+  };
+}
+
 /** Apply: insert the new lines (a re-upload adds nothing twice), then auto-match them. */
 export async function applyStatementImport(
   fileBase64: string,
   filename: string,
   actor: FinanceActor,
+  /** An approved request: its id marks the lines, and the person who asked is who entered them. */
+  approved?: { batchId: string; enteredByUserId: string },
 ): Promise<StatementImportResult> {
+  // A statement is money data: the Principal uploads, everybody else asks (owner 27 Dec 2026).
+  assertPrincipalForChange(actor);
   const preview = await previewStatementImport(fileBase64, filename);
   const lines = await readFile(fileBase64);
   const { fresh } = await splitNewAndDuplicate(lines);
-  const batchId = new Types.ObjectId().toHexString();
+  const batchId = approved?.batchId ?? new Types.ObjectId().toHexString();
   const importedAt = new Date();
   let inserted = 0;
   if (fresh.length > 0) {
@@ -180,7 +223,7 @@ export async function applyStatementImport(
           importedAt,
           matchStatus: "UNMATCHED",
           statusRank: BANK_MATCH_STATUS_RANK.UNMATCHED,
-          enteredByUserId: actor.userId,
+          enteredByUserId: approved?.enteredByUserId ?? actor.userId,
         })),
         { ordered: false },
       );
@@ -514,21 +557,65 @@ export interface LineNotesInput {
   note?: string | null;
 }
 
-/** Set the free-text fields (undefined = leave, "" = clear). */
-export async function setLineNotes(lineId: string, input: LineNotesInput, actor: FinanceActor): Promise<IBankStatementLine> {
+const NOTE_FIELDS = ["claimedBy", "eximusReceiptNo", "note"] as const;
+type NoteField = (typeof NOTE_FIELDS)[number];
+/** Once filled, only the Principal changes or clears these (owner 27 Dec 2026); the note stays free. */
+const PROTECTED_NOTE_FIELDS: readonly NoteField[] = ["claimedBy", "eximusReceiptNo"];
+const NOTES_MOVED = "অন্য কেউ এইমাত্র লাইনটি বদলেছেন — পাতাটি আবার খুলে চেষ্টা করুন — someone else just changed this line, reload and try again";
+
+type NotesHeld = Pick<IBankStatementLine, NoteField>;
+
+/** The fields a save would really change, stored value → new value (undefined/null = leave, "" = clear). */
+export function noteChanges(line: NotesHeld, input: LineNotesInput): Partial<Record<NoteField, { from: string | null; to: string | null }>> {
+  const out: Partial<Record<NoteField, { from: string | null; to: string | null }>> = {};
+  for (const f of NOTE_FIELDS) {
+    const v = input[f];
+    if (v === undefined || v === null) continue;
+    const from = line[f] ?? null;
+    const to = v.trim().slice(0, 300) || null;
+    if (from !== to) out[f] = { from, to };
+  }
+  return out;
+}
+
+export const notesNeedPrincipal = (changes: ReturnType<typeof noteChanges>): boolean => PROTECTED_NOTE_FIELDS.some((f) => !!changes[f]?.from);
+
+/** The stored values of the fields a save names (compared when a change to them is approved). */
+export function notesState(line: NotesHeld, input: LineNotesInput): string {
+  return JSON.stringify(NOTE_FIELDS.filter((f) => input[f] !== undefined && input[f] !== null).map((f) => [f, line[f] ?? null]));
+}
+
+/** Set the free-text fields. Filling an empty field is free; changing or clearing a filled claimant or
+ *  Eximus no is the Principal's, and then nothing of that save is written. */
+export async function setLineNotes(
+  lineId: string,
+  input: LineNotesInput,
+  actor: FinanceActor,
+  /** `notesState` of the line as the approval request saw it. */
+  expected?: string,
+): Promise<IBankStatementLine> {
   const line = await loadLine(lineId);
-  const clean = (v: string) => v.trim().slice(0, 300) || null;
-  if (input.claimedBy !== undefined && input.claimedBy !== null) line.claimedBy = clean(input.claimedBy);
-  if (input.eximusReceiptNo !== undefined && input.eximusReceiptNo !== null) line.eximusReceiptNo = clean(input.eximusReceiptNo);
-  if (input.note !== undefined && input.note !== null) line.note = clean(input.note);
-  await line.save();
+  if (expected !== undefined && notesState(line, input) !== expected) throw new FinanceError(STALE_REQUEST);
+  const changes = noteChanges(line, input);
+  const changed = NOTE_FIELDS.filter((f) => changes[f]);
+  if (changed.length === 0) return line;
+  if (notesNeedPrincipal(changes)) assertPrincipalForChange(actor);
+  const before = Object.fromEntries(NOTE_FIELDS.map((f) => [f, line[f] ?? null])) as Record<NoteField, string | null>;
+  // Written only if the values are still the ones read: two people cannot both "first fill" a field.
+  const guarded = changed.filter((f) => expected !== undefined || PROTECTED_NOTE_FIELDS.includes(f));
+  const res = await BankStatementLine.updateOne(
+    { _id: line._id, ...Object.fromEntries(guarded.map((f) => [f, before[f]])) },
+    { $set: Object.fromEntries(changed.map((f) => [f, changes[f]!.to])) },
+  );
+  if (res.matchedCount !== 1) throw new FinanceError(expected !== undefined ? STALE_REQUEST : NOTES_MOVED);
+  for (const f of changed) line[f] = changes[f]!.to;
   await writeAudit({
     eventKind: "BANK_STATEMENT_MATCHED",
     actorId: actor.userId,
     actorRole: actor.role,
     targetId: line._id,
     targetKind: "BankStatementLine",
-    meta: { notes: true },
+    meta: { notes: true, fields: Object.fromEntries(NOTE_FIELDS.map((f) => [f, { old: before[f], new: line[f] ?? null }])) },
   });
   return line;
 }

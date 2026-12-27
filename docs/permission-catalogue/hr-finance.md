@@ -91,6 +91,9 @@ The only gate is `finance:manage`. `actor.role` reaches the services only as the
 | server/src/modules/finance/resolvers/financeChange.ts:167 | withdrawFinanceChangeRequest | new (27 Dec 2026) | own request only; `finance_ledger:request_undo` for an undo, else the direct change's own permission |
 | server/src/modules/finance/resolvers/financeChange.ts:186 | approveFinanceChangeRequest | new (27 Dec 2026) | `finance_ledger:reverse` + PRINCIPAL role in the service |
 | server/src/modules/finance/resolvers/financeChange.ts:196 | refuseFinanceChangeRequest | new (27 Dec 2026) | `finance_ledger:reverse` + PRINCIPAL role in the service |
+| server/src/modules/finance/resolvers/bankStatement.ts | bankStatementPendingUploadsPage | new (27 Dec 2026) | `reconciliation:view` |
+| server/src/modules/finance/resolvers/bankStatement.ts | bankStatementPendingNotes | new (27 Dec 2026) | `reconciliation:view` |
+| server/src/modules/finance/resolvers/bankStatement.ts | bankStatementRequestLines | new (27 Dec 2026) | `finance_ledger:reverse` + PRINCIPAL role in the service |
 | server/src/modules/finance/resolvers/qardIou.ts:97 | setFinanceParty | finance:manage | `qard:edit` |
 | server/src/modules/finance/resolvers/qardIou.ts:114 | recordQardIouEntry | finance:manage | `qard:create` |
 | server/src/modules/finance/resolvers/reconciliation.ts:64 | recordReconciliation | finance:manage | `reconciliation:create` |
