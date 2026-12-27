@@ -33,7 +33,7 @@ function warningText(w: BankStatementWarningT): string {
 }
 
 /** Money in and money out; a row that carries both shows both. */
-const amounts = (l: { debit: number; credit: number }): string =>
+export const bankLineAmounts = (l: { debit: number; credit: number }): string =>
   [l.credit ? `+ ${money(l.credit)}` : "", l.debit ? `− ${money(l.debit)}` : ""].filter(Boolean).join(" · ");
 
 /** What the card is showing, sent back with the approval. */
@@ -95,7 +95,7 @@ export function StatementRequestLines({
           {rows.map((l, i) => (
             <View key={`${page}-${i}`}>
               <Divider />
-              <Body style={{ fontWeight: "700" }}>{`${amounts(l)} · ${isoDateLabel(l.txnDate)}`}</Body>
+              <Body style={{ fontWeight: "700" }}>{`${bankLineAmounts(l)} · ${isoDateLabel(l.txnDate)}`}</Body>
               <Body>{[l.particulars, l.instrumentNo].filter(Boolean).join(" · ")}</Body>
               <Muted>{`${STR.finBankStmtBalance}: ${money(l.balance)} · ${l.isNew ? STR.finBankStmtLineNew : STR.finBankStmtLineSaved}`}</Muted>
             </View>
