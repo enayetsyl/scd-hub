@@ -331,6 +331,13 @@ describe("approvals side by side, resumed approvals, the day's balance", () => {
     expect((await statementBalanceForDate("2026-01-10"))!.balance).toBe(1200);
   });
 
+  it("a day from one file that adds up keeps its order across a gap, with no false warning after it", async () => {
+    await save("05/01/2026,,Old,,,50,1050");
+    await save("10/01/2026,,A,,,50,950", "10/01/2026,,B,,,100,1050", "10/01/2026,,C,,,50,1100", "10/01/2026,,D,,,50,1150");
+    expect((await statementBalanceForDate("2026-01-10"))!.balance).toBe(1150);
+    expect(await reviewCodes(csv("11/01/2026,,Next day,,,100,1250"))).toEqual([]);
+  });
+
   it("a row with money both in and out is warned about", async () => {
     expect(await reviewCodes(csv("05/06/2026,,Both,,50,100,1100"))).toEqual(["BOTH"]);
   });

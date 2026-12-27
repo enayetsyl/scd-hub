@@ -226,9 +226,12 @@ async function savedTimeline(from: Date, to: Date): Promise<SavedLine[]> {
     const day = rows.slice(i, j);
     const prev = out[out.length - 1];
     const follows = (l: SavedLine, before: SavedLine) => openingCents(l) === cents(before.balance);
-    // Upload order stays when it already adds up.
+    // Upload order stays when it already adds up. Lines of one file need no help from the day before (a
+    // gap there must not turn the day round); lines of several uploads do.
+    const oneUpload = day.every((l) => l.importedAt?.getTime() === day[0].importedAt?.getTime());
     const addsUp =
-      day.every((l, n) => n === 0 || follows(l, day[n - 1])) && (!prev || follows(day[0], prev) || !day.some((l) => follows(l, prev)));
+      day.every((l, n) => n === 0 || follows(l, day[n - 1])) &&
+      (oneUpload || !prev || follows(day[0], prev) || !day.some((l) => follows(l, prev)));
     if (addsUp) out.push(...day.splice(0));
     while (day.length) {
       const last = out[out.length - 1];
