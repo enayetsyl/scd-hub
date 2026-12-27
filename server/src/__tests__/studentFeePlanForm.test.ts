@@ -1,4 +1,5 @@
 /** The pure part of the "Set student fees" screen. Synthetic data only. */
+export {}; // a module of its own, so its names do not clash with other test files
 // The app file is loaded at run time: it lies outside the server's rootDir (same way as attachRows.test.ts).
 type HeadValue = { head: string; active: boolean; amount: number };
 type FeePlanVersion = { effectiveDate: string; heads: HeadValue[] };
