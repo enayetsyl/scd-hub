@@ -724,6 +724,7 @@ async function applyLocked(
     await setOpeningBalance(
       { ledger: input.ledger, amount: p.parsed.opening.balance, effectiveDate: p.parsed.opening.date, note: `Eximus opening (${input.fileName})` },
       actor,
+      { importBatchId: batch._id },
     );
     openingWritten = true;
   }
@@ -781,7 +782,7 @@ async function writeQardEntries(
   for (const np of q.newParties) {
     if (idFor(np.key, np.name)) continue;
     const pseudo = np.key === UNASSIGNED_PARTY_KEY || np.key === "(opening)";
-    const created = await FinanceParty.create({ name: np.name, kind: pseudo ? "ORG" : "INDIVIDUAL", note: `Created by Eximus import (${input.fileName})`, enteredByUserId: actor.userId });
+    const created = await FinanceParty.create({ name: np.name, kind: pseudo ? "ORG" : "INDIVIDUAL", note: `Created by Eximus import (${input.fileName})`, enteredByUserId: actor.userId, importBatchId: batch._id });
     partiesCreated++;
     byName.set(np.name, created._id);
     if (!pseudo) byKey.set(np.key, created._id);
