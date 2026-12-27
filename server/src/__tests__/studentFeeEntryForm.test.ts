@@ -1,4 +1,5 @@
 /** The pure part of the fee lines on Daily Entry. Synthetic data only. */
+export {}; // a module of its own, so its names do not clash with other test files
 // The app file is loaded at run time: it lies outside the server's rootDir (same way as attachRows.test.ts).
 type Line = { head: string | null; amount: string; set: number | null; other: number };
 type Head = { head: string; amount: number; fundPart: number; guardianPart: number };
