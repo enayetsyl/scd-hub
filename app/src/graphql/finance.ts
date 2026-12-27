@@ -1104,9 +1104,12 @@ export const WITHDRAW_FINANCE_CHANGE = gql<{ withdrawFinanceChangeRequest: { id:
   }
 `;
 
-export const APPROVE_FINANCE_CHANGE = gql<{ approveFinanceChangeRequest: { id: string } }, { requestId: string; note?: string | null }>`
-  mutation ApproveFinanceChange($requestId: String!, $note: String) {
-    approveFinanceChangeRequest(requestId: $requestId, note: $note) { id }
+export const APPROVE_FINANCE_CHANGE = gql<
+  { approveFinanceChangeRequest: { id: string } },
+  { requestId: string; note?: string | null; shownWarnings?: string[] | null }
+>`
+  mutation ApproveFinanceChange($requestId: String!, $note: String, $shownWarnings: [String!]) {
+    approveFinanceChangeRequest(requestId: $requestId, note: $note, shownWarnings: $shownWarnings) { id }
   }
 `;
 

@@ -182,11 +182,22 @@ export interface BankStatementFileLineT {
   isNew: boolean;
 }
 
+export interface BankStatementWarningT {
+  key: string;
+  code: "CHAIN" | "BEFORE" | "AFTER" | "INSIDE" | "BACKWARDS" | "FUTURE" | "NOTHING" | "SKIPPED";
+  from: string | null;
+  to: string | null;
+}
+
 export const BANK_STATEMENT_REQUEST_LINES_QUERY = gql<
-  { bankStatementRequestLines: { total: number; rows: BankStatementFileLineT[] } },
-  { requestId: string }
+  { bankStatementRequestLines: { total: number; page: number; pageSize: number; rows: BankStatementFileLineT[]; warnings: BankStatementWarningT[] } },
+  { requestId: string; page: number; pageSize: number }
 >`
-  query BankStatementRequestLines($requestId: String!) {
-    bankStatementRequestLines(requestId: $requestId) { total rows { txnDate particulars instrumentNo debit credit balance isNew } }
+  query BankStatementRequestLines($requestId: String!, $page: Int, $pageSize: Int) {
+    bankStatementRequestLines(requestId: $requestId, page: $page, pageSize: $pageSize) {
+      total page pageSize
+      rows { txnDate particulars instrumentNo debit credit balance isNew }
+      warnings { key code from to }
+    }
   }
 `;
