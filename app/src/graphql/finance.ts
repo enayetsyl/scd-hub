@@ -1180,7 +1180,7 @@ export const REFUSE_FINANCE_CHANGE = gql<{ refuseFinanceChangeRequest: { id: str
 `;
 
 export interface FinanceChangeRowT {
-  request: { id: string; targetKind: FinanceChangeKind; status: string; summary: string; details: string[]; decisionNote: string | null; reason: string; createdAt: string };
+  request: { id: string; targetKind: FinanceChangeKind; status: string; summary: string; details: string[]; decisionNote: string | null; unfinished: boolean; stillApplying: boolean; reason: string; createdAt: string };
   requestedByName: string | null;
   enteredByName: string | null;
   date: string | null;
@@ -1202,7 +1202,7 @@ export const FINANCE_CHANGE_REQUESTS_QUERY = gql<
     financeChangeRequestsPage(page: $page, pageSize: $pageSize) {
       total page pageSize
       rows {
-        request { id targetKind status summary details decisionNote reason createdAt }
+        request { id targetKind status unfinished stillApplying summary details decisionNote reason createdAt }
         requestedByName enteredByName date amount rowKind mode toLedger head personName note reversed
       }
     }
@@ -1217,7 +1217,7 @@ export const MY_FINANCE_CHANGE_REQUESTS_QUERY = gql<
     financeMyChangeRequestsPage(page: $page, pageSize: $pageSize) {
       total page pageSize
       rows {
-        request { id targetKind status summary details decisionNote reason createdAt }
+        request { id targetKind status unfinished stillApplying summary details decisionNote reason createdAt }
         requestedByName enteredByName date amount rowKind mode toLedger head personName note reversed
       }
     }

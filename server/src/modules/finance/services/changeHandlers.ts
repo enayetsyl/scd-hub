@@ -42,9 +42,22 @@ import { reversePosting } from "./FinanceSnapshotService";
 import { assertValidEntry, partyOutstanding, recordEntry, reverseEntry } from "./QardIouService";
 import { assertValidBudget, budgetState, setBudgetLine, type SetBudgetLineInput } from "./BudgetService";
 import { setFeeSupportAllocation, assertValidAllocation } from "./FeeSupportService";
-import { apply as applyImport, importState, LOCK_STALE_MS } from "./EximusImportService";
+import { apply as applyImport, importState, parseAliasCsv, LOCK_STALE_MS } from "./EximusImportService";
+import { parseSidecar } from "../eximusImportPlan";
 import { unlinkSalaryPosting } from "./SalaryLinkService";
-import { onlineHoldState, unsettleOnline, undoOnlineMonthSettle, refreshOnlineAmbiguousLogged } from "./OnlineSettlementService";
+import {
+  onlineHoldState,
+  unsettleOnline,
+  undoOnlineMonthSettle,
+  refreshOnlineAmbiguousLogged,
+  assertHandSettleable,
+  isBeforeStatements,
+  settleOnlineManual,
+  settleOnlineMonthManual,
+  monthSettleScope,
+} from "./OnlineSettlementService";
+import { checkMatch, lineState, sameIds, setLineIgnored, setManualMatch } from "./BankStatementService";
+import { BankStatementLine } from "../models/BankStatementLine";
 import { isAlreadyReversed } from "./undoGuard";
 import { taka, label, line, change } from "./changeLines";
 import { FeeProvider } from "../models/FeeProvider";
@@ -89,6 +102,27 @@ function day(v: unknown): Date {
 }
 
 const dayText = (d: Date) => d.toISOString().slice(0, 10);
+
+/** "name · school ID" of each posting's student, by posting id; postings without one are left out. */
+async function peopleOf(
+  postings: Array<{ _id: unknown; studentId?: unknown; source?: { student?: { name?: string | null; schoolId?: string | null } | null } | null }>,
+): Promise<Map<string, string>> {
+  const students = await Student.find({ _id: { $in: postings.map((p) => p.studentId).filter(Boolean) } }).select("schoolId name nameBn").lean();
+  const out = new Map<string, string>();
+  for (const p of postings) {
+    const s = students.find((x) => String(x._id) === String(p.studentId));
+    const imported = p.source?.student;
+    const who = (s ? [personName(s), s.schoolId] : [imported?.name, imported?.schoolId]).filter(Boolean).join(" · ");
+    if (who) out.set(String(p._id), who);
+  }
+  return out;
+}
+
+/** The first five names, then how many more. */
+function someNames(names: string[]): string {
+  const rest = names.length - 5;
+  return [...names.slice(0, 5), ...(rest > 0 ? [`আরও ${rest.toLocaleString("bn-BD")} জন`] : [])].join(", ");
+}
 
 // --- Undo of a saved row ----------------------------------------------------
 
@@ -209,7 +243,7 @@ const openingBalance: ChangeHandler = {
           line("নোট", input.note),
         ];
       })(),
-      summary: `শুরুর ব্যালেন্স · ${input.ledger} · ${dayText(input.effectiveDate)} থেকে${input.note ? ` · ${input.note}` : ""}`,
+      summary: `শুরুর ব্যালেন্স · ${label(LEDGER_KIND_LABELS_BN, input.ledger)} · ${dayText(input.effectiveDate)} থেকে${input.note ? ` · ${input.note}` : ""}`,
       amount: input.amount,
     };
   },
@@ -233,8 +267,18 @@ const openingBalance: ChangeHandler = {
 function eximusLines(s: Awaited<ReturnType<typeof importState>>): string[] {
   const r = s.report;
   const opening = r.qard ? r.qard.opening : r.openingBalance;
+  // What came with the file and steers where the money is booked.
+  const aliases = parseAliasCsv(s.upload.aliasText).pairs.length;
+  const splits = r.qard?.opening?.parties ?? 0;
+  const students = new Set([...parseSidecar(s.upload.sidecarText).map.values()].map((e) => e.schoolId)).size;
+  const extras = [
+    aliases ? `নামের বিকল্প ${aliases}টি` : "",
+    splits ? `শুরুর বকেয়ার ভাগ ${splits}টি` : "",
+    students ? `শিক্ষার্থী ${students}জন` : "",
+  ].filter(Boolean).join(", ");
   return [
     line("ফাইল", s.fileName),
+    ...(extras ? [line("সাথের তথ্য", extras)] : []),
     line("লেজার", label(LEDGER_KIND_LABELS_BN, s.ledger)),
     line("শাখা", s.branch),
     line("সারি", `নতুন ${r.new}টি, আগের ${r.duplicate}টি, অচেনা ${r.unmapped}টি, বাদ ${r.excluded + r.invalid}টি`),
@@ -259,7 +303,7 @@ const eximusImport: ChangeHandler = {
       payload: { batchId },
       targetId: batchId,
       details: eximusLines(s),
-      summary: `Eximus আমদানি · ${s.ledger} · ${s.fileName} · নতুন ${s.report.new}টি, আগের ${s.report.duplicate}টি, অচেনা ${s.report.unmapped}টি`,
+      summary: `Eximus আমদানি · ${label(LEDGER_KIND_LABELS_BN, s.ledger)} · ${s.fileName} · নতুন ${s.report.new}টি, আগের ${s.report.duplicate}টি, অচেনা ${s.report.unmapped}টি`,
       amount: null,
     };
   },
@@ -273,15 +317,14 @@ const eximusImport: ChangeHandler = {
   async unchangedForResume(p, snapshot) {
     return (JSON.parse(snapshot) as unknown[])[0] === uploadHash((await importState(p.batchId)).upload);
   },
-  async partlyApplied(p, req) {
-    const batch = await FinanceImportBatch.findById(p.batchId).select("ledger fileName").lean();
-    if (!batch) return false;
-    const since = { createdAt: { $gte: req.createdAt } };
+  async partlyApplied(p) {
+    // By the batch's own id, never by file name: another upload of the same file is not this one.
+    const id = new Types.ObjectId(p.batchId as string);
     const found = await Promise.all([
-      FinancePosting.exists({ "source.batchId": batch._id }),
-      QardIouEntry.exists({ "source.batchId": batch._id }),
-      LedgerOpeningBalance.exists({ ledger: batch.ledger, note: `Eximus opening (${batch.fileName})`, ...since }),
-      FinanceParty.exists({ note: `Created by Eximus import (${batch.fileName})`, ...since }),
+      FinancePosting.exists({ "source.batchId": id }),
+      QardIouEntry.exists({ "source.batchId": id }),
+      LedgerOpeningBalance.exists({ importBatchId: id }),
+      FinanceParty.exists({ importBatchId: id }),
     ]);
     return found.some(Boolean);
   },
@@ -336,11 +379,17 @@ const onlineUnsettle: ChangeHandler = {
     const postingId = id(raw.postingId, "পোস্টিং");
     if ((await onlineHoldState(postingId)) === "none") throw new FinanceError("এই রশিদ ব্যাংকে আসা হিসেবে চিহ্নিত নয়");
     const posting = await FinancePosting.findById(postingId).lean();
+    // A bank-settled receipt releases its WHOLE line: the card shows everything that goes with it.
+    const held = await BankStatementLine.findOne({ onlineReceiptIds: new Types.ObjectId(postingId) });
+    const receipts = held ? await FinancePosting.find({ _id: { $in: held.onlineReceiptIds ?? [] } }).sort({ date: 1, _id: 1 }).lean() : [];
+    const names = [...new Set((await peopleOf(receipts)).values())];
+    const total = Math.round(receipts.reduce((t, r) => t + r.amount, 0) * 100) / 100;
     return {
       payload: { postingId, note: opt(raw.note) },
       targetId: postingId,
       details: [
-        change("অবস্থা", "ব্যাংকে এসেছে বলে চিহ্নিত", "আবার অপেক্ষায়"),
+        change("অবস্থা", held ? `${receipts.length}টি রশিদ ব্যাংকে এসেছে বলে চিহ্নিত` : "ব্যাংকে এসেছে বলে চিহ্নিত", "আবার অপেক্ষায়"),
+        ...(held ? [...bankLineLines(held), line("মোট পরিমাণ", taka(total)), line("শিক্ষার্থী", someNames(names))] : []),
         line("রশিদের তারিখ", posting ? dayText(posting.date) : null),
         line("পরিমাণ", posting ? taka(posting.amount) : null),
         line("নোট", opt(raw.note)),
@@ -435,7 +484,7 @@ const budgetChange: ChangeHandler = {
           change("নোট", current.note, input.note),
         ];
       })(),
-      summary: `বাজেট বদল · ${input.head} · ${current.annualAmount} থেকে ${input.annualAmount}${input.note ? ` · ${input.note}` : ""}`,
+      summary: `বাজেট বদল · ${label(input.kind === "EXPENSE" ? FINANCE_EXPENSE_HEAD_LABELS_BN : FINANCE_INCOME_HEAD_LABELS_BN, input.head)} · ${taka(current.annualAmount)} থেকে ${taka(input.annualAmount)}${input.note ? ` · ${input.note}` : ""}`,
       amount: input.annualAmount,
     };
   },
@@ -464,7 +513,11 @@ const feeSupportChange: ChangeHandler = {
     };
     await assertValidAllocation(input);
     const s = await Student.findById(input.studentId).select("schoolId name nameBn").lean();
-    const parts = input.coverage.map((c) => `${c.head} ${c.type === "AMOUNT" ? c.amount : c.type}`).join(", ");
+    const covered = (list: Array<{ head: string; type: string; amount?: number | null }>) =>
+      list
+        .map((c) => `${label(FINANCE_STUDENT_FEE_HEAD_LABELS_BN, c.head)} ${c.type === "AMOUNT" ? taka(c.amount ?? 0) : label(FEE_COVERAGE_TYPE_LABELS_BN, c.type)}`)
+        .join(", ");
+    const parts = covered(input.coverage);
     return {
       payload: input,
       targetId: input.studentId,
@@ -478,10 +531,6 @@ const feeSupportChange: ChangeHandler = {
           const hit = providers.find((x) => String(x._id) === String(pid));
           return hit ? hit.nameBn || hit.name : null;
         };
-        const covered = (list: Array<{ head: string; type: string; amount?: number | null }>) =>
-          list
-            .map((c) => `${label(FINANCE_STUDENT_FEE_HEAD_LABELS_BN, c.head)} ${c.type === "AMOUNT" ? taka(c.amount ?? 0) : label(FEE_COVERAGE_TYPE_LABELS_BN, c.type)}`)
-            .join(", ");
         const status = (v: string) => label(FEE_SUPPORT_ALLOCATION_STATUS_LABELS_BN, v);
         return [
           line("শিক্ষার্থী", s ? `${personName(s)} · ${s.schoolId}` : null),
@@ -560,6 +609,178 @@ const feePlanChange: ChangeHandler = {
   },
 };
 
+// --- Bank actions no statement proves, or that take a proof away --------------
+
+const onlineSettle: ChangeHandler = {
+  async prepare(raw) {
+    const postingId = id(raw.postingId, "পোস্টিং");
+    const note = str(raw.note).slice(0, 300);
+    if (!note) throw new FinanceError("টীকা লিখুন — a note is required");
+    const r = await assertHandSettleable(postingId);
+    const posting = await FinancePosting.findById(postingId).lean();
+    const who = (posting ? await peopleOf([posting]) : new Map<string, string>()).get(postingId);
+    const voucherNo = posting?.source?.voucherNo;
+    const before = await isBeforeStatements(r.date);
+    return {
+      payload: { postingId, note },
+      targetId: postingId,
+      summary: [`অনলাইন রশিদ ব্যাংকে এসেছে (হাতে) · ${dayText(r.date)}`, who, voucherNo].filter(Boolean).join(" · "),
+      amount: r.amount,
+      details: [
+        change("অবস্থা", before ? "স্টেটমেন্টের আগের সময়ের" : "অপেক্ষায়", "ব্যাংকে এসেছে বলে হাতে চিহ্ন দেওয়া"),
+        line("শিক্ষার্থী", who),
+        line("ভাউচার", voucherNo),
+        line("রশিদের তারিখ", dayText(r.date)),
+        line("পরিমাণ", taka(r.amount)),
+        line("মাধ্যম", label(FINANCE_PAYMENT_MODE_LABELS_BN, r.mode)),
+        line("টীকা", note),
+      ],
+    };
+  },
+  async state(p) {
+    const reversed = await FinancePosting.exists({ reversesPostingId: p.postingId });
+    return `${await onlineHoldState(p.postingId)}|${reversed ? "reversed" : "live"}`;
+  },
+  async applied(req) {
+    const row = await OnlineManualSettlement.findOne({ changeRequestId: req._id }).select("_id");
+    return row ? String(row._id) : null;
+  },
+  async apply(p, req, actor) {
+    await settleOnlineManual(p.postingId, p.note, actor, { enteredByUserId: String(req.requestedByUserId), changeRequestId: req._id });
+    return p.postingId;
+  },
+};
+
+const onlineMonthSettle: ChangeHandler = {
+  async prepare(raw) {
+    const month = str(raw.month);
+    const note = str(raw.note).slice(0, 300);
+    if (!note) throw new FinanceError("টীকা লিখুন — a note is required");
+    const sc = await monthSettleScope(month);
+    if (sc.hasStatementLines) throw new FinanceError("এই মাসের ব্যাংক স্টেটমেন্ট আছে — মিলিয়ে নিন, হাতে একসাথে নয় — this month has statement lines; match them instead");
+    if (sc.pendingCount > 0) throw new FinanceError(`এই মাসে ${sc.pendingCount}টি অপেক্ষমাণ রশিদ আছে — আগে সেগুলো মেলান`);
+    if (sc.before.length === 0) throw new FinanceError("এই মাসে হাতে লেখার মতো কোনো রশিদ নেই");
+    const days = sc.before.map((r) => dayText(r.date)).sort();
+    const total = Math.round(sc.before.reduce((t, r) => t + r.amount, 0) * 100) / 100;
+    return {
+      // The receipts shown: approval settles exactly these.
+      payload: { month, note, postingIds: sc.before.map((r) => r.postingId).sort() },
+      targetId: month,
+      summary: `পুরো মাস হাতে মেলানো · ${month} · ${sc.before.length}টি রশিদ`,
+      amount: total,
+      details: [
+        line("মাস", month),
+        change("অবস্থা", `${sc.before.length}টি রশিদ স্টেটমেন্টের আগের`, "ব্যাংকে এসেছে বলে হাতে চিহ্ন দেওয়া"),
+        line("মোট পরিমাণ", taka(total)),
+        line("প্রথম রশিদ", days[0]),
+        line("শেষ রশিদ", days[days.length - 1]),
+        line("মাধ্যম", label(FINANCE_PAYMENT_MODE_LABELS_BN, "ONLINE")),
+        line("টীকা", note),
+      ],
+    };
+  },
+  async state(p) {
+    const sc = await monthSettleScope(p.month);
+    return JSON.stringify([sc.before.map((r) => r.postingId).sort(), sc.hasStatementLines, sc.pendingCount]);
+  },
+  // Half written, the month holds fewer receipts than were shown; apply takes only the shown ones.
+  unchangedForResume: async () => true,
+  async partlyApplied(_p, req) {
+    return !!(await OnlineManualSettlement.exists({ batchId: req._id }));
+  },
+  async applied(req, p) {
+    const written = await OnlineManualSettlement.countDocuments({ batchId: req._id });
+    return written === (p.postingIds as string[]).length ? String(req._id) : null;
+  },
+  async apply(p, req, actor) {
+    await settleOnlineMonthManual(p.month, p.note, actor, { enteredByUserId: String(req.requestedByUserId), batchId: req._id, only: p.postingIds });
+    return String(req._id);
+  },
+};
+
+async function bankLine(lineId: string) {
+  const found = await BankStatementLine.findById(lineId);
+  if (!found) throw new FinanceError("লাইন পাওয়া যায়নি — line not found");
+  return found;
+}
+
+const bankLineLines = (l: Awaited<ReturnType<typeof bankLine>>) => [
+  line("তারিখ", dayText(l.txnDate)),
+  line("বিবরণ", l.particulars),
+  line(l.credit > 0 ? "জমা" : "উত্তোলন", taka(l.credit > 0 ? l.credit : l.debit)),
+];
+
+/** The book entries of a match, for the card. */
+async function matchText(ids: readonly unknown[]): Promise<string> {
+  if (ids.length === 0) return "";
+  const rows = await FinancePosting.find({ _id: { $in: ids.map(String) } }).sort({ date: 1, _id: 1 }).lean();
+  const people = await peopleOf(rows);
+  // Voucher, person and note tell apart two entries of one day and amount.
+  return rows
+    .map((r) =>
+      [`${dayText(r.date)} ${taka(r.amount)} ${label(FINANCE_POSTING_KIND_LABELS_BN, r.kind)}`, r.source?.voucherNo, people.get(String(r._id)), r.note]
+        .filter(Boolean)
+        .join(" · "),
+    )
+    .join(", ");
+}
+
+const stateOfLine = async (p: { lineId: string }) => lineState(await bankLine(p.lineId));
+
+const bankLineIgnore: ChangeHandler = {
+  async prepare(raw) {
+    const lineId = id(raw.lineId, "লাইন");
+    const l = await bankLine(lineId);
+    if (l.matchStatus === "IGNORED") throw new FinanceError("লাইনটি আগেই বাদ দেওয়া হয়েছে");
+    if ((l.onlineReceiptIds?.length ?? 0) > 0) throw new FinanceError("এই লাইন অনলাইন পেমেন্ট মেলানো — আগে মিল তুলে নিন");
+    return {
+      payload: { lineId },
+      targetId: lineId,
+      summary: `ব্যাংক লাইন বাদ · ${dayText(l.txnDate)}`,
+      amount: l.credit > 0 ? l.credit : l.debit,
+      details: [
+        ...bankLineLines(l),
+        change("অবস্থা", l.matchedPostingIds.length ? "মেলানো" : "মেলেনি", "বাদ"),
+        line("যে মিল মুছে যাবে", await matchText(l.matchedPostingIds)),
+      ],
+    };
+  },
+  state: stateOfLine,
+  async applied(_req, p, resume) {
+    return resume && (await bankLine(p.lineId)).matchStatus === "IGNORED" ? p.lineId : null;
+  },
+  async apply(p, req, actor) {
+    await setLineIgnored(p.lineId, true, actor, req.snapshot);
+    return p.lineId;
+  },
+};
+
+const bankMatchChange: ChangeHandler = {
+  async prepare(raw) {
+    const lineId = id(raw.lineId, "লাইন");
+    const postingIds = [...new Set((Array.isArray(raw.postingIds) ? raw.postingIds : []).map(str).filter(Boolean))].sort();
+    const l = await bankLine(lineId);
+    if (l.matchedPostingIds.length === 0) throw new FinanceError("লাইনটি এখনো মেলানো হয়নি — প্রথম মিল সরাসরি করুন");
+    if (sameIds(l.matchedPostingIds, postingIds)) throw new FinanceError("মিলটি একই আছে");
+    await checkMatch(l, postingIds);
+    return {
+      payload: { lineId, postingIds },
+      targetId: lineId,
+      summary: `ব্যাংক লাইনের মিল ${postingIds.length ? "বদল" : "মোছা"} · ${dayText(l.txnDate)}`,
+      amount: l.credit > 0 ? l.credit : l.debit,
+      details: [...bankLineLines(l), change("মিল", await matchText(l.matchedPostingIds), await matchText(postingIds))],
+    };
+  },
+  state: stateOfLine,
+  async applied(_req, p, resume) {
+    return resume && sameIds((await bankLine(p.lineId)).matchedPostingIds, p.postingIds) ? p.lineId : null;
+  },
+  async apply(p, req, actor) {
+    await setManualMatch(p.lineId, p.postingIds, actor, req.snapshot);
+    return p.lineId;
+  },
+};
+
 export const CHANGE_HANDLERS: Record<FinanceChangeTarget, ChangeHandler> = {
   POSTING: undoHandler("POSTING"),
   QARD: undoHandler("QARD"),
@@ -569,6 +790,10 @@ export const CHANGE_HANDLERS: Record<FinanceChangeTarget, ChangeHandler> = {
   SALARY_UNLINK: salaryUnlink,
   ONLINE_UNSETTLE: onlineUnsettle,
   ONLINE_MONTH_UNDO: onlineMonthUndo,
+  ONLINE_SETTLE: onlineSettle,
+  ONLINE_MONTH_SETTLE: onlineMonthSettle,
+  BANK_LINE_IGNORE: bankLineIgnore,
+  BANK_MATCH_CHANGE: bankMatchChange,
   BUDGET_CHANGE: budgetChange,
   FEE_SUPPORT_CHANGE: feeSupportChange,
   FEE_PLAN_CHANGE: feePlanChange,

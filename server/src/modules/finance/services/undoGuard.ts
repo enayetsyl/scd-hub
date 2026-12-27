@@ -7,6 +7,9 @@ import { FinanceError, type FinanceActor } from "./FinanceLedgerService";
 
 export const PRINCIPAL_ONLY_UNDO = "শুধু প্রধান শিক্ষক এন্ট্রি বাতিল করতে পারেন — অ্যাপ আপডেট করে বাতিলের অনুরোধ পাঠান, অথবা প্রধান শিক্ষককে জানান";
 
+/** The thing a request was about moved before it could be applied. */
+export const STALE_REQUEST = "অনুরোধের পরে হিসাবটি বদলে গেছে, তাই অনুরোধটি বন্ধ করা হলো। দরকার হলে আবার অনুরোধ করুন।";
+
 export function assertPrincipal(actor: FinanceActor, message: string = PRINCIPAL_ONLY_UNDO): void {
   if (actor.role !== "PRINCIPAL") throw new FinanceError(message);
 }

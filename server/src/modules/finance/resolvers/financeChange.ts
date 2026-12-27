@@ -19,6 +19,8 @@ import {
   refuseUndoRequest,
   openUndoRequestsPage,
   myChangeRequestsPage,
+  isUnfinished,
+  isStillApplying,
   type FinanceChangeRequestRow,
 } from "../services/FinanceChangeRequestService";
 import { FinanceChangeRequest, type IFinanceChangeRequest } from "../models/FinanceChangeRequest";
@@ -31,6 +33,10 @@ const CHANGE_PERMISSION = {
   SALARY_UNLINK: "finance_ledger:create",
   ONLINE_UNSETTLE: "reconciliation:create",
   ONLINE_MONTH_UNDO: "reconciliation:create",
+  ONLINE_SETTLE: "reconciliation:create",
+  ONLINE_MONTH_SETTLE: "reconciliation:create",
+  BANK_LINE_IGNORE: "reconciliation:create",
+  BANK_MATCH_CHANGE: "reconciliation:create",
   BUDGET_CHANGE: "budget:edit",
   FEE_SUPPORT_CHANGE: "fee_support:edit",
   FEE_PLAN_CHANGE: "finance_ledger:fee_plan",
@@ -61,6 +67,8 @@ UndoRequestRef.implement({
     targetId: t.string({ resolve: (r) => r.targetId.toString() }),
     reason: t.exposeString("reason"),
     status: t.exposeString("status"),
+    unfinished: t.boolean({ description: "Approved, but the change is not made yet.", resolve: (r) => isUnfinished(r) }),
+    stillApplying: t.boolean({ description: "Unfinished and running: wait a few minutes before approving again.", resolve: (r) => isStillApplying(r) }),
     summary: t.exposeString("summary"),
     details: t.stringList({ resolve: (r) => r.details ?? [] }),
     amount: t.float({ nullable: true, resolve: (r) => r.amount ?? null }),

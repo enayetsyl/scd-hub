@@ -16,15 +16,27 @@ import { emitFinanceChangeRequested, emitFinanceChangeDecided } from "../../noti
 import { FinanceError, type FinanceActor } from "./FinanceLedgerService";
 import { CHANGE_HANDLERS } from "./changeHandlers";
 import { LOCK_STALE_MS } from "./EximusImportService";
-import { assertPrincipal } from "./undoGuard";
+import { assertPrincipal, STALE_REQUEST } from "./undoGuard";
 
 const REASON_MAX = 500;
 /** How long a running approval keeps others out; an approval cut off by a restart can be resumed after it. */
-/** Just past the Eximus batch lock, so a resumed import can take it over. */
-const LEASE_MS = LOCK_STALE_MS + 60 * 1000;
+/** How long a running approval keeps others out; one cut off by a restart can be resumed after it.
+ *  An import waits until just past the Eximus batch lock, so that it can take the lock over. */
+const leaseMs = (kind: FinanceChangeTarget) => (kind === "EXIMUS_IMPORT" ? LOCK_STALE_MS + 60 * 1000 : 5 * 60 * 1000);
+const STILL_APPLYING = "অনুমতির কাজটি এখনো শেষ হয়নি — কয়েক মিনিট পরে আবার চেষ্টা করুন";
+
+/** Approved, not recorded as made yet. */
+export function isUnfinished(req: IFinanceChangeRequest): boolean {
+  return req.status === "APPROVED" && !req.resultId;
+}
+
+/** Unfinished and still held by the approval that started it. */
+export function isStillApplying(req: IFinanceChangeRequest): boolean {
+  return isUnfinished(req) && !!req.applyingAt && req.applyingAt.getTime() >= Date.now() - leaseMs(req.targetKind);
+}
 const ALREADY_OPEN = "এটির একটি অনুরোধ আগেই প্রধান শিক্ষকের অপেক্ষায় আছে";
 const ALREADY_DECIDED = "এই অনুরোধের সিদ্ধান্ত আগেই হয়ে গেছে";
-export const STALE_REQUEST = "অনুরোধের পরে হিসাবটি বদলে গেছে, তাই অনুরোধটি বন্ধ করা হলো। দরকার হলে আবার অনুরোধ করুন।";
+export { STALE_REQUEST };
 const OWN_REQUEST = "নিজের অনুরোধের সিদ্ধান্ত নিজে দেওয়া যায় না";
 
 async function audit(
@@ -192,8 +204,8 @@ async function closeStale(req: IFinanceChangeRequest, actor: FinanceActor): Prom
 export async function approveUndoRequest(id: string, note: string | null, actor: FinanceActor): Promise<IFinanceChangeRequest> {
   assertPrincipal(actor);
   const req = await loadRequest(id);
-  const resume =
-    req.status === "APPROVED" && !req.resultId && (!req.applyingAt || req.applyingAt.getTime() < Date.now() - LEASE_MS);
+  if (isStillApplying(req)) throw new FinanceError(STILL_APPLYING);
+  const resume = isUnfinished(req);
   if (req.status !== "PENDING" && !resume) throw new FinanceError(ALREADY_DECIDED);
   if (String(req.requestedByUserId) === actor.userId) throw new FinanceError(OWN_REQUEST);
   const decisionNote = note?.trim().slice(0, REASON_MAX) || null;
@@ -219,14 +231,21 @@ export async function approveUndoRequest(id: string, note: string | null, actor:
   try {
     resultId = await handler.applied(claimed, payload, resume);
     if (!resultId) {
+      // Only a half-written apply may skip the full comparison (its own rows changed the counts).
+      const half = resume && !!(await handler.partlyApplied?.(payload, claimed));
       const unchanged =
-        resume && handler.unchangedForResume
+        half && handler.unchangedForResume
           ? await handler.unchangedForResume(payload, claimed.snapshot)
           : (await handler.state(payload)) === claimed.snapshot;
       stale = !unchanged;
       if (!stale) resultId = await handler.apply(payload, claimed, actor);
     }
   } catch (err) {
+    // The service's conditional write lost a race: nothing was written by this approval.
+    if ((err as Error).message === STALE_REQUEST) {
+      await closeStale(claimed, actor);
+      throw err;
+    }
     // A failure after all or part of the change was made leaves the request unfinished, to be approved again.
     if ((await handler.applied(claimed, payload, true)) || (await handler.partlyApplied?.(payload, claimed))) {
       await FinanceChangeRequest.updateOne({ _id: claimed._id, ...UNFINISHED }, { $set: { applyingAt: null } });
