@@ -42,6 +42,15 @@ BOOK_DB="scdhub_books_prod"
 envval(){ grep -E "^$1=" "$ENVF" | head -1 | cut -d= -f2-; }
 say(){ echo "$(date '+%F %T %Z') backup[$MODE]: $*" >>"$LOG"; }
 alert(){ node "$SCRIPTS/send-alert.mjs" "[scdhub] backup $MODE FAILED on $(hostname)" "$1" >>"$LOG" 2>&1 || true; }
+# A connection string holds the password, and `ps` shows every command line to every user of the box.
+# So mongodump / mongorestore read it from a mode-600 file (--config) that goes away with this script.
+SECRET_DIR="$(mktemp -d)" || exit 1   # mode 700
+trap 'rm -rf "$SECRET_DIR"' EXIT
+uri_config(){ # uri_config <name> <uri> -> path of the config file
+  local q="'" f="$SECRET_DIR/$1.yml"
+  (umask 077; printf "uri: '%s'\n" "${2//$q/$q$q}" >"$f") && echo "$f"
+}
+
 fail(){ say "FAILED: $*"; alert "$*
 
 Log: $LOG"; rm -f "$ARCHIVE" "$BOOK_ARCHIVE"; exit 1; }
@@ -62,12 +71,12 @@ BOOK_URI="$(envval BOOK_MONGODB_URI)"
 # The book plane: absent URI = not configured on this box (logged, not an error); present = must dump.
 dump_books(){
   if [ -z "$BOOK_URI" ]; then say "no BOOK_MONGODB_URI — book plane not dumped"; return 1; fi
-  mongodump --uri="$BOOK_URI" --archive="$BOOK_ARCHIVE" --gzip --quiet </dev/null || fail "mongodump error (book plane)"
+  mongodump --config="$(uri_config books "$BOOK_URI")" --archive="$BOOK_ARCHIVE" --gzip --quiet </dev/null || fail "mongodump error (book plane)"
   BOOK_SIZE="$(du -h "$BOOK_ARCHIVE" | cut -f1)"
 }
 
 dump(){
-  mongodump --uri="$URI" --archive="$ARCHIVE" --gzip --quiet </dev/null || fail "mongodump error"
+  mongodump --config="$(uri_config prod "$URI")" --archive="$ARCHIVE" --gzip --quiet </dev/null || fail "mongodump error"
   SIZE="$(du -h "$ARCHIVE" | cut -f1)"
 }
 
@@ -136,7 +145,7 @@ case "$MODE" in
     NEWEST="$(ls -1t "$LOCAL_DIR"/scdhub_prod-*.archive.gz 2>/dev/null | head -1)"
     [ -n "$NEWEST" ] || fail "no local hourly copy in $LOCAL_DIR to restore"
     SCRATCH=scdhub_restorecheck
-    OUT="$(mongorestore --uri="$ADMIN" --archive="$NEWEST" --gzip --drop \
+    OUT="$(mongorestore --config="$(uri_config admin "$ADMIN")" --archive="$NEWEST" --gzip --drop \
       --nsInclude='scdhub_prod.*' --nsFrom='scdhub_prod.*' --nsTo="$SCRATCH.*" </dev/null 2>&1)" \
       || fail "mongorestore error on $(basename "$NEWEST"): $(echo "$OUT" | tail -3)"
     OKN="$(echo "$OUT" | grep -oE '[0-9]+ document\(s\) restored successfully' | grep -oE '^[0-9]+' | tail -1)"
@@ -151,7 +160,7 @@ case "$MODE" in
     BOOK_NEWEST="$(ls -1t "$LOCAL_DIR"/scdhub_books_prod-*.archive.gz 2>/dev/null | head -1)"
     if [ -n "$BOOK_NEWEST" ]; then
       BSCRATCH=scdhub_books_restorecheck
-      BOUT="$(mongorestore --uri="$ADMIN" --archive="$BOOK_NEWEST" --gzip --drop \
+      BOUT="$(mongorestore --config="$(uri_config admin "$ADMIN")" --archive="$BOOK_NEWEST" --gzip --drop \
         --nsInclude="$BOOK_DB.*" --nsFrom="$BOOK_DB.*" --nsTo="$BSCRATCH.*" </dev/null 2>&1)" \
         || fail "mongorestore error on $(basename "$BOOK_NEWEST"): $(echo "$BOUT" | tail -3)"
       BBAD="$(echo "$BOUT" | grep -oE '[0-9]+ document\(s\) failed to restore' | grep -oE '^[0-9]+' | tail -1)"
