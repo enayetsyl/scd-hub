@@ -548,14 +548,33 @@ async function loadReceipt(postingId: string): Promise<ReceiptDoc> {
   return r;
 }
 
-/** Hand-settle ONE receipt ("reached the bank", with a note). */
-export async function settleOnlineManual(postingId: string, note: string, actor: FinanceActor): Promise<void> {
+/** A live receipt no bank line holds, or the refusal. */
+export async function assertHandSettleable(postingId: string): Promise<{ date: Date; amount: number; mode: string }> {
+  const receipt = await loadReceipt(postingId);
+  if ((await holdsByReceipt()).has(postingId)) throw new FinanceError("এই রশিদ ইতিমধ্যে ব্যাংক লাইনে মেলানো — already settled by a bank line");
+  if (await OnlineManualSettlement.exists({ postingId: oid(postingId) })) throw new FinanceError("এই রশিদ ইতিমধ্যে হাতে মেলানো — already settled by hand");
+  return { date: receipt.date, amount: receipt.amount, mode: "ONLINE" };
+}
+
+/** Hand-settle ONE receipt ("reached the bank", with a note). No statement line proves it: the Principal's. */
+export async function settleOnlineManual(
+  postingId: string,
+  note: string,
+  actor: FinanceActor,
+  approved: { enteredByUserId?: string; changeRequestId?: Types.ObjectId } = {},
+): Promise<void> {
+  assertPrincipalForChange(actor);
   const clean = (note ?? "").trim().slice(0, 300);
   if (!clean) throw new FinanceError("টীকা লিখুন — a note is required");
-  await loadReceipt(postingId);
-  if ((await holdsByReceipt()).has(postingId)) throw new FinanceError("এই রশিদ ইতিমধ্যে ব্যাংক লাইনে মেলানো — already settled by a bank line");
+  await assertHandSettleable(postingId);
   try {
-    await OnlineManualSettlement.create({ postingId: oid(postingId), note: clean, settledAt: dhakaDateAtUtcMidnight(new Date()), settledByUserId: oid(actor.userId) });
+    await OnlineManualSettlement.create({
+      postingId: oid(postingId),
+      note: clean,
+      settledAt: dhakaDateAtUtcMidnight(new Date()),
+      settledByUserId: oid(approved.enteredByUserId ?? actor.userId),
+      ...(approved.changeRequestId ? { changeRequestId: approved.changeRequestId } : {}),
+    });
   } catch (e) {
     if (isDuplicateKey(e)) throw new FinanceError("এই রশিদ ইতিমধ্যে হাতে মেলানো — already settled by hand");
     throw e;
@@ -644,7 +663,7 @@ async function rematchLine(lineId: string): Promise<boolean> {
   return claim(l, m.receiptIds, m.feeCents, "AUTO");
 }
 
-async function monthSettleScope(month: string) {
+export async function monthSettleScope(month: string) {
   const { from, to } = monthRange(month);
   const rows = (await allRows()).filter((r) => r.date >= from && r.date <= to);
   const before = rows.filter((r) => r.state === "BEFORE_STATEMENTS");
@@ -660,18 +679,27 @@ async function monthSettleScope(month: string) {
  * month has a PENDING receipt or has statement lines: that money can be matched, so it must not be waved
  * through. One audit row. The batch can be undone as a whole (undoOnlineMonthSettle). Returns the count.
  */
-export async function settleOnlineMonthManual(month: string, note: string, actor: FinanceActor): Promise<number> {
+export async function settleOnlineMonthManual(
+  month: string,
+  note: string,
+  actor: FinanceActor,
+  /** Set by an approval: who asked, the batch id (the request's) and the receipts that were shown. */
+  approved: { enteredByUserId?: string; batchId?: Types.ObjectId; only?: string[] } = {},
+): Promise<number> {
+  assertPrincipalForChange(actor);
   const clean = (note ?? "").trim().slice(0, 300);
   if (!clean) throw new FinanceError("টীকা লিখুন — a note is required");
   const sc = await monthSettleScope(month);
   if (sc.hasStatementLines) throw new FinanceError("এই মাসের ব্যাংক স্টেটমেন্ট আছে — মিলিয়ে নিন, হাতে একসাথে নয় — this month has statement lines; match them instead");
   if (sc.pendingCount > 0) throw new FinanceError(`এই মাসে ${sc.pendingCount}টি অপেক্ষমাণ রশিদ আছে — আগে সেগুলো মেলান — this month still has ${sc.pendingCount} pending receipt(s)`);
-  const batchId = new Types.ObjectId();
+  const batchId = approved.batchId ?? new Types.ObjectId();
+  const only = approved.only ? new Set(approved.only) : null;
   const settledAt = dhakaDateAtUtcMidnight(new Date());
   const made: string[] = [];
   for (const r of sc.before) {
+    if (only && !only.has(r.postingId)) continue;
     try {
-      await OnlineManualSettlement.create({ postingId: oid(r.postingId), note: clean, settledAt, settledByUserId: oid(actor.userId), batchId, month });
+      await OnlineManualSettlement.create({ postingId: oid(r.postingId), note: clean, settledAt, settledByUserId: oid(approved.enteredByUserId ?? actor.userId), batchId, month });
       made.push(r.postingId);
     } catch (e) {
       if (isDuplicateKey(e)) continue;

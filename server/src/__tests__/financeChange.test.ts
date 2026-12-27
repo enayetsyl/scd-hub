@@ -18,6 +18,8 @@ import "../modules/finance/resolvers/onlineSettlement";
 import "../modules/finance/resolvers/qardIou";
 import "../modules/finance/resolvers/budget";
 import "../modules/finance/resolvers/feeSupport";
+import "../modules/finance/resolvers/bankStatement";
+import { setLineIgnored, setManualMatch, setLineNotes, autoMatchRange } from "../modules/finance/services/BankStatementService";
 import { AcademicYear } from "../modules/foundation/models/AcademicYear";
 import { CHANGE_HANDLERS } from "../modules/finance/services/changeHandlers";
 import { FinancePosting } from "../modules/finance/models/FinancePosting";
@@ -109,6 +111,14 @@ const receipt = (date: string, amount: number) =>
     source: { system: "EXIMUS", ledger: "ONLINE", branch: "Sylhet Branch", voucherNo: `V-${date}-${amount}`, lineNo: 1, dateKey: date, student: { schoolId: "SYN-1", name: "Syn One" } },
   });
 
+let bankRows = 0;
+const bankRow = (over: Record<string, unknown>) =>
+  BankStatementLine.create({
+    txnDate: d("2026-12-03"), particulars: "CHEQUE 55", instrumentNo: "", debit: 0, credit: 0, balance: 1, rowNo: ++bankRows,
+    importBatch: "b1", importedAt: new Date(), enteredByUserId: office.userId, ...over,
+  });
+const bankPosting = (amount: number) => recordPosting({ date: d("2026-12-03"), kind: "EXPENSE", mode: "BANK", expenseHead: "SALARY", amount }, office);
+
 const PATHS: Array<[FinanceChangeTarget, () => Promise<Path>]> = [
   ["QARD_ADJUSTMENT", async () => {
     const party = await FinanceParty.create({ name: "Syn Party", kind: "INDIVIDUAL", enteredByUserId: office.userId });
@@ -165,7 +175,7 @@ const PATHS: Array<[FinanceChangeTarget, () => Promise<Path>]> = [
   }],
   ["ONLINE_UNSETTLE", async () => {
     const postingId = String((await receipt("2026-01-10", 700))._id);
-    await settleOnlineManual(postingId, "seen in the bank", office);
+    await settleOnlineManual(postingId, "seen in the bank", principal);
     return {
       payload: { postingId },
       direct: () => unsettleOnline(postingId, null, office),
@@ -182,7 +192,7 @@ const PATHS: Array<[FinanceChangeTarget, () => Promise<Path>]> = [
       txnDate: d("2026-03-05"), particulars: "ACME PAYMENT GATEWAY CREDIT", instrumentNo: "", debit: 0, credit: 99999, balance: 1, rowNo: 1,
       importBatch: "b1", importedAt: new Date(), enteredByUserId: office.userId,
     });
-    await settleOnlineMonthManual("2026-01", "statement lost", office);
+    await settleOnlineMonthManual("2026-01", "statement lost", principal);
     const batchId = (await monthSettleBatches())[0].batchId;
     return {
       payload: { batchId },
@@ -191,6 +201,57 @@ const PATHS: Array<[FinanceChangeTarget, () => Promise<Path>]> = [
       before: 2,
       after: 0,
       move: () => undoOnlineMonthSettle(batchId, principal),
+    };
+  }],
+  ["ONLINE_SETTLE", async () => {
+    const postingId = String((await receipt("2026-01-10", 700))._id);
+    const payload = { postingId, note: "seen in the passbook" };
+    return {
+      payload,
+      direct: () => settleOnlineManual(postingId, payload.note, office),
+      look: () => OnlineManualSettlement.countDocuments(),
+      before: 0,
+      after: 1,
+      move: () => settleOnlineManual(postingId, "by the Principal", principal),
+    };
+  }],
+  ["ONLINE_MONTH_SETTLE", async () => {
+    await receipt("2026-01-10", 700);
+    await receipt("2026-01-12", 200);
+    await bankRow({ txnDate: d("2026-03-05"), particulars: "ACME PAYMENT GATEWAY CREDIT", credit: 99999 });
+    const payload = { month: "2026-01", note: "statement lost" };
+    return {
+      payload,
+      direct: () => settleOnlineMonthManual(payload.month, payload.note, office),
+      look: () => OnlineManualSettlement.countDocuments(),
+      before: 0,
+      after: 2,
+      move: () => settleOnlineMonthManual(payload.month, "by the Principal", principal),
+    };
+  }],
+  ["BANK_LINE_IGNORE", async () => {
+    const lineId = String((await bankRow({ debit: 100 }))._id);
+    return {
+      payload: { lineId },
+      direct: () => setLineIgnored(lineId, true, office),
+      look: async () => (await BankStatementLine.findById(lineId))!.matchStatus,
+      before: "UNMATCHED",
+      after: "IGNORED",
+      move: () => setLineIgnored(lineId, true, principal),
+    };
+  }],
+  ["BANK_MATCH_CHANGE", async () => {
+    const lineId = String((await bankRow({ debit: 100 }))._id);
+    const first = String((await bankPosting(100))._id);
+    const second = String((await bankPosting(100))._id);
+    await setManualMatch(lineId, [first], office); // a first match is free
+    return {
+      payload: { lineId, postingIds: [second] },
+      direct: () => setManualMatch(lineId, [second], office),
+      look: async () => (await BankStatementLine.findById(lineId))!.matchedPostingIds.map(String).join(),
+      before: first,
+      after: second,
+      move: () => setManualMatch(lineId, [], principal),
     };
   }],
   ["BUDGET_CHANGE", async () => {
@@ -318,6 +379,10 @@ const DIRECT: Partial<Record<FinanceChangeTarget, string>> = {
   SALARY_UNLINK: "mutation($postingId: String!) { unlinkSalaryPosting(postingId: $postingId) }",
   ONLINE_UNSETTLE: "mutation($postingId: String!) { unsettleOnlineReceipt(postingId: $postingId) }",
   ONLINE_MONTH_UNDO: "mutation($batchId: String!) { undoOnlineMonthSettle(batchId: $batchId) }",
+  ONLINE_SETTLE: "mutation($postingId: String!, $note: String!) { settleOnlineReceiptManual(postingId: $postingId, note: $note) }",
+  ONLINE_MONTH_SETTLE: "mutation($month: String!, $note: String!) { settleOnlineMonthManual(month: $month, note: $note) }",
+  BANK_LINE_IGNORE: "mutation($lineId: String!) { ignoreBankStatementLine(lineId: $lineId, ignored: true) { id } }",
+  BANK_MATCH_CHANGE: "mutation($lineId: String!, $postingIds: [String!]!) { setBankStatementMatch(lineId: $lineId, postingIds: $postingIds) { id } }",
   BUDGET_CHANGE: "mutation($academicYearId: String!, $head: String!, $kind: String!, $annualAmount: Float!) { setBudgetLine(academicYearId: $academicYearId, head: $head, kind: $kind, annualAmount: $annualAmount) { id } }",
   FEE_SUPPORT_CHANGE: "mutation($studentId: String!, $providerId: String!, $coverage: [FinanceCoverageItemInput!]!, $effectiveDate: String!) { setFeeSupportAllocation(studentId: $studentId, providerId: $providerId, coverage: $coverage, effectiveDate: $effectiveDate) { id } }",
 };
@@ -541,5 +606,66 @@ describe("notices and one's own list", () => {
     expect((await myChangeRequestsPage({}, principal)).total).toBe(0);
     const res = await gql("query { financeMyChangeRequestsPage { total rows { request { status details decisionNote } } } }", office);
     expect(res.errors).toBeUndefined();
+  });
+});
+
+describe("bank actions: what stays free, and no way around", () => {
+  const lineOf = async (id: string) => (await BankStatementLine.findById(id))!;
+
+  it("first match, same match again, notes, auto-match and un-ignore need nobody", async () => {
+    const lineId = String((await bankRow({ debit: 100 }))._id);
+    const posting = String((await bankPosting(100))._id);
+    await setManualMatch(lineId, [posting], office);
+    await setManualMatch(lineId, [posting], office);
+    await setLineNotes(lineId, { note: "seen" }, office);
+    expect((await lineOf(lineId)).matchStatus).toBe("MANUAL");
+    expect(await autoMatchRange(d("2026-12-01"), d("2026-12-31"))).toBe(0);
+    expect((await lineOf(lineId)).matchedPostingIds.map(String)).toEqual([posting]);
+    await setLineIgnored(lineId, true, principal);
+    await setLineIgnored(lineId, false, office);
+    expect((await lineOf(lineId)).matchStatus).toBe("UNMATCHED");
+  });
+
+  it("the Office cannot unmatch first and then match again, or ignore to clear", async () => {
+    const lineId = String((await bankRow({ debit: 100 }))._id);
+    const posting = String((await bankPosting(100))._id);
+    await setManualMatch(lineId, [posting], office);
+    await expect(setManualMatch(lineId, [], office)).rejects.toThrow(NEEDS);
+    await expect(setLineIgnored(lineId, true, office)).rejects.toThrow(NEEDS);
+    expect((await lineOf(lineId)).matchedPostingIds.map(String)).toEqual([posting]);
+  });
+
+  it("a month settle stopped half-way settles only the receipts that were shown", async () => {
+    const p = await path("ONLINE_MONTH_SETTLE");
+    const req = await ask("ONLINE_MONTH_SETTLE", p);
+    const real = OnlineManualSettlement.create.bind(OnlineManualSettlement) as (doc: unknown) => Promise<unknown>;
+    let calls = 0;
+    const spy = jest.spyOn(OnlineManualSettlement, "create").mockImplementation((async (doc: unknown) => {
+      if (++calls > 1) throw new Error("disk full");
+      return real(doc);
+    }) as never);
+    await expect(approve(String(req._id), null, principal)).rejects.toThrow("disk full");
+    spy.mockRestore();
+    expect(await statusOf(req._id)).toBe("APPROVED");
+    await receipt("2026-01-20", 55); // arrived after the card was read
+    await approve(String(req._id), null, principal);
+    const rows = await OnlineManualSettlement.find().lean();
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => String(r.batchId) === String(req._id) && String(r.settledByUserId) === office.userId)).toBe(true);
+  });
+
+  it("the cards show each receipt, the month, the line and the match now and after", async () => {
+    const card = async (kind: FinanceChangeTarget) => {
+      await mongoose.connection.collections.financepostings.deleteMany({});
+      await mongoose.connection.collections.bankstatementlines.deleteMany({});
+      await mongoose.connection.collections.onlinemanualsettlements.deleteMany({});
+      const p = await path(kind);
+      return (await ask(kind, p)).details.join("\n");
+    };
+    const has = (text: string, parts: string[]) => parts.forEach((x) => expect(text).toContain(x));
+    has(await card("ONLINE_SETTLE"), ["রশিদের তারিখ: 2026-01-10", "পরিমাণ: ৳700", "মাধ্যম: ", "টীকা: seen in the passbook"]);
+    has(await card("ONLINE_MONTH_SETTLE"), ["মাস: 2026-01", "2টি রশিদ", "মোট পরিমাণ: ৳900", "প্রথম রশিদ: 2026-01-10", "শেষ রশিদ: 2026-01-12", "টীকা: statement lost"]);
+    has(await card("BANK_LINE_IGNORE"), ["তারিখ: 2026-12-03", "বিবরণ: CHEQUE 55", "উত্তোলন: ৳100", "উপেক্ষিত", "যে মিল মুছে যাবে: নেই"]);
+    has(await card("BANK_MATCH_CHANGE"), ["তারিখ: 2026-12-03", "উত্তোলন: ৳100", "মিল: 2026-12-03 ৳100 ", " → 2026-12-03 ৳100 "]);
   });
 });

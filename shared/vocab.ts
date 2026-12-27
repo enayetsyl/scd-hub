@@ -3688,6 +3688,10 @@ export const FINANCE_CHANGE_KINDS = [
   "SALARY_UNLINK",
   "ONLINE_UNSETTLE",
   "ONLINE_MONTH_UNDO",
+  "ONLINE_SETTLE",
+  "ONLINE_MONTH_SETTLE",
+  "BANK_LINE_IGNORE",
+  "BANK_MATCH_CHANGE",
   "BUDGET_CHANGE",
   "FEE_SUPPORT_CHANGE",
 ] as const;
@@ -3701,6 +3705,10 @@ export const FINANCE_CHANGE_KIND_LABELS_BN: Record<FinanceChangeKind, string> = 
   SALARY_UNLINK: "বেতনের এন্ট্রি আলাদা করা",
   ONLINE_UNSETTLE: "ব্যাংক-মিল তুলে নেওয়া",
   ONLINE_MONTH_UNDO: "মাসের হাতে মেলানো ফেরানো",
+  ONLINE_SETTLE: "হাতে ব্যাংকে এসেছে লেখা",
+  ONLINE_MONTH_SETTLE: "পুরো মাস হাতে মেলানো",
+  BANK_LINE_IGNORE: "ব্যাংক লাইন উপেক্ষা",
+  BANK_MATCH_CHANGE: "ব্যাংক লাইনের মিল বদল",
   BUDGET_CHANGE: "বাজেট বদল",
   FEE_SUPPORT_CHANGE: "ফি সহায়তা বদল",
 };
@@ -3713,6 +3721,10 @@ export const FINANCE_CHANGE_KIND_LABELS_EN: Record<FinanceChangeKind, string> = 
   SALARY_UNLINK: "Unlink a salary entry",
   ONLINE_UNSETTLE: "Undo a bank match",
   ONLINE_MONTH_UNDO: "Undo a month's hand settle",
+  ONLINE_SETTLE: "Mark reached the bank by hand",
+  ONLINE_MONTH_SETTLE: "Hand settle a whole month",
+  BANK_LINE_IGNORE: "Ignore a bank line",
+  BANK_MATCH_CHANGE: "Change a bank line match",
   BUDGET_CHANGE: "Budget change",
   FEE_SUPPORT_CHANGE: "Fee support change",
 };

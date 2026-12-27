@@ -815,7 +815,7 @@ export const FEATURE_CATALOGUE = {
     bn: "হিসাব মেলানো",
     actions: {
       view: { en: "View reconciliations", bn: "মেলানোর ইতিহাস দেখা", desc: "Latest, history, unreconciled days", teacher: false, office: true, flags: [] },
-      create: { en: "Reconcile with bank", bn: "ব্যাংকের সাথে হিসাব মেলানো", desc: "Record a reconciliation", teacher: false, office: true, flags: [] },
+      create: { en: "Reconcile with bank", bn: "ব্যাংকের সাথে হিসাব মেলানো", desc: "Record a reconciliation, match bank lines; marking money reached by hand, ignoring a line or changing a match needs the Principal", teacher: false, office: true, flags: [] },
     },
   },
   lesson_plans: {

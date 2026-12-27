@@ -33,6 +33,10 @@ const CHANGE_PERMISSION = {
   SALARY_UNLINK: "finance_ledger:create",
   ONLINE_UNSETTLE: "reconciliation:create",
   ONLINE_MONTH_UNDO: "reconciliation:create",
+  ONLINE_SETTLE: "reconciliation:create",
+  ONLINE_MONTH_SETTLE: "reconciliation:create",
+  BANK_LINE_IGNORE: "reconciliation:create",
+  BANK_MATCH_CHANGE: "reconciliation:create",
   BUDGET_CHANGE: "budget:edit",
   FEE_SUPPORT_CHANGE: "fee_support:edit",
 } as const satisfies Record<string, CataloguePermission>;

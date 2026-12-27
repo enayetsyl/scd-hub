@@ -104,7 +104,7 @@ export default function UndoRequestsScreen(): React.ReactElement {
                 {r.note ? <Muted>{r.note}</Muted> : null}
                 {r.enteredByName ? <Muted>{`${STR.finEnteredBy}: ${r.enteredByName}`}</Muted> : null}
                 {r.requestedByName ? <Body>{`${STR.finUndoAskedBy}: ${r.requestedByName}`}</Body> : null}
-                <Body>{`${STR.finUndoReason}: ${r.request.reason}`}</Body>
+                <Body>{`${isUndo(r) ? STR.finUndoReason : STR.finChangeReason}: ${r.request.reason}`}</Body>
                 {r.reversed ? <Muted>{STR.finReversedMark}</Muted> : null}
                 <View style={{ marginTop: space(2), gap: space(2) }}>
                   <Field label={STR.finUndoDecisionNote} value={notes[id] ?? ""} onChangeText={(t) => setNotes((n) => ({ ...n, [id]: t }))} />

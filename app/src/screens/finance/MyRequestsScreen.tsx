@@ -68,7 +68,7 @@ export default function MyRequestsScreen(): React.ReactElement {
               {r.date ? <Muted>{isoDateLabel(r.date)}</Muted> : null}
               {headText(r) ? <Body>{headText(r)}</Body> : null}
               {r.personName ? <Body>{r.personName}</Body> : null}
-              <Body>{`${STR.finUndoReason}: ${r.request.reason}`}</Body>
+              <Body>{`${isUndo(r) ? STR.finUndoReason : STR.finChangeReason}: ${r.request.reason}`}</Body>
               <Body style={{ fontWeight: "700" }}>{statusText(r)}</Body>
               {r.request.decisionNote ? <Muted>{r.request.decisionNote}</Muted> : null}
               {r.request.status === "PENDING" ? (
