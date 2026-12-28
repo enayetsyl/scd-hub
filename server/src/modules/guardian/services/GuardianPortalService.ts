@@ -60,6 +60,7 @@ import { computePeriodTimes, windowFor } from "../../routine/schedule";
 import { slotsForDate } from "../../routine/services/RoutineSlotService";
 import { classNotesForDate, classNotesForRange } from "../../routine/services/RoutineTriggerService";
 import type { IClassNote } from "../../routine/models/ClassNote";
+import { periodsOn } from "../../routine/periods";
 import {
   studentAttendanceHistory,
   type StudentHistory,
@@ -296,7 +297,8 @@ async function periodTimesFor(
   }).lean()) as unknown as IPeriodGrid | null;
   const map = new Map<number, { startHHMM: string; endHHMM: string }>();
   if (!grid) return map;
-  for (const p of computePeriodTimes(dayStartMinutes, grid.periods)) {
+  const periods = periodsOn(grid, date);
+  for (const p of computePeriodTimes(dayStartMinutes, periods)) {
     map.set(p.number, { startHHMM: p.startHHMM, endHHMM: p.endHHMM });
   }
   return map;

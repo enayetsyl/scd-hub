@@ -36,6 +36,7 @@ import { writeAudit } from "../../platform/services/AuditService";
 import { ObservationRota, type IObservationRota } from "../models/ObservationRota";
 import { geminiKey, geminiModel } from "../../platform/services/AiSettingService";
 import { meteredGeminiFetch } from "../../platform/ai/meteredFetch";
+import { periodsOn } from "../../routine/periods";
 import {
   candidatesForDate,
   datesInRange,
@@ -147,11 +148,11 @@ export async function expandRotaCandidates(input: ExpandInput): Promise<ExpandRe
     // A grid per class level (nursery_kg vs class_1_5 have different period counts,
     // so the clock differs by audience — never one grid for the whole school).
     const clockFor = new Map<number, PeriodClock[]>();
-    const gridPeriods = (level: number): PeriodClock[] => {
+    const gridPeriods = (level: number, date: Date): PeriodClock[] => {
       const cached = clockFor.get(level);
       if (cached) return cached;
       const grid = grids.find((g) => g.season === season && g.classLevels.includes(level));
-      const computed = grid ? computePeriodTimes(dayStartMinutes, grid.periods) : [];
+      const computed = grid ? computePeriodTimes(dayStartMinutes, periodsOn(grid, date)) : [];
       const list = computed.map((p) => ({ number: p.number, startHHMM: p.startHHMM, endHHMM: p.endHHMM }));
       clockFor.set(level, list);
       return list;
@@ -183,7 +184,7 @@ export async function expandRotaCandidates(input: ExpandInput): Promise<ExpandRe
     // Group the per-level clocks: a slot's times come from ITS class's grid.
     for (const f of flat) {
       if (f.classLevel === null) continue;
-      const built = candidatesForDate(date, dow, [f], gridPeriods(f.classLevel), {
+      const built = candidatesForDate(date, dow, [f], gridPeriods(f.classLevel, date), {
         classLevels,
         excludeTeacherIds,
       });

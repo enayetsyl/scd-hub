@@ -27,6 +27,7 @@ import { liveWindow } from "../liveWindow";
 import { isPausedOnDate } from "../../academic-pause/services/AcademicPauseService";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
 import { recordPlaceMistake } from "../../staff-mistakes/services/StaffMistakeNoteService";
+import { periodsOn } from "../periods";
 
 function dayBounds(date: Date): { start: Date; end: Date } {
   const s = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0);
@@ -43,7 +44,7 @@ export async function bellSchedule(date: Date, audienceKey: string): Promise<Bel
   const dayStartMinutes = win ? win.dayStartMinutes : 420;
   const grid = (await PeriodGrid.findOne({ audienceKey, season, active: true }).lean()) as unknown as IPeriodGrid | null;
   if (!grid) return [];
-  const periods = computePeriodTimes(dayStartMinutes, grid.periods);
+  const periods = computePeriodTimes(dayStartMinutes, periodsOn(grid, date));
 
   const { start, end } = dayBounds(date);
   const duties = (await BellDutyAssignment.find({ active: true, date: { $gte: start, $lte: end } }).lean()) as unknown as IBellDutyAssignment[];

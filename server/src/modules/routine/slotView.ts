@@ -6,6 +6,8 @@
  * Batched per query (one User/Class/Grid load for the whole list) — no N+1. Times use
  * the regular-season window's day-start (the standard weekly view); date-specific
  * winter shifts are out of scope for the grid view.
+ *
+ * @param date - Optional date for period selection (defaults to today)
  */
 import { Types } from "mongoose";
 import { User } from "../foundation/models/User";
@@ -16,6 +18,7 @@ import { dayStartMinutesOn } from "./dayStart";
 import { SubjectGroup } from "./models/SubjectGroup";
 import { computePeriodTimes } from "./schedule";
 import { currentYearFilter } from "../foundation/services/currentYear";
+import { periodsOn } from "./periods";
 
 /** Sections that ARE the whole class (post-merge) — their name is redundant next
  *  to the class, so the group name shows just the class. Boys/Girls stay appended. */
@@ -44,7 +47,7 @@ const audienceForLevel = (level: number | undefined): string =>
   level != null && level <= 0 ? "nursery_kg" : "class_1_5";
 
 /** Attach teacher/cover names + period start/end times to a list of (lean) slots. */
-export async function enrichRoutineSlots<T extends Enrichable>(slots: T[]): Promise<(T & SlotViewFields)[]> {
+export async function enrichRoutineSlots<T extends Enrichable>(slots: T[], on: Date = new Date()): Promise<(T & SlotViewFields)[]> {
   if (slots.length === 0) return [];
 
   // 1. Teacher + cover names (one batched load).
@@ -89,10 +92,11 @@ export async function enrichRoutineSlots<T extends Enrichable>(slots: T[]): Prom
 
   // 3. Period times per audience from the regular-season grids + window.
   const grids = await PeriodGrid.find({ season: "regular", active: true }).lean();
-  const dayStart = await dayStartMinutesOn(new Date());
+  const dayStart = await dayStartMinutesOn(on);
   const timesByAudience = new Map<string, Map<number, { start: string; end: string }>>();
   for (const g of grids) {
-    const computed = computePeriodTimes(dayStart, g.periods);
+    const periods = periodsOn(g, on);
+    const computed = computePeriodTimes(dayStart, periods);
     timesByAudience.set(g.audienceKey, new Map(computed.map((p) => [p.number, { start: p.startHHMM, end: p.endHHMM }])));
   }
 
