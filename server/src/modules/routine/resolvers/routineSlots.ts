@@ -131,15 +131,16 @@ builder.queryField("routineSlots", (t) =>
       date: t.arg.string({ required: false }),
     },
     resolve: async (_r, args) => {
+      const on = args.date ? parseDateKey(args.date) : new Date();
       const slots = await RoutineSlot.find({
         groupType: args.groupType,
         groupId: args.groupId,
         active: true,
-        ...liveWindow(args.date ? parseDateKey(args.date) : new Date()),
+        ...liveWindow(on),
       })
         .sort({ dayOfWeek: 1, periodNumber: 1 })
         .lean();
-      return enrichRoutineSlots(slots) as unknown as IRoutineSlot[];
+      return enrichRoutineSlots(slots, on) as unknown as IRoutineSlot[];
     },
   }),
 );
@@ -155,7 +156,7 @@ builder.queryField("myRoutineSlots", (t) =>
       const slots = await RoutineSlot.find({ teacherId: ctx.auth!.userId, active: true, ...liveWindow(on) })
         .sort({ dayOfWeek: 1, periodNumber: 1 })
         .lean();
-      return enrichRoutineSlots(slots) as unknown as IRoutineSlot[];
+      return enrichRoutineSlots(slots, on) as unknown as IRoutineSlot[];
     },
   }),
 );
@@ -175,7 +176,7 @@ builder.queryField("routineForDate", (t) =>
       if (args.groupType !== "section" && args.groupType !== "subjectgroup")
         throw new Error("Invalid groupType");
       const slots = await routineForDate(args.groupType, args.groupId, d);
-      return enrichRoutineSlots(slots) as unknown as IRoutineSlot[];
+      return enrichRoutineSlots(slots, d) as unknown as IRoutineSlot[];
     },
   }),
 );

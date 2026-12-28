@@ -394,6 +394,26 @@ describe("expandRotaCandidates", () => {
     });
   });
 
+  test("a range that crosses a grid revision uses both clocks", async () => {
+    const p = (number: number, durationMin: number) => ({ number, durationMin, isBreak: false });
+    mockGridFind.mockReturnValue(
+      leanChain([
+        {
+          season: "regular",
+          classLevels: [1, 2, 3, 4, 5],
+          periods: [p(5, 35)],
+          revisions: [{ effectiveFrom: new Date("2026-08-09"), periods: [p(4, 30), p(5, 35)] }],
+        },
+      ]),
+    );
+    const r = await expandRotaCandidates({ from: "2026-08-02", to: "2026-08-09" });
+    const starts = r.candidates.map((c) => [c.date, c.startHHMM]);
+    expect(starts).toEqual([
+      ["2026-08-02", "07:00"],
+      ["2026-08-09", "07:30"],
+    ]);
+  });
+
   test("an excluded teacher yields no candidates", async () => {
     const r = await expandRotaCandidates({ from: "2026-08-02", to: "2026-08-02", excludeTeacherIds: [TEACHER.toString()] });
     expect(r.candidates).toHaveLength(0);

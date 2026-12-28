@@ -34,6 +34,7 @@ import { resolveUserIdForStaff, resolveStaffProfileForUser } from "./staffMatch"
 import { parseDateKey, datesInRange, partialPeriodWindow, LeaveError } from "./dates";
 import { writeAudit } from "../../platform/services/AuditService";
 import { emitHrCoverAssigned } from "../../notifications/services/emitters";
+import { periodsOn } from "../../routine/periods";
 
 /**
  * The period numbers a partial-day leave (D-#361) actually misses, resolved ONCE at
@@ -65,9 +66,10 @@ export async function resolvePartialPeriods(
     }
   }
   if (lastPeriod === 0) {
-    const grids = await PeriodGrid.find({ active: true }).select("periods").lean();
+    const grids = await PeriodGrid.find({ active: true }).select("periods revisions").lean();
     for (const g of grids) {
-      for (const p of g.periods) if (!p.isBreak && p.number > lastPeriod) lastPeriod = p.number;
+      const periods = periodsOn(g, parseDateKey(dateKey));
+      for (const p of periods) if (!p.isBreak && p.number > lastPeriod) lastPeriod = p.number;
     }
   }
   return partialPeriodWindow(dayPart, periodCount, lastPeriod);

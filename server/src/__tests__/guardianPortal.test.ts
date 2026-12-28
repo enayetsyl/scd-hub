@@ -490,6 +490,30 @@ describe("childRoutineRange", () => {
   // Mon 2026-06-01 .. Sat 2026-06-06: FULL Mon–Thu, Friday OFF, Saturday QURAN_ONLY.
   const MONDAY = new Date(2026, 5, 1);
 
+  test("a week that crosses a grid revision shows each day's own times", async () => {
+    mockWindowFind.mockResolvedValue([
+      { fromDate: new Date(2026, 0, 1), toDate: new Date(2027, 11, 31), season: "regular", dayStartMinutes: 420 },
+    ]);
+    const p = (number: number, durationMin: number) => ({ number, durationMin, isBreak: false, track: "general", nameBn: "p" });
+    mockGridFind.mockResolvedValue([
+      {
+        season: "regular",
+        classLevels: [4],
+        periods: [p(1, 45), p(2, 45)],
+        revisions: [{ effectiveFrom: new Date("2027-01-03"), periods: [p(1, 35), p(2, 35), p(9, 30)] }],
+      },
+    ]);
+    mockRoutineSlotFind.mockResolvedValue(
+      ["THU", "SUN"].flatMap((dayOfWeek) => [staffSlot(2, "BAN", { dayOfWeek }), staffSlot(9, "ENG", { dayOfWeek })]),
+    );
+
+    const days = await childRoutineRange(STUDENT_ID.toString(), new Date(2026, 11, 31), new Date(2027, 0, 3));
+    const times = (key: string) => days.find((d) => d.dateKey === key)!.slots.map((s) => s.startHHMM);
+
+    expect(times("2026-12-31")).toEqual(["07:45", null]);
+    expect(times("2027-01-03")).toEqual(["07:35", "08:10"]);
+  });
+
   test("one entry per calendar day, newest first, with the day type resolved per day", async () => {
     const days = await childRoutineRange(STUDENT_ID.toString(), MONDAY, SATURDAY);
 

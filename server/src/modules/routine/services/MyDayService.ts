@@ -132,7 +132,7 @@ export async function myDayFor(ctx: AppContext, dateStr: string): Promise<MyDayR
         ...s,
         coverTeacherId: coverMap.get(s._id.toString()) ?? null,
       }));
-      slots = (await enrichRoutineSlots(withCover)) as MyDaySlot[];
+      slots = (await enrichRoutineSlots(withCover, d)) as MyDaySlot[];
     }
 
     // 1b. Periods the caller is COVERING today under an approved HR leave-cover
@@ -154,6 +154,7 @@ export async function myDayFor(ctx: AppContext, dateStr: string): Promise<MyDayR
       if (coveredRaw.length > 0) {
         const enrichedCovered = (await enrichRoutineSlots(
           coveredRaw.map((s) => ({ ...s, coverTeacherId: null })),
+          d,
         )) as MyDaySlot[];
         for (const s of enrichedCovered) s.isCovering = true;
         slots = [...slots, ...enrichedCovered].sort((a, b) => a.periodNumber - b.periodNumber);
@@ -187,6 +188,7 @@ export async function myDayFor(ctx: AppContext, dateStr: string): Promise<MyDayR
         if (admittedCovered.length > 0) {
           const enrichedCovered = (await enrichRoutineSlots(
             admittedCovered.map((s) => ({ ...s, coverTeacherId: null })),
+            d,
           )) as MyDaySlot[];
           for (const s of enrichedCovered) s.isCovering = true;
           slots = [...slots, ...enrichedCovered].sort((a, b) => a.periodNumber - b.periodNumber);

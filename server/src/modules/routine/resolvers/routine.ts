@@ -25,6 +25,7 @@ import { ScheduleWindow, type IScheduleWindow } from "../models/ScheduleWindow";
 import { HolidayException, type IHolidayException } from "../models/HolidayException";
 import { resolveDayType } from "../calendar";
 import { computePeriodTimes, windowFor, dateRangesOverlap, minutesToHHMM, type ComputedPeriod } from "../schedule";
+import { periodsOn } from "../periods";
 
 const idOf = (x: { _id: { toString(): string } }) => x._id.toString();
 
@@ -294,7 +295,7 @@ builder.queryField("resolvedDay", (t) =>
         season,
         active: true,
       }).lean()) as unknown as IPeriodGrid | null;
-      const periods = grid ? computePeriodTimes(dayStartMinutes, grid.periods) : [];
+      const periods = grid ? computePeriodTimes(dayStartMinutes, periodsOn(grid, d)) : [];
       return { dayType, season, dayStartHHMM: minutesToHHMM(dayStartMinutes), audienceKey: args.audienceKey, periods };
     },
   }),

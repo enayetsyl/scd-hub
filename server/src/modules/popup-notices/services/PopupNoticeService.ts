@@ -70,6 +70,7 @@ export { PopupNoticeError } from "./PopupAudienceService";
 
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_ACTIONS = 3;
+const ANSWER_TEXT_MAX = 1000;
 /** Quick-info notices shown on one app open (owner, 2026-10-26: three is right). */
 export const QUICK_PER_OPEN = 3;
 const HISTORY_DAYS = 90;
@@ -127,6 +128,7 @@ export interface PopupActionInput {
   labelBn: string;
   labelEn?: string | null;
   target?: string | null;
+  needsText?: boolean | null;
 }
 
 export interface PopupNoticeInput {
@@ -201,6 +203,7 @@ export function normalizeActions(input: PopupActionInput[]): PopupAction[] {
       labelBn,
       labelEn: (a.labelEn ?? "").trim(),
       target: a.kind === "OPEN_LINK" || a.kind === "OPEN_SCREEN" ? target : "",
+      needsText: a.kind === "CHOICE" && !!a.needsText,
     };
   });
 }
@@ -271,6 +274,8 @@ function normalizeDoneWhen(value: string | null | undefined, audience: PopupAudi
 /** Per-child answers (owner, 2026-12-02): guardians only, and at least two CHOICE buttons to pick from. */
 export function normalizePerChild(value: boolean | null | undefined, audience: PopupAudience, actions: PopupAction[]): boolean {
   if (!value) return false;
+  // A per-child answer has no place for text, so no button may ask for it.
+  if (actions.some((a) => a.needsText)) throw new PopupNoticeError("A text box cannot be used with one answer per child");
   const touches = audienceTouches(audience);
   if (touches.staff || !touches.guardian) throw new PopupNoticeError("প্রতি সন্তানের আলাদা উত্তর শুধু অভিভাবকদের বার্তায় চলে");
   if (actions.filter((a) => a.kind === "CHOICE").length < 2) throw new PopupNoticeError("প্রতি সন্তানের আলাদা উত্তরের জন্য অন্তত দুটি উত্তর বোতাম (বেছে নেওয়ার) দিন");
@@ -609,7 +614,7 @@ export async function editLiveNotice(ctx: AppContext, id: string, input: EditLiv
   const actions = n.actions.map((a, i) => {
     const labelBn = (labels[i] ?? "").trim();
     if (!labelBn) throw new PopupNoticeError("প্রতিটি বোতামের লেখা দিতে হবে");
-    return { id: a.id, kind: a.kind, labelBn, labelEn: a.labelEn, target: a.target };
+    return { id: a.id, kind: a.kind, labelBn, labelEn: a.labelEn, target: a.target, needsText: !!a.needsText };
   });
   const before = { titleBn: n.titleBn, bodyBn: n.bodyBn, endsOn: n.endsOn };
   const labelsBefore = n.actions.map((a) => a.labelBn).join("|");
@@ -620,7 +625,7 @@ export async function editLiveNotice(ctx: AppContext, id: string, input: EditLiv
     // button ("উত্তর আর বদলানো যাবে না") and the report kept counting the person as done.
     // The first answer stays in its POPUP_NOTICE_ANSWERED audit.
     const rows = { noticeId: n._id, test: false, reachable: true };
-    await PopupNoticeRecipient.updateMany(rows, { $set: { doneAt: null, pending: true, closeMethod: null, choiceId: null, childChoices: [], actedAt: null } });
+    await PopupNoticeRecipient.updateMany(rows, { $set: { doneAt: null, pending: true, closeMethod: null, choiceId: null, answerText: null, childChoices: [], actedAt: null } });
     // An answer always set readAt, so an answered row falls back to READ.
     await PopupNoticeRecipient.updateMany({ ...rows, state: "ACTED" }, { $set: { state: "READ" } });
   }
@@ -727,7 +732,7 @@ export async function sendPopupTestToMe(ctx: AppContext, id: string): Promise<bo
   };
   await PopupNoticeRecipient.findOneAndUpdate(
     { noticeId: n._id, recipientKind: "USER", recipientId: me._id, test: true },
-    { $set: { ...recipientDoc(n._id, { kind: "USER", id: me._id, reachable: true, vars }, true), doneAt: null, closeMethod: null, choiceId: null, childChoices: [], actedAt: null, readAt: null, firstSeenAt: null, lastSeenAt: null } },
+    { $set: { ...recipientDoc(n._id, { kind: "USER", id: me._id, reachable: true, vars }, true), doneAt: null, closeMethod: null, choiceId: null, answerText: null, childChoices: [], actedAt: null, readAt: null, firstSeenAt: null, lastSeenAt: null } },
     { upsert: true },
   );
   return true;
@@ -775,6 +780,7 @@ export interface PopupShow {
   actions: PopupAction[];
   state: PopupState;
   choiceId: string | null;
+  answerText: string | null;
   snoozeCount: number;
   canChangeAnswer: boolean;
   todayKey: string;
@@ -826,6 +832,7 @@ function showOf(n: IPopupNotice, r: IPopupNoticeRecipient, fromLabel: string, to
     actions: n.actions ?? [],
     state: r.state,
     choiceId: r.choiceId ?? null,
+    answerText: r.answerText ?? null,
     snoozeCount: r.snoozeCount ?? 0,
     canChangeAnswer: (live || !!r.test) && !!n.rules.allowAnswerChange && (n.actions ?? []).some((a) => a.kind === "CHOICE"),
     todayKey,
@@ -942,6 +949,8 @@ export interface PopupEventInput {
   choiceId?: string | null;
   readMs?: number | null;
   device?: string | null;
+  /** What the person wrote with the answer (needsText button). Optional, max 1000 characters. */
+  text?: string | null;
 }
 
 const maxState = (a: PopupState, b: PopupState): PopupState => (POPUP_STATE_RANK[b] > POPUP_STATE_RANK[a] ? b : a);
@@ -1000,9 +1009,14 @@ export async function recordPopupEvent(ctx: AppContext, input: PopupEventInput, 
       if (n.perChild) throw new PopupNoticeError("প্রতিটি সন্তানের জন্য আলাদা করে উত্তর দিন");
       const action = (n.actions ?? []).find((a) => a.id === input.choiceId);
       if (!action) throw new PopupNoticeError("এই উত্তরটি বার্তায় নেই");
-      if (r.choiceId && r.choiceId !== action.id) {
-        const mayChange = (live || r.test) && n.rules.allowAnswerChange;
-        if (!mayChange) throw new PopupNoticeError("উত্তর আর বদলানো যাবে না");
+      const mayChange = (live || r.test) && n.rules.allowAnswerChange;
+      if (r.choiceId && r.choiceId !== action.id && !mayChange) throw new PopupNoticeError("উত্তর আর বদলানো যাবে না");
+      // The text belongs to the answer. A repeat of an answer that is already final leaves it
+      // alone; otherwise it is replaced, or cleared. An old app sends none, which is accepted.
+      if (!r.choiceId || mayChange) {
+        const text = action.needsText ? (input.text ?? "").trim() : "";
+        if (text.length > ANSWER_TEXT_MAX) throw new PopupNoticeError(`Text is too long (maximum ${ANSWER_TEXT_MAX} characters)`);
+        set.answerText = text || null;
       }
       state = "ACTED";
       set.choiceId = action.id;
@@ -1341,6 +1355,8 @@ export interface PopupRecipientRow {
   done: boolean;
   closeMethod: string;
   choiceLabel: string;
+  /** What this person wrote with their answer, if anything. */
+  answerText: string | null;
   lastSeenAt: string | null;
   showCount: number;
   readMs: number;
@@ -1387,6 +1403,7 @@ export async function popupRecipientsPage(id: string, filter: string | null | un
             .map((c) => `${c.name}: ${labelOf.get(c.choiceId!) ?? ""}`)
             .join(", ")
         : r.choiceId ? labelOf.get(r.choiceId) ?? "" : "",
+      answerText: r.answerText ?? null,
       lastSeenAt: r.lastSeenAt ? r.lastSeenAt.toISOString() : null,
       showCount: r.showCount ?? 0,
       readMs: r.readMs ?? 0,
