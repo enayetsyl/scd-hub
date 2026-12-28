@@ -53,7 +53,7 @@ describe("periodsOn", () => {
   });
 
   test("the day before, the day itself and after", () => {
-    expect(periodsOn(revised, new Date(2027, 0, 2, 23, 0))).toBe(eight);
+    expect(periodsOn(revised, new Date("2027-01-02T23:00:00+06:00"))).toBe(eight);
     expect(periodsOn(revised, new Date(2027, 0, 3))).toBe(nine);
     expect(periodsOn(revised, new Date(2027, 1, 1))).toBe(nine);
   });
