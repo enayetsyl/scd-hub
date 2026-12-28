@@ -153,8 +153,10 @@ export function PopupNoticeHost(): React.ReactElement | null {
         if (complete) done();
         return { error: null, children: next?.children, complete };
       }}
-      onAct={async (action: PopupActionT, readMs) => {
-        const res = await send(show, { kind: "ACTED", choiceId: action.id, readMs });
+      onAct={async (action: PopupActionT, readMs, text) => {
+        const input: any = { kind: "ACTED", choiceId: action.id, readMs };
+        if (text) input.text = text;
+        const res = await send(show, input);
         if (res?.error) return friendlyError(res.error);
         done();
         if (action.kind === "OPEN_SCREEN") openPopupTarget(action.target);
