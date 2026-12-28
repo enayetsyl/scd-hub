@@ -66,7 +66,7 @@ export async function resolvePartialPeriods(
     }
   }
   if (lastPeriod === 0) {
-    const grids = await PeriodGrid.find({ active: true }).lean();
+    const grids = await PeriodGrid.find({ active: true }).select("periods revisions").lean();
     for (const g of grids) {
       const periods = periodsOn(g, parseDateKey(dateKey));
       for (const p of periods) if (!p.isBreak && p.number > lastPeriod) lastPeriod = p.number;

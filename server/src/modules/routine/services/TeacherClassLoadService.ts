@@ -152,7 +152,7 @@ export async function teacherClassLoad(
   const inForce = slots.filter((s) => slotInForceOn(s, asOf));
 
   // Enriched detail (names/times/group labels) — only the in-force timetable.
-  const enriched = await enrichRoutineSlots(inForce);
+  const enriched = await enrichRoutineSlots(inForce, asOf);
   const enrichedByTeacher = new Map<string, typeof enriched>();
   for (const s of enriched) {
     const tid = s.teacherId.toString();

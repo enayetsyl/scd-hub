@@ -33,15 +33,14 @@ export async function routineMasterGrid(day: string, on: Date = new Date()): Pro
   const raw = (await RoutineSlot.find({ dayOfWeek: day, active: true, ...liveWindow(on) })
     .sort({ periodNumber: 1 })
     .lean()) as unknown as IRoutineSlot[];
-  const slots = await enrichRoutineSlots(raw);
+  const slots = await enrichRoutineSlots(raw, on);
 
   // Columns: the class_1_5 grid is the superset (8 periods incl. the break); its times
   // cover nursery/KG too (P1–P6 share durations). Nursery/KG rows simply have no P7/P8.
   const grid = await PeriodGrid.findOne({ audienceKey: "class_1_5", season: "regular", active: true }).lean();
   const dayStart = await dayStartMinutesOn(on);
-  const periods = grid ? periodsOn(grid, on) : [];
-  const columns: MasterColumn[] = periods
-    ? computePeriodTimes(dayStart, periods).map((p) => ({ periodNumber: p.number, startTime: p.startHHMM, endTime: p.endHHMM, isBreak: p.isBreak }))
+  const columns: MasterColumn[] = grid
+    ? computePeriodTimes(dayStart, periodsOn(grid, on)).map((p) => ({ periodNumber: p.number, startTime: p.startHHMM, endTime: p.endHHMM, isBreak: p.isBreak }))
     : [];
 
   // Rows: every group that has a slot today, labelled + ordered (sections by class level, then groups).

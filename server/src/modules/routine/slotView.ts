@@ -5,9 +5,8 @@
  *
  * Batched per query (one User/Class/Grid load for the whole list) — no N+1. Times use
  * the regular-season window's day-start (the standard weekly view); date-specific
- * winter shifts are out of scope for the grid view.
- *
- * @param date - Optional date for period selection (defaults to today)
+ * winter shifts are out of scope for the grid view. Periods and day-start are those of
+ * the date asked about (default today).
  */
 import { Types } from "mongoose";
 import { User } from "../foundation/models/User";
@@ -48,7 +47,15 @@ const audienceForLevel = (level: number | undefined): string =>
 
 /** Attach teacher/cover names + period start/end times to a list of (lean) slots. */
 export async function enrichRoutineSlots<T extends Enrichable>(slots: T[], on: Date = new Date()): Promise<(T & SlotViewFields)[]> {
-  if (slots.length === 0) return [];
+  return (await enrichRoutineSlotsByDate(slots, [on]))[0];
+}
+
+/** The same, once per date in `dates` (result[i] belongs to dates[i]); names load only once. */
+export async function enrichRoutineSlotsByDate<T extends Enrichable>(
+  slots: T[],
+  dates: Date[],
+): Promise<(T & SlotViewFields)[][]> {
+  if (slots.length === 0) return dates.map(() => []);
 
   // 1. Teacher + cover names (one batched load).
   const userIds = new Set<string>();
@@ -92,31 +99,33 @@ export async function enrichRoutineSlots<T extends Enrichable>(slots: T[], on: D
 
   // 3. Period times per audience from the regular-season grids + window.
   const grids = await PeriodGrid.find({ season: "regular", active: true }).lean();
-  const dayStart = await dayStartMinutesOn(on);
-  const timesByAudience = new Map<string, Map<number, { start: string; end: string }>>();
-  for (const g of grids) {
-    const periods = periodsOn(g, on);
-    const computed = computePeriodTimes(dayStart, periods);
-    timesByAudience.set(g.audienceKey, new Map(computed.map((p) => [p.number, { start: p.startHHMM, end: p.endHHMM }])));
-  }
+  return Promise.all(dates.map(async (on) => {
+    const dayStart = await dayStartMinutesOn(on);
+    const timesByAudience = new Map<string, Map<number, { start: string; end: string }>>();
+    for (const g of grids) {
+      const periods = periodsOn(g, on);
+      const computed = computePeriodTimes(dayStart, periods);
+      timesByAudience.set(g.audienceKey, new Map(computed.map((p) => [p.number, { start: p.startHHMM, end: p.endHHMM }])));
+    }
 
-  return slots.map((s) => {
-    const audience = s.groupType === "subjectgroup"
-      ? "class_1_5"
-      : audienceForLevel(s.classId ? levelById.get(s.classId.toString()) : undefined);
-    const t = timesByAudience.get(audience)?.get(s.periodNumber);
-    return {
-      ...s,
-      teacherName: s.teacherId ? nameById.get(s.teacherId.toString()) ?? null : null,
-      coverTeacherName: s.coverTeacherId ? nameById.get(s.coverTeacherId.toString()) ?? null : null,
-      startTime: t?.start ?? null,
-      endTime: t?.end ?? null,
-      // DE-4 (D-#477): the period card declares homework inline, and the topic
-      // picker is keyed on (subject, classLevel). The level is already resolved
-      // here for the audience/time lookup, so surfacing it costs nothing and saves
-      // the card a CLASSES round-trip per period.
-      classLevel: s.classId ? levelById.get(s.classId.toString()) ?? null : null,
-      groupName: groupNameOf(s),
-    };
-  });
+    return slots.map((s) => {
+      const audience = s.groupType === "subjectgroup"
+        ? "class_1_5"
+        : audienceForLevel(s.classId ? levelById.get(s.classId.toString()) : undefined);
+      const t = timesByAudience.get(audience)?.get(s.periodNumber);
+      return {
+        ...s,
+        teacherName: s.teacherId ? nameById.get(s.teacherId.toString()) ?? null : null,
+        coverTeacherName: s.coverTeacherId ? nameById.get(s.coverTeacherId.toString()) ?? null : null,
+        startTime: t?.start ?? null,
+        endTime: t?.end ?? null,
+        // DE-4 (D-#477): the period card declares homework inline, and the topic
+        // picker is keyed on (subject, classLevel). The level is already resolved
+        // here for the audience/time lookup, so surfacing it costs nothing and saves
+        // the card a CLASSES round-trip per period.
+        classLevel: s.classId ? levelById.get(s.classId.toString()) ?? null : null,
+        groupName: groupNameOf(s),
+      };
+    });
+  }));
 }

@@ -148,7 +148,7 @@ export async function expandRotaCandidates(input: ExpandInput): Promise<ExpandRe
     // A grid per class level (nursery_kg vs class_1_5 have different period counts,
     // so the clock differs by audience — never one grid for the whole school).
     const clockFor = new Map<number, PeriodClock[]>();
-    const gridPeriods = (level: number, date: Date): PeriodClock[] => {
+    const gridPeriods = (level: number): PeriodClock[] => {
       const cached = clockFor.get(level);
       if (cached) return cached;
       const grid = grids.find((g) => g.season === season && g.classLevels.includes(level));
@@ -184,7 +184,7 @@ export async function expandRotaCandidates(input: ExpandInput): Promise<ExpandRe
     // Group the per-level clocks: a slot's times come from ITS class's grid.
     for (const f of flat) {
       if (f.classLevel === null) continue;
-      const built = candidatesForDate(date, dow, [f], gridPeriods(f.classLevel, date), {
+      const built = candidatesForDate(date, dow, [f], gridPeriods(f.classLevel), {
         classLevels,
         excludeTeacherIds,
       });
