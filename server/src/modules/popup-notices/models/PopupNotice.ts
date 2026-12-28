@@ -75,6 +75,8 @@ export interface PopupAction {
   labelEn: string;
   /** OPEN_SCREEN: an app route name; OPEN_LINK: an https URL. Empty otherwise. */
   target: string;
+  /** CHOICE only: the app shows a text box with this answer. Absent on older pop-ups. */
+  needsText?: boolean;
 }
 
 /** The audience, as the sender built it. Resolved to people only at publish. */
@@ -167,6 +169,7 @@ const ActionSchema = new Schema<PopupAction>(
     labelBn: { type: String, required: true, trim: true },
     labelEn: { type: String, default: "", trim: true },
     target: { type: String, default: "", trim: true },
+    needsText: { type: Boolean, default: false },
   },
   { _id: false },
 );
