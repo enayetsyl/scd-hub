@@ -58,6 +58,7 @@ import { parseDateKey } from "../../attendance/dates";
 import { resolveDayType, dayTypeAdmitsTrack } from "../calendar";
 import { computePeriodTimes, minutesToHHMM, windowFor } from "../schedule";
 import { liveWindow } from "../liveWindow";
+import { periodsOn } from "../periods";
 
 /** Why the substantive teacher is not taking this period. */
 export type AbsenceReason = "leave" | "leave_pending" | "attendance_absent" | null;
@@ -234,10 +235,11 @@ export async function liveClassBoard(dateStr: string, now: Date = new Date()): P
   const grids = (await PeriodGrid.find({ season, active: true }).lean()) as unknown as IPeriodGrid[];
   const timesByAudience = new Map<string, Map<number, { start: string; end: string; isBreak: boolean }>>();
   for (const g of grids) {
+    const periods = periodsOn(g, date);
     timesByAudience.set(
       g.audienceKey,
       new Map(
-        computePeriodTimes(dayStartMinutes, g.periods).map((p) => [
+        computePeriodTimes(dayStartMinutes, periods).map((p) => [
           p.number,
           { start: p.startHHMM, end: p.endHHMM, isBreak: p.isBreak },
         ]),
@@ -248,7 +250,7 @@ export async function liveClassBoard(dateStr: string, now: Date = new Date()): P
   // Nursery/KG shares P1–P6 and simply has no P7/P8 (the routineMaster precedent).
   const columnGrid = grids.find((g) => g.audienceKey === "class_1_5") ?? grids[0];
   const periods: LiveBoardPeriod[] = columnGrid
-    ? computePeriodTimes(dayStartMinutes, columnGrid.periods).map((p) => ({
+    ? computePeriodTimes(dayStartMinutes, periodsOn(columnGrid, date)).map((p) => ({
         periodNumber: p.number,
         startTime: p.startHHMM,
         endTime: p.endHHMM,

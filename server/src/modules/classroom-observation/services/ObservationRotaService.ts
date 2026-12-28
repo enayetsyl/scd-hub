@@ -36,6 +36,7 @@ import { writeAudit } from "../../platform/services/AuditService";
 import { ObservationRota, type IObservationRota } from "../models/ObservationRota";
 import { geminiKey, geminiModel } from "../../platform/services/AiSettingService";
 import { meteredGeminiFetch } from "../../platform/ai/meteredFetch";
+import { periodsOn } from "../../routine/periods";
 import {
   candidatesForDate,
   datesInRange,
@@ -151,7 +152,7 @@ export async function expandRotaCandidates(input: ExpandInput): Promise<ExpandRe
       const cached = clockFor.get(level);
       if (cached) return cached;
       const grid = grids.find((g) => g.season === season && g.classLevels.includes(level));
-      const computed = grid ? computePeriodTimes(dayStartMinutes, grid.periods) : [];
+      const computed = grid ? computePeriodTimes(dayStartMinutes, periodsOn(grid, date)) : [];
       const list = computed.map((p) => ({ number: p.number, startHHMM: p.startHHMM, endHHMM: p.endHHMM }));
       clockFor.set(level, list);
       return list;

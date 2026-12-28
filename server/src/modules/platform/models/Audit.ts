@@ -13,6 +13,8 @@ export type AuditEventKind =
   | "GUARDIAN_LINK"
   | "ROUTINE_SLOT_REVISED"  // a routine cell edited — old row closed, replacement opened (D-#47(3))
   | "ROUTINE_SLOT_RETIRED"  // a routine cell removed from the timetable (retired, or deleted if unstarted)
+  | "ROUTINE_VERSION_CREATED"   // a routine version draft made — meta.effectiveFrom/title
+  | "ROUTINE_VERSION_PUBLISHED" // a routine version frozen and numbered — meta.number/effectiveFrom/title
   | "LESSON_PLAN_QUESTION_SET" // the class note's lesson-plan question switched on/off (D-#952) — meta.on
   | "HOME_GUIDES_IMPORTED" // session home guides loaded for guardians (GH-4, D-#1528) — meta.created/updated/dryRun=false only
   | "SCOPE_GRANT_ASSIGN"

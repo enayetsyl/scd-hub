@@ -56,6 +56,7 @@ import "./modules/trackers/resolvers/classTestSummary";
 import "./modules/academic-pause/resolvers/academicPause";
 import "./modules/routine/resolvers/routine";
 import "./modules/routine/resolvers/routineSlots";
+import "./modules/routine/resolvers/routineVersions";
 import "./modules/routine/resolvers/routineTriggers";
 import "./modules/routine/resolvers/myDay";
 import "./modules/routine/resolvers/liveClassBoard";

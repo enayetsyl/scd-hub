@@ -209,7 +209,7 @@ export async function coversForDate(date: Date): Promise<EnrichedSubstitution[]>
     groupId?: Types.ObjectId | null;
     teacherId?: Types.ObjectId | null;
   }>;
-  const enriched = await enrichRoutineSlots(slots);
+  const enriched = await enrichRoutineSlots(slots, date);
   const slotById = new Map(enriched.map((s) => [s._id.toString(), s]));
 
   return subs.map((s) => {

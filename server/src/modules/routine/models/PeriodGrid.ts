@@ -28,6 +28,11 @@ export interface IGridPeriod {
   nameBn: string;
 }
 
+export interface IPeriodGridRevision {
+  effectiveFrom: Date;
+  periods: IGridPeriod[];
+}
+
 export interface IPeriodGrid extends Document {
   _id: Types.ObjectId;
   /** Audience code, e.g. "nursery_kg" | "class_1_5". */
@@ -36,6 +41,8 @@ export interface IPeriodGrid extends Document {
   classLevels: number[];
   season: Season;
   periods: IGridPeriod[];
+  /** Dated replacements of `periods`, in any order (read through `periodsOn`). Absent on older records. */
+  revisions?: IPeriodGridRevision[];
   active: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -52,12 +59,21 @@ const GridPeriodSchema = new Schema<IGridPeriod>(
   { _id: false },
 );
 
+const GridRevisionSchema = new Schema<IPeriodGridRevision>(
+  {
+    effectiveFrom: { type: Date, required: true },
+    periods: { type: [GridPeriodSchema], required: true },
+  },
+  { _id: false },
+);
+
 const PeriodGridSchema = new Schema<IPeriodGrid>(
   {
     audienceKey: { type: String, required: true, trim: true },
     classLevels: { type: [Number], required: true, default: [] },
     season: { type: String, enum: ["regular", "winter"], required: true },
     periods: { type: [GridPeriodSchema], required: true, default: [] },
+    revisions: { type: [GridRevisionSchema], default: [] },
     active: { type: Boolean, default: true },
   },
   { timestamps: true },

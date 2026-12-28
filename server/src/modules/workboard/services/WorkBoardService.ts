@@ -44,7 +44,7 @@ import { dateKeyOf, dateKeysBetween, parseDateKey } from "../../attendance/dates
 import { loadPausePredicate } from "../../academic-pause/services/AcademicPauseService";
 import { buildDayTypeResolver, dayTypeAdmitsTrack } from "../../routine/calendar";
 import { hhmmToMinutes } from "../../routine/schedule";
-import { enrichRoutineSlots } from "../../routine/slotView";
+import { enrichRoutineSlotsByDate } from "../../routine/slotView";
 import { isLiveOn } from "../../routine/liveWindow";
 import { RoutineSlot, type IRoutineSlot } from "../../routine/models/RoutineSlot";
 import { RoutineSubstitution } from "../../routine/models/RoutineSubstitution";
@@ -245,8 +245,12 @@ async function periodCards(userIds: string[], fromKey: string, toKey: string, ke
     ? ((await RoutineSlot.find({ _id: { $in: coverSlotIds }, active: true }).lean()) as unknown as IRoutineSlot[])
     : [];
   const slotById = new Map<string, IRoutineSlot>([...own, ...coverSlots].map((s) => [s._id.toString(), s]));
-  const enriched = await enrichRoutineSlots([...own, ...coverSlots].map((s) => ({ ...s, coverTeacherId: null })));
-  const viewById = new Map(enriched.map((s) => [s._id.toString(), s]));
+  // Times differ by date, so each school day gets its own view.
+  const enriched = await enrichRoutineSlotsByDate(
+    [...own, ...coverSlots].map((s) => ({ ...s, coverTeacherId: null })),
+    schoolDays.map((d) => d.date),
+  );
+  const viewsByDay = new Map(schoolDays.map((d, i) => [d.key, new Map(enriched[i].map((s) => [s._id.toString(), s]))]));
 
   // Class notes over the range settle "done".
   const noteRows = slotById.size
@@ -261,7 +265,7 @@ async function periodCards(userIds: string[], fromKey: string, toKey: string, ke
   const isPaused = await loadPausePredicate(fromKey, toKey);
   const out: WorkCard[] = [];
   const push = (slot: IRoutineSlot, userId: string, dateKey: string, kind: "PERIOD" | "COVER", absentName: string | null) => {
-    const view = viewById.get(slot._id.toString());
+    const view = viewsByDay.get(dateKey)?.get(slot._id.toString());
     const startMin = view?.startTime ? hhmmToMinutes(view.startTime) : null;
     const endMin = view?.endTime ? hhmmToMinutes(view.endTime) : null;
     const effort = startMin != null && endMin != null && endMin > startMin ? endMin - startMin : WORK_EFFORT_MIN.periodFallback;
@@ -325,7 +329,7 @@ async function periodCards(userIds: string[], fromKey: string, toKey: string, ke
     if (!dayTypeAdmitsTrack(day.dayType, slot.track as PeriodTrack)) return;
     seen.add(k);
     const absent = absentId ?? slot.teacherId?.toString() ?? null;
-    push(slot, userId, dateKey, "COVER", absent ? absentNames.get(absent) ?? viewById.get(slotId)?.teacherName ?? null : null);
+    push(slot, userId, dateKey, "COVER", absent ? absentNames.get(absent) ?? viewsByDay.get(dateKey)?.get(slotId)?.teacherName ?? null : null);
   };
   for (const su of subsForMe) pushCover(su.slotId.toString(), su.coverTeacherId.toString(), dateKeyOf(new Date(su.date)), su.absentTeacherId?.toString() ?? null);
   for (const c of hrCovers) if (c.finalCoverTeacherUserId) pushCover(c.routineSlotId.toString(), c.finalCoverTeacherUserId.toString(), c.dateKey, c.absentTeacherUserId?.toString() ?? null);

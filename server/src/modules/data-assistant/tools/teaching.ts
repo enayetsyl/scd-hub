@@ -292,7 +292,7 @@ export const routineLookup: ToolDef = {
     });
     if (args.mode === "section_day") {
       if (!args.section_id) throw new ToolInvalid("section_id is needed for section_day.");
-      const slots = await enrichRoutineSlots(await routineForDate("section", args.section_id, new Date(date)));
+      const slots = await enrichRoutineSlots(await routineForDate("section", args.section_id, new Date(date)), new Date(date));
       const c = cap([...slots].sort((x, y) => x.periodNumber - y.periodNumber), 60);
       return { data: { date, periods: c.rows.map(slotRow) }, rowCount: c.rows.length, truncated: c.truncated };
     }
@@ -300,7 +300,7 @@ export const routineLookup: ToolDef = {
       const teacherId = args.staff_id ? await resolveUserIdForStaff(args.staff_id) : ctx.auth.userId;
       if (!teacherId) throw new ToolInvalid("This staff member has no app login, so no routine is linked.");
       if (teacherId !== ctx.auth.userId) assertRule(ctx.auth, { anyOf: ["routine:view_all"] });
-      const slots = await enrichRoutineSlots(await slotsForTeacherOnDate(teacherId, new Date(date)));
+      const slots = await enrichRoutineSlots(await slotsForTeacherOnDate(teacherId, new Date(date)), new Date(date));
       const c = cap([...slots].sort((x, y) => x.periodNumber - y.periodNumber), 60);
       return { data: { date, periods: c.rows.map(slotRow) }, rowCount: c.rows.length, truncated: c.truncated };
     }
