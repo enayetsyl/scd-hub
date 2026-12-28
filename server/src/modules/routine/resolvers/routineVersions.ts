@@ -1,181 +1,177 @@
 /**
- * Routine versioning module — R-2 resolvers for routine versions.
+ * Routine module — numbered routine versions.
  *
- * Reads gated `routine:view`, writes `routine:edit`. Permissions follow the brief:
- * - list and one version need `routine:view`
- * - all slots and change list need `routine:view_all`
- * - mutations need `routine:edit`
- * - guardians are always refused
+ * `routine:view` lists and opens published versions and shows the caller's own slots;
+ * `routine:view_all` shows every slot and the change list; `routine:edit` writes and sees drafts.
+ * Guardians are always refused.
  */
+import { callerHasPermission } from "@scd/shared";
 import { builder } from "../../../schema";
 import { ForbiddenError } from "../../../middleware/authz";
+import type { AppContext, AuthPayload } from "../../../context";
+import {
+  RoutineVersion,
+  type IRoutineVersion,
+  type RoutineVersionPeriod,
+  type RoutineVersionPeriodList,
+  type RoutineVersionSlot,
+  type RoutineVersionSnapshot,
+} from "../models/RoutineVersion";
 import {
   createRoutineVersionDraft,
   updateRoutineVersionDraft,
   publishRoutineVersion,
+  findRoutineVersion,
   routineVersionState,
+  previousVersion,
   diffSnapshots,
-  type CreateRoutineVersionDraftInput,
-  type UpdateRoutineVersionDraftInput,
-  type RoutineVersionState,
+  type RoutineSlotChange,
   type RoutineVersionDiff,
-  type IRoutineVersionSnapshot,
 } from "../services/RoutineVersionService";
-import { RoutineVersion, type IRoutineVersion } from "../models/RoutineVersion";
-import { currentAcademicYearId } from "../../foundation/services/currentYear";
-import { dhakaDayKey } from "../../../lib/dhakaDay";
 
-export const RoutineVersionRef = builder.objectRef<IRoutineVersion>("RoutineVersion").implement({
+function staff(ctx: AppContext): AuthPayload {
+  if (!ctx.auth || ctx.auth.role === "GUARDIAN") throw new ForbiddenError();
+  return ctx.auth;
+}
+
+/** A draft exists only for someone who may edit the routine. */
+async function visibleVersion(id: string, auth: AuthPayload): Promise<IRoutineVersion> {
+  const version = await findRoutineVersion(id);
+  if (version.status !== "PUBLISHED" && !callerHasPermission(auth, "routine:edit"))
+    throw new Error("Routine version not found");
+  return version;
+}
+
+/** The list reads rows without their snapshot, so load it when a field asks. */
+async function snapshotOf(v: IRoutineVersion): Promise<RoutineVersionSnapshot | null> {
+  if (v.status !== "PUBLISHED") return null;
+  if (v.snapshot) return v.snapshot;
+  return (await RoutineVersion.findById(v._id).select("snapshot").lean())?.snapshot ?? null;
+}
+
+const ownSlots = (snapshot: RoutineVersionSnapshot | null, userId: string): RoutineVersionSlot[] =>
+  (snapshot?.slots ?? []).filter((s) => s.teacherId === userId);
+
+const publishedOfYear = async (academicYearId: unknown): Promise<IRoutineVersion[]> =>
+  (await RoutineVersion.find({ academicYearId, status: "PUBLISHED" }).select("-snapshot").lean()) as unknown as IRoutineVersion[];
+
+function parseDay(raw: string): Date {
+  const d = new Date(raw);
+  // `new Date` rolls 2027-02-30 over into March; refuse that instead.
+  if (isNaN(d.getTime()) || (/^\d{4}-\d{2}-\d{2}$/.test(raw) && d.toISOString().slice(0, 10) !== raw))
+    throw new Error("Invalid effectiveFrom");
+  return d;
+}
+
+const SlotRef = builder.objectRef<RoutineVersionSlot>("RoutineVersionSlot").implement({
+  fields: (t) => ({
+    dayOfWeek: t.exposeString("dayOfWeek"),
+    periodNumber: t.exposeInt("periodNumber"),
+    startMinutes: t.int({ nullable: true, resolve: (s) => s.startMinutes }),
+    endMinutes: t.int({ nullable: true, resolve: (s) => s.endMinutes }),
+    sectionId: t.string({ nullable: true, resolve: (s) => s.sectionId }),
+    sectionName: t.string({ nullable: true, resolve: (s) => s.sectionName }),
+    subjectGroupId: t.string({ nullable: true, resolve: (s) => s.subjectGroupId }),
+    subjectGroupName: t.string({ nullable: true, resolve: (s) => s.subjectGroupName }),
+    subject: t.exposeString("subject"),
+    track: t.exposeString("track"),
+    isBreak: t.exposeBoolean("isBreak"),
+    teacherId: t.string({ nullable: true, resolve: (s) => s.teacherId }),
+    teacherName: t.string({ nullable: true, resolve: (s) => s.teacherName }),
+    roomId: t.string({ nullable: true, resolve: (s) => s.roomId }),
+    roomName: t.string({ nullable: true, resolve: (s) => s.roomName }),
+  }),
+});
+
+const PeriodRef = builder.objectRef<RoutineVersionPeriod>("RoutineVersionPeriod").implement({
+  fields: (t) => ({
+    periodNumber: t.exposeInt("periodNumber"),
+    startMinutes: t.exposeInt("startMinutes"),
+    endMinutes: t.exposeInt("endMinutes"),
+    durationMin: t.exposeInt("durationMin"),
+    isBreak: t.exposeBoolean("isBreak"),
+    track: t.exposeString("track"),
+    nameBn: t.exposeString("nameBn"),
+  }),
+});
+
+const PeriodListRef = builder.objectRef<RoutineVersionPeriodList>("RoutineVersionPeriodList").implement({
+  fields: (t) => ({
+    audienceKey: t.exposeString("audienceKey"),
+    periods: t.field({ type: [PeriodRef], resolve: (l) => l.periods }),
+  }),
+});
+
+const RoutineVersionRef = builder.objectRef<IRoutineVersion>("RoutineVersion").implement({
   fields: (t) => ({
     id: t.string({ resolve: (v) => v._id.toString() }),
     academicYearId: t.string({ resolve: (v) => v.academicYearId.toString() }),
     number: t.int({ nullable: true, resolve: (v) => v.number ?? null }),
     title: t.exposeString("title"),
-    note: t.exposeString("note"),
-    effectiveFrom: t.string({ resolve: (v) => v.effectiveFrom.toISOString() }),
-    status: t.exposeString("status"),
+    note: t.string({ resolve: (v) => v.note ?? "" }),
+    effectiveFrom: t.string({ resolve: (v) => new Date(v.effectiveFrom).toISOString() }),
+    status: t.string({ resolve: (v) => v.status }),
+    // UPCOMING | LIVE | SUPERSEDED; null for a draft.
+    state: t.string({
+      nullable: true,
+      resolve: async (v) =>
+        v.status === "PUBLISHED" ? routineVersionState(v, await publishedOfYear(v.academicYearId)) : null,
+    }),
     createdBy: t.string({ resolve: (v) => v.createdBy.toString() }),
     publishedBy: t.string({ nullable: true, resolve: (v) => v.publishedBy?.toString() ?? null }),
-    publishedAt: t.string({ nullable: true, resolve: (v) => v.publishedAt?.toISOString() ?? null }),
-    createdAt: t.string({ resolve: (v) => v.createdAt.toISOString() }),
-    updatedAt: t.string({ resolve: (v) => v.updatedAt.toISOString() }),
-    // Populated by the resolver
-    state: t.field({
-      type: "RoutineVersionState",
+    publishedAt: t.string({ nullable: true, resolve: (v) => (v.publishedAt ? new Date(v.publishedAt).toISOString() : null) }),
+    // Every slot with routine:view_all, otherwise only the caller's own.
+    slots: t.field({
+      type: [SlotRef],
       resolve: async (v, _args, ctx) => {
-        const allVersions = await RoutineVersion.find({
-          academicYearId: v.academicYearId,
-        }).lean();
-        return routineVersionState(v, allVersions);
+        const auth = staff(ctx);
+        const snapshot = await snapshotOf(v);
+        return callerHasPermission(auth, "routine:view_all") ? snapshot?.slots ?? [] : ownSlots(snapshot, auth.userId);
       },
     }),
-    // Only populated for published versions
-    snapshot: t.field({
-      type: "RoutineVersionSnapshot",
-      nullable: true,
-      resolve: (v) => v.snapshot ?? null,
-    }),
+    periodLists: t.field({ type: [PeriodListRef], resolve: async (v) => (await snapshotOf(v))?.periodLists ?? [] }),
   }),
 });
 
-const RoutineVersionSnapshotRef = builder.objectRef<IRoutineVersionSnapshot>("RoutineVersionSnapshot").implement({
+const ChangeRef = builder.objectRef<RoutineSlotChange>("RoutineVersionChange").implement({
   fields: (t) => ({
-    slots: t.field({
-      type: ["RoutineVersionSnapshotSlot"],
-      resolve: (s) => s.slots,
-    }),
-    periodLists: t.field({
-      type: "JSON",
-      resolve: (s) => Object.fromEntries(s.periodLists),
-    }),
+    before: t.field({ type: SlotRef, resolve: (c) => c.before }),
+    after: t.field({ type: SlotRef, resolve: (c) => c.after }),
+    // Any of: subject, teacher, room, time.
+    fields: t.stringList({ resolve: (c) => c.fields }),
   }),
 });
 
-const RoutineVersionSnapshotSlotRef = builder.objectRef<any>("RoutineVersionSnapshotSlot").implement({
-  fields: (t) => ({
-    dayOfWeek: t.exposeString("dayOfWeek"),
-    periodNumber: t.exposeInt("periodNumber"),
-    subject: t.exposeString("subject"),
-    track: t.exposeString("track"),
-    isBreak: t.exposeBoolean("isBreak"),
-    sectionId: t.string({ nullable: true, resolve: (s) => s.sectionId ?? null }),
-    sectionName: t.string({ nullable: true, resolve: (s) => s.sectionName ?? null }),
-    subjectGroupId: t.string({ nullable: true, resolve: (s) => s.subjectGroupId ?? null }),
-    subjectGroupName: t.string({ nullable: true, resolve: (s) => s.subjectGroupName ?? null }),
-    teacherId: t.string({ nullable: true, resolve: (s) => s.teacherId ?? null }),
-    teacherName: t.string({ nullable: true, resolve: (s) => s.teacherName ?? null }),
-    roomId: t.string({ nullable: true, resolve: (s) => s.roomId ?? null }),
-    roomName: t.string({ nullable: true, resolve: (s) => s.roomName ?? null }),
-    effectiveFrom: t.string({ resolve: (s) => new Date(s.effectiveFrom).toISOString() }),
-    effectiveTo: t.string({ nullable: true, resolve: (s) => s.effectiveTo ? new Date(s.effectiveTo).toISOString() : null }),
-  }),
-});
+type Changes = RoutineVersionDiff & { previous: IRoutineVersion | null };
 
-const RoutineVersionStateRef = builder.objectRef<RoutineVersionState>("RoutineVersionState").implement({
+const ChangesRef = builder.objectRef<Changes>("RoutineVersionChanges").implement({
   fields: (t) => ({
-    status: t.exposeString("status"),
-    reason: t.exposeString("reason"),
-  }),
-});
-
-const RoutineVersionDiffRef = builder.objectRef<RoutineVersionDiff>("RoutineVersionDiff").implement({
-  fields: (t) => ({
-    added: t.field({ type: ["RoutineVersionDiffSlot"], resolve: (d) => d.added }),
-    removed: t.field({ type: ["RoutineVersionDiffSlot"], resolve: (d) => d.removed }),
-    changed: t.field({ type: ["RoutineVersionDiffChanged"], resolve: (d) => d.changed }),
-  }),
-});
-
-const RoutineVersionDiffSlotRef = builder.objectRef<any>("RoutineVersionDiffSlot").implement({
-  fields: (t) => ({
-    dayOfWeek: t.exposeString("dayOfWeek"),
-    periodNumber: t.exposeInt("periodNumber"),
-    subject: t.exposeString("subject"),
-    teacherId: t.string({ nullable: true, resolve: (s) => s.teacherId ?? null }),
-    roomId: t.string({ nullable: true, resolve: (s) => s.roomId ?? null }),
-  }),
-});
-
-const RoutineVersionDiffChangedRef = builder.objectRef<any>("RoutineVersionDiffChanged").implement({
-  fields: (t) => ({
-    dayOfWeek: t.exposeString("dayOfWeek"),
-    periodNumber: t.exposeInt("periodNumber"),
-    subject: t.exposeString("subject"),
-    teacherId: t.field({
-      type: "RoutineVersionDiffTeacherIdChange",
-      nullable: true,
-      resolve: (c) => c.teacherId ?? null,
-    }),
-    roomId: t.field({
-      type: "RoutineVersionDiffRoomIdChange",
-      nullable: true,
-      resolve: (c) => c.roomId ?? null,
-    }),
-  }),
-});
-
-const RoutineVersionDiffTeacherIdChangeRef = builder.objectRef<any>("RoutineVersionDiffTeacherIdChange").implement({
-  fields: (t) => ({
-    old: t.string({ nullable: true, resolve: (c) => c.old ?? null }),
-    new: t.string({ nullable: true, resolve: (c) => c.new ?? null }),
-  }),
-});
-
-const RoutineVersionDiffRoomIdChangeRef = builder.objectRef<any>("RoutineVersionDiffRoomIdChange").implement({
-  fields: (t) => ({
-    old: t.string({ nullable: true, resolve: (c) => c.old ?? null }),
-    new: t.string({ nullable: true, resolve: (c) => c.new ?? null }),
+    // Null for the first version of a year (nothing to compare with; the lists are empty).
+    previousVersionId: t.string({ nullable: true, resolve: (c) => c.previous?._id.toString() ?? null }),
+    previousNumber: t.int({ nullable: true, resolve: (c) => c.previous?.number ?? null }),
+    added: t.field({ type: [SlotRef], resolve: (c) => c.added }),
+    removed: t.field({ type: [SlotRef], resolve: (c) => c.removed }),
+    changed: t.field({ type: [ChangeRef], resolve: (c) => c.changed }),
   }),
 });
 
 // ---------------------------------------------------------------------------
-// Queries (routine:view)
+// Queries
 // ---------------------------------------------------------------------------
 
 builder.queryField("routineVersions", (t) =>
   t.field({
     type: [RoutineVersionRef],
     authScopes: { hasPermission: "routine:view" },
-    args: {
-      academicYearId: t.arg.string({ required: false }),
-    },
+    args: { academicYearId: t.arg.string({ required: true }) },
     resolve: async (_r, args, ctx) => {
-      if (ctx.auth?.role === "GUARDIAN") {
-        throw new ForbiddenError("Guardians cannot view routine versions");
-      }
-
-      const academicYearId = args.academicYearId || (await currentAcademicYearId());
-      if (!academicYearId) {
-        throw new Error("No academic year specified or found");
-      }
-
-      // Guardians are filtered out above, so we can show all published versions
-      return RoutineVersion.find({
-        academicYearId,
-        status: "PUBLISHED",
-      })
-        .sort({ effectiveFrom: -1 })
-        .lean();
+      const auth = staff(ctx);
+      const filter: Record<string, unknown> = { academicYearId: args.academicYearId };
+      if (!callerHasPermission(auth, "routine:edit")) filter.status = "PUBLISHED";
+      return (await RoutineVersion.find(filter)
+        .select("-snapshot")
+        .sort({ effectiveFrom: -1, number: -1 })
+        .lean()) as unknown as IRoutineVersion[];
     },
   }),
 );
@@ -184,89 +180,34 @@ builder.queryField("routineVersion", (t) =>
   t.field({
     type: RoutineVersionRef,
     authScopes: { hasPermission: "routine:view" },
-    args: {
-      id: t.arg.string({ required: true }),
-    },
-    resolve: async (_r, args, ctx) => {
-      if (ctx.auth?.role === "GUARDIAN") {
-        throw new ForbiddenError("Guardians cannot view routine versions");
-      }
-
-      const version = await RoutineVersion.findById(args.id).lean();
-      if (!version) {
-        throw new Error("Routine version not found");
-      }
-
-      // For non-guardians, only published versions are visible
-      if (version.status !== "PUBLISHED") {
-        throw new Error("Only published versions are visible");
-      }
-
-      return version;
-    },
+    args: { id: t.arg.string({ required: true }) },
+    resolve: async (_r, args, ctx) => visibleVersion(args.id, staff(ctx)),
   }),
 );
 
 builder.queryField("routineVersionChanges", (t) =>
   t.field({
-    type: RoutineVersionDiffRef,
+    type: ChangesRef,
     authScopes: { hasPermission: "routine:view_all" },
-    args: {
-      id: t.arg.string({ required: true }),
-    },
-    resolve: async (_r, args) => {
-      const version = await RoutineVersion.findById(args.id).lean();
-      if (!version) {
-        throw new Error("Routine version not found");
-      }
-
-      if (version.number === 1) {
-        // First version has no previous version
-        return { added: [], removed: [], changed: [] };
-      }
-
-      const previousVersion = await RoutineVersion.findOne({
-        academicYearId: version.academicYearId,
-        number: version.number! - 1,
-      }).lean();
-
-      return diffSnapshots(
-        previousVersion?.snapshot || null,
-        version.snapshot || null
-      );
+    args: { id: t.arg.string({ required: true }) },
+    resolve: async (_r, args, ctx) => {
+      const version = await visibleVersion(args.id, staff(ctx));
+      if (version.status !== "PUBLISHED") throw new Error("A draft has no changes until it is published");
+      const previous = previousVersion(version, await publishedOfYear(version.academicYearId));
+      if (!previous) return { previous: null, added: [], removed: [], changed: [] };
+      return { previous, ...diffSnapshots(await snapshotOf(previous), version.snapshot ?? null) };
     },
   }),
 );
 
 builder.queryField("myRoutineInVersion", (t) =>
   t.field({
-    type: [RoutineVersionSnapshotSlotRef],
+    type: [SlotRef],
     authScopes: { hasPermission: "routine:view" },
-    args: {
-      id: t.arg.string({ required: true }),
-    },
+    args: { id: t.arg.string({ required: true }) },
     resolve: async (_r, args, ctx) => {
-      if (ctx.auth?.role === "GUARDIAN") {
-        throw new ForbiddenError("Guardians cannot view routine versions");
-      }
-
-      const version = await RoutineVersion.findById(args.id).lean();
-      if (!version) {
-        throw new Error("Routine version not found");
-      }
-
-      if (version.status !== "PUBLISHED") {
-        throw new Error("Only published versions are visible");
-      }
-
-      if (!version.snapshot) {
-        return [];
-      }
-
-      // Filter to show only the caller's own slots
-      return version.snapshot.slots.filter(slot => 
-        slot.teacherId === ctx.auth!.userId
-      );
+      const auth = staff(ctx);
+      return ownSlots(await snapshotOf(await visibleVersion(args.id, auth)), auth.userId);
     },
   }),
 );
@@ -282,25 +223,17 @@ builder.mutationField("createRoutineVersion", (t) =>
     args: {
       academicYearId: t.arg.string({ required: true }),
       title: t.arg.string({ required: true }),
-      note: t.arg.string({ required: true }),
+      note: t.arg.string({ required: false }),
       effectiveFrom: t.arg.string({ required: true }),
     },
-    resolve: async (_r, args, ctx) => {
-      if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
-
-      const effectiveFrom = new Date(args.effectiveFrom);
-      if (isNaN(effectiveFrom.getTime())) {
-        throw new Error("Invalid effectiveFrom date");
-      }
-
-      return createRoutineVersionDraft({
+    resolve: async (_r, args, ctx) =>
+      createRoutineVersionDraft({
         academicYearId: args.academicYearId,
         title: args.title,
         note: args.note,
-        effectiveFrom,
-        actorId: ctx.auth.userId,
-      });
-    },
+        effectiveFrom: parseDay(args.effectiveFrom),
+        actorId: staff(ctx).userId,
+      }),
   }),
 );
 
@@ -315,19 +248,12 @@ builder.mutationField("updateRoutineVersion", (t) =>
       effectiveFrom: t.arg.string({ required: false }),
     },
     resolve: async (_r, args, ctx) => {
-      if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
-
-      const effectiveFrom = args.effectiveFrom ? new Date(args.effectiveFrom) : undefined;
-      if (args.effectiveFrom && isNaN(effectiveFrom!.getTime())) {
-        throw new Error("Invalid effectiveFrom date");
-      }
-
+      staff(ctx);
       return updateRoutineVersionDraft({
         id: args.id,
         title: args.title,
         note: args.note,
-        effectiveFrom,
-        actorId: ctx.auth.userId,
+        effectiveFrom: args.effectiveFrom ? parseDay(args.effectiveFrom) : null,
       });
     },
   }),
@@ -337,13 +263,7 @@ builder.mutationField("publishRoutineVersion", (t) =>
   t.field({
     type: RoutineVersionRef,
     authScopes: { hasPermission: "routine:edit" },
-    args: {
-      id: t.arg.string({ required: true }),
-    },
-    resolve: async (_r, args, ctx) => {
-      if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
-
-      return publishRoutineVersion(args.id, ctx.auth.userId);
-    },
+    args: { id: t.arg.string({ required: true }) },
+    resolve: async (_r, args, ctx) => publishRoutineVersion(args.id, staff(ctx).userId),
   }),
 );
