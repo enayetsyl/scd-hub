@@ -1,186 +1,128 @@
 /**
- * RoutineVersionsScreen (RV-1) — list of routine versions for the current academic year.
- * 
- * Shows versions with status badges, allows creating new drafts (routine:edit),
- * and navigates to detail views. Newest start first as returned by server.
+ * RoutineVersionsScreen — the numbered routine versions of an academic year, newest
+ * start first (as the server returns them). `routine:view` sees published versions;
+ * `routine:edit` also sees drafts and makes new ones.
  */
 import React, { useState } from "react";
-import { View, ScrollView, Pressable } from "react-native";
-import { useQuery, useMutation } from "urql";
-import { StackNavigationProp } from "@react-navigation/stack";
-import { ACADEMIC_YEARS_QUERY, ROUTINE_VERSIONS_QUERY, CREATE_ROUTINE_VERSION } from "../../graphql/operations";
-import { ROUTINE_VERSIONS_QUERY as RoutineVersionsQuery, CREATE_ROUTINE_VERSION as CreateRoutineVersion } from "../../graphql/routineVersions";
+import { ScrollView, View } from "react-native";
+import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { useMutation, useQuery } from "urql";
+import { ACADEMIC_YEARS_QUERY } from "../../graphql/operations";
+import { CREATE_ROUTINE_VERSION, ROUTINE_VERSIONS_QUERY } from "../../graphql/routineVersions";
 import type { RoutineStackParamList } from "../../navigation/types";
-import type { RoutineVersionT } from "../../graphql/routineVersions";
-import { Screen, Body, Muted, Card, Button, Badge, Loader, Notice } from "../../components/ui";
+import { Screen, Body, Muted, Card, Button, Chip, ChipRow, Field, ErrorBanner } from "../../components/ui";
 import { QueryGate } from "../../components/QueryGate";
-import { STR, rvTitle, rvNumber, rvLive, rvUpcoming, rvSuperseded, rvDraft, rvFrom, rvEmpty, rvNew } from "../../lib/labels";
-import { useAuth } from "../../auth/AuthContext";
 import { DateField } from "../../components/DateField";
-import { space } from "../../theme/tokens";
+import { useAuth } from "../../auth/AuthContext";
+import { STR } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
+import { space } from "../../theme/tokens";
+import { RoutineVersionHeader } from "./RoutineVersionHeader";
 
-type Props = StackNavigationProp<RoutineStackParamList, "RoutineVersions">;
+type Props = NativeStackScreenProps<RoutineStackParamList, "RoutineVersions">;
 
-const stateBadgeTones = {
-  LIVE: "ok" as const,
-  UPCOMING: "muted" as const,
-  SUPERSEDED: "warn" as const,
-  DRAFT: "brand" as const,
-};
-
-const stateLabels = {
-  LIVE: rvLive,
-  UPCOMING: rvUpcoming,
-  SUPERSEDED: rvSuperseded,
-  DRAFT: rvDraft,
-};
-
-export default function RoutineVersionsScreen({ navigation }: { navigation: Props }): React.ReactElement {
+export default function RoutineVersionsScreen({ navigation }: Props): React.ReactElement {
   const { can } = useAuth();
-  const [showCreateForm, setShowCreateForm] = useState(false);
-  const [createVars, setCreateVars] = useState({
-    title: "",
-    note: "",
-    effectiveFrom: "",
-  });
-
-  // Get current academic year
-  const [academicYearsQ] = useQuery({ query: ACADEMIC_YEARS_QUERY });
-  const currentAcademicYear = academicYearsQ.data?.academicYears?.find((year) => year.current);
-  
-  // Get versions for current year (or selected year)
-  const [versionsQ, refetchVersions] = useQuery({
-    query: ROUTINE_VERSIONS_QUERY,
-    variables: { academicYearId: currentAcademicYear?.id || "" },
-    pause: !currentAcademicYear?.id,
-  });
-
-  // Create new version mutation
-  const [createResult, createVersion] = useMutation(CreateRoutineVersion);
-
-  const handleCreateVersion = () => {
-    if (!createVars.title || !createVars.effectiveFrom) return;
-    
-    createVersion({
-      academicYearId: currentAcademicYear?.id || "",
-      title: createVars.title,
-      note: createVars.note || undefined,
-      effectiveFrom: createVars.effectiveFrom,
-    }).then(() => {
-      setShowCreateForm(false);
-      setCreateVars({ title: "", note: "", effectiveFrom: "" });
-      refetchVersions({ requestPolicy: "network-only" });
-    });
-  };
-
-  const handleVersionPress = (version: RoutineVersionT) => {
-    navigation.navigate("RoutineVersionDetail", { id: version.id });
-  };
-
   const canEdit = can("routine:edit");
-
-  if (!currentAcademicYear) {
-    return (
-      <Screen padded={false}>
-        <View style={{ padding: space(4) }}>
-          <Loader />
-        </View>
-      </Screen>
-    );
-  }
+  const [yearsQ, refetchYears] = useQuery({ query: ACADEMIC_YEARS_QUERY });
+  const years = yearsQ.data?.academicYears ?? [];
+  const [pickedYear, setPickedYear] = useState<string | null>(null);
+  const yearId = pickedYear ?? (years.find((y) => y.current) ?? years[0])?.id ?? "";
+  const [q, refetch] = useQuery({
+    query: ROUTINE_VERSIONS_QUERY,
+    variables: { academicYearId: yearId },
+    pause: !yearId,
+    requestPolicy: "cache-and-network",
+  });
+  const rows = q.data?.routineVersions ?? [];
 
   return (
     <Screen padded={false}>
       <ScrollView contentContainerStyle={{ padding: space(4), gap: space(3) }}>
-        {/* Header */}
-        <View style={{ gap: space(2) }}>
-          <Body style={{ fontWeight: "700", fontSize: 20 }}>{rvTitle}</Body>
-          <Muted>{currentAcademicYear.label}</Muted>
-        </View>
+        {years.length > 1 ? (
+          <ChipRow>
+            {years.map((y) => (
+              <Chip key={y.id} label={y.label} selected={y.id === yearId} onPress={() => setPickedYear(y.id)} />
+            ))}
+          </ChipRow>
+        ) : null}
 
-        {/* Create new version button (for editors) */}
-        {canEdit && (
-          <Button
-            title={rvNew}
-            variant="secondary"
-            onPress={() => setShowCreateForm(!showCreateForm)}
-          />
-        )}
+        {canEdit && yearId ? (
+          <NewVersionForm key={yearId} academicYearId={yearId} onCreated={() => refetch({ requestPolicy: "network-only" })} />
+        ) : null}
 
-        {/* Create new version form (collapsible) */}
-        {showCreateForm && canEdit && (
-          <Card>
-            <View style={{ gap: space(3) }}>
-              <DateField
-                label={rvFrom}
-                value={createVars.effectiveFrom}
-                onChange={(date) => setCreateVars({ ...createVars, effectiveFrom: date || "" })}
-              />
-              <Body style={{ fontWeight: "700" }}>{STR.rtName}</Body>
-              <View style={{ height: 40, borderWidth: 1, borderRadius: 4, padding: 8 }}>
-                <Body>{createVars.title}</Body>
-              </View>
-              <Body style={{ fontWeight: "700" }}>{STR.rvNote}</Body>
-              <View style={{ height: 80, borderWidth: 1, borderRadius: 4, padding: 8 }}>
-                <Body>{createVars.note}</Body>
-              </View>
-              <View style={{ flexDirection: "row", gap: space(2) }}>
-                <Button
-                  title={STR.save}
-                  onPress={handleCreateVersion}
-                  disabled={!createVars.title || !createVars.effectiveFrom}
-                />
-                <Button
-                  title={STR.cancel}
-                  variant="secondary"
-                  onPress={() => setShowCreateForm(false)}
-                />
-              </View>
-            </View>
-          </Card>
-        )}
-
-        {/* Versions list */}
-        <QueryGate result={versionsQ} onRetry={() => refetchVersions({ requestPolicy: "network-only" })}>
-          {versionsQ.data && versionsQ.data.routineVersions.length === 0 ? (
-            <Notice message={rvEmpty} tone="info" />
-          ) : null}
-          
-          {(versionsQ.data?.routineVersions ?? []).map((version) => (
-            <Pressable
-              key={version.id}
-              onPress={() => handleVersionPress(version)}
-              style={{ borderRadius: 8 }}
-            >
-              <Card>
-                <View style={{ gap: space(2) }}>
-                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" }}>
-                    <Body style={{ fontWeight: "700" }}>
-                      {version.number ? rvNumber.replace("{n}", version.number.toString()) : version.title}
-                    </Body>
-                    <Badge text={stateLabels[version.state as keyof typeof stateLabels] || version.status} tone={stateBadgeTones[version.state as keyof typeof stateBadgeTones] || "muted"} />
-                  </View>
-                  
-                  <Muted>{new Date(version.effectiveFrom).toLocaleDateString()}</Muted>
-                  
-                  {version.note && (
-                    <Body style={{ fontSize: 14, color: "#666" }}>{version.note}</Body>
-                  )}
-                </View>
-              </Card>
-            </Pressable>
+        <QueryGate
+          results={[yearsQ, q]}
+          onRetry={() => {
+            refetchYears({ requestPolicy: "network-only" });
+            if (yearId) refetch({ requestPolicy: "network-only" });
+          }}
+        >
+          {rows.length === 0 ? <Muted>{STR.rvEmpty}</Muted> : null}
+          {rows.map((v) => (
+            <RoutineVersionHeader
+              key={v.id}
+              version={v}
+              onPress={() => navigation.navigate("RoutineVersionDetail", { id: v.id })}
+            />
           ))}
         </QueryGate>
-
-        {/* Loading state */}
-        {versionsQ.fetching && <Loader />}
-
-        {/* Error state */}
-        {versionsQ.error && (
-          <Notice message={friendlyError(versionsQ.error)} tone="danger" />
-        )}
       </ScrollView>
     </Screen>
+  );
+}
+
+function NewVersionForm({
+  academicYearId,
+  onCreated,
+}: {
+  academicYearId: string;
+  onCreated: () => void;
+}): React.ReactElement {
+  const [createState, create] = useMutation(CREATE_ROUTINE_VERSION);
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [note, setNote] = useState("");
+  const [from, setFrom] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const close = (): void => {
+    setOpen(false);
+    setTitle("");
+    setNote("");
+    setFrom("");
+    setError(null);
+  };
+
+  const onSave = async (): Promise<void> => {
+    setError(null);
+    const res = await create({ academicYearId, title: title.trim(), note: note.trim() || null, effectiveFrom: from });
+    if (res.error) {
+      setError(friendlyError(res.error));
+      return;
+    }
+    close();
+    onCreated();
+  };
+
+  if (!open) return <Button title={STR.rvNew} variant="secondary" onPress={() => setOpen(true)} />;
+
+  return (
+    <Card>
+      <Body style={{ fontWeight: "700", marginBottom: space(2) }}>{STR.rvNew}</Body>
+      <Field label={STR.rvName} value={title} onChangeText={setTitle} autoCapitalize="sentences" />
+      <Field label={STR.rvNote} value={note} onChangeText={setNote} multiline autoCapitalize="sentences" />
+      <DateField label={STR.rvStart} value={from} onChange={setFrom} />
+      {error ? <ErrorBanner message={error} /> : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
+        <Button
+          title={STR.save}
+          onPress={() => void onSave()}
+          loading={createState.fetching}
+          disabled={!title.trim() || !from}
+        />
+        <Button title={STR.cancel} variant="secondary" onPress={close} disabled={createState.fetching} />
+      </View>
+    </Card>
   );
 }

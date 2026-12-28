@@ -1,13 +1,13 @@
 /**
- * Routine versions — typed urql documents for the server resolvers.
- * 
- * These mirror server/src/modules/routine/resolvers/routineVersions.ts exactly.
- * Field selections are kept to what each screen renders (list vs detail variants).
+ * Routine versions — typed urql documents
+ * (server/src/modules/routine/resolvers/routineVersions.ts).
  */
 import { gql } from "urql";
 
+export type RoutineVersionState = "UPCOMING" | "LIVE" | "SUPERSEDED";
+
+/** A frozen slot. It has no id; exactly one of sectionId / subjectGroupId is set. */
 export interface RoutineVersionSlotT {
-  id: string;
   dayOfWeek: string;
   periodNumber: number;
   startMinutes: number | null;
@@ -25,41 +25,23 @@ export interface RoutineVersionSlotT {
   roomName: string | null;
 }
 
-export interface RoutineVersionPeriodT {
-  periodNumber: number;
-  startMinutes: number;
-  endMinutes: number;
-  durationMin: number;
-  isBreak: boolean;
-  track: string;
-  nameBn: string;
-}
-
-export interface RoutineVersionPeriodListT {
-  audienceKey: string;
-  periods: RoutineVersionPeriodT[];
-}
-
-export interface RoutineVersionT {
+export interface RoutineVersionHeadT {
   id: string;
   academicYearId: string;
+  /** Null on a draft. */
   number: number | null;
   title: string;
   note: string;
+  /** ISO instant of the start day. */
   effectiveFrom: string;
-  status: string;
-  state: string | null;
-  createdBy: string;
-  publishedBy: string | null;
-  publishedAt: string | null;
-  slots: RoutineVersionSlotT[];
-  periodLists: RoutineVersionPeriodListT[];
+  status: "DRAFT" | "PUBLISHED";
+  /** Null on a draft. */
+  state: RoutineVersionState | null;
 }
 
-export interface RoutineSlotChangeT {
-  before: RoutineVersionSlotT | null;
-  after: RoutineVersionSlotT | null;
-  fields: string[];
+export interface RoutineVersionT extends RoutineVersionHeadT {
+  /** Every slot with routine:view_all, otherwise only the caller's own. Empty on a draft. */
+  slots: RoutineVersionSlotT[];
 }
 
 export interface RoutineVersionChangesT {
@@ -67,262 +49,65 @@ export interface RoutineVersionChangesT {
   previousNumber: number | null;
   added: RoutineVersionSlotT[];
   removed: RoutineVersionSlotT[];
-  changed: RoutineSlotChangeT[];
+  changed: { before: RoutineVersionSlotT; after: RoutineVersionSlotT; fields: string[] }[];
 }
 
-// Query: List versions for an academic year
-export const ROUTINE_VERSIONS_QUERY = gql<
-  { routineVersions: RoutineVersionT[] },
-  { academicYearId: string }
->`
+const HEAD_FIELDS = `id academicYearId number title note effectiveFrom status state`;
+
+const SLOT_FIELDS = `
+  dayOfWeek periodNumber startMinutes endMinutes
+  sectionId sectionName subjectGroupId subjectGroupName
+  subject track isBreak teacherId teacherName roomId roomName
+`;
+
+/** No slots or period lists here: they are big. */
+export const ROUTINE_VERSIONS_QUERY = gql<{ routineVersions: RoutineVersionHeadT[] }, { academicYearId: string }>`
   query RoutineVersions($academicYearId: String!) {
-    routineVersions(academicYearId: $academicYearId) {
-      id
-      academicYearId
-      number
-      title
-      note
-      effectiveFrom
-      status
-      state
-      createdBy
-      publishedBy
-      publishedAt
-      # IMPORTANT: Do NOT ask for slots or periodLists here (they are big)
-    }
+    routineVersions(academicYearId: $academicYearId) { ${HEAD_FIELDS} }
   }
 `;
 
-// Query: Get single version details
-export const ROUTINE_VERSION_QUERY = gql<
-  { routineVersion: RoutineVersionT },
-  { id: string }
->`
+export const ROUTINE_VERSION_QUERY = gql<{ routineVersion: RoutineVersionT }, { id: string }>`
   query RoutineVersion($id: String!) {
-    routineVersion(id: $id) {
-      id
-      academicYearId
-      number
-      title
-      note
-      effectiveFrom
-      status
-      state
-      createdBy
-      publishedBy
-      publishedAt
-      # Include slots and periodLists for detail view
-      slots {
-        id
-        dayOfWeek
-        periodNumber
-        startMinutes
-        endMinutes
-        sectionId
-        sectionName
-        subjectGroupId
-        subjectGroupName
-        subject
-        track
-        isBreak
-        teacherId
-        teacherName
-        roomId
-        roomName
-      }
-      periodLists {
-        audienceKey
-        periods {
-          periodNumber
-          startMinutes
-          endMinutes
-          durationMin
-          isBreak
-          track
-          nameBn
-        }
-      }
-    }
+    routineVersion(id: $id) { ${HEAD_FIELDS} slots { ${SLOT_FIELDS} } }
   }
 `;
 
-// Query: Get version changes (diff between versions)
-export const ROUTINE_VERSION_CHANGES_QUERY = gql<
-  { routineVersionChanges: RoutineVersionChangesT },
-  { id: string }
->`
+/** routine:view_all, published versions only. */
+export const ROUTINE_VERSION_CHANGES_QUERY = gql<{ routineVersionChanges: RoutineVersionChangesT }, { id: string }>`
   query RoutineVersionChanges($id: String!) {
     routineVersionChanges(id: $id) {
       previousVersionId
       previousNumber
-      added {
-        id
-        dayOfWeek
-        periodNumber
-        startMinutes
-        endMinutes
-        sectionId
-        sectionName
-        subjectGroupId
-        subjectGroupName
-        subject
-        track
-        isBreak
-        teacherId
-        teacherName
-        roomId
-        roomName
-      }
-      removed {
-        id
-        dayOfWeek
-        periodNumber
-        startMinutes
-        endMinutes
-        sectionId
-        sectionName
-        subjectGroupId
-        subjectGroupName
-        subject
-        track
-        isBreak
-        teacherId
-        teacherName
-        roomId
-        roomName
-      }
-      changed {
-        before {
-          id
-          dayOfWeek
-          periodNumber
-          startMinutes
-          endMinutes
-          sectionId
-          sectionName
-          subjectGroupId
-          subjectGroupName
-          subject
-          track
-          isBreak
-          teacherId
-          teacherName
-          roomId
-          roomName
-        }
-        after {
-          id
-          dayOfWeek
-          periodNumber
-          startMinutes
-          endMinutes
-          sectionId
-          sectionName
-          subjectGroupId
-          subjectGroupName
-          subject
-          track
-          isBreak
-          teacherId
-          teacherName
-          roomId
-          roomName
-        }
-        fields
-      }
+      added { ${SLOT_FIELDS} }
+      removed { ${SLOT_FIELDS} }
+      changed { before { ${SLOT_FIELDS} } after { ${SLOT_FIELDS} } fields }
     }
   }
 `;
 
-// Query: Get user's own slots in a version
-export const MY_ROUTINE_IN_VERSION_QUERY = gql<
-  { myRoutineInVersion: RoutineVersionSlotT[] },
-  { id: string }
->`
-  query MyRoutineInVersion($id: String!) {
-    myRoutineInVersion(id: $id) {
-      id
-      dayOfWeek
-      periodNumber
-      startMinutes
-      endMinutes
-      sectionId
-      sectionName
-      subjectGroupId
-      subjectGroupName
-      subject
-      track
-      isBreak
-      teacherId
-      teacherName
-      roomId
-      roomName
-    }
-  }
-`;
-
-// Mutation: Create new routine version (draft)
 export const CREATE_ROUTINE_VERSION = gql<
-  { createRoutineVersion: RoutineVersionT },
+  { createRoutineVersion: RoutineVersionHeadT },
   { academicYearId: string; title: string; note?: string | null; effectiveFrom: string }
 >`
   mutation CreateRoutineVersion($academicYearId: String!, $title: String!, $note: String, $effectiveFrom: String!) {
     createRoutineVersion(academicYearId: $academicYearId, title: $title, note: $note, effectiveFrom: $effectiveFrom) {
-      id
-      academicYearId
-      number
-      title
-      note
-      effectiveFrom
-      status
-      state
-      createdBy
-      publishedBy
-      publishedAt
+      ${HEAD_FIELDS}
     }
   }
 `;
 
-// Mutation: Update routine version (draft only)
 export const UPDATE_ROUTINE_VERSION = gql<
-  { updateRoutineVersion: RoutineVersionT },
+  { updateRoutineVersion: RoutineVersionHeadT },
   { id: string; title?: string | null; note?: string | null; effectiveFrom?: string | null }
 >`
   mutation UpdateRoutineVersion($id: String!, $title: String, $note: String, $effectiveFrom: String) {
-    updateRoutineVersion(id: $id, title: $title, note: $note, effectiveFrom: $effectiveFrom) {
-      id
-      academicYearId
-      number
-      title
-      note
-      effectiveFrom
-      status
-      state
-      createdBy
-      publishedBy
-      publishedAt
-    }
+    updateRoutineVersion(id: $id, title: $title, note: $note, effectiveFrom: $effectiveFrom) { ${HEAD_FIELDS} }
   }
 `;
 
-// Mutation: Publish routine version
-export const PUBLISH_ROUTINE_VERSION = gql<
-  { publishRoutineVersion: RoutineVersionT },
-  { id: string }
->`
+export const PUBLISH_ROUTINE_VERSION = gql<{ publishRoutineVersion: RoutineVersionHeadT }, { id: string }>`
   mutation PublishRoutineVersion($id: String!) {
-    publishRoutineVersion(id: $id) {
-      id
-      academicYearId
-      number
-      title
-      note
-      effectiveFrom
-      status
-      state
-      createdBy
-      publishedBy
-      publishedAt
-    }
+    publishRoutineVersion(id: $id) { ${HEAD_FIELDS} }
   }
 `;

@@ -242,6 +242,8 @@ import ReviewSupervisionReviewerScreen from "../screens/review/ReviewSupervision
 import QuestionReviewerRoundsScreen from "../screens/review/QuestionReviewerRoundsScreen";
 import RoutineHomeScreen from "../screens/routine/RoutineHomeScreen";
 import MyRoutineScreen from "../screens/routine/MyRoutineScreen";
+import RoutineVersionsScreen from "../screens/routine/RoutineVersionsScreen";
+import RoutineVersionDetailScreen from "../screens/routine/RoutineVersionDetailScreen";
 import RoutineMasterScreen from "../screens/routine/RoutineMasterScreen";
 import LiveClassBoardScreen from "../screens/routine/LiveClassBoardScreen";
 import GroupRoutineScreen from "../screens/routine/GroupRoutineScreen";
@@ -1145,6 +1147,8 @@ function RoutineNavigator(): React.ReactElement {
     <RoutineStack.Navigator screenOptions={stackOptions}>
       <RoutineStack.Screen name="RoutineHome" component={RoutineHomeScreen} options={{ title: STR.routineTitle }} />
       <RoutineStack.Screen name="MyRoutine" component={MyRoutineScreen} options={{ title: STR.myRoutineTitle }} />
+      <RoutineStack.Screen name="RoutineVersions" component={RoutineVersionsScreen} options={{ title: STR.rvTitle }} />
+      <RoutineStack.Screen name="RoutineVersionDetail" component={RoutineVersionDetailScreen} options={{ title: STR.rvTitle }} />
       <RoutineStack.Screen name="TeacherClassLoadDetail" component={TeacherClassLoadDetailScreen} options={{ title: STR.clMyLoad }} />
       <RoutineStack.Screen name="RoutineMaster" component={RoutineMasterScreen} options={{ title: STR.rtMasterTitle }} />
       <RoutineStack.Screen name="LiveClassBoard" component={LiveClassBoardScreen} options={{ title: STR.lcbBoardTitle }} />

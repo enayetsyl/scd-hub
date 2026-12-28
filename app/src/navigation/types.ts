@@ -233,6 +233,8 @@ export type AssignmentStackParamList = {
 export type RoutineStackParamList = {
   RoutineHome: undefined;
   MyRoutine: undefined;
+  RoutineVersions: undefined;
+  RoutineVersionDetail: { id: string };
   RoutineMaster: undefined;
   /** D-#674 — the DATE's class × period board: who actually takes each meeting. */
   LiveClassBoard: undefined;

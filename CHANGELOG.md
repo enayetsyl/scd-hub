@@ -5,6 +5,7 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 
 ## Unreleased
 
+- 2026-12-28 | Feature | Routine versions, app part: a "Routine versions" screen from the routine tab lists each year's versions; teachers see their own periods in any version, `routine:view_all` also sees any class or group and what changed, and `routine:edit` makes, edits and publishes drafts.
 - 2026-12-28 | Feature | Routine versions, server part: draft, publish and keep numbered versions of the routine, with a frozen copy of each, its changes against the one before, and each teacher's own slots. No screen yet.
 - 2026-12-28 | Feature | Routine: period times can depend on the date (`PeriodGrid.revisions`, read through `periodsOn`); routine, guardian, cover, rota and work-board views use the asked date's periods and day start, and a past date keeps its old start after the academic year changes. Server only; no revision data is entered yet.
 - 2026-12-27 | Feature | Finance: a bank statement uploaded by anyone but the Principal waits for the Principal; the approval card shows the dates, new and repeated lines, money in and out, the balances and warnings (also: the balance does not add up, it does not continue from the last saved line). Nothing is saved before the yes. Changing or clearing a filled "received by" or receipt number on a bank line needs the same yes; the first entry stays direct (D-#1744).

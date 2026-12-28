@@ -11,11 +11,17 @@ import { STR, dayOfWeekLabel, routineSubjectLabel, bnNum } from "../../lib/label
 import { space } from "../../theme/tokens";
 import type { RoutineSlotT } from "../../graphql/operations";
 
+/** What a row needs — a live slot (`RoutineSlotT`) or a frozen one of a routine version. */
+export type SlotListItem = Pick<
+  RoutineSlotT,
+  "id" | "dayOfWeek" | "periodNumber" | "isBreak" | "subject" | "groupName" | "startTime" | "endTime" | "teacherName"
+> & { teacherId?: string | null };
+
 export function SlotList({
   slots,
   highlightDay,
 }: {
-  slots: RoutineSlotT[];
+  slots: SlotListItem[];
   highlightDay?: string | null;
 }): React.ReactElement {
   const byDay = DAYS_OF_WEEK.map((d) => ({
@@ -45,7 +51,7 @@ export function SlotList({
                     <Muted>{s.startTime}–{s.endTime}</Muted>
                   ) : null}
                 </View>
-                <Muted style={{ flexShrink: 1 }}>{s.isBreak ? "" : s.teacherName ?? s.teacherId ?? "—"}</Muted>
+                <Muted style={{ flexShrink: 1, maxWidth: "45%", textAlign: "right" }}>{s.isBreak ? "" : s.teacherName ?? s.teacherId ?? "—"}</Muted>
               </View>
             ))}
           </View>
