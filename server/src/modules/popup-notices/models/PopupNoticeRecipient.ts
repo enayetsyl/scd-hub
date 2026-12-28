@@ -73,6 +73,8 @@ export interface IPopupNoticeRecipient extends Document {
   /** Longest foreground time any one showing stayed open, in ms. */
   readMs: number;
   choiceId?: string | null;
+  /** What the person wrote with their answer (needsText button). Max 1000 characters. */
+  answerText?: string | null;
   /** Per-child notices only: one entry per answered child. Absent / empty otherwise. */
   childChoices?: PopupChildChoice[];
   actedAt?: Date | null;
@@ -110,6 +112,7 @@ const PopupNoticeRecipientSchema = new Schema<IPopupNoticeRecipient>(
     readAt: { type: Date, default: null },
     readMs: { type: Number, default: 0 },
     choiceId: { type: String, default: null },
+    answerText: { type: String, default: null, maxlength: 1000 },
     childChoices: {
       type: [
         new Schema(
