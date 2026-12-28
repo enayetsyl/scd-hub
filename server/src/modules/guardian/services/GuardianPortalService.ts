@@ -60,6 +60,7 @@ import { computePeriodTimes, windowFor } from "../../routine/schedule";
 import { slotsForDate } from "../../routine/services/RoutineSlotService";
 import { classNotesForDate, classNotesForRange } from "../../routine/services/RoutineTriggerService";
 import type { IClassNote } from "../../routine/models/ClassNote";
+import { periodsOn, revisionOn } from "../../routine/periods";
 import {
   studentAttendanceHistory,
   type StudentHistory,
@@ -296,7 +297,8 @@ async function periodTimesFor(
   }).lean()) as unknown as IPeriodGrid | null;
   const map = new Map<number, { startHHMM: string; endHHMM: string }>();
   if (!grid) return map;
-  for (const p of computePeriodTimes(dayStartMinutes, grid.periods)) {
+  const periods = periodsOn(grid, date);
+  for (const p of computePeriodTimes(dayStartMinutes, periods)) {
     map.set(p.number, { startHHMM: p.startHHMM, endHHMM: p.endHHMM });
   }
   return map;
@@ -529,8 +531,8 @@ export async function childRoutineRange(
   const { windows, gridBySeason } = cls
     ? await periodTimesBySeasonFor(cls.level)
     : { windows: [] as IScheduleWindow[], gridBySeason: new Map<string, IPeriodGrid>() };
-  /** Clock times per season, computed at most once per season in the window. */
-  const timesBySeason = new Map<string, Map<number, { startHHMM: string; endHHMM: string }>>();
+  /** Clock times, computed once per season + day-start + grid revision in the window. */
+  const timesByKey = new Map<string, Map<number, { startHHMM: string; endHHMM: string }>>();
 
   const out: GuardianRoutineDay[] = [];
   const cursor = dayBounds(from).start;
@@ -555,16 +557,19 @@ export async function childRoutineRange(
       const dayOfWeek = DAYS_OF_WEEK[date.getDay()];
       const win = windowFor(date, windows);
       const season = win ? win.season : "regular";
-      let times = timesBySeason.get(season);
+      const dayStartMinutes = win ? win.dayStartMinutes : 420;
+      const grid = gridBySeason.get(season);
+      const revision = grid ? revisionOn(grid, date) : undefined;
+      const key = `${season}|${dayStartMinutes}|${revision ? new Date(revision.effectiveFrom).getTime() : "base"}`;
+      let times = timesByKey.get(key);
       if (!times) {
         times = new Map<number, { startHHMM: string; endHHMM: string }>();
-        const grid = gridBySeason.get(season);
         if (grid) {
-          for (const p of computePeriodTimes(win ? win.dayStartMinutes : 420, grid.periods)) {
+          for (const p of computePeriodTimes(dayStartMinutes, periodsOn(grid, date))) {
             times.set(p.number, { startHHMM: p.startHHMM, endHHMM: p.endHHMM });
           }
         }
-        timesBySeason.set(season, times);
+        timesByKey.set(key, times);
       }
       day.slots = slotDocs
         .filter((s) => {
