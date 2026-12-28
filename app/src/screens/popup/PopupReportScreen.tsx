@@ -10,7 +10,7 @@
  * match the audience now. Fix the words, withdraw or copy: either send action.
  */
 import React, { useState } from "react";
-import { Linking, View } from "react-native";
+import { Linking, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { useMutation, useQuery } from "urql";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -254,6 +254,11 @@ export default function PopupReportScreen({ navigation, route }: Props): React.R
                   .filter(Boolean)
                   .join(" · ")}
               </Muted>
+              {p.answerText ? (
+                <Text selectable style={{ ...typeScale.body, color: colors.textPrimary }}>
+                  {STR.ppComment.replace("{t}", () => p.answerText ?? "")}
+                </Text>
+              ) : null}
               {p.waLink && (!p.reachable || !p.done) ? (
                 <Button title={STR.ppWhatsApp} variant="ghost" onPress={() => void Linking.openURL(p.waLink)} />
               ) : null}

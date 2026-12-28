@@ -14,9 +14,9 @@ import { ANSWER_POPUP_CHILD, MY_POPUP_HISTORY_PAGE, RECORD_POPUP_EVENT, type Pop
 import { Badge, Body, Card, EmptyState, ErrorBanner, Loader, Muted, Screen } from "../../components/ui";
 import { Pager } from "../../components/Pager";
 import { PopupSheet } from "../../components/PopupSheet";
-import { STR, getActiveLang, label } from "../../lib/labels";
+import { STR, getActiveLang } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
-import { space, radius, typeScale, useColors } from "../../theme";
+import { space } from "../../theme";
 
 const PAGE_SIZE = 20;
 
@@ -34,7 +34,6 @@ export default function MyPopupsScreen(): React.ReactElement {
   const [, answerChild] = useMutation(ANSWER_POPUP_CHILD);
   const [open, setOpen] = useState<PopupHistoryRowT | null>(null);
   const en = getActiveLang() === "en";
-  const colors = useColors();
 
   const data = q.data?.myPopupHistoryPage;
   if (q.fetching && !data) return <Loader label={STR.loading} />;
@@ -80,9 +79,7 @@ export default function MyPopupsScreen(): React.ReactElement {
             return { error: null, children: next?.children, complete };
           }}
           onAct={async (action, readMs, text) => {
-            const input: any = { noticeId: open.show.noticeId, kind: "ACTED", choiceId: action.id, readMs, device: Platform.OS };
-            if (text) input.text = text;
-            const res = await record({ input });
+            const res = await record({ input: { noticeId: open.show.noticeId, kind: "ACTED", choiceId: action.id, readMs, text, device: Platform.OS } });
             if (res.error) return friendlyError(res.error);
             setOpen(null);
             refetch({ requestPolicy: "network-only" });
@@ -93,28 +90,3 @@ export default function MyPopupsScreen(): React.ReactElement {
     </Screen>
   );
 }
-
-const useStyles = makeStyles((colors) => ({
-  chosenContainer: {
-    marginTop: space(2),
-    padding: space(2),
-    backgroundColor: colors.primaryContainer,
-    borderRadius: radius.sm,
-  },
-  commentContainer: {
-    marginTop: space(2),
-    padding: space(2),
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.sm,
-  },
-  commentLabel: {
-    ...typeScale.caption,
-    color: colors.textSecondary,
-    fontWeight: "600",
-    marginBottom: space(1),
-  },
-  commentText: {
-    ...typeScale.body,
-    color: colors.textPrimary,
-  },
-}));

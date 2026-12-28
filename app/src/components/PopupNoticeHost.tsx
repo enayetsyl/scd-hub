@@ -154,10 +154,9 @@ export function PopupNoticeHost(): React.ReactElement | null {
         return { error: null, children: next?.children, complete };
       }}
       onAct={async (action: PopupActionT, readMs, text) => {
-        const input: any = { kind: "ACTED", choiceId: action.id, readMs };
-        if (text) input.text = text;
-        const res = await send(show, input);
-        if (res?.error) return friendlyError(res.error);
+        const res = await send(show, { kind: "ACTED", choiceId: action.id, readMs, text });
+        // A written comment is kept on screen unless the send is known to have worked.
+        if (res?.error || (!res && text !== undefined)) return friendlyError(res?.error);
         done();
         if (action.kind === "OPEN_SCREEN") openPopupTarget(action.target);
         if (action.kind === "OPEN_LINK" && action.target) void Linking.openURL(action.target);

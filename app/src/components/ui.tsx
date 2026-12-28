@@ -363,6 +363,7 @@ export function Field({
   keyboardType,
   autoComplete,
   multiline,
+  maxLength,
   autoCapitalize = "none",
   editable = true,
   error,
@@ -381,6 +382,7 @@ export function Field({
   keyboardType?: KeyboardTypeOptions;
   autoComplete?: TextInputProps["autoComplete"];
   multiline?: boolean;
+  maxLength?: number;
   autoCapitalize?: "none" | "sentences" | "words" | "characters";
   editable?: boolean;
   error?: string;
@@ -416,6 +418,7 @@ export function Field({
           keyboardType={keyboardType}
           autoComplete={autoComplete}
           multiline={multiline}
+          maxLength={maxLength}
           autoCapitalize={autoCapitalize}
           editable={editable}
           onSubmitEditing={onSubmitEditing}

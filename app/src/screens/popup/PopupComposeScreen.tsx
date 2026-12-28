@@ -182,7 +182,6 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
   const [repeat, setRepeat] = useState("daily");
   const [reshow, setReshow] = useState(false);
   const [perChild, setPerChild] = useState(false);
-  const [anyNeedsText, setAnyNeedsText] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -192,11 +191,6 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
   const [search, setSearch] = useState("");
   const [peoplePage, setPeoplePage] = useState(1);
   const [showNames, setShowNames] = useState(false);
-
-  // Track if any action needs text
-  useEffect(() => {
-    setAnyNeedsText(actions.some(a => a.needsText));
-  }, [actions]);
 
   // ---- load an existing notice into the form ------------------------------------------
   // Names for hand-picked ids, when a draft or a saved list is opened.
@@ -218,8 +212,8 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
     setShowEn(!!(loaded.titleEn || loaded.bodyEn));
     setTone(loaded.tone);
     setAttachmentUrl(loaded.attachmentUrl);
-     setRules(noTypename(loaded.rules));
-     setActions(loaded.actions.map((a) => ({ kind: a.kind, labelBn: a.labelBn, labelEn: a.labelEn, target: a.target, needsText: a.needsText ?? false })));
+    setRules(noTypename(loaded.rules));
+    setActions(loaded.actions.map((a) => ({ kind: a.kind, labelBn: a.labelBn, labelEn: a.labelEn, target: a.target, needsText: !!a.needsText })));
     if (loaded.startsAt && loaded.status === "DRAFT") {
       setStartLater(true);
       const d = new Date(loaded.startsAt);
@@ -284,6 +278,8 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
   const audienceEmpty = !staffOn && !guardOn && picked.length === 0;
   // Per-child answers only make sense for a guardians-only notice with two or more CHOICE buttons.
   const guardiansOnly = (guardOn || picked.some((p) => p.kind === "STUDENT")) && !staffOn && !picked.some((p) => p.kind === "USER");
+  // A per-child answer has no place for a comment, so the two are never offered together.
+  const anyNeedsText = actions.some((a) => a.kind === "CHOICE" && a.needsText);
   const perChildAllowed = guardiansOnly && actions.filter((a) => a.kind === "CHOICE").length >= 2 && !anyNeedsText;
   const perChildOn = perChild && perChildAllowed;
   /** D-#887: people picked by name while a whole group is also on — almost always a slip. */
@@ -337,7 +333,7 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
     });
   function choosePreset(p: Exclude<PopupPreset, "custom">): void {
     setRules({ ...PRESET_RULES[p], allowAnswerChange: rules.allowAnswerChange });
-    if (p === "answer" && actions.length === 0) setActions([{ kind: "ACK", labelBn: STR.ppDefaultAck, labelEn: "", target: "" }]);
+    if (p === "answer" && actions.length === 0) setActions([{ kind: "ACK", labelBn: STR.ppDefaultAck, labelEn: "", target: "", needsText: false }]);
   }
 
   const input = (): PopupNoticeInputT => ({
@@ -350,7 +346,13 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
     audience,
     audienceListId: listId,
     rules,
-    actions: actions.map((a) => ({ kind: a.kind, labelBn: a.labelBn.trim(), labelEn: a.labelEn.trim(), target: a.target.trim() })),
+    actions: actions.map((a) => ({
+      kind: a.kind,
+      labelBn: a.labelBn.trim(),
+      labelEn: a.labelEn.trim(),
+      target: a.target.trim(),
+      needsText: a.kind === "CHOICE" && a.needsText && !perChildOn,
+    })),
     startsAt: startLater ? new Date(`${startDate}T${startTime}:00+06:00`).toISOString() : null,
     endsOn,
     repeat,
@@ -477,7 +479,7 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
     attachmentUrl,
     fromLabel: STR.ppPreview,
     rules,
-    actions: actions.map((a, i) => ({ id: `a${i + 1}`, kind: a.kind, labelBn: a.labelBn || "…", labelEn: a.labelEn, target: a.target, needsText: a.needsText })),
+    actions: actions.map((a, i) => ({ id: `a${i + 1}`, kind: a.kind, labelBn: a.labelBn || "…", labelEn: a.labelEn, target: a.target, needsText: a.kind === "CHOICE" && a.needsText && !perChildOn })),
     state: "NOT_SEEN",
     choiceId: null,
     answerText: null,
@@ -805,7 +807,7 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
               value={rules.mustAct}
               onChange={(v) => {
                 setRule("mustAct", v);
-                if (v && actions.length === 0) setActions([{ kind: "ACK", labelBn: STR.ppDefaultAck, labelEn: "", target: "" }]);
+                if (v && actions.length === 0) setActions([{ kind: "ACK", labelBn: STR.ppDefaultAck, labelEn: "", target: "", needsText: false }]);
               }}
             />
             <SwitchRow label={STR.ppRuleSnooze} help={STR.ppRuleSnoozeHelp} value={rules.allowSnooze} onChange={(v) => setRule("allowSnooze", v)} />
@@ -825,7 +827,7 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
                     { value: "OPEN_SCREEN", label: STR.ppKindScreen },
                     { value: "OPEN_LINK", label: STR.ppKindLink },
                   ]}
-                  onChange={(k) => setActions(actions.map((x, j) => (j === i ? { ...x, kind: k, target: "" } : x)))}
+                  onChange={(k) => setActions(actions.map((x, j) => (j === i ? { ...x, kind: k, target: "", needsText: k === "CHOICE" && x.needsText } : x)))}
                 />
                 {a.kind === "OPEN_SCREEN" ? (
                   <Select
@@ -838,6 +840,14 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
                 {a.kind === "OPEN_LINK" ? (
                   <Field value={a.target} placeholder="https://…" onChangeText={(t) => setActions(actions.map((x, j) => (j === i ? { ...x, target: t } : x)))} />
                 ) : null}
+                {a.kind === "CHOICE" && !perChildOn ? (
+                  <SwitchRow
+                    label={STR.ppNeedsText}
+                    help={STR.ppNeedsTextHelp}
+                    value={a.needsText}
+                    onChange={(v) => setActions(actions.map((x, j) => (j === i ? { ...x, needsText: v } : x)))}
+                  />
+                ) : null}
                 <Button title={STR.ppRemoveButton} variant="ghost" onPress={() => setActions(actions.filter((_, j) => j !== i))} />
               </View>
             ))}
@@ -845,27 +855,9 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
               <Button title={STR.ppAddButton} variant="secondary" onPress={() => setActions([...actions, { kind: "CHOICE", labelBn: "", labelEn: "", target: "", needsText: false }])} />
             ) : null}
             {actions.some((a) => a.kind === "CHOICE") ? (
-              <>
-                {actions.map((a, i) => a.kind === "CHOICE" ? (
-                  <SwitchRow 
-                    key={i}
-                    label={STR.ppNeedsText} 
-                    help={STR.ppNeedsTextHelp} 
-                    value={a.needsText} 
-                    onChange={(v) => setActions(actions.map((x, j) => (j === i ? { ...x, needsText: v } : x)))} 
-                  />
-                ) : null)}
-                <SwitchRow label={STR.ppRuleChange} help={STR.ppRuleChangeHelp} value={rules.allowAnswerChange} onChange={(v) => setRule("allowAnswerChange", v)} />
-              </>
+              <SwitchRow label={STR.ppRuleChange} help={STR.ppRuleChangeHelp} value={rules.allowAnswerChange} onChange={(v) => setRule("allowAnswerChange", v)} />
             ) : null}
-            {perChildAllowed ? (
-              <SwitchRow 
-                label={STR.ppPerChild} 
-                help={STR.ppPerChildHelp} 
-                value={perChildOn} 
-                onChange={setPerChild} 
-              />
-            ) : null}
+            {perChildAllowed ? <SwitchRow label={STR.ppPerChild} help={STR.ppPerChildHelp} value={perChildOn} onChange={setPerChild} /> : null}
           </Card>
 
           {problems.length > 0 ? problems.map((p) => <Notice key={p} tone="danger" message={p} />) : <Notice tone="ok" message={STR.ppRulesOk} />}
