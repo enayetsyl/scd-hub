@@ -86,6 +86,8 @@ const PopupActionRef = builder.objectRef<PopupAction>("PopupAction").implement({
     labelBn: t.exposeString("labelBn"),
     labelEn: t.exposeString("labelEn"),
     target: t.exposeString("target"),
+    // Missing on pop-ups stored before this field (read with lean).
+    needsText: t.boolean({ resolve: (a) => !!a.needsText }),
   }),
 });
 
@@ -185,6 +187,7 @@ const PopupShowRef = builder.objectRef<PopupShow>("PopupShow").implement({
     actions: t.field({ type: [PopupActionRef], resolve: (s) => s.actions }),
     state: t.exposeString("state"),
     choiceId: t.string({ nullable: true, resolve: (s) => s.choiceId }),
+    answerText: t.string({ nullable: true, resolve: (s) => s.answerText }),
     snoozeCount: t.exposeInt("snoozeCount"),
     canChangeAnswer: t.exposeBoolean("canChangeAnswer"),
     todayKey: t.exposeString("todayKey"),
@@ -263,6 +266,7 @@ const PopupRecipientRowRef = builder.objectRef<PopupRecipientRow>("PopupRecipien
     done: t.exposeBoolean("done"),
     closeMethod: t.exposeString("closeMethod"),
     choiceLabel: t.exposeString("choiceLabel"),
+    answerText: t.string({ nullable: true, resolve: (r) => r.answerText }),
     lastSeenAt: t.string({ nullable: true, resolve: (r) => r.lastSeenAt }),
     showCount: t.exposeInt("showCount"),
     readMs: t.exposeInt("readMs"),
@@ -375,6 +379,7 @@ const ActionInput = builder.inputType("PopupActionInput", {
     labelBn: t.string({ required: true }),
     labelEn: t.string({ required: false }),
     target: t.string({ required: false }),
+    needsText: t.boolean({ required: false, description: "CHOICE buttons only: show a text box with this answer." }),
   }),
 });
 
@@ -424,6 +429,7 @@ const EventInput = builder.inputType("PopupEventInput", {
     choiceId: t.string({ required: false }),
     readMs: t.int({ required: false }),
     device: t.string({ required: false, description: "android | ios | web" }),
+    text: t.string({ required: false, description: "ACTED on a needsText button: what the person wrote. Optional, max 1000 characters." }),
   }),
 });
 
