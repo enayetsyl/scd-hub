@@ -233,7 +233,7 @@ describe("an import onto a flagged child", () => {
     expect((await apply(String(batch._id), principal)).written).toBe(8);
 
     const history = await studentFeeHistory(little);
-    expect(history.map((p) => [p.source?.voucherNo, p.amount]).sort()).toEqual([["V-1001", 2500]]);
+    expect(history.map((p) => `${p.source?.voucherNo}:${p.amount}`).sort()).toEqual(["V-1001:2500", "V-1001:50"]);
     // the same closing balances as an import with nobody flagged (eximusImport.test)
     expect(await ledgerBalanceAsOf("CASH", d("2026-01-31"))).toBe(9550);
     expect(await ledgerBalanceAsOf("BANK", d("2026-01-31"))).toBe(600);
