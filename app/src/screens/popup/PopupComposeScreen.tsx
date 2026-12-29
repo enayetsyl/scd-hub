@@ -82,6 +82,7 @@ interface ActionDraft {
   labelBn: string;
   labelEn: string;
   target: string;
+  needsText: boolean;
 }
 
 function addDays(key: string, n: number): string {
@@ -212,7 +213,7 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
     setTone(loaded.tone);
     setAttachmentUrl(loaded.attachmentUrl);
     setRules(noTypename(loaded.rules));
-    setActions(loaded.actions.map((a) => ({ kind: a.kind, labelBn: a.labelBn, labelEn: a.labelEn, target: a.target })));
+    setActions(loaded.actions.map((a) => ({ kind: a.kind, labelBn: a.labelBn, labelEn: a.labelEn, target: a.target, needsText: !!a.needsText })));
     if (loaded.startsAt && loaded.status === "DRAFT") {
       setStartLater(true);
       const d = new Date(loaded.startsAt);
@@ -277,7 +278,9 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
   const audienceEmpty = !staffOn && !guardOn && picked.length === 0;
   // Per-child answers only make sense for a guardians-only notice with two or more CHOICE buttons.
   const guardiansOnly = (guardOn || picked.some((p) => p.kind === "STUDENT")) && !staffOn && !picked.some((p) => p.kind === "USER");
-  const perChildAllowed = guardiansOnly && actions.filter((a) => a.kind === "CHOICE").length >= 2;
+  // A per-child answer has no place for a comment, so the two are never offered together.
+  const anyNeedsText = actions.some((a) => a.kind === "CHOICE" && a.needsText);
+  const perChildAllowed = guardiansOnly && actions.filter((a) => a.kind === "CHOICE").length >= 2 && !anyNeedsText;
   const perChildOn = perChild && perChildAllowed;
   /** D-#887: people picked by name while a whole group is also on — almost always a slip. */
   const mixedPickWarn =
@@ -330,7 +333,7 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
     });
   function choosePreset(p: Exclude<PopupPreset, "custom">): void {
     setRules({ ...PRESET_RULES[p], allowAnswerChange: rules.allowAnswerChange });
-    if (p === "answer" && actions.length === 0) setActions([{ kind: "ACK", labelBn: STR.ppDefaultAck, labelEn: "", target: "" }]);
+    if (p === "answer" && actions.length === 0) setActions([{ kind: "ACK", labelBn: STR.ppDefaultAck, labelEn: "", target: "", needsText: false }]);
   }
 
   const input = (): PopupNoticeInputT => ({
@@ -343,7 +346,13 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
     audience,
     audienceListId: listId,
     rules,
-    actions: actions.map((a) => ({ kind: a.kind, labelBn: a.labelBn.trim(), labelEn: a.labelEn.trim(), target: a.target.trim() })),
+    actions: actions.map((a) => ({
+      kind: a.kind,
+      labelBn: a.labelBn.trim(),
+      labelEn: a.labelEn.trim(),
+      target: a.target.trim(),
+      needsText: a.kind === "CHOICE" && a.needsText && !perChildOn,
+    })),
     startsAt: startLater ? new Date(`${startDate}T${startTime}:00+06:00`).toISOString() : null,
     endsOn,
     repeat,
@@ -470,9 +479,10 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
     attachmentUrl,
     fromLabel: STR.ppPreview,
     rules,
-    actions: actions.map((a, i) => ({ id: `a${i + 1}`, kind: a.kind, labelBn: a.labelBn || "…", labelEn: a.labelEn, target: a.target })),
+    actions: actions.map((a, i) => ({ id: `a${i + 1}`, kind: a.kind, labelBn: a.labelBn || "…", labelEn: a.labelEn, target: a.target, needsText: a.kind === "CHOICE" && a.needsText && !perChildOn })),
     state: "NOT_SEEN",
     choiceId: null,
+    answerText: null,
     snoozeCount: 0,
     canChangeAnswer: false,
     todayKey: today,
@@ -797,7 +807,7 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
               value={rules.mustAct}
               onChange={(v) => {
                 setRule("mustAct", v);
-                if (v && actions.length === 0) setActions([{ kind: "ACK", labelBn: STR.ppDefaultAck, labelEn: "", target: "" }]);
+                if (v && actions.length === 0) setActions([{ kind: "ACK", labelBn: STR.ppDefaultAck, labelEn: "", target: "", needsText: false }]);
               }}
             />
             <SwitchRow label={STR.ppRuleSnooze} help={STR.ppRuleSnoozeHelp} value={rules.allowSnooze} onChange={(v) => setRule("allowSnooze", v)} />
@@ -817,7 +827,7 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
                     { value: "OPEN_SCREEN", label: STR.ppKindScreen },
                     { value: "OPEN_LINK", label: STR.ppKindLink },
                   ]}
-                  onChange={(k) => setActions(actions.map((x, j) => (j === i ? { ...x, kind: k, target: "" } : x)))}
+                  onChange={(k) => setActions(actions.map((x, j) => (j === i ? { ...x, kind: k, target: "", needsText: k === "CHOICE" && x.needsText } : x)))}
                 />
                 {a.kind === "OPEN_SCREEN" ? (
                   <Select
@@ -830,11 +840,19 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
                 {a.kind === "OPEN_LINK" ? (
                   <Field value={a.target} placeholder="https://…" onChangeText={(t) => setActions(actions.map((x, j) => (j === i ? { ...x, target: t } : x)))} />
                 ) : null}
+                {a.kind === "CHOICE" && !perChildOn ? (
+                  <SwitchRow
+                    label={STR.ppNeedsText}
+                    help={STR.ppNeedsTextHelp}
+                    value={a.needsText}
+                    onChange={(v) => setActions(actions.map((x, j) => (j === i ? { ...x, needsText: v } : x)))}
+                  />
+                ) : null}
                 <Button title={STR.ppRemoveButton} variant="ghost" onPress={() => setActions(actions.filter((_, j) => j !== i))} />
               </View>
             ))}
             {actions.length < 3 ? (
-              <Button title={STR.ppAddButton} variant="secondary" onPress={() => setActions([...actions, { kind: "CHOICE", labelBn: "", labelEn: "", target: "" }])} />
+              <Button title={STR.ppAddButton} variant="secondary" onPress={() => setActions([...actions, { kind: "CHOICE", labelBn: "", labelEn: "", target: "", needsText: false }])} />
             ) : null}
             {actions.some((a) => a.kind === "CHOICE") ? (
               <SwitchRow label={STR.ppRuleChange} help={STR.ppRuleChangeHelp} value={rules.allowAnswerChange} onChange={(v) => setRule("allowAnswerChange", v)} />
@@ -945,10 +963,8 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
           show={previewShow}
           onClose={() => setPreview(false)}
           onSnooze={() => setPreview(false)}
-          onAct={async () => {
-            setPreview(false);
-            return null;
-          }}
+          onAct={async () => ({ error: null })}
+          onActed={() => setPreview(false)}
         />
       ) : null}
     </Screen>
