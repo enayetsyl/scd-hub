@@ -370,6 +370,13 @@ const assertDraft = (a: IMasteryAssignment) => {
 // Read: this week's assignment + the starting layout
 // ---------------------------------------------------------------------------
 
+/** 2027 (switch on): a date inside an assignment week means that week's due day — the delivery finds the paper by it. Off: the date as given. */
+async function dueDayOf(academicYearId: Types.ObjectId, dueDate: string): Promise<Date> {
+  if (!(await isLoop2027On())) return dayOf(dueDate);
+  const { dueDayFor } = await import("./AssignmentSuggestionService");
+  return dayOf((await dueDayFor(academicYearId, dueDate)) ?? dueDate);
+}
+
 export async function assignmentFor(
   sectionId: string,
   subject: MasterySubject,
@@ -378,7 +385,7 @@ export async function assignmentFor(
 ): Promise<{ week: string; assignment: AssignmentView | null; startingLayout: LayoutInput }> {
   const ctx = await sectionContext(sectionId);
   await assertMayWork(auth, ctx.sectionId, subject, appNow());
-  const week = isoWeekKey(dayOf(dueDate));
+  const week = isoWeekKey(await dueDayOf(ctx.academicYearId, dueDate));
   const a = await MasteryAssignment.findOne({ sectionId: ctx.sectionId, subject, week });
   return {
     week,
@@ -405,7 +412,7 @@ export async function buildAssignment(input: BuildInput, auth: Auth): Promise<As
   await assertEnabled(ctx, input.subject);
   await assertMayWork(auth, ctx.sectionId, input.subject, appNow());
   if (!Types.ObjectId.isValid(auth.userId)) throw new MasteryWorkError("ব্যবহারকারী পাওয়া যায়নি।");
-  const due = dayOf(input.dueDate);
+  const due = await dueDayOf(ctx.academicYearId, input.dueDate);
   const week = isoWeekKey(due);
 
   const [outcomes, marks, rows, policy, roster] = await Promise.all([

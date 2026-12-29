@@ -2578,6 +2578,8 @@ export function AppTabs(): React.ReactElement {
       >
         {/* Registered FIRST → the drawer's initial route: staff land on Today (UX-4). */}
         {canHome ? <Drawer.Screen name="HomeTab" component={HomeNavigator} /> : null}
+        {/* Next → a guardian lands on their Today too, also in "View as", which adds the data assistant (D-#1570). */}
+        {canGuardian ? <Drawer.Screen name="GuardianHomeTab" component={GuardianHomeNavigator} /> : null}
         {canContent ? <Drawer.Screen name="ContentTab" component={ContentNavigator} /> : null}
         {canQuestions ? <Drawer.Screen name="QuestionsTab" component={QuestionsNavigator} /> : null}
         {canSets ? <Drawer.Screen name="SetsTab" component={SetsNavigator} /> : null}
@@ -2632,7 +2634,6 @@ export function AppTabs(): React.ReactElement {
         {canBookLc ? <Drawer.Screen name="BookLcTab" component={BookLcNavigator} /> : null}
         {canBookLcTeacher ? <Drawer.Screen name="BookLcTeacherTab" component={BookLcTeacherNavigator} /> : null}
         {canAdmin ? <Drawer.Screen name="AdminTab" component={AdminNavigator} /> : null}
-        {canGuardian ? <Drawer.Screen name="GuardianHomeTab" component={GuardianHomeNavigator} /> : null}
         {canGuardian ? <Drawer.Screen name="GuardianHomeworkTab" component={GuardianHomeworkNavigator} /> : null}
         {canGuardian ? <Drawer.Screen name="GuardianRoutineTab" component={GuardianRoutineNavigator} /> : null}
         {canGuardian ? <Drawer.Screen name="GuardianSyllabusTab" component={GuardianSyllabusNavigator} /> : null}

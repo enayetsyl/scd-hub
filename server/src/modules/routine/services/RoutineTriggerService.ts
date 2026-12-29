@@ -149,12 +149,18 @@ export async function publishClassNote(input: {
   const homeworkItemId = hwId ? new Types.ObjectId(hwId) : undefined;
 
   const publishedAt = new Date();
-  // D-#954: the note families already have, if this is a re-publish.
-  const priorNote = await priorClassNote({ slotId: input.slotId, date: input.date });
+  // One note per slot and school day: the exact-date row first, else any row of that day (one
+  // stored at another time). It is both the note families already have (D-#954) and the row to update.
+  const { start, end } = dayBounds(input.date);
+  const priorNote =
+    (await priorClassNote({ slotId: input.slotId, date: input.date })) ??
+    (await priorClassNote({ slotId: input.slotId, date: { $gte: start, $lte: end } }));
+  const key = priorNote ? { _id: priorNote._id } : { slotId: input.slotId, date: input.date };
   await ClassNote.updateOne(
-    { slotId: input.slotId, date: input.date },
+    key,
     {
       $set: {
+        date: input.date,
         groupType: slot.groupType,
         groupId: slot.groupId,
         subject: slot.subject,
@@ -165,9 +171,9 @@ export async function publishClassNote(input: {
         publishedAt,
       },
     },
-    { upsert: true },
+    { upsert: !priorNote },
   );
-  const note = (await ClassNote.findOne({ slotId: input.slotId, date: input.date }).lean()) as unknown as IClassNote;
+  const note = (await ClassNote.findOne(key).lean()) as unknown as IClassNote;
   // D-#954: a re-publish that changes what families were told is the first author's correction.
   if (priorNote && priorNote.taughtSummaryBn !== note.taughtSummaryBn) {
     await recordPlaceMistake({
@@ -261,11 +267,11 @@ export async function classNotesForRange(
  * D-#954: the note as families saw it before a re-publish / edit — for the mistake record
  * only, so a failed read returns null and never blocks the save (not an authorization lookup).
  */
-async function priorClassNote(filter: Record<string, unknown>): Promise<Pick<IClassNote, "publishedBy" | "taughtSummaryBn" | "attachmentIds"> | null> {
+async function priorClassNote(filter: Record<string, unknown>): Promise<Pick<IClassNote, "_id" | "publishedBy" | "taughtSummaryBn" | "attachmentIds"> | null> {
   try {
     return (await ClassNote.findOne(filter, { publishedBy: 1, taughtSummaryBn: 1, attachmentIds: 1 }).lean()) as unknown as Pick<
       IClassNote,
-      "publishedBy" | "taughtSummaryBn" | "attachmentIds"
+      "_id" | "publishedBy" | "taughtSummaryBn" | "attachmentIds"
     > | null;
   } catch {
     return null;

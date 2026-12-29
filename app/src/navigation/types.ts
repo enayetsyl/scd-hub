@@ -176,7 +176,8 @@ export type HomeworkStackParamList = {
   StudentProfile: StudentProfileParams;
   HomeworkHome: undefined;
   /** `date` carries Homework home's calendar pick downstream (UX-5 R-Context). */
-  DeclareHomework: { date?: string; editItem?: HwEditItemParam } | undefined;
+  /** `fromLesson` = opened from a class note: that শাখা and subject are picked. `at` makes every press a fresh form. */
+  DeclareHomework: { date?: string; editItem?: HwEditItemParam; fromLesson?: { sectionId: string; subject: string; at: number } } | undefined;
   HomeworkReconcile: { date?: string } | undefined;
   /** RP-2 (D-#355): the roster-pass workspace replacing Records + Checking. */
   HomeworkWorkspace: undefined;
@@ -770,7 +771,7 @@ export type MasteryStackParamList = {
   MasteryOutcomeTrail: { studentId: string; loCode: string };
   MasteryQuality: { sectionId: string; subject: string };
   /** M-4: the weekly tailored assignment and one student's Part B. */
-  MasteryAssignment: { sectionId: string; subject: string };
+  MasteryAssignment: { sectionId: string; subject: string; dueDate?: string };
   MasteryAssignmentSheet: { assignmentId: string; studentId: string; subject: string };
   /** AL-8: the weekly-assignment suggestion screens (all param-requiring or optional — never first). `dueDate` defaults to this week's Thursday. */
   AssignmentWeekReview: { sectionId: string; dueDate?: string };

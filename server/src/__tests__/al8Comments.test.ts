@@ -29,6 +29,7 @@ import { MasteryAssignment } from "../modules/mastery/models/MasteryAssignment";
 import { AssignmentComment } from "../modules/mastery/models/AssignmentComment";
 import { Notification } from "../modules/notifications/models/Notification";
 import { importCatalogue, setEnablement } from "../modules/mastery/services/MasteryCatalogueService";
+import { HolidayException } from "../modules/routine/models/HolidayException";
 import { addAssignmentComment, assignmentComments, assignmentForReview, assignmentOfficeWeeksPage } from "../modules/mastery/services/AssignmentCommentService";
 import { addCandidates, approveAllSheets, sheetDetail } from "../modules/mastery/services/MasteryAssignmentService";
 import { MasteryAssignmentSheet } from "../modules/mastery/models/MasteryAssignmentSheet";
@@ -131,6 +132,19 @@ describe("C6: the Office / Principal view and comment", () => {
     expect(math).toMatchObject({ subject: "MATH", status: "DRAFT", builtBy: "ENGINE", edited: false, commentCount: 0 });
     expect(math?.sectionLabelBn).toContain("বালক");
     expect((await assignmentOfficeWeeksPage("2027-03-04", {})).rows).toEqual([]); // another week
+  });
+
+  it("a due day moved to Monday by a holiday is listed under the plain Sunday too", async () => {
+    const h = await HolidayException.create({ fromDate: new Date(2027, 0, 24), toDate: new Date(2027, 0, 24), type: "govt", nameBn: "ছুটি", active: true });
+    const before = await MasteryAssignment.findById(assignmentId).lean();
+    try {
+      const moved = new Date("2027-01-25T00:00:00.000Z");
+      await MasteryAssignment.updateOne({ _id: assignmentId }, { $set: { week: isoWeekKey(moved), dueDate: moved } });
+      expect((await assignmentOfficeWeeksPage("2027-01-24", {})).rows.map((r) => r.assignmentId)).toEqual([assignmentId]);
+    } finally {
+      await MasteryAssignment.updateOne({ _id: assignmentId }, { $set: { week: before!.week, dueDate: before!.dueDate } });
+      await HolidayException.deleteOne({ _id: h._id });
+    }
   });
 
   it("pages: page 2 of a page size of 3 holds the remaining row, the total stays", async () => {
