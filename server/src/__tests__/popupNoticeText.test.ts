@@ -233,3 +233,15 @@ describe("who reads the text", () => {
     expect(theirs.map((s) => s.answerText)).toEqual([null]);
   });
 });
+
+describe("a pop-up read again keeps its page and link buttons", () => {
+  const app = (p: string) => require("fs").readFileSync(require("path").resolve(__dirname, "../../../app/src", p), "utf8") as string;
+  it("the sheet offers them again without recording, and My messages opens the target", () => {
+    const sheet = app("components/PopupSheet.tsx");
+    expect(sheet).toContain("reread ? [...(show.canChangeAnswer ? choices : []), ...pages] : show.actions");
+    expect(sheet).toMatch(/if \(reread && opensPage\(a\)\) \{\s*onOpenAgain\?\.\(a\);\s*return;/);
+    const mine = app("screens/popup/MyPopupsScreen.tsx");
+    expect(mine).toMatch(/onOpenAgain=\{\(action\) => \{/);
+    expect(mine).toContain("Linking.openURL(action.target)");
+  });
+});
