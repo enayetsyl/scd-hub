@@ -113,11 +113,14 @@ function DraftForm({ version, onSaved }: { version: RoutineVersionHeadT; onSaved
   };
 
   const onPublish = async (): Promise<void> => {
-    if (!(await confirmAction({ title: STR.rvPublish, message: STR.rvPublishAsk, confirmLabel: STR.rvPublish }))) return;
+    // The start day is named here: a published version can never be changed or deleted.
+    const message = `${STR.rvStart}: ${bnNum(savedFrom)}\n\n${STR.rvPublishAsk}`;
+    if (!(await confirmAction({ title: STR.rvPublish, message, confirmLabel: STR.rvPublish }))) return;
     setError(null);
     const res = await publish({ id: version.id });
     if (res.error) {
       setError(routineVersionError(res.error));
+      onSaved(); // a lost reply may have published it: show the real state
       return;
     }
     onSaved();
