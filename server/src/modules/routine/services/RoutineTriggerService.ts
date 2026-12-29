@@ -151,23 +151,50 @@ export async function publishClassNote(input: {
   const publishedAt = new Date();
   // D-#954: the note families already have, if this is a re-publish.
   const priorNote = await priorClassNote({ slotId: input.slotId, date: input.date });
-  await ClassNote.updateOne(
-    { slotId: input.slotId, date: input.date },
-    {
-      $set: {
-        groupType: slot.groupType,
-        groupId: slot.groupId,
-        subject: slot.subject,
-        taughtSummaryBn: input.taughtSummaryBn,
-        homeworkItemId,
-        attachmentIds: normalizeAttachmentIds(input.attachmentIds),
-        publishedBy: new Types.ObjectId(input.actorId),
-        publishedAt,
+  
+  // Find existing note in the same school day (by dayBounds, not exact date)
+  const existingNote = await findExistingClassNoteForSlot(input.slotId, input.date);
+  
+  let note: IClassNote;
+  if (existingNote) {
+    // Update existing note by _id and set its date to input.date
+    await ClassNote.updateOne(
+      { _id: existingNote._id },
+      {
+        $set: {
+          date: input.date,
+          groupType: slot.groupType,
+          groupId: slot.groupId,
+          subject: slot.subject,
+          taughtSummaryBn: input.taughtSummaryBn,
+          homeworkItemId,
+          attachmentIds: normalizeAttachmentIds(input.attachmentIds),
+          publishedBy: new Types.ObjectId(input.actorId),
+          publishedAt,
+        },
       },
-    },
-    { upsert: true },
-  );
-  const note = (await ClassNote.findOne({ slotId: input.slotId, date: input.date }).lean()) as unknown as IClassNote;
+    );
+    note = (await ClassNote.findById(existingNote._id).lean()) as unknown as IClassNote;
+  } else {
+    // No existing note in the same day — upsert as now
+    await ClassNote.updateOne(
+      { slotId: input.slotId, date: input.date },
+      {
+        $set: {
+          groupType: slot.groupType,
+          groupId: slot.groupId,
+          subject: slot.subject,
+          taughtSummaryBn: input.taughtSummaryBn,
+          homeworkItemId,
+          attachmentIds: normalizeAttachmentIds(input.attachmentIds),
+          publishedBy: new Types.ObjectId(input.actorId),
+          publishedAt,
+        },
+      },
+      { upsert: true },
+    );
+    note = (await ClassNote.findOne({ slotId: input.slotId, date: input.date }).lean()) as unknown as IClassNote;
+  }
   // D-#954: a re-publish that changes what families were told is the first author's correction.
   if (priorNote && priorNote.taughtSummaryBn !== note.taughtSummaryBn) {
     await recordPlaceMistake({
@@ -263,6 +290,7 @@ export async function classNotesForRange(
  */
 async function priorClassNote(filter: Record<string, unknown>): Promise<Pick<IClassNote, "publishedBy" | "taughtSummaryBn" | "attachmentIds"> | null> {
   try {
+    // For priorClassNote, we still use exact date match to get the specific note that was previously published
     return (await ClassNote.findOne(filter, { publishedBy: 1, taughtSummaryBn: 1, attachmentIds: 1 }).lean()) as unknown as Pick<
       IClassNote,
       "publishedBy" | "taughtSummaryBn" | "attachmentIds"
@@ -270,6 +298,30 @@ async function priorClassNote(filter: Record<string, unknown>): Promise<Pick<ICl
   } catch {
     return null;
   }
+}
+
+/**
+ * Find an existing class note for a slot in the same school day.
+ * Prefers an exact-date match when both exist, otherwise returns any note in the day.
+ */
+async function findExistingClassNoteForSlot(slotId: string, date: Date): Promise<IClassNote | null> {
+  const { start, end } = dayBounds(date);
+  
+  // First try to find an exact date match
+  const exactMatch = await ClassNote.findOne({ 
+    slotId, 
+    date 
+  }).lean() as unknown as IClassNote | null;
+  
+  if (exactMatch) {
+    return exactMatch;
+  }
+  
+  // If no exact match, find any note in the same school day
+  return ClassNote.findOne({ 
+    slotId, 
+    date: { $gte: start, $lte: end } 
+  }).lean() as unknown as IClassNote | null;
 }
 
 export async function updateClassNote(input: {

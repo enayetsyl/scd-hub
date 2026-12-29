@@ -89,7 +89,7 @@ export const scenario0: Scenario = {
           const teacherId = String(slot.teacherId);
           const note = await publishClassNote({
             slotId: String(slot._id),
-            date: day,
+            date: new Date(day.getFullYear(), day.getMonth(), day.getDate()),
             taughtSummaryBn: `ফেক ক্লাস নোট — ${slot.subject}`,
             actorId: teacherId,
             canManage: true,
