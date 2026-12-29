@@ -183,7 +183,11 @@ FeesNotStartedRef.implement({
     classNameBn: t.string({ nullable: true, resolve: (r) => r.classNameBn }),
     active: t.exposeBoolean("active"),
     since: t.string({ nullable: true, description: "YYYY-MM-DD (Dhaka).", resolve: (r) => r.since }),
-    offPending: t.boolean({ description: "A request to switch it off is waiting for the Principal.", resolve: (r) => r.offPending }),
+    pending: t.string({
+      nullable: true,
+      description: "ON or OFF: what the request waiting for the Principal asks; null when none waits.",
+      resolve: (r) => r.pending,
+    }),
   }),
 });
 const FeesNotStartedPageRef = pageRef("FinanceFeesNotStartedPage", FeesNotStartedRef);
@@ -199,8 +203,10 @@ builder.queryField("financeFeesNotStartedPage", (t) =>
 );
 
 builder.queryField("studentFeesNotStartedPending", (t) =>
-  t.boolean({
-    description: "Is a fees-not-started change for this student waiting for the Principal? Requires finance_ledger:create.",
+  t.string({
+    nullable: true,
+    description:
+      "ON or OFF: what the fees-not-started request waiting for the Principal asks; null when none waits. Requires finance_ledger:create.",
     authScopes: { hasPermission: "finance_ledger:create" },
     args: { studentId: t.arg.string({ required: true }) },
     resolve: (_root, args) => feesNotStartedPending(args.studentId),

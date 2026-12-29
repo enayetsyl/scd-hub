@@ -39,10 +39,11 @@ export interface FinanceStudentOption {
 }
 
 /** Every student whose fees have started, active first then by name (roster-sized; the picker searches it on
- *  the device). "Fees not started" children are listed by feesNotStartedPage instead. */
-export async function financeStudentOptions(): Promise<FinanceStudentOption[]> {
+ *  the device). "Fees not started" children are listed by feesNotStartedPage instead; only the read-only fee
+ *  history asks for them too, so money saved for them (an imported receipt) can still be opened. */
+export async function financeStudentOptions(includeFeesNotStarted = false): Promise<FinanceStudentOption[]> {
   const [students, classes] = await Promise.all([
-    Student.find({ feesNotStarted: { $ne: true } }).select("schoolId name nameBn classId active").sort({ active: -1, name: 1 }).lean(),
+    Student.find(includeFeesNotStarted ? {} : { feesNotStarted: { $ne: true } }).select("schoolId name nameBn classId active").sort({ active: -1, name: 1 }).lean(),
     Class.find({}).select("nameBn").lean(),
   ]);
   const classNames = new Map(classes.map((c) => [String(c._id), c.nameBn]));

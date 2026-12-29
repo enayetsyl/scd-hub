@@ -17,8 +17,11 @@ import { Audit } from "../modules/platform/models/Audit";
 import { FinancePosting } from "../modules/finance/models/FinancePosting";
 import { StudentFeePlan } from "../modules/finance/models/StudentFeePlan";
 import { FinanceChangeRequest } from "../modules/finance/models/FinanceChangeRequest";
+import { QardIouEntry } from "../modules/finance/models/QardIouEntry";
+import { FinanceImportBatch } from "../modules/finance/models/FinanceImportBatch";
 import { financeStudentOptions } from "../modules/finance/services/FinanceStudentService";
 import {
+  FEES_NOT_STARTED_DONE_DIRECTLY,
   FEES_NOT_STARTED_HAS_MONEY,
   FEES_NOT_STARTED_HAS_PLAN,
   feesNotStartedPage,
@@ -26,10 +29,13 @@ import {
   setFeesNotStarted,
 } from "../modules/finance/services/FeesNotStartedService";
 import { setStudentFeePlan, studentFeeHeads } from "../modules/finance/services/StudentFeePlanService";
-import { recordPosting, reversePosting, studentFeeHistory } from "../modules/finance/services/FinanceSnapshotService";
-import { approveUndoRequest as approve, requestChange, STALE_REQUEST } from "../modules/finance/services/FinanceChangeRequestService";
+import { dailySnapshot, recordPosting, reversePosting, studentFeeHistory } from "../modules/finance/services/FinanceSnapshotService";
+import { approveUndoRequest as approve, requestChange } from "../modules/finance/services/FinanceChangeRequestService";
 import { chaseFeeDue, createFeeProvider, setFeeSupportAllocation } from "../modules/finance/services/FeeSupportService";
 import { childFeeDue } from "../modules/guardian/services/GuardianPortalService";
+import { apply, dryRun } from "../modules/finance/services/EximusImportService";
+import { ledgerBalanceAsOf } from "../modules/finance/services/FinanceLedgerService";
+import { SYN_CSV } from "./eximusFixture";
 
 let mongo: MongoMemoryServer;
 const office = { userId: String(new Types.ObjectId()), role: "OFFICE" };
@@ -53,7 +59,7 @@ const student = async (schoolId: string, name: string, extra: Record<string, unk
 beforeAll(async () => {
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());
-  await Promise.all([FinancePosting, StudentFeePlan, FinanceChangeRequest].map((m) => m.init()));
+  await Promise.all([FinancePosting, StudentFeePlan, FinanceChangeRequest, QardIouEntry, FinanceImportBatch].map((m) => m.init()));
 });
 afterAll(async () => {
   await mongoose.disconnect();
@@ -67,6 +73,8 @@ beforeEach(async () => {
 
 const on = (id = little) => setFeesNotStarted(id, true, principal);
 const off = (id = little) => setFeesNotStarted(id, false, principal);
+const ask = (value: boolean) =>
+  requestChange({ targetKind: "FEES_NOT_STARTED_CHANGE", payload: { studentId: little, on: value }, reason: "new child" }, office);
 const fee = (studentId: string) =>
   recordPosting({ date: d("2027-01-05"), kind: "FEE_COLLECTION", mode: "CASH", studentId, feeLines: [{ head: "TUITION", amount: 500 }] }, office);
 const plan = (studentId: string, active = true, effectiveDate = "2026-01-01") =>
@@ -104,16 +112,34 @@ describe("the switch", () => {
     await approve(String(req._id), null, principal);
     expect((await flag()).feesNotStarted).toBe(true);
     const back = await requestChange({ targetKind: "FEES_NOT_STARTED_CHANGE", payload: { studentId: little, on: false }, reason: "staying" }, office);
-    const page = await gql("{ financeFeesNotStartedPage { total rows { schoolId offPending } } }", office);
-    expect(JSON.parse(JSON.stringify(page.data))).toEqual({ financeFeesNotStartedPage: { total: 1, rows: [{ schoolId: "SYN-1", offPending: true }] } });
+    const page = await gql("{ financeFeesNotStartedPage { total rows { schoolId pending } } }", office);
+    expect(JSON.parse(JSON.stringify(page.data))).toEqual({ financeFeesNotStartedPage: { total: 1, rows: [{ schoolId: "SYN-1", pending: "OFF" }] } });
     await approve(String(back._id), null, principal);
     expect((await flag()).feesNotStarted).toBe(false);
   });
 
-  it("a request is closed as out of date if the switch was turned meanwhile", async () => {
-    const req = await requestChange({ targetKind: "FEES_NOT_STARTED_CHANGE", payload: { studentId: little, on: true }, reason: "new child" }, office);
+  it("says whether the waiting request is to switch on or off", async () => {
+    const PENDING = "query($studentId: String!) { studentFeesNotStartedPending(studentId: $studentId) }";
+    const pending = async () => (await gql(PENDING, office, { studentId: little })).data!.studentFeesNotStartedPending;
+    expect(await pending()).toBeNull();
+    await ask(true);
+    expect(await pending()).toBe("ON");
+    await FinanceChangeRequest.deleteMany({});
     await on();
-    await expect(approve(String(req._id), null, principal)).rejects.toThrow(STALE_REQUEST);
+    await ask(false);
+    expect(await pending()).toBe("OFF");
+  });
+
+  it.each([true, false])("the Principal's direct change closes a waiting request for the same value (on: %s), with audit", async (value) => {
+    if (!value) await on();
+    const req = await ask(value);
+    await (value ? on() : off());
+    expect(await FinanceChangeRequest.findById(req._id).lean()).toMatchObject({ status: "REFUSED", decisionNote: FEES_NOT_STARTED_DONE_DIRECTLY });
+    const audit = await Audit.find({ eventKind: "FINANCE_CHANGE_REFUSED", targetId: req._id }).lean();
+    expect(audit.map((a) => (a.meta as { stale: boolean }).stale)).toEqual([true]);
+    await expect(approve(String(req._id), null, principal)).rejects.toThrow(/সিদ্ধান্ত আগেই হয়ে গেছে/);
+    // the next request is free to be made
+    await expect(ask(!value)).resolves.toBeDefined();
   });
 });
 
@@ -153,8 +179,13 @@ describe("while it is on", () => {
   it("is left off the finance picker, and back when switched off", async () => {
     await on();
     expect(await picker()).toEqual(["SYN-2"]);
-    const res = await gql("{ financeStudents { schoolId } }", office);
-    expect(JSON.parse(JSON.stringify(res.data))).toEqual({ financeStudents: [{ schoolId: "SYN-2" }] });
+    const listed = async (args: string) =>
+      JSON.parse(JSON.stringify((await gql(`{ financeStudents${args} { schoolId } }`, office)).data)).financeStudents.map(
+        (s: { schoolId: string }) => s.schoolId,
+      );
+    expect(await listed("")).toEqual(["SYN-2"]);
+    // the read-only fee history picker still offers the child
+    expect((await listed("(includeFeesNotStarted: true)")).sort()).toEqual(["SYN-1", "SYN-2"]);
     await off();
     expect(await picker()).toEqual(["SYN-1", "SYN-2"]);
     await plan(little, true, "2027-01-01");
@@ -190,6 +221,25 @@ describe("while it is on", () => {
     await on();
     expect(await childFeeDue(little)).toBeNull();
     expect((await childFeeDue(sibling))!.guardianDue).toBe(500);
+  });
+});
+
+describe("an import onto a flagged child", () => {
+  it("stays in every ledger and shows in the fee history", async () => {
+    await on();
+    const single = SYN_CSV.replace('"Other Branch"', '"Sylhet Branch"');
+    const sidecarText = "voucher,id,name\nV-1001,SYN-1,Syn Little\n";
+    const { batch } = await dryRun({ csvText: single, fileName: "syn.csv", ledger: "CASH", sidecarText }, principal);
+    expect((await apply(String(batch._id), principal)).written).toBe(8);
+
+    const history = await studentFeeHistory(little);
+    expect(history.map((p) => [p.source?.voucherNo, p.amount]).sort()).toEqual([["V-1001", 2500]]);
+    // the same closing balances as an import with nobody flagged (eximusImport.test)
+    expect(await ledgerBalanceAsOf("CASH", d("2026-01-31"))).toBe(9550);
+    expect(await ledgerBalanceAsOf("BANK", d("2026-01-31"))).toBe(600);
+    const day = (await dailySnapshot("2026-01-02")).ledgers.find((l) => l.ledger === "CASH")!;
+    expect(day).toMatchObject({ opening: 10000, in: 2500, out: 3000, closing: 9500 });
+    expect((await flag()).feesNotStarted).toBe(true);
   });
 });
 

@@ -235,12 +235,15 @@ export function FinanceStudentSelect({
   label,
   value,
   onChange,
+  includeFeesNotStarted,
 }: {
   label?: string;
   value: string;
   onChange: (v: string) => void;
+  /** Read-only fee history only: every other finance picker leaves these children out. */
+  includeFeesNotStarted?: boolean;
 }): React.ReactElement {
-  const [{ data, error }] = useQuery({ query: FINANCE_STUDENTS_QUERY, variables: {}, requestPolicy: "cache-and-network" });
+  const [{ data, error }] = useQuery({ query: FINANCE_STUDENTS_QUERY, variables: { includeFeesNotStarted }, requestPolicy: "cache-and-network" });
   const options = (data?.financeStudents ?? []).map((s) => ({
     label: [s.name, s.classNameBn, s.schoolId, s.active ? null : STR.finStudentInactive].filter(Boolean).join(" · "),
     value: s.id,

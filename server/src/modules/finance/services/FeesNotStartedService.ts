@@ -15,6 +15,7 @@ import { FinanceError, type FinanceActor } from "./FinanceLedgerService";
 import { requireFinanceStudent } from "./FinanceStudentService";
 import { assertPrincipalForChange } from "./undoGuard";
 import { writeAudit } from "../../platform/services/AuditService";
+import { emitFinanceChangeDecided } from "../../notifications/services/emitters";
 import { personName } from "../../../lib/personName";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
@@ -98,11 +99,49 @@ export async function setFeesNotStarted(
     targetKind: "Student",
     meta: { on, ...(approved.requestedByUserId ? { requestedByUserId: approved.requestedByUserId } : {}) },
   });
+  if (!approved.changeRequestId) await closeAnsweredRequest(String(student._id), on, actor);
 }
 
-export async function feesNotStartedPending(studentId: string): Promise<boolean> {
+export const FEES_NOT_STARTED_DONE_DIRECTLY = "প্রধান শিক্ষক আগেই সরাসরি এটি করে দিয়েছেন";
+
+export type FeesNotStartedAsk = "ON" | "OFF";
+const askOf = (payload: string): FeesNotStartedAsk => ((JSON.parse(payload) as { on: boolean }).on ? "ON" : "OFF");
+
+/** A direct change leaves a waiting request for the same value with nothing to do: close it, as out of date.
+ *  Written here, not in FinanceChangeRequestService, which imports this file through changeHandlers. */
+async function closeAnsweredRequest(studentId: string, on: boolean, actor: FinanceActor): Promise<void> {
+  const open = { targetKind: "FEES_NOT_STARTED_CHANGE" as const, targetId: studentId, status: "PENDING" as const };
+  const req = await FinanceChangeRequest.findOne(open);
+  if (!req || askOf(req.payload) !== (on ? "ON" : "OFF")) return;
+  const closed = await FinanceChangeRequest.updateOne(
+    { _id: req._id, status: "PENDING" },
+    { $set: { status: "REFUSED", decidedByUserId: actor.userId, decidedAt: new Date(), decisionNote: FEES_NOT_STARTED_DONE_DIRECTLY } },
+  );
+  if (closed.modifiedCount === 0) return;
+  await writeAudit({
+    eventKind: "FINANCE_CHANGE_REFUSED",
+    actorId: actor.userId,
+    actorRole: actor.role,
+    targetId: req._id,
+    targetKind: "FinanceChangeRequest",
+    meta: { targetKind: req.targetKind, targetId: req.targetId, note: FEES_NOT_STARTED_DONE_DIRECTLY, stale: true },
+  });
+  await emitFinanceChangeDecided({
+    requestId: String(req._id),
+    requesterId: String(req.requestedByUserId),
+    kind: req.targetKind,
+    amount: null,
+    outcome: "STALE",
+  });
+}
+
+/** What the waiting request asks for; null when none waits. */
+export async function feesNotStartedPending(studentId: string): Promise<FeesNotStartedAsk | null> {
   await requireFinanceStudent(studentId);
-  return !!(await FinanceChangeRequest.exists({ targetKind: "FEES_NOT_STARTED_CHANGE", targetId: studentId.trim(), status: "PENDING" }));
+  const req = await FinanceChangeRequest.findOne({ targetKind: "FEES_NOT_STARTED_CHANGE", targetId: studentId.trim(), status: "PENDING" })
+    .select("payload")
+    .lean();
+  return req ? askOf(req.payload) : null;
 }
 
 export interface FeesNotStartedRow {
@@ -112,7 +151,7 @@ export interface FeesNotStartedRow {
   classNameBn: string | null;
   active: boolean;
   since: string | null;
-  offPending: boolean;
+  pending: FeesNotStartedAsk | null;
 }
 
 /** The students it is on for, by name, paged (D-#761). */
@@ -121,11 +160,11 @@ export function feesNotStartedPage(args: PageArgs): Promise<Page<FeesNotStartedR
     const [classes, pending] = await Promise.all([
       Class.find({ _id: { $in: students.map((s) => s.classId) } }).select("nameBn").lean(),
       FinanceChangeRequest.find({ targetKind: "FEES_NOT_STARTED_CHANGE", status: "PENDING", targetId: { $in: students.map((s) => String(s._id)) } })
-        .select("targetId")
+        .select("targetId payload")
         .lean(),
     ]);
     const classNames = new Map(classes.map((c) => [String(c._id), c.nameBn]));
-    const waiting = new Set(pending.map((r) => String(r.targetId)));
+    const waiting = new Map(pending.map((r) => [String(r.targetId), askOf(r.payload)]));
     return students.map((s) => ({
       id: String(s._id),
       schoolId: s.schoolId,
@@ -133,7 +172,7 @@ export function feesNotStartedPage(args: PageArgs): Promise<Page<FeesNotStartedR
       classNameBn: classNames.get(String(s.classId)) ?? null,
       active: s.active !== false,
       since: s.feesNotStartedSince ? dhakaDayKey(s.feesNotStartedSince) : null,
-      offPending: waiting.has(String(s._id)),
+      pending: waiting.get(String(s._id)) ?? null,
     }));
   });
 }

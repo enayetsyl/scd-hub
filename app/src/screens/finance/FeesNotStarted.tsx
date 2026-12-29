@@ -27,6 +27,7 @@ import { useApprovalAsk } from "./ApprovalAsk";
 const PAGE_SIZE = 20;
 /** The student picker is cached; turning the switch changes who is in it. */
 const PICKER = { additionalTypenames: ["FinanceStudentOption"] };
+const waitingText = (ask: "ON" | "OFF") => (ask === "ON" ? STR.finFnsWaitingOn : STR.finFnsWaitingOff);
 
 function useSwitch(onSent: () => void) {
   const toast = useToast();
@@ -60,19 +61,19 @@ function useSwitch(onSent: () => void) {
 export function FeesNotStartedSwitch({ studentId, onSwitchedOn }: { studentId: string; onSwitchedOn: () => void }): React.ReactElement {
   const { role } = useAuth();
   const [pendingQ, reload] = useQuery({ query: FEES_NOT_STARTED_PENDING_QUERY, variables: { studentId }, requestPolicy: "network-only" });
-  const waiting = !!pendingQ.data?.studentFeesNotStartedPending;
+  const waiting = pendingQ.data?.studentFeesNotStartedPending ?? null;
   const { turn, busy, card } = useSwitch(() => reload({ requestPolicy: "network-only" }));
   return (
     <Card>
       <Muted style={{ marginBottom: space(2) }}>{STR.finFnsHint}</Muted>
-      {waiting ? <Notice message={STR.finFeePlanWaiting} tone="info" /> : null}
+      {waiting ? <Notice message={waitingText(waiting)} tone="info" /> : null}
       {card}
       <Button
         title={STR.finFnsTurnOn}
         variant="secondary"
         onPress={() => void turn(studentId, true).then((done) => done && onSwitchedOn())}
         loading={busy}
-        disabled={busy || (role !== "PRINCIPAL" && (waiting || pendingQ.fetching))}
+        disabled={busy || (role !== "PRINCIPAL" && (!!waiting || pendingQ.fetching))}
       />
     </Card>
   );
@@ -105,13 +106,13 @@ export function FeesNotStartedList({ version }: { version: number }): React.Reac
           <View key={s.id} style={{ marginTop: space(2), gap: space(1) }}>
             <Body>{[s.name, s.classNameBn, s.schoolId, s.active ? null : STR.finStudentInactive].filter(Boolean).join(" · ")}</Body>
             {s.since ? <Muted>{`${STR.finFnsSince}: ${latinDate(s.since)}`}</Muted> : null}
-            {s.offPending ? <Muted>{STR.finFeePlanWaiting}</Muted> : null}
+            {s.pending ? <Muted>{waitingText(s.pending)}</Muted> : null}
             {can("finance_ledger:fee_plan") ? (
               <Button
                 title={STR.finFnsTurnOff}
                 variant="secondary"
                 onPress={() => void turn(s.id, false).then((done) => done && again())}
-                disabled={busy || (role !== "PRINCIPAL" && s.offPending)}
+                disabled={busy || (role !== "PRINCIPAL" && !!s.pending)}
               />
             ) : null}
             <Divider />
