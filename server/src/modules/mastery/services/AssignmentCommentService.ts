@@ -13,6 +13,7 @@ import { HW_SUBJECT_LABELS_BN } from "@scd/shared";
 import { MasteryAssignment, type IMasteryAssignment } from "../models/MasteryAssignment";
 import { MasteryAssignmentSheet } from "../models/MasteryAssignmentSheet";
 import { AssignmentComment } from "../models/AssignmentComment";
+import { AssignmentSchedule } from "../../trackers/models/AssignmentSchedule";
 import { User } from "../../foundation/models/User";
 import { emit } from "../../notifications/services/NotificationService";
 import { resolveSubjectTeacher } from "../../trackers/subjectTeacher";
@@ -22,7 +23,7 @@ import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
 import { reportSilentFailure } from "../../../lib/reportError";
 import { MasteryWorkError, dayOf, type Auth } from "./MasteryWorkService";
 import { sectionLabel } from "./MasteryDiagnosisService";
-import { NOT_ON, canReadAssignment } from "./AssignmentSuggestionService";
+import { NOT_ON, canReadAssignment, dueDayFor } from "./AssignmentSuggestionService";
 import { assignmentView, mayChangeDraft, type AssignmentView } from "./MasteryAssignmentService";
 import { isoWeekKey } from "../evidence";
 
@@ -45,10 +46,13 @@ export interface OfficeWeekRow {
   dueDate: string;
 }
 
-/** Office / Principal (`assignment:view_all`): the week's assignments across every শাখা. The week = the ISO week of the due date. */
+/** Office / Principal (`assignment:view_all`): the week's assignments across every শাখা. The week = the ISO week of the due date
+ *  (a date before a holiday-moved due day counts as that due day, as on the week screen). */
 export async function assignmentOfficeWeeksPage(dueYmd: string, args: PageArgs): Promise<Page<OfficeWeekRow>> {
   if (!(await isLoop2027On())) return { rows: [], total: 0, page: 1, pageSize: args.pageSize ?? 50 };
-  const week = isoWeekKey(dayOf(dueYmd));
+  const years = await AssignmentSchedule.distinct("academicYearId");
+  const dues = await Promise.all(years.map((y) => dueDayFor(String(y), dueYmd)));
+  const week = isoWeekKey(dayOf(dues.find(Boolean) ?? dueYmd));
   return queryPage(MasteryAssignment, { week }, { classToken: 1, sectionId: 1, subject: 1 }, args, async (docs) => {
     const ids = docs.map((d) => d._id);
     const sheets = await MasteryAssignmentSheet.find({ assignmentId: { $in: ids } }).select("assignmentId status").lean();

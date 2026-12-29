@@ -7,13 +7,13 @@ const pad = (n: number) => String(n).padStart(2, "0");
 export const ymdOf = (d: Date): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 /**
- * The Thursday of the week a teacher is working on: Monday to Thursday → this week's Thursday (the draft is built on
- * Wednesday and delivered on Thursday); Friday to Sunday → the coming one. The server keys the week on the ISO week of
- * the date, so any day of that ISO week names the same assignment.
+ * The hand-in day of the week a teacher is working on: the Sunday after its Thursday. Monday to Thursday → this week's
+ * (the draft is built on Wednesday and delivered on Thursday); Friday to Sunday → the coming week's. The server finds a
+ * week by its due day, and answers with the real one when a holiday moved it off this Sunday.
  */
-export function reviewWeekThursday(today: Date = new Date()): string {
+export function reviewWeekDueDay(today: Date = new Date()): string {
   const dow = today.getDay(); // 0 = Sunday
-  const ahead = dow >= 1 && dow <= 4 ? 4 - dow : (4 - dow + 7) % 7;
-  const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + ahead);
+  const toThursday = dow >= 1 && dow <= 4 ? 4 - dow : (4 - dow + 7) % 7;
+  const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + toThursday + 3);
   return ymdOf(d);
 }

@@ -39,7 +39,7 @@ import { MASTERY_LOOP_POLICY_QUERY, MASTERY_PAPER_QUERY, type MasteryPaperRow } 
 import { HomeworkQuestionPicker, SendHomeworkToPrint } from "../../components/HomeworkQuestionPicker";
 import { emptyPicker, estMinutes, pickerReducer, saveArgs } from "../../lib/homeworkPicker";
 import type { HomeworkStackParamList } from "../../navigation/types";
-import { Screen, breakAnywhere, Body, Muted, Card, Field, Button, Chip, ChipRow, EmptyState } from "../../components/ui";
+import { Screen, breakAnywhere, Body, Muted, Card, Field, Button, Chip, ChipRow, EmptyState, Loader } from "../../components/ui";
 import { UploadDropZone } from "../../components/UploadDropZone";
 import { DateField } from "../../components/DateField";
 import { MoreOptions } from "../../components/MoreOptions";
@@ -57,13 +57,19 @@ type Props = NativeStackScreenProps<HomeworkStackParamList, "DeclareHomework">;
 
 const today = (): string => dateKey();
 
-export default function DeclareHomeworkScreen({ navigation, route }: Props): React.ReactElement {
-  const { selection, hasSection } = useSectionContext();
+export default function DeclareHomeworkScreen(props: Props): React.ReactElement {
+  // The screen may still be open from an earlier press: the key starts a new form for this lesson.
+  return <DeclareHomeworkForm key={props.route.params?.fromLesson?.at ?? "form"} {...props} />;
+}
+
+function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
+  const { selection, hasSection, setSection, clearSection } = useSectionContext();
+  const fromLesson = route.params?.fromLesson ?? null;
   // D-#336 edit mode: prefill from the carried item; identity fields are locked.
   const editItem = route.params?.editItem ?? null;
   const isEdit = editItem !== null;
   const issued = editItem?.status === "issued";
-  const [subject, setSubject] = useState<string | null>(editItem?.subject ?? null);
+  const [subject, setSubject] = useState<string | null>(editItem?.subject ?? fromLesson?.subject ?? null);
   // R-Context (UX-5): inherit the date picked on Homework home; still editable here.
   const [date, setDate] = useState(route.params?.date ?? today());
   const [selectedTopics, setSelectedTopics] = useState<string[]>(editItem?.topTags ?? []);
@@ -168,6 +174,17 @@ export default function DeclareHomeworkScreen({ navigation, route }: Props): Rea
     variables: { academicYearId: selection.academicYearId ?? "" },
     pause: !selection.academicYearId,
   });
+  // From a class note: pick that note's শাখা once. Until then nothing is drawn, so nothing can be saved on the last শাখা.
+  const [lessonPicked, setLessonPicked] = useState(!fromLesson || selection.sectionId === fromLesson.sectionId);
+  useEffect(() => {
+    if (lessonPicked || !fromLesson || !(classesQ.data || classesQ.error)) return;
+    const cls = classesQ.data?.classes?.find((c) => c.sections.some((s) => s.id === fromLesson.sectionId));
+    const sec = cls?.sections.find((s) => s.id === fromLesson.sectionId);
+    if (cls && sec) {
+      setSection({ classId: cls.id, sectionId: sec.id, classLevel: cls.level, classNameBn: cls.nameBn, sectionCode: sec.code, sectionNameBn: sec.nameBn });
+    } else clearSection(); // not found → the teacher picks the শাখা
+    setLessonPicked(true);
+  }, [lessonPicked, fromLesson, classesQ.data, classesQ.error, setSection, clearSection]);
   const classLevel = classesQ.data?.classes?.find((c) => c.id === selection.classId)?.level ?? null;
 
   // Topic picker — load the catalog for the chosen (subject, class); a topic code is
@@ -347,6 +364,14 @@ export default function DeclareHomeworkScreen({ navigation, route }: Props): Rea
   /** Single-file flow — a multi-file drop attaches only the first file. */
   function onDropQuestion(dropped: File[]): Promise<void> {
     return runAttachQuestion(() => uploadHomeworkWebFile(dropped[0], "question"));
+  }
+
+  if (!lessonPicked) {
+    return (
+      <Screen>
+        <Loader />
+      </Screen>
+    );
   }
 
   if (!hasSection) {

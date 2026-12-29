@@ -3,6 +3,8 @@
  * the new-sheet screen (homework) for that শাখা × subject × day, where "আজকের পাঠ থেকে খসড়া" drafts the
  * items. Shown only where the mastery add-on is switched on for the class × subject this year, and only to
  * someone who can build sheets (mastery:create). Renders nothing otherwise.
+ * With the 2027 release switch on, homework is declared with its questions in one step (AL-5), so the button opens the
+ * declare form for that lesson instead: a sheet alone is not a declared homework.
  */
 import React from "react";
 import { useNavigation } from "@react-navigation/native";
@@ -38,6 +40,7 @@ export function HomeworkFromLessonLink({
   // AL-6b: with the 2027 release switch on, the same lesson can also make an in-class work sheet.
   const [{ data: loopData }] = useQuery({ query: MASTERY_LOOP_POLICY_QUERY, pause: !show });
   const loopOn = loopData?.masteryPolicy?.resolved?.academicLoop2027On === true;
+  const declares = loopOn && can("homework:view") && can("homework:declare");
   if (!show || !sw?.enabled || sw.classLevel === null) return null;
   return (
     <>
@@ -46,11 +49,17 @@ export function HomeworkFromLessonLink({
       variant="secondary"
       style={{ marginTop: space(2) }}
       onPress={() =>
-        nav.navigate("MasteryTab", {
-          screen: "MasteryNewPaper",
-          params: { sectionId, subject, classLevel: sw.classLevel, date, fromLesson: true },
-          initial: false,
-        })
+        declares
+          ? nav.navigate("HomeworkTab", {
+              screen: "DeclareHomework",
+              params: { date, fromLesson: { sectionId, subject, at: Date.now() } },
+              initial: false,
+            })
+          : nav.navigate("MasteryTab", {
+              screen: "MasteryNewPaper",
+              params: { sectionId, subject, classLevel: sw.classLevel, date, fromLesson: true },
+              initial: false,
+            })
       }
     />
     {loopOn ? (

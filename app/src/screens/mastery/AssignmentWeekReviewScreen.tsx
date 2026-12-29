@@ -19,7 +19,7 @@ import {
 import { Screen, Card, Body, Muted, Badge, Button, Field, Loader, Notice, H2 } from "../../components/ui";
 import { AssignmentLoadPanel } from "../../components/AssignmentLoadPanel";
 import { STR, bnNum } from "../../lib/labels";
-import { reviewWeekThursday } from "../../lib/asWeek";
+import { reviewWeekDueDay } from "../../lib/asWeek";
 import { friendlyError } from "../../lib/errors";
 import { useAuth } from "../../auth/AuthContext";
 import { useConfirm } from "../../state/ConfirmContext";
@@ -38,7 +38,7 @@ export default function AssignmentWeekReviewScreen({ navigation, route }: Props)
   const { sectionId } = route.params;
   const { can } = useAuth();
   const { confirmAction } = useConfirm();
-  const [dueDate, setDueDate] = useState(route.params.dueDate ?? reviewWeekThursday());
+  const [dueDate, setDueDate] = useState(route.params.dueDate ?? reviewWeekDueDay());
   const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(dueDate);
   const [{ data, fetching, error }, refetch] = useQuery({
     query: ASSIGNMENT_SUGGESTION_WEEK_QUERY,
@@ -47,6 +47,8 @@ export default function AssignmentWeekReviewScreen({ navigation, route }: Props)
     requestPolicy: "cache-and-network",
   });
   const week = data?.assignmentSuggestionWeek as AssignmentSuggestionWeek | undefined;
+  // A holiday can move the due day off the date in the field: a build, a swap and the load use the server's day.
+  const weekDue = week?.hasWeek ? week.dueDate : dueDate;
   useEffect(() => {
     const unsub = navigation.addListener("focus", () => refetch({ requestPolicy: "network-only" }));
     return unsub;
@@ -65,7 +67,7 @@ export default function AssignmentWeekReviewScreen({ navigation, route }: Props)
   const run = async (subject: string, rebuild: boolean) => {
     setMsg(null);
     if (rebuild && !(await confirmAction({ title: STR.al8RebuildTitle, message: STR.al8RebuildMsg, confirmLabel: STR.al8Rebuild }))) return;
-    const res = await suggest({ sectionId, dueDate, subject, rebuild });
+    const res = await suggest({ sectionId, dueDate: weekDue, subject, rebuild });
     if (res.error) setMsg(friendlyError(res.error));
     else refetch({ requestPolicy: "network-only" });
   };
@@ -83,7 +85,7 @@ export default function AssignmentWeekReviewScreen({ navigation, route }: Props)
       tone: edited ? "danger" : undefined,
     });
     if (!ok) return;
-    const res = await acceptSwap({ sectionId, dueDate, dropSubject: card.dropSubject, addSubject: card.addSubject, confirmEdited: edited });
+    const res = await acceptSwap({ sectionId, dueDate: weekDue, dropSubject: card.dropSubject, addSubject: card.addSubject, confirmEdited: edited });
     if (res.error) setMsg(friendlyError(res.error));
     else refetch({ requestPolicy: "network-only" });
   };
@@ -92,7 +94,7 @@ export default function AssignmentWeekReviewScreen({ navigation, route }: Props)
     <Screen scroll>
       <H2>{STR.al8WeekTitle}</H2>
       <Field label={STR.msAsDueDate} value={dueDate} onChangeText={setDueDate} />
-      {week ? <Muted>{bnNum(week.week)}</Muted> : null}
+      {week ? <Muted>{bnNum(week.week)}{weekDue !== dueDate ? ` · ${STR.msAsDueDate}: ${bnNum(weekDue)}` : ""}</Muted> : null}
       {error ? <Notice message={friendlyError(error)} tone="danger" /> : null}
       {msg ? <Notice message={msg} tone="danger" /> : null}
       {fetching && !week ? <Loader /> : null}
@@ -175,7 +177,7 @@ export default function AssignmentWeekReviewScreen({ navigation, route }: Props)
             </Card>
           ))}
 
-          <AssignmentLoadPanel sectionId={sectionId} dueDate={dueDate} />
+          <AssignmentLoadPanel sectionId={sectionId} dueDate={weekDue} />
         </>
       ) : null}
     </Screen>

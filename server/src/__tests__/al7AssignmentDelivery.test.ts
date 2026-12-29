@@ -36,12 +36,14 @@ import {
   acceptAssignmentSwap,
   assignmentLoad,
   assignmentSuggestionWeek,
+  dueDayFor,
   buildSuggestedDraft,
   deliverTailoredItems,
   runAsDraft,
 } from "../modules/mastery/services/AssignmentSuggestionService";
 import { sweepAssignmentAutoIssue } from "../modules/trackers/services/AssignmentAutoIssueService";
 import * as scheduleService from "../modules/trackers/services/AssignmentScheduleService";
+import { HolidayException } from "../modules/routine/models/HolidayException";
 import { createPause } from "../modules/academic-pause/services/AcademicPauseService";
 import { isoWeekKey } from "../modules/mastery/evidence";
 
@@ -396,5 +398,29 @@ describe("AC-R1: switch OFF — no wider reach, the empty shapes", () => {
     } finally {
       await setLoop(true);
     }
+  });
+});
+
+describe("a date inside the week finds the week", () => {
+  const WK3 = "2027-01-24"; // the Sunday after Thursday 21 Jan
+  it("the due Sunday, the delivery Thursday and the days between name the same week; other days name none", async () => {
+    for (const d of ["2027-01-21", "2027-01-22", "2027-01-23", WK3]) expect(await dueDayFor(yearId, d)).toBe(WK3);
+    expect(await dueDayFor(yearId, "2027-01-20")).toBeNull();
+    const v = await assignmentSuggestionWeek(sectionId, "2027-01-14", mk(T_MATH));
+    expect(v).toMatchObject({ hasWeek: true, dueDate: DUE });
+  });
+  it("a holiday Sunday moves the due day to Monday: the plain Sunday still finds it", async () => {
+    const h = await HolidayException.create({ fromDate: new Date(2027, 0, 24), toDate: new Date(2027, 0, 24), type: "govt", nameBn: "ছুটি", active: true });
+    try {
+      expect(await dueDayFor(yearId, WK3)).toBe("2027-01-25");
+      const v = await assignmentSuggestionWeek(sectionId, WK3, PRINCIPAL);
+      expect(v).toMatchObject({ hasWeek: true, dueDate: "2027-01-25", week: isoWeekKey(new Date("2027-01-25T00:00:00.000Z")) });
+    } finally {
+      await HolidayException.deleteOne({ _id: h._id });
+    }
+  });
+  it("a week with no assignment says so to a teacher instead of refusing the read", async () => {
+    const v = await assignmentSuggestionWeek(sectionId, "2027-01-20", mk(T_MATH));
+    expect(v).toMatchObject({ hasWeek: false, subjects: [], swapCard: null });
   });
 });

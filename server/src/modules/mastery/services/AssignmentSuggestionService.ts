@@ -23,8 +23,8 @@ import { MasteryPaper } from "../models/MasteryPaper";
 import { AssignmentItem } from "../../trackers/models/AssignmentItem";
 import { HomeworkItem } from "../../trackers/models/HomeworkItem";
 import { AssignmentSchedule } from "../../trackers/models/AssignmentSchedule";
-import { atMidnight, weekNumberFor } from "../../trackers/assignmentCalendar";
-import { declareNoAssignment, expectedItemsForWeek, loadOpenDayPredicate, type ExpectedItem, type ExpectedWeek } from "../../trackers/services/AssignmentScheduleService";
+import { atMidnight, dateOnlyISO, weekNumberFor } from "../../trackers/assignmentCalendar";
+import { declareNoAssignment, expectedItemsForWeek, loadOpenDayPredicate, resolveScheduleWeek, type ExpectedItem, type ExpectedWeek } from "../../trackers/services/AssignmentScheduleService";
 import { resolveSubjectTeacher } from "../../trackers/subjectTeacher";
 import { Section } from "../../foundation/models/Section";
 import { User } from "../../foundation/models/User";
@@ -460,6 +460,27 @@ const teacherNames = async (ids: string[]): Promise<Map<string, string>> => {
   return new Map(users.map((u) => [String(u._id), personName(u)]));
 };
 
+/**
+ * The due day of the assignment week a date belongs to: the date itself when it is a due day, else the due day of the week
+ * whose delivery → due span holds it. A holiday moves the due day off its Sunday, so a screen that opens on the plain
+ * Sunday still finds the week. null = no assignment week there (a holiday or paused week).
+ */
+export async function dueDayFor(academicYearId: Types.ObjectId | string, ymd: string): Promise<string | null> {
+  const schedule = await AssignmentSchedule.findOne({ academicYearId: oid(academicYearId) });
+  if (!schedule) return null;
+  const w0 = weekNumberFor(schedule.termStartDate, localDay(ymd));
+  let inside: string | null = null;
+  for (const w of [w0, w0 - 1, w0 + 1]) {
+    if (w < 1 || w > 53) continue;
+    const r = await resolveScheduleWeek(schedule, w).catch(() => null);
+    if (!r || r.suspended || !r.deliveryDate || !r.dueDate) continue;
+    const due = dateOnlyISO(r.dueDate).slice(0, 10);
+    if (due === ymd) return due;
+    if (!inside && dateOnlyISO(r.deliveryDate).slice(0, 10) <= ymd && ymd < due) inside = due;
+  }
+  return inside;
+}
+
 /** Who may read a শাখা's week and load (§4.4): every subject teacher of the week, the class teacher, today's substitute, Office / Principal. */
 export async function assertWeekReader(auth: Auth, sectionId: Types.ObjectId, cells: ExpectedItem[]): Promise<void> {
   if (callerHasPermission(auth, "assignment:view_all") || callerHasPermission(auth, "mastery:edit_all")) return;
@@ -499,21 +520,23 @@ async function mayAcceptSwap(auth: Auth, sectionId: Types.ObjectId): Promise<boo
   return isClassTeacher(sec?.classTeacherId ? String(sec.classTeacherId) : null, String(auth.userId));
 }
 
-export async function assignmentSuggestionWeek(sectionId: string, dueYmd: string, auth: Auth): Promise<SuggestionWeekView> {
+export async function assignmentSuggestionWeek(sectionId: string, askedYmd: string, auth: Auth): Promise<SuggestionWeekView> {
   const ctx = await sectionContext(sectionId);
-  const due = dayOf(dueYmd);
+  let dueYmd = askedYmd;
   const empty = (suspended: boolean, bp: BudgetPolicy): SuggestionWeekView => ({
-    week: isoWeekKey(due), dueDate: dueYmd, deliveryDate: null, weekNumber: null, hasWeek: false, suspended, subjects: [], swapCard: null, canAcceptSwap: false,
+    week: isoWeekKey(dayOf(dueYmd)), dueDate: dueYmd, deliveryDate: null, weekNumber: null, hasWeek: false, suspended, subjects: [], swapCard: null, canAcceptSwap: false,
     dayPlan: { FRI: 0, SAT: 0, overBy: 0, dayCap: dayCapMinutes(bp) },
   });
   const bp = await budgetPolicy();
   // Switch OFF (or Nursery / KG): the empty shape — no swap card, no rotation read (AC-R1, AC-C15).
   if (!hasAssignmentBudget(ctx.classToken) || !(await isLoop2027On())) return empty(false, bp);
+  dueYmd = (await dueDayFor(ctx.academicYearId, askedYmd)) ?? askedYmd;
   const week = await weekForDue(ctx.academicYearId, dueYmd);
+  // No assignment that week: nobody has a cell, so say "no week" (nothing is shown) and not "you may not read".
+  if (!week) return empty(false, bp);
   const cells = cellsOf(week, String(ctx.sectionId));
   await assertWeekReader(auth, ctx.sectionId, cells);
-  if (!week) return empty(false, bp);
-  const isoWeek = isoWeekKey(due);
+  const isoWeek = isoWeekKey(dayOf(dueYmd));
   const drafts = await MasteryAssignment.find({ sectionId: ctx.sectionId, week: isoWeek });
   const bySubject = new Map(drafts.map((d) => [d.subject as string, d]));
   const sheets = await MasteryAssignmentSheet.find({ assignmentId: { $in: drafts.map((d) => d._id) } }).select("assignmentId status edited items.marks").lean();
@@ -749,9 +772,9 @@ export async function assignmentLoad(sectionId: string, dueYmd: string, auth: Au
   const base: AssignmentLoadView = { week: iso, dayCap, children: [], thursdayHomework: [] };
   if (!hasAssignmentBudget(ctx.classToken) || !(await isLoop2027On())) return base; // OFF: the plain / empty shape
   const week = await weekForDue(ctx.academicYearId, dueYmd);
+  if (!week) return base;
   const cells = cellsOf(week, String(ctx.sectionId));
   await assertWeekReader(auth, ctx.sectionId, cells);
-  if (!week) return base;
 
   const [drafts, roster] = await Promise.all([MasteryAssignment.find({ sectionId: ctx.sectionId, week: iso }), rosterOf(ctx.sectionId)]);
   const sheets = await MasteryAssignmentSheet.find({ assignmentId: { $in: drafts.map((d) => d._id) } }).select("assignmentId studentId items.marks").lean();

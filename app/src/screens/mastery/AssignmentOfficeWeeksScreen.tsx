@@ -11,7 +11,7 @@ import { ASSIGNMENT_OFFICE_WEEKS_PAGE_QUERY, type AssignmentOfficeWeekRow } from
 import { Screen, Body, Muted, Badge, Field, Loader, Notice, EmptyState, H2 } from "../../components/ui";
 import { Pager } from "../../components/Pager";
 import { STR, bnNum } from "../../lib/labels";
-import { reviewWeekThursday } from "../../lib/asWeek";
+import { reviewWeekDueDay } from "../../lib/asWeek";
 import { friendlyError } from "../../lib/errors";
 import { space, useColors } from "../../theme";
 import type { MasteryStackParamList } from "../../navigation/types";
@@ -21,7 +21,7 @@ type Props = NativeStackScreenProps<MasteryStackParamList, "AssignmentOfficeWeek
 
 export default function AssignmentOfficeWeeksScreen({ navigation, route }: Props): React.ReactElement {
   const colors = useColors();
-  const [dueDate, setDueDate] = useState(route.params?.dueDate ?? reviewWeekThursday());
+  const [dueDate, setDueDate] = useState(route.params?.dueDate ?? reviewWeekDueDay());
   const [page, setPage] = useState(1);
   const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(dueDate);
   const [{ data, fetching, error }, refetch] = useQuery({

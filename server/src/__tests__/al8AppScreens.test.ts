@@ -7,18 +7,45 @@ import path from "path";
 
 const APP = path.resolve(__dirname, "../../../app/src");
 const read = (p: string) => readFileSync(path.join(APP, p), "utf8");
-const { reviewWeekThursday } = require("../../../app/src/lib/asWeek") as { reviewWeekThursday: (d?: Date) => string };
+const { reviewWeekDueDay } = require("../../../app/src/lib/asWeek") as { reviewWeekDueDay: (d?: Date) => string };
 const { notificationTarget } = require("../../../app/src/lib/notificationNav") as {
   notificationTarget: (kind: string, refs: Record<string, string | null>, role: string | null) => { tab: string; screen: string; params?: Record<string, unknown> } | null;
 };
 
 describe("the week the screen opens on", () => {
-  it("Monday to Thursday → this week's Thursday; Friday to Sunday → the coming one", () => {
-    expect(reviewWeekThursday(new Date(2027, 0, 11))).toBe("2027-01-14"); // Mon
-    expect(reviewWeekThursday(new Date(2027, 0, 13))).toBe("2027-01-14"); // Wed (the draft day)
-    expect(reviewWeekThursday(new Date(2027, 0, 14))).toBe("2027-01-14"); // Thu
-    expect(reviewWeekThursday(new Date(2027, 0, 15))).toBe("2027-01-21"); // Fri
-    expect(reviewWeekThursday(new Date(2027, 0, 17))).toBe("2027-01-21"); // Sun
+  it("Monday to Thursday → the Sunday after this Thursday; Friday to Sunday → the coming week's", () => {
+    expect(reviewWeekDueDay(new Date(2027, 0, 11))).toBe("2027-01-17"); // Mon
+    expect(reviewWeekDueDay(new Date(2027, 0, 13))).toBe("2027-01-17"); // Wed (the draft day)
+    expect(reviewWeekDueDay(new Date(2027, 0, 14))).toBe("2027-01-17"); // Thu
+    expect(reviewWeekDueDay(new Date(2027, 0, 15))).toBe("2027-01-24"); // Fri
+    expect(reviewWeekDueDay(new Date(2027, 0, 17))).toBe("2027-01-24"); // Sun
+  });
+});
+
+describe("the first page and the lesson's homework button", () => {
+  it("a guardian's Today is registered before the data assistant, which View as always adds (D-#1570)", () => {
+    const tabs = read("navigation/AppTabs.tsx");
+    const at = (n: string) => tabs.indexOf(`<Drawer.Screen name="${n}"`);
+    expect(at("HomeTab")).toBeGreaterThan(0);
+    expect(at("GuardianHomeTab")).toBeGreaterThan(at("HomeTab"));
+    expect(at("GuardianHomeTab")).toBeLessThan(at("ContentTab"));
+    expect(at("GuardianHomeTab")).toBeLessThan(at("DataAssistantTab"));
+  });
+  it("switch ON → the declare form for that lesson; OFF (or no declare right) → the 2026 sheet screen", () => {
+    const link = read("components/HomeworkFromLessonLink.tsx");
+    expect(link).toContain('const declares = loopOn && can("homework:view") && can("homework:declare");');
+    expect(link).toMatch(/declares\s*\? nav\.navigate\("HomeworkTab", \{\s*screen: "DeclareHomework"/);
+    expect(link).toMatch(/: nav\.navigate\("MasteryTab", \{\s*screen: "MasteryNewPaper"/);
+  });
+  it("the declare form draws nothing until the lesson's শাখা is picked", () => {
+    const form = read("screens/homework/DeclareHomeworkScreen.tsx");
+    expect(form.indexOf("if (!lessonPicked) {")).toBeGreaterThan(0);
+    expect(form.indexOf("if (!lessonPicked) {")).toBeLessThan(form.indexOf("if (!hasSection) {"));
+  });
+  it("a build and a swap are saved on the server's due day, not the typed one", () => {
+    const week = read("screens/mastery/AssignmentWeekReviewScreen.tsx");
+    expect(week).toContain("suggest({ sectionId, dueDate: weekDue,");
+    expect(week).toContain("acceptSwap({ sectionId, dueDate: weekDue,");
   });
 });
 
