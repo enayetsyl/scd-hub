@@ -75,6 +75,7 @@ export const scenario0: Scenario = {
 
     for (const dayKey of ctx.dayKeys) {
       const day = parseDateKey(dayKey);
+      const noteDate = new Date(dayKey); // 00:00Z of the school day, as the app stores a class note
       if ((await resolveDayType(day)) !== "FULL" || (await isPausedOn("CLASS_NOTE_CHASE", dayKey))) {
         c.daysSkipped++;
         continue;
@@ -89,7 +90,7 @@ export const scenario0: Scenario = {
           const teacherId = String(slot.teacherId);
           const note = await publishClassNote({
             slotId: String(slot._id),
-            date: day,
+            date: noteDate,
             taughtSummaryBn: `ফেক ক্লাস নোট — ${slot.subject}`,
             actorId: teacherId,
             canManage: true,
@@ -142,7 +143,7 @@ export const scenario0: Scenario = {
       // ---- stamp + put the lifecycle times on the fake day ----------------------------------------------------
       await ctx.tagSince(since);
       await ClassNote.collection.updateMany(
-        { devFakeRun: ctx.runId, date: day },
+        { devFakeRun: ctx.runId, date: noteDate },
         { $set: { publishedAt: new Date(day.getFullYear(), day.getMonth(), day.getDate(), 13, 0, 0) } },
       );
       await StudentAttendanceDay.collection.updateMany(

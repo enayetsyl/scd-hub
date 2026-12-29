@@ -16,8 +16,9 @@ const oid = () => new mongoose.Types.ObjectId();
 
 const mockWindowFind = jest.fn();
 // D-#954: the mistake recorder reaches real models; this suite is DB-free.
+const mockRecordMistake = jest.fn().mockResolvedValue(false);
 jest.mock("../modules/staff-mistakes/services/StaffMistakeNoteService", () => ({
-  recordPlaceMistake: jest.fn().mockResolvedValue(false),
+  recordPlaceMistake: (...args: unknown[]) => mockRecordMistake(...args),
 }));
 jest.mock("../modules/routine/models/ScheduleWindow", () => ({
   ScheduleWindow: { find: () => ({ lean: () => mockWindowFind() }) },
@@ -61,7 +62,7 @@ const mockNoteFind = jest.fn();
 jest.mock("../modules/routine/models/ClassNote", () => ({
   ClassNote: {
     updateOne: (f: unknown, u: unknown, o: unknown) => mockNoteUpdateOne(f, u, o),
-    findOne: () => ({ lean: () => mockNoteFindOne() }),
+    findOne: (f: unknown) => ({ lean: () => mockNoteFindOne(f) }),
     find: () => ({ sort: () => ({ lean: () => mockNoteFind() }), select: () => ({ lean: () => mockNoteFind() }) }),
   },
 }));
@@ -132,6 +133,7 @@ describe("R5.3 publishClassNote", () => {
 
   test("the slot's teacher may publish", async () => {
     mockSlotFindById.mockResolvedValue(section);
+    mockNoteFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null); // no note yet on this day
     await publishClassNote({ slotId: oid().toString(), date: DATE, taughtSummaryBn: "Taught X", actorId: TEACHER.toString(), canManage: false });
     expect(mockNoteUpdateOne).toHaveBeenCalledTimes(1);
     expect(mockEmitClassNotePublished).toHaveBeenCalledTimes(1); // N1.3 — guardians notified on publish
@@ -180,6 +182,74 @@ describe("R5.3 publishClassNote", () => {
     });
     const set = (mockNoteUpdateOne.mock.calls[0][1] as { $set: Record<string, unknown> }).$set;
     expect(String(set.homeworkItemId)).toBe(hw);
+  });
+});
+
+describe("one class note per slot and school day", () => {
+  const TEACHER = oid();
+  const SLOT = oid().toString();
+  const section = { groupType: "section", groupId: oid(), subject: "BAN", teacherId: TEACHER };
+  const APP_DATE = new Date("2026-06-02"); // the app publishes 00:00Z of the day
+  // Local midnight: on the school's server (Asia/Dhaka) this is 18:00Z of the day before.
+  const midnight = (day: number) => new Date(2026, 5, day);
+  type Row = { _id: unknown; slotId: string; date: Date; taughtSummaryBn: string; publishedBy?: unknown };
+  let rows: Row[];
+
+  const matches = (row: Row, f: Record<string, any>) =>
+    Object.entries(f).every(([k, v]) => {
+      if (k !== "date") return String(row[k as keyof Row]) === String(v);
+      return v instanceof Date ? row.date.getTime() === v.getTime() : row.date >= v.$gte && row.date <= v.$lte;
+    });
+  const seed = (date: Date, taughtSummaryBn: string) => {
+    const row = { _id: oid(), slotId: SLOT, date, taughtSummaryBn, publishedBy: TEACHER };
+    rows.push(row);
+    return row;
+  };
+  const publish = (taughtSummaryBn: string) =>
+    publishClassNote({ slotId: SLOT, date: APP_DATE, taughtSummaryBn, actorId: TEACHER.toString(), canManage: false });
+
+  beforeEach(() => {
+    rows = [];
+    mockSlotFindById.mockResolvedValue(section);
+    mockNoteFindOne.mockImplementation(async (f) => {
+      const row = rows.find((r) => matches(r, f));
+      return row ? { ...row } : null;
+    });
+    mockNoteUpdateOne.mockImplementation(async (f: any, u: any, o: any) => {
+      const row = rows.find((r) => matches(r, f));
+      if (row) Object.assign(row, u.$set);
+      else if (o.upsert) rows.push({ _id: oid(), ...f, ...u.$set });
+    });
+  });
+  afterEach(() => {
+    mockNoteFindOne.mockReset();
+    mockNoteUpdateOne.mockReset();
+  });
+
+  test("a row of the day stored at another time is updated, not doubled, and the correction is recorded", async () => {
+    const old = seed(midnight(2), "old text");
+    const note = await publish("new text");
+    expect(rows).toHaveLength(1);
+    expect(String(note._id)).toBe(String(old._id));
+    expect(rows[0]).toMatchObject({ taughtSummaryBn: "new text", date: APP_DATE });
+    expect(mockRecordMistake).toHaveBeenCalledWith(expect.objectContaining({ refKey: String(old._id), ownerId: TEACHER }));
+  });
+
+  test("the next day's row stored at its local midnight is not touched", async () => {
+    const next = seed(midnight(3), "tomorrow");
+    await publish("today");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ _id: next._id, date: midnight(3), taughtSummaryBn: "tomorrow" });
+    expect(rows[1]).toMatchObject({ date: APP_DATE, taughtSummaryBn: "today" });
+    expect(mockRecordMistake).not.toHaveBeenCalled();
+  });
+
+  test("a normal re-publish updates the one row", async () => {
+    const first = await publish("first");
+    const second = await publish("second");
+    expect(rows).toHaveLength(1);
+    expect(String(second._id)).toBe(String(first._id));
+    expect(rows[0]).toMatchObject({ date: APP_DATE, taughtSummaryBn: "second" });
   });
 });
 

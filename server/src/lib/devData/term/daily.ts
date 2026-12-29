@@ -148,7 +148,7 @@ export async function lessonsDay(sim: Sim, dayKey: string): Promise<void> {
         continue;
       }
       const note = await sim.safe("note", () =>
-        publishClassNote({ slotId: slot.slotId, date: day, taughtSummaryBn: `ফেক ক্লাস নোট — ${slot.subject}`, actorId: slot.teacherId, canManage: true }),
+        publishClassNote({ slotId: slot.slotId, date: new Date(dayKey), taughtSummaryBn: `ফেক ক্লাস নোট — ${slot.subject}`, actorId: slot.teacherId, canManage: true }),
       );
       if (!note) continue;
       sim.bump("notes");
