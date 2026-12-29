@@ -39,13 +39,17 @@ describe("the first page and the lesson's homework button", () => {
   });
   it("the declare form draws nothing until the lesson's শাখা is picked", () => {
     const form = read("screens/homework/DeclareHomeworkScreen.tsx");
-    expect(form.indexOf("if (!lessonPicked) {")).toBeGreaterThan(0);
-    expect(form.indexOf("if (!lessonPicked) {")).toBeLessThan(form.indexOf("if (!hasSection) {"));
+    expect(form.indexOf("if (!lessonPicked &&")).toBeGreaterThan(0);
+    expect(form.indexOf("if (!lessonPicked &&")).toBeLessThan(form.indexOf("if (!hasSection) {"));
   });
   it("a build and a swap are saved on the server's due day, not the typed one", () => {
     const week = read("screens/mastery/AssignmentWeekReviewScreen.tsx");
     expect(week).toContain("suggest({ sectionId, dueDate: weekDue,");
     expect(week).toContain("acceptSwap({ sectionId, dueDate: weekDue,");
+  });
+  it("the teacher-built page opens on the same week: the review's day, else the hand-in Sunday with the switch on", () => {
+    expect(read("screens/mastery/AssignmentWeekReviewScreen.tsx")).toContain("subject: s.subject, dueDate: weekDue })");
+    expect(read("screens/mastery/MasteryAssignmentScreen.tsx")).toContain("loop?.academicLoop2027On === true ? reviewWeekDueDay() : comingThursday()");
   });
 });
 

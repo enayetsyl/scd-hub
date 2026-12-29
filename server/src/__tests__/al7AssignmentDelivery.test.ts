@@ -43,6 +43,7 @@ import {
 } from "../modules/mastery/services/AssignmentSuggestionService";
 import { sweepAssignmentAutoIssue } from "../modules/trackers/services/AssignmentAutoIssueService";
 import * as scheduleService from "../modules/trackers/services/AssignmentScheduleService";
+import { assignmentFor } from "../modules/mastery/services/MasteryAssignmentService";
 import { HolidayException } from "../modules/routine/models/HolidayException";
 import { createPause } from "../modules/academic-pause/services/AcademicPauseService";
 import { isoWeekKey } from "../modules/mastery/evidence";
@@ -415,6 +416,25 @@ describe("a date inside the week finds the week", () => {
       expect(await dueDayFor(yearId, WK3)).toBe("2027-01-25");
       const v = await assignmentSuggestionWeek(sectionId, WK3, PRINCIPAL);
       expect(v).toMatchObject({ hasWeek: true, dueDate: "2027-01-25", week: isoWeekKey(new Date("2027-01-25T00:00:00.000Z")) });
+    } finally {
+      await HolidayException.deleteOne({ _id: h._id });
+    }
+  });
+  it("a closed week after the delivery: the due day two weeks on finds its own week", async () => {
+    const h = await HolidayException.create({ fromDate: new Date(2027, 2, 7), toDate: new Date(2027, 2, 11), type: "govt", nameBn: "ছুটি", active: true });
+    try {
+      expect(await dueDayFor(yearId, "2027-03-07")).toBe("2027-03-14");
+      const v = await assignmentSuggestionWeek(sectionId, "2027-03-07", PRINCIPAL);
+      expect(v).toMatchObject({ hasWeek: true, dueDate: "2027-03-14", deliveryDate: "2027-03-04" });
+    } finally {
+      await HolidayException.deleteOne({ _id: h._id });
+    }
+  });
+  it("a teacher-built paper asked for on the Thursday is looked up under the real due day", async () => {
+    const h = await HolidayException.create({ fromDate: new Date(2027, 0, 24), toDate: new Date(2027, 0, 24), type: "govt", nameBn: "ছুটি", active: true });
+    try {
+      const moved = await assignmentFor(sectionId, "MATH", "2027-01-21", mk(T_MATH));
+      expect(moved.week).toBe(isoWeekKey(new Date("2027-01-25T00:00:00.000Z")));
     } finally {
       await HolidayException.deleteOne({ _id: h._id });
     }

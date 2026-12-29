@@ -38,9 +38,11 @@ export function HomeworkFromLessonLink({
   });
   const sw = data?.masterySectionSwitch as { enabled: boolean; classLevel: number | null } | undefined;
   // AL-6b: with the 2027 release switch on, the same lesson can also make an in-class work sheet.
-  const [{ data: loopData }] = useQuery({ query: MASTERY_LOOP_POLICY_QUERY, pause: !show });
+  const [{ data: loopData, fetching: loopFetching }] = useQuery({ query: MASTERY_LOOP_POLICY_QUERY, pause: !show });
   const loopOn = loopData?.masteryPolicy?.resolved?.academicLoop2027On === true;
   const declares = loopOn && can("homework:view") && can("homework:declare");
+  // Wait for the switch: an early press would open the wrong form.
+  if (loopFetching && !loopData) return null;
   if (!show || !sw?.enabled || sw.classLevel === null) return null;
   return (
     <>

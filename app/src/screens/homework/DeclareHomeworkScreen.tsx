@@ -366,7 +366,7 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
     return runAttachQuestion(() => uploadHomeworkWebFile(dropped[0], "question"));
   }
 
-  if (!lessonPicked) {
+  if (!lessonPicked && (selection.academicYearId || hasSection)) {
     return (
       <Screen>
         <Loader />

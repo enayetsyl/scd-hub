@@ -13,7 +13,7 @@ import { HW_SUBJECT_LABELS_BN } from "@scd/shared";
 import { MasteryAssignment, type IMasteryAssignment } from "../models/MasteryAssignment";
 import { MasteryAssignmentSheet } from "../models/MasteryAssignmentSheet";
 import { AssignmentComment } from "../models/AssignmentComment";
-import { AssignmentSchedule } from "../../trackers/models/AssignmentSchedule";
+import { AcademicYear } from "../../foundation/models/AcademicYear";
 import { User } from "../../foundation/models/User";
 import { emit } from "../../notifications/services/NotificationService";
 import { resolveSubjectTeacher } from "../../trackers/subjectTeacher";
@@ -50,9 +50,9 @@ export interface OfficeWeekRow {
  *  (a date before a holiday-moved due day counts as that due day, as on the week screen). */
 export async function assignmentOfficeWeeksPage(dueYmd: string, args: PageArgs): Promise<Page<OfficeWeekRow>> {
   if (!(await isLoop2027On())) return { rows: [], total: 0, page: 1, pageSize: args.pageSize ?? 50 };
-  const years = await AssignmentSchedule.distinct("academicYearId");
-  const dues = await Promise.all(years.map((y) => dueDayFor(String(y), dueYmd)));
-  const week = isoWeekKey(dayOf(dues.find(Boolean) ?? dueYmd));
+  const day = dayOf(dueYmd);
+  const year = await AcademicYear.findOne({ startDate: { $lte: day }, endDate: { $gte: day } }).select("_id").lean();
+  const week = isoWeekKey(dayOf((year && (await dueDayFor(String(year._id), dueYmd))) ?? dueYmd));
   return queryPage(MasteryAssignment, { week }, { classToken: 1, sectionId: 1, subject: 1 }, args, async (docs) => {
     const ids = docs.map((d) => d._id);
     const sheets = await MasteryAssignmentSheet.find({ assignmentId: { $in: ids } }).select("assignmentId status").lean();

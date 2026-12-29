@@ -25,6 +25,7 @@ import { STR, bnNum, getActiveLang, hwSubjectLabel, masteryBandLabel } from "../
 import { countedMinutesOf, pickDayLabel } from "../../lib/asBudget";
 import { friendlyError } from "../../lib/errors";
 import { openPdf } from "../../lib/pdf";
+import { reviewWeekDueDay } from "../../lib/asWeek";
 import { AsRefusalNotice } from "../../components/AsRefusalNotice";
 import { useAuth } from "../../auth/AuthContext";
 import { space, useColors } from "../../theme";
@@ -54,7 +55,11 @@ export default function MasteryAssignmentScreen({ navigation, route }: Props): R
   const colors = useColors();
   const { can } = useAuth();
   const canCreate = can("mastery:create");
-  const [dueDate, setDueDate] = useState(comingThursday());
+  const [loopQ] = useQuery({ query: MASTERY_LOOP_POLICY_QUERY, pause: !can("mastery:view") });
+  const loop = loopQ.data?.masteryPolicy?.resolved;
+  // 2027: the hand-in Sunday, as on the week review it opens from (the engine delivers by that day). 2026: the coming Thursday.
+  const [pickedDue, setDueDate] = useState<string | null>(route.params.dueDate ?? null);
+  const dueDate = pickedDue ?? (loop?.academicLoop2027On === true ? reviewWeekDueDay() : comingThursday());
   const [{ data, fetching, error }, refetch] = useQuery({
     query: MASTERY_ASSIGNMENT_QUERY,
     variables: { sectionId, subject, dueDate },
@@ -64,8 +69,6 @@ export default function MasteryAssignmentScreen({ navigation, route }: Props): R
   const week = data?.masteryAssignment as { week: string; startingLayout: MasteryAssignmentLayout; assignment: MasteryAssignmentData | null } | undefined;
   const a = week?.assignment ?? null;
   // AL-6b: with the 2027 switch on, the counted time is shown BEFORE sending (PRD §4.4); the server still holds the budget.
-  const [loopQ] = useQuery({ query: MASTERY_LOOP_POLICY_QUERY, pause: !can("mastery:view") });
-  const loop = loopQ.data?.masteryPolicy?.resolved;
   const draftMinutes =
     loop?.academicLoop2027On === true && a && a.status !== "SENT" && a.sheets.length > 0
       ? countedMinutesOf(a.partA.reduce((s, q) => s + q.marks, 0), a.sheets.map((s) => s.marks), loop.minutesPerMark)

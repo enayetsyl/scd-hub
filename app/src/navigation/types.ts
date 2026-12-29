@@ -771,7 +771,7 @@ export type MasteryStackParamList = {
   MasteryOutcomeTrail: { studentId: string; loCode: string };
   MasteryQuality: { sectionId: string; subject: string };
   /** M-4: the weekly tailored assignment and one student's Part B. */
-  MasteryAssignment: { sectionId: string; subject: string };
+  MasteryAssignment: { sectionId: string; subject: string; dueDate?: string };
   MasteryAssignmentSheet: { assignmentId: string; studentId: string; subject: string };
   /** AL-8: the weekly-assignment suggestion screens (all param-requiring or optional — never first). `dueDate` defaults to this week's Thursday. */
   AssignmentWeekReview: { sectionId: string; dueDate?: string };

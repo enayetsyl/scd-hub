@@ -359,17 +359,33 @@ export async function buildSuggestedDraft(input: BuildDraftInput): Promise<Build
 // The week: rotation cells, drafts, swap card, day plan
 // ---------------------------------------------------------------------------
 
-/** The week whose due day is `dueYmd` (the due Sunday falls in the NEXT calendar week of its Thursday delivery, so look around). */
-export async function weekForDue(academicYearId: Types.ObjectId | string, dueYmd: string): Promise<ExpectedWeek | null> {
+/** A holiday can move a due day by many weeks (the calendar rolls it up to 60 days), so look that far back for its week. */
+const DUE_ROLL_WEEKS = 9;
+
+/** The schedule week whose due day is `ymd`, else the one whose delivery → due span holds it; null when neither. */
+async function scheduleWeekFor(academicYearId: Types.ObjectId | string, ymd: string): Promise<{ weekNumber: number; due: string } | null> {
   const schedule = await AssignmentSchedule.findOne({ academicYearId: oid(academicYearId) });
   if (!schedule) return null;
-  const w0 = weekNumberFor(schedule.termStartDate, localDay(dueYmd));
-  for (const w of [w0, w0 - 1, w0 + 1]) {
+  const w0 = weekNumberFor(schedule.termStartDate, localDay(ymd));
+  const look = [w0, w0 - 1, w0 + 1];
+  for (let back = 2; back <= DUE_ROLL_WEEKS; back++) look.push(w0 - back);
+  let inside: { weekNumber: number; due: string } | null = null;
+  for (const w of look) {
     if (w < 1 || w > 53) continue;
-    const week = await expectedItemsForWeek(String(academicYearId), w).catch(() => null);
-    if (week && !week.suspended && week.dueDate && week.dueDate.slice(0, 10) === dueYmd) return week;
+    const r = await resolveScheduleWeek(schedule, w).catch(() => null);
+    if (!r || r.suspended || !r.deliveryDate || !r.dueDate) continue;
+    const due = dateOnlyISO(r.dueDate).slice(0, 10);
+    if (due === ymd) return { weekNumber: w, due };
+    if (!inside && dateOnlyISO(r.deliveryDate).slice(0, 10) <= ymd && ymd < due) inside = { weekNumber: w, due };
   }
-  return null;
+  return inside;
+}
+
+/** The week whose due day is `dueYmd` (the due Sunday falls in a LATER calendar week than its Thursday delivery). */
+export async function weekForDue(academicYearId: Types.ObjectId | string, dueYmd: string): Promise<ExpectedWeek | null> {
+  const w = await scheduleWeekFor(academicYearId, dueYmd);
+  if (w?.due !== dueYmd) return null;
+  return expectedItemsForWeek(String(academicYearId), w.weekNumber).catch(() => null);
 }
 
 const cellsOf = (week: ExpectedWeek | null, sectionId: string): ExpectedItem[] => (week?.items ?? []).filter((i) => i.sectionId === sectionId && i.classLevel >= 1);
@@ -466,19 +482,7 @@ const teacherNames = async (ids: string[]): Promise<Map<string, string>> => {
  * Sunday still finds the week. null = no assignment week there (a holiday or paused week).
  */
 export async function dueDayFor(academicYearId: Types.ObjectId | string, ymd: string): Promise<string | null> {
-  const schedule = await AssignmentSchedule.findOne({ academicYearId: oid(academicYearId) });
-  if (!schedule) return null;
-  const w0 = weekNumberFor(schedule.termStartDate, localDay(ymd));
-  let inside: string | null = null;
-  for (const w of [w0, w0 - 1, w0 + 1]) {
-    if (w < 1 || w > 53) continue;
-    const r = await resolveScheduleWeek(schedule, w).catch(() => null);
-    if (!r || r.suspended || !r.deliveryDate || !r.dueDate) continue;
-    const due = dateOnlyISO(r.dueDate).slice(0, 10);
-    if (due === ymd) return due;
-    if (!inside && dateOnlyISO(r.deliveryDate).slice(0, 10) <= ymd && ymd < due) inside = due;
-  }
-  return inside;
+  return (await scheduleWeekFor(academicYearId, ymd))?.due ?? null;
 }
 
 /** Who may read a শাখা's week and load (§4.4): every subject teacher of the week, the class teacher, today's substitute, Office / Principal. */

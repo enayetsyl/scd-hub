@@ -171,7 +171,7 @@ export default function AssignmentWeekReviewScreen({ navigation, route }: Props)
                 {s.state === "NONE" && canSuggest ? <Button title={STR.al8Suggest} disabled={busy} onPress={() => run(s.subject, false)} /> : null}
                 {s.state === "DRAFT" && canSuggest ? <Button title={STR.al8Rebuild} variant="secondary" disabled={busy} onPress={() => run(s.subject, true)} /> : null}
                 {s.state === "MANUAL" || s.noLessonMarks ? (
-                  <Button title={STR.al8OpenManual} variant="secondary" onPress={() => navigation.navigate("MasteryAssignment", { sectionId, subject: s.subject })} />
+                  <Button title={STR.al8OpenManual} variant="secondary" onPress={() => navigation.navigate("MasteryAssignment", { sectionId, subject: s.subject, dueDate: weekDue })} />
                 ) : null}
               </View>
             </Card>
