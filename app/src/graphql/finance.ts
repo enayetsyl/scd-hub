@@ -1019,9 +1019,9 @@ export interface FinanceStudentT {
   active: boolean;
 }
 
-export const FINANCE_STUDENTS_QUERY = gql<{ financeStudents: FinanceStudentT[] }, NoVars>`
-  query FinanceStudents {
-    financeStudents { id schoolId name nameBn classNameBn active }
+export const FINANCE_STUDENTS_QUERY = gql<{ financeStudents: FinanceStudentT[] }, { includeFeesNotStarted?: boolean }>`
+  query FinanceStudents($includeFeesNotStarted: Boolean) {
+    financeStudents(includeFeesNotStarted: $includeFeesNotStarted) { id schoolId name nameBn classNameBn active }
   }
 `;
 
@@ -1078,6 +1078,38 @@ export const STUDENT_FEE_PAID_QUERY = gql<
 export const STUDENT_FEE_PLAN_PENDING_QUERY = gql<{ studentFeePlanPending: boolean }, { studentId: string }>`
   query StudentFeePlanPending($studentId: String!) {
     studentFeePlanPending(studentId: $studentId)
+  }
+`;
+
+// "Fees not started" (owner 29 Dec 2026).
+export interface FeesNotStartedStudentT {
+  id: string;
+  schoolId: string;
+  name: string;
+  classNameBn: string | null;
+  active: boolean;
+  since: string | null;
+  pending: "ON" | "OFF" | null;
+}
+
+export const FEES_NOT_STARTED_PAGE_QUERY = gql<
+  { financeFeesNotStartedPage: { total: number; rows: FeesNotStartedStudentT[] } },
+  { page?: number | null; pageSize?: number | null }
+>`
+  query FinanceFeesNotStartedPage($page: Int, $pageSize: Int) {
+    financeFeesNotStartedPage(page: $page, pageSize: $pageSize) { total rows { id schoolId name classNameBn active since pending } }
+  }
+`;
+
+export const FEES_NOT_STARTED_PENDING_QUERY = gql<{ studentFeesNotStartedPending: "ON" | "OFF" | null }, { studentId: string }>`
+  query StudentFeesNotStartedPending($studentId: String!) {
+    studentFeesNotStartedPending(studentId: $studentId)
+  }
+`;
+
+export const SET_FEES_NOT_STARTED = gql<{ setStudentFeesNotStarted: boolean }, { studentId: string; on: boolean }>`
+  mutation SetStudentFeesNotStarted($studentId: String!, $on: Boolean!) {
+    setStudentFeesNotStarted(studentId: $studentId, on: $on)
   }
 `;
 

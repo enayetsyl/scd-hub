@@ -30,6 +30,7 @@ import { LedgerOpeningBalance } from "../models/LedgerOpeningBalance";
 import { BudgetLine } from "../models/BudgetLine";
 import { FeeSupportAllocation } from "../models/FeeSupportAllocation";
 import { StudentFeePlan, type FeePlanHead } from "../models/StudentFeePlan";
+import { checkedFeesNotStarted, feesNotStartedState, setFeesNotStarted } from "./FeesNotStartedService";
 import { checkedFeePlan, feePlanOn, newestFeePlan, nextFeePlanAfter, setStudentFeePlan } from "./StudentFeePlanService";
 import { FinanceImportBatch } from "../models/FinanceImportBatch";
 import { SalaryPostingLink } from "../models/SalaryPostingLink";
@@ -631,6 +632,30 @@ const feePlanChange: ChangeHandler = {
   },
 };
 
+const feesNotStartedChange: ChangeHandler = {
+  async prepare(raw) {
+    const { student, on } = await checkedFeesNotStarted(raw.studentId, raw.on);
+    const who = `${personName(student)} · ${student.schoolId}`;
+    const word = (v: boolean) => (v ? "চালু" : "বন্ধ");
+    return {
+      payload: { studentId: String(student._id), on },
+      targetId: String(student._id),
+      details: [line("শিক্ষার্থী", who), change("ফি এখনো শুরু হয়নি", word(!on), word(on))],
+      summary: `ফি এখনো শুরু হয়নি ${on ? "চালু" : "বন্ধ"} করা · ${who}`,
+      amount: null,
+    };
+  },
+  state: (p) => feesNotStartedState(p.studentId),
+  async applied(req, p) {
+    const row = await Student.exists({ _id: p.studentId, feesNotStartedRequestId: req._id });
+    return row ? String(row._id) : null;
+  },
+  async apply(p, req, actor) {
+    await setFeesNotStarted(p.studentId, p.on, actor, { requestedByUserId: String(req.requestedByUserId), changeRequestId: req._id });
+    return p.studentId;
+  },
+};
+
 // --- Bank actions no statement proves, or that take a proof away --------------
 
 const onlineSettle: ChangeHandler = {
@@ -932,6 +957,7 @@ export const CHANGE_HANDLERS: Record<FinanceChangeTarget, ChangeHandler> = {
   BUDGET_CHANGE: budgetChange,
   FEE_SUPPORT_CHANGE: feeSupportChange,
   FEE_PLAN_CHANGE: feePlanChange,
+  FEES_NOT_STARTED_CHANGE: feesNotStartedChange,
   BANK_STATEMENT_IMPORT: bankStatementImport,
   BANK_LINE_NOTES: bankLineNotes,
 };

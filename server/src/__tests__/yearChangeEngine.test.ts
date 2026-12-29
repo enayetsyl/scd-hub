@@ -34,6 +34,7 @@ import { myDayFor } from "../modules/routine/services/MyDayService";
 import { checkInvariant, sectionRoster } from "../modules/foundation/services/EnrolmentService";
 import { currentYearFilter, currentYearSectionFilter } from "../modules/foundation/services/currentYear";
 import { ForbiddenError } from "../middleware/authz";
+import { setFeesNotStarted } from "../modules/finance/services/FeesNotStartedService";
 import {
   YearChangeRefusal,
   YearChangeRun,
@@ -325,6 +326,19 @@ describe("YC-4: applyCutover", () => {
     const audit = (await Audit.findOne({ eventKind: "YEAR_CHANGE_CUT_OVER" }).lean()) as unknown as { meta: { runId: string; before: unknown[] } };
     expect(audit.meta.runId).toBe(RUN);
     expect(audit.meta.before).toHaveLength(9); // 7 children + 2 admissions
+  });
+
+  it("an inactive admission marked \"fees not started\" keeps the mark through re-prepare and cut-over", async () => {
+    await prepare();
+    const admitted = (await Student.findOne({ schoolId: "T-A1" }).lean())!;
+    expect(admitted.active).toBe(false);
+    await setFeesNotStarted(String(admitted._id), true, w.principal);
+    const marked = (await Student.findById(admitted._id).lean())!;
+    await prepare();
+    await cut();
+    const after = (await Student.findById(admitted._id).lean())!;
+    expect(after).toMatchObject({ active: true, feesNotStarted: true, feesNotStartedSince: marked.feesNotStartedSince });
+    expect(String(after.feesNotStartedBy)).toBe(String(marked.feesNotStartedBy));
   });
 
   it("a re-run writes 0", async () => {

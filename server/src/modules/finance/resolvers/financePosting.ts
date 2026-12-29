@@ -300,8 +300,10 @@ builder.queryField("financeStudents", (t) =>
     type: [FinanceStudentRef],
     description:
       "The finance student picker: every student (those who left included) as id, school ID, name, class. " +
-      "Open to whoever records fees, reads the books, sets fee support or sends fee reminders.",
+      "Open to whoever records fees, reads the books, sets fee support or sends fee reminders. Children whose " +
+      "fees have not started are left out unless includeFeesNotStarted (the read-only fee history).",
+    args: { includeFeesNotStarted: t.arg.boolean({ required: false }) },
     authScopes: { hasAnyPermission: ["finance_ledger:create", "finance_ledger:view", "fee_support:edit", "finance_ledger:remind"] },
-    resolve: () => financeStudentOptions(),
+    resolve: (_root, args) => financeStudentOptions(args.includeFeesNotStarted === true),
   }),
 );

@@ -40,6 +40,7 @@ const CHANGE_PERMISSION = {
   BUDGET_CHANGE: "budget:edit",
   FEE_SUPPORT_CHANGE: "fee_support:edit",
   FEE_PLAN_CHANGE: "finance_ledger:fee_plan",
+  FEES_NOT_STARTED_CHANGE: "finance_ledger:fee_plan",
   BANK_STATEMENT_IMPORT: "reconciliation:create",
   BANK_LINE_NOTES: "reconciliation:create",
 } as const satisfies Record<string, CataloguePermission>;
