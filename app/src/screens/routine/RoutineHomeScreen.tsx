@@ -41,6 +41,7 @@ export default function RoutineHomeScreen({ navigation }: Props): React.ReactEle
       </View>
       <ScrollView contentContainerStyle={{ padding: space(4), gap: space(3) }}>
         <Button title={STR.rtMyRoutine} onPress={() => navigation.navigate("MyRoutine")} />
+        <Button title={STR.rvTitle} variant="secondary" onPress={() => navigation.navigate("RoutineVersions")} />
         {user?.id ? (
           <Button
             title={STR.clMyLoad}
