@@ -23,10 +23,10 @@ import { DateField } from "../../components/DateField";
 import { useAuth } from "../../auth/AuthContext";
 import { useConfirm } from "../../state/ConfirmContext";
 import { STR, bnNum, dayOfWeekLabel, dhakaDateKey, routineSubjectLabel } from "../../lib/labels";
-import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 import { SlotList, type SlotListItem } from "./SlotList";
 import { RoutineVersionHeader } from "./RoutineVersionHeader";
+import { routineVersionError } from "./routineVersionError";
 
 type Props = NativeStackScreenProps<RoutineStackParamList, "RoutineVersionDetail">;
 type Tab = "mine" | "group" | "changes";
@@ -104,7 +104,7 @@ function DraftForm({ version, onSaved }: { version: RoutineVersionHeadT; onSaved
     setError(null);
     const res = await update({ id: version.id, title: title.trim(), note: note.trim(), effectiveFrom: from });
     if (res.error) {
-      setError(friendlyError(res.error));
+      setError(routineVersionError(res.error));
       return;
     }
     setTitle(title.trim());
@@ -117,7 +117,7 @@ function DraftForm({ version, onSaved }: { version: RoutineVersionHeadT; onSaved
     setError(null);
     const res = await publish({ id: version.id });
     if (res.error) {
-      setError(friendlyError(res.error));
+      setError(routineVersionError(res.error));
       return;
     }
     onSaved();
@@ -151,7 +151,7 @@ function DraftForm({ version, onSaved }: { version: RoutineVersionHeadT; onSaved
 function Periods({ versionId, slots }: { versionId: string; slots: RoutineVersionSlotT[] }): React.ReactElement {
   const { can, user } = useAuth();
   const canViewAll = can("routine:view_all");
-  const [tab, setTab] = useState<Tab>("mine");
+  const [chosen, setTab] = useState<Tab | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
 
   // Without view_all the server already sends only the caller's own slots.
@@ -161,6 +161,8 @@ function Periods({ versionId, slots }: { versionId: string; slots: RoutineVersio
     .map(([value, label]) => ({ value, label }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const mine = slots.filter((s) => s.teacherId === user?.id);
+  // Someone who teaches nothing (the Principal) starts on the class list, not an empty page.
+  const tab: Tab = chosen ?? (mine.length > 0 ? "mine" : "group");
   const ofGroup = slots.filter((s) => groupKey(s) === picked);
 
   return (

@@ -15,9 +15,9 @@ import { QueryGate } from "../../components/QueryGate";
 import { DateField } from "../../components/DateField";
 import { useAuth } from "../../auth/AuthContext";
 import { STR } from "../../lib/labels";
-import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 import { RoutineVersionHeader } from "./RoutineVersionHeader";
+import { routineVersionError } from "./routineVersionError";
 
 type Props = NativeStackScreenProps<RoutineStackParamList, "RoutineVersions">;
 
@@ -98,7 +98,7 @@ function NewVersionForm({
     setError(null);
     const res = await create({ academicYearId, title: title.trim(), note: note.trim() || null, effectiveFrom: from });
     if (res.error) {
-      setError(friendlyError(res.error));
+      setError(routineVersionError(res.error));
       return;
     }
     close();
