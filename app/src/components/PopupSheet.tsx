@@ -48,6 +48,8 @@ export interface PopupSheetProps {
   onClose: (method: "auto" | "button", readMs: number) => void;
   /** Resolves to an error message to show, or null when the answer was recorded. */
   onAct?: (action: PopupActionT, readMs: number) => Promise<string | null>;
+  /** Re-reading: a page / link button opens its target again; nothing is recorded. */
+  onOpenAgain?: (action: PopupActionT) => void;
   onSnooze?: (readMs: number) => void;
   /** Per-child notice: answer ONE child. The host closes the sheet itself once every child is answered. */
   onAnswerChild?: (studentId: string, action: PopupActionT) => Promise<{ error: string | null; children?: PopupShowChildT[]; complete?: boolean }>;
@@ -59,7 +61,10 @@ export function hintText(u: Unmet): string {
   return STR.ppHintAct;
 }
 
-export function PopupSheet({ show, position, reread = false, onSeen, onRead, onClose, onAct, onSnooze, onAnswerChild }: PopupSheetProps): React.ReactElement {
+const opensPage = (a: PopupActionT): boolean => a.kind === "OPEN_LINK" || a.kind === "OPEN_SCREEN";
+
+export function PopupSheet({ show, position, reread = false, onSeen, onRead, onClose, onAct,
+  onOpenAgain, onSnooze, onAnswerChild }: PopupSheetProps): React.ReactElement {
   const styles = useStyles();
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -178,6 +183,10 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
 
   const act = useCallback(
     async (a: PopupActionT) => {
+      if (reread && opensPage(a)) {
+        onOpenAgain?.(a);
+        return;
+      }
       if (readUnmet.length > 0) {
         refuse(readUnmet);
         return;
@@ -192,7 +201,7 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
         setActError(err);
       } else closed.current = true;
     },
-    [readUnmet, refuse, onAct, busy, readMs],
+    [reread, onOpenAgain, readUnmet, refuse, onAct, busy, readMs],
   );
 
   const answerKid = useCallback(
@@ -233,7 +242,8 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
   const showX = rules.closeButton && !rules.mustAct;
   const progress = !overflow || atEnd ? 1 : Math.min(1, (scrollY.current + layoutH.current) / Math.max(1, contentH.current));
   const minPct = rules.minReadSec > 0 ? Math.min(1, readMs / (rules.minReadSec * 1000)) : 1;
-  // Re-reading: only a still-changeable CHOICE answer is offered; the rest is history.
+  // Re-reading: the page / link buttons stay (the page may be needed again) and a still-changeable CHOICE is offered.
+  const pages = onOpenAgain ? show.actions.filter(opensPage) : [];
   const perChild = !!show.perChild && kids.length > 0;
   const kidsLeft = kids.filter((k) => !k.choiceId).length;
   // A finished per-child notice can be re-opened for changes only when the sender allowed it.
@@ -241,9 +251,10 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
   const choices = show.actions.filter((a) => a.kind === "CHOICE");
   // Per-child: the CHOICE buttons live on each child's row; only the others stay at the bottom.
   const actions = perChild
-    ? reread ? [] : show.actions.filter((a) => a.kind !== "CHOICE")
-    : reread ? (show.canChangeAnswer ? show.actions.filter((a) => a.kind === "CHOICE") : []) : show.actions;
-  const chosen = show.actions.find((a) => a.id === show.choiceId);
+    ? reread ? pages : show.actions.filter((a) => a.kind !== "CHOICE")
+    : reread ? [...(show.canChangeAnswer ? choices : []), ...pages] : show.actions;
+  // Opening a page is not an answer, so it is not shown as one.
+  const chosen = show.actions.find((a) => a.id === show.choiceId && !opensPage(a));
   const canSnooze = !reread && rules.allowSnooze && show.snoozeCount < rules.maxSnooze && !!onSnooze;
 
   return (

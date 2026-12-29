@@ -8,12 +8,13 @@
  * registered in both Today stacks, never first.
  */
 import React, { useState } from "react";
-import { Platform, View } from "react-native";
+import { Linking, Platform, View } from "react-native";
 import { useMutation, useQuery } from "urql";
 import { ANSWER_POPUP_CHILD, MY_POPUP_HISTORY_PAGE, RECORD_POPUP_EVENT, type PopupHistoryRowT } from "../../graphql/popupNotice";
 import { Badge, Body, Card, EmptyState, ErrorBanner, Loader, Muted, Screen } from "../../components/ui";
 import { Pager } from "../../components/Pager";
 import { PopupSheet } from "../../components/PopupSheet";
+import { openPopupTarget } from "../../components/PopupNoticeHost";
 import { STR, getActiveLang } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme";
@@ -67,6 +68,14 @@ export default function MyPopupsScreen(): React.ReactElement {
           show={open.show}
           reread
           onClose={() => setOpen(null)}
+          onOpenAgain={(action) => {
+            if (action.kind === "OPEN_LINK") {
+              if (action.target) void Linking.openURL(action.target);
+              return;
+            }
+            setOpen(null);
+            openPopupTarget(action.target);
+          }}
           onAnswerChild={async (studentId, action) => {
             const res = await answerChild({ input: { noticeId: open.show.noticeId, studentId, choiceId: action.id, device: Platform.OS } });
             if (res.error) return { error: friendlyError(res.error) };
