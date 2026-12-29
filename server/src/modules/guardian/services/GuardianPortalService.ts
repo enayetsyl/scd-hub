@@ -921,8 +921,10 @@ export async function childAttendanceHistory(
   return history;
 }
 
-export async function childFeeDue(studentId: string): Promise<GuardianFeeDue> {
+/** null for a child whose fees have not started: no due, no prompt. Asked per child, so siblings are as usual. */
+export async function childFeeDue(studentId: string): Promise<GuardianFeeDue | null> {
   const student = await requireStudent(studentId);
+  if (student.feesNotStarted) return null;
   return {
     studentId,
     studentName: personName(student),
