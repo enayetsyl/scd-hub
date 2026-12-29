@@ -27,6 +27,7 @@ export interface PopupActionT {
   labelBn: string;
   labelEn: string;
   target: string;
+  needsText: boolean;
 }
 
 export interface PopupShowT {
@@ -46,6 +47,7 @@ export interface PopupShowT {
   /** NOT_SEEN | SEEN | READ | ACTED */
   state: string;
   choiceId: string | null;
+  answerText: string | null;
   snoozeCount: number;
   canChangeAnswer: boolean;
   todayKey: string;
@@ -62,8 +64,8 @@ export interface PopupShowChildT {
 }
 
 const RULES = `rules { autoCloseSec closeButton mustScrollToEnd minReadSec mustAct allowSnooze maxSnooze allowAnswerChange }`;
-const ACTIONS = `actions { id kind labelBn labelEn target }`;
-const SHOW = `noticeId version test titleBn bodyBn titleEn bodyEn tone attachmentUrl fromLabel ${RULES} ${ACTIONS} state choiceId snoozeCount canChangeAnswer todayKey perChild children { studentId name classLabel choiceId }`;
+const ACTIONS = `actions { id kind labelBn labelEn target needsText }`;
+const SHOW = `noticeId version test titleBn bodyBn titleEn bodyEn tone attachmentUrl fromLabel ${RULES} ${ACTIONS} state choiceId answerText snoozeCount canChangeAnswer todayKey perChild children { studentId name classLabel choiceId }`;
 
 export const MY_POPUP_QUEUE = gql<{ myPopupQueue: PopupShowT[] }, NoVars>`
   query MyPopupQueue {
@@ -78,6 +80,7 @@ export interface PopupEventVars {
     test?: boolean;
     method?: "auto" | "button";
     choiceId?: string;
+    text?: string;
     readMs?: number;
     device?: string;
   };
@@ -225,7 +228,7 @@ export interface PopupNoticeInputT {
   audience: PopupAudienceInputT;
   audienceListId?: string | null;
   rules: Partial<PopupRulesT>;
-  actions: Array<{ kind: string; labelBn: string; labelEn?: string; target?: string }>;
+  actions: Array<{ kind: string; labelBn: string; labelEn?: string; target?: string; needsText?: boolean }>;
   startsAt?: string | null;
   endsOn: string;
   repeat?: string;
@@ -422,6 +425,7 @@ export interface PopupRecipientRowT {
   done: boolean;
   closeMethod: string;
   choiceLabel: string;
+  answerText: string | null;
   lastSeenAt: string | null;
   showCount: number;
   readMs: number;
@@ -436,7 +440,7 @@ export const POPUP_RECIPIENTS_PAGE = gql<
 >`
   query PopupRecipientsPage($id: String!, $filter: String, $page: Int, $pageSize: Int) {
     popupRecipientsPage(id: $id, filter: $filter, page: $page, pageSize: $pageSize) {
-      rows { id kind name detail group reachable state done closeMethod choiceLabel lastSeenAt showCount readMs deviceKinds phone waLink }
+      rows { id kind name detail group reachable state done closeMethod choiceLabel answerText lastSeenAt showCount readMs deviceKinds phone waLink }
       total page pageSize
     }
   }
