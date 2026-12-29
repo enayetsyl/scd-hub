@@ -963,10 +963,8 @@ export default function PopupComposeScreen({ navigation, route }: Props): React.
           show={previewShow}
           onClose={() => setPreview(false)}
           onSnooze={() => setPreview(false)}
-          onAct={async () => {
-            setPreview(false);
-            return null;
-          }}
+          onAct={async () => ({ error: null })}
+          onActed={() => setPreview(false)}
         />
       ) : null}
     </Screen>

@@ -36,6 +36,12 @@ export default function MyPopupsScreen(): React.ReactElement {
   const [open, setOpen] = useState<PopupHistoryRowT | null>(null);
   const en = getActiveLang() === "en";
 
+  // Only closes the message it was opened for: a late answer must not close another one.
+  const closeAfterAnswer = (noticeId: string) => {
+    setOpen((o) => (o?.show.noticeId === noticeId ? null : o));
+    refetch({ requestPolicy: "network-only" });
+  };
+
   const data = q.data?.myPopupHistoryPage;
   if (q.fetching && !data) return <Loader label={STR.loading} />;
 
@@ -81,19 +87,15 @@ export default function MyPopupsScreen(): React.ReactElement {
             if (res.error) return { error: friendlyError(res.error) };
             const next = res.data?.answerPopupChild;
             const complete = !!next && next.children.every((c) => !!c.choiceId);
-            if (complete) {
-              setOpen(null);
-              refetch({ requestPolicy: "network-only" });
-            }
+            if (complete) closeAfterAnswer(open.show.noticeId);
             return { error: null, children: next?.children, complete };
           }}
           onAct={async (action, readMs, text) => {
             const res = await record({ input: { noticeId: open.show.noticeId, kind: "ACTED", choiceId: action.id, readMs, text, device: Platform.OS } });
-            if (res.error) return friendlyError(res.error);
-            setOpen(null);
-            refetch({ requestPolicy: "network-only" });
-            return null;
+            if (res.error) return { error: friendlyError(res.error) };
+            return { error: null, savedText: res.data?.recordPopupEvent?.answerText };
           }}
+          onActed={() => closeAfterAnswer(open.show.noticeId)}
         />
       ) : null}
     </Screen>

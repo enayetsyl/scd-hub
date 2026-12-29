@@ -13,6 +13,9 @@
  * Back, Send). While it is open ✕, the backdrop and Android Back only step back to the
  * buttons, and the typed text is kept.
  *
+ * No send is waited for longer than SEND_TIMEOUT_MS (lib/popupSend): then the network error
+ * shows and the text stays. An answer that arrives later still counts as sent.
+ *
  * A refused close (✕, the backdrop, Android Back, a locked button) shakes the sheet once and
  * names exactly what is left, in Bangla. Nobody is left guessing why it will not close.
  *
@@ -40,6 +43,7 @@ import Markdown from "./Markdown";
 import { Button, Field } from "./ui";
 import { STR, bnNum, getActiveLang } from "../lib/labels";
 import { autoCloseRunning, hasReadingRule, readingUnmet, unmetRules, type Unmet } from "../lib/popupRules";
+import { afterSend, answerIsFinal, stepBack, withTimeLimit, type SendResult } from "../lib/popupSend";
 import type { PopupActionT, PopupShowChildT, PopupShowT } from "../graphql/popupNotice";
 import { makeStyles, radius, space, typeScale, useColors } from "../theme";
 
@@ -53,9 +57,10 @@ export interface PopupSheetProps {
   onSeen?: () => void;
   onRead?: (readMs: number) => void;
   onClose: (method: "auto" | "button", readMs: number) => void;
-  /** Resolves to an error message to show, or null when the answer was recorded. */
-  /** `text` is given (possibly empty) only for a button with `needsText`. */
-  onAct?: (action: PopupActionT, readMs: number, text?: string) => Promise<string | null>;
+  /** Sends the answer; it does not close. `text` is given (possibly empty) only for `needsText`. */
+  onAct?: (action: PopupActionT, readMs: number, text?: string) => Promise<SendResult>;
+  /** The answer is recorded: the host closes the sheet (and opens the button's page). */
+  onActed?: (action: PopupActionT) => void;
   /** Re-reading: a page / link button opens its target again; nothing is recorded. */
   onOpenAgain?: (action: PopupActionT) => void;
   onSnooze?: (readMs: number) => void;
@@ -72,14 +77,17 @@ export function hintText(u: Unmet): string {
 const opensPage = (a: PopupActionT): boolean => a.kind === "OPEN_LINK" || a.kind === "OPEN_SCREEN";
 
 export function PopupSheet({ show, position, reread = false, onSeen, onRead, onClose, onAct,
-  onOpenAgain, onSnooze, onAnswerChild }: PopupSheetProps): React.ReactElement {
+  onActed, onOpenAgain, onSnooze, onAnswerChild }: PopupSheetProps): React.ReactElement {
   const styles = useStyles();
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  // Only an iOS modal starts under the status bar; Android's already starts below it.
+  const topInset = Platform.OS === "ios" ? insets.top : 0;
   const en = getActiveLang() === "en";
+  const final = answerIsFinal(show, reread);
   const rules = reread
     ? { ...show.rules, autoCloseSec: 0, mustScrollToEnd: false, minReadSec: 0, mustAct: false, closeButton: true }
-    : show.rules;
+    : final ? { ...show.rules, autoCloseSec: 0, mustAct: false, closeButton: true } : show.rules;
 
   const [atEnd, setAtEnd] = useState(false);
   const [overflow, setOverflow] = useState(false);
@@ -94,6 +102,8 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
   // The comment step of a `needsText` button, and what was typed for each such button.
   const [comment, setComment] = useState<PopupActionT | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // Sent, but the server kept another comment than the one typed: this is the button it was.
+  const [notSaved, setNotSaved] = useState<PopupActionT | null>(null);
   // Per-child notice: each child's answer so far, kept here so a tap shows at once.
   const [kids, setKids] = useState<PopupShowChildT[]>(show.children ?? []);
   const [kidBusy, setKidBusy] = useState<string | null>(null);
@@ -105,12 +115,22 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
   const foreground = useRef(AppState.currentState === "active" || AppState.currentState == null);
   const readLogged = useRef(false);
   const closed = useRef(false);
+  // A late answer must not act on a sheet that is gone.
+  const mounted = useRef(true);
+  const lastTap = useRef<Record<string, string>>({});
   const shake = useRef(new Animated.Value(0)).current;
 
   // An answer given before starts the box, but only under the same button.
   const textFor = (a: PopupActionT): string => drafts[a.id] ?? (show.choiceId === a.id ? show.answerText ?? "" : "");
   // Never auto-close over a comment being written, or one kept after Back.
   const holdAuto = !!comment || Object.values(drafts).some((d) => d.trim() !== "");
+
+  const draftsNow = useRef(drafts);
+  draftsNow.current = drafts;
+
+  useEffect(() => () => {
+    mounted.current = false;
+  }, []);
 
   // Seen once per showing.
   useEffect(() => {
@@ -191,11 +211,24 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
 
   const leaveComment = useCallback(() => {
     if (busy) return;
-    setComment(null);
+    setComment(stepBack({ comment, drafts }, busy).comment);
     setActError(null);
-  }, [busy]);
+  }, [busy, comment, drafts]);
+
+  const closeAsSent = useCallback(
+    (a: PopupActionT) => {
+      if (closed.current || !mounted.current) return;
+      closed.current = true;
+      onActed?.(a);
+    },
+    [onActed],
+  );
 
   const tryClose = useCallback(() => {
+    if (notSaved) {
+      closeAsSent(notSaved);
+      return;
+    }
     if (comment) {
       leaveComment();
       return;
@@ -205,26 +238,43 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
       return;
     }
     finish("button");
-  }, [comment, leaveComment, unmet, refuse, finish]);
+  }, [notSaved, closeAsSent, comment, leaveComment, unmet, refuse, finish]);
 
   const send = useCallback(
     async (a: PopupActionT, text?: string) => {
       if (!onAct || busy) return;
       setBusy(true);
       setActError(null);
-      const err = await onAct(a, readMs, text);
+      const settle = (result: SendResult, late: boolean) => {
+        if (closed.current || !mounted.current) return;
+        const typedNow = late && text !== undefined ? draftsNow.current[a.id] ?? text : undefined;
+        const next = afterSend({ result, sentText: text, typedNow, late, canChange: show.canChangeAnswer });
+        if (next === "close") closeAsSent(a);
+        else if (next === "notSaved") {
+          setHint(null);
+          setActError(null);
+          setComment(a);
+          setNotSaved(a);
+        }
+      };
+      const res = await withTimeLimit(onAct(a, readMs, text), (v) => settle(v, true));
       setBusy(false);
+      const err = res.done ? res.value.error : STR.errNetwork;
       if (err) {
         setHint(null);
         setActError(err);
-      } else closed.current = true;
+      } else if (res.done) settle(res.value, false);
     },
-    [onAct, busy, readMs],
+    [onAct, busy, readMs, show.canChangeAnswer, closeAsSent],
   );
 
   const act = useCallback(
     async (a: PopupActionT) => {
       if (reread && opensPage(a)) {
+        onOpenAgain?.(a);
+        return;
+      }
+      if (final && opensPage(a)) {
         onOpenAgain?.(a);
         return;
       }
@@ -240,7 +290,7 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
       }
       await send(a);
     },
-    [reread, onOpenAgain, readUnmet, refuse, send],
+    [reread, final, onOpenAgain, readUnmet, refuse, send],
   );
 
   const answerKid = useCallback(
@@ -252,17 +302,26 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
       if (!onAnswerChild || kidBusy || kid.choiceId === a.id) return;
       setKidBusy(kid.studentId);
       setActError(null);
-      const res = await onAnswerChild(kid.studentId, a);
+      lastTap.current[kid.studentId] = a.id;
+      const mark = () => setKids((all) => all.map((k) => (k.studentId === kid.studentId ? { ...k, choiceId: a.id } : k)));
+      const res = await withTimeLimit(onAnswerChild(kid.studentId, a), (late) => {
+        if (late.error || !mounted.current || lastTap.current[kid.studentId] !== a.id) return;
+        if (late.complete) closed.current = true;
+        setActError(null);
+        mark();
+      });
       setKidBusy(null);
-      if (res.error) {
+      const err = res.done ? res.value.error : STR.errNetwork;
+      if (err || !res.done) {
         setHint(null);
-        setActError(res.error);
+        setActError(err);
         return;
       }
-      if (res.complete) closed.current = true;
-      setKids(res.children ?? kids.map((k) => (k.studentId === kid.studentId ? { ...k, choiceId: a.id } : k)));
+      if (res.value.complete) closed.current = true;
+      if (res.value.children) setKids(res.value.children);
+      else mark();
     },
-    [readUnmet, refuse, onAnswerChild, kidBusy, kids],
+    [readUnmet, refuse, onAnswerChild, kidBusy],
   );
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -291,6 +350,7 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
   // Per-child: the CHOICE buttons live on each child's row; only the others stay at the bottom.
   const actions = perChild
     ? reread ? pages : show.actions.filter((a) => a.kind !== "CHOICE")
+    : final ? show.actions.filter(opensPage)
     : reread ? [...(show.canChangeAnswer ? choices : []), ...pages] : show.actions;
   // Opening a page is not an answer, so it is not shown as one.
   const chosen = show.actions.find((a) => a.id === show.choiceId && !opensPage(a));
@@ -300,7 +360,7 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
     <Modal visible transparent animationType="fade" onRequestClose={tryClose}>
       {/* The keyboard pushes the sheet up, as components/ui.tsx Screen does. */}
       <KeyboardAvoidingView
-        style={[styles.wrap, comment && { paddingTop: insets.top }]}
+        style={[styles.wrap, comment && { paddingTop: topInset }]}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         enabled={Platform.OS !== "web"}
       >
@@ -322,7 +382,7 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
                 {show.fromLabel ? <Text style={styles.metaText}>{show.fromLabel}</Text> : null}
                 {show.test ? <Text style={[styles.metaText, { color: colors.warning }]}>{STR.ppTestBadge}</Text> : null}
               </View>
-              <Text style={styles.title} numberOfLines={comment ? 2 : undefined}>{title}</Text>
+              <Text style={styles.title} numberOfLines={comment ? 1 : undefined}>{title}</Text>
             </View>
             {showX && !comment ? (
               <Pressable
@@ -363,7 +423,7 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
 
           <ScrollView
             ref={scrollRef}
-            style={styles.body}
+            style={[styles.body, comment && styles.bodyComment]}
             contentContainerStyle={styles.bodyInner}
             onLayout={(e: LayoutChangeEvent) => {
               layoutH.current = e.nativeEvent.layout.height;
@@ -377,8 +437,8 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
             scrollEventThrottle={32}
           >
             <Markdown source={body} />
-            {reread && chosen && !perChild ? <Text style={styles.chosen}>{STR.ppYourAnswer.replace("{a}", label(chosen))}</Text> : null}
-            {reread && show.answerText && !perChild ? (
+            {(reread || final) && chosen && !perChild ? <Text style={styles.chosen}>{STR.ppYourAnswer.replace("{a}", label(chosen))}</Text> : null}
+            {(reread || final) && show.answerText && !perChild ? (
               <Text style={styles.ownComment} selectable>
                 {STR.ppComment.replace("{t}", () => show.answerText ?? "")}
               </Text>
@@ -431,24 +491,37 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
             </View>
           ) : null}
 
-          <View style={styles.foot}>
+          <View style={[styles.foot, comment && styles.footComment]}>
             {comment ? (
               <>
-                <Field
-                  label={label(comment)}
-                  value={textFor(comment)}
-                  onChangeText={(t) => setDrafts((d) => ({ ...d, [comment.id]: t }))}
-                  placeholder={STR.ppCommentPlaceholder}
-                  multiline
-                  maxLength={1000}
-                  autoCapitalize="sentences"
-                  editable={!busy}
-                  error={actError ?? undefined}
-                  inputStyle={styles.commentInput}
-                />
+                {/* The box scrolls when space is short; the message and buttons below it never shrink. */}
+                <ScrollView style={styles.commentScroll} keyboardShouldPersistTaps="handled">
+                  <Field
+                    label={label(comment)}
+                    value={textFor(comment)}
+                    onChangeText={(t) => setDrafts((d) => ({ ...d, [comment.id]: t }))}
+                    placeholder={STR.ppCommentPlaceholder}
+                    multiline
+                    maxLength={1000}
+                    autoCapitalize="sentences"
+                    editable={!busy}
+                    inputStyle={styles.commentInput}
+                  />
+                </ScrollView>
+                {actError || notSaved ? (
+                  <View style={styles.commentError} accessibilityLiveRegion="polite">
+                    <Text style={styles.hintText}>{notSaved ? STR.ppCommentNotSaved : actError}</Text>
+                  </View>
+                ) : null}
                 <View style={styles.actRow}>
-                  <Button title={STR.ppCommentBack} variant="secondary" onPress={leaveComment} disabled={busy} style={styles.actBtn} />
-                  <Button title={STR.ppSend} loading={busy} onPress={() => void send(comment, textFor(comment))} style={styles.actBtn} />
+                  {notSaved ? (
+                    <Button title={STR.close} onPress={tryClose} style={styles.actBtn} />
+                  ) : (
+                    <>
+                      <Button title={STR.ppCommentBack} variant="secondary" onPress={leaveComment} disabled={busy} style={styles.actBtn} />
+                      <Button title={STR.ppSend} loading={busy} onPress={() => void send(comment, textFor(comment))} style={styles.actBtn} />
+                    </>
+                  )}
                 </View>
               </>
             ) : (
@@ -470,7 +543,7 @@ export function PopupSheet({ show, position, reread = false, onSeen, onRead, onC
                     ))}
                   </View>
                 ) : null}
-                {actions.length === 0 || reread || (perChild && !rules.mustAct && rules.closeButton) ? (
+                {actions.length === 0 || reread || final || (perChild && !rules.mustAct && rules.closeButton) ? (
                   <Button
                     title={scrollLeft ? STR.ppScrollDown : timeLeft ? STR.ppCloseIn.replace("{n}", bnNum(timeLeft)) : STR.close}
                     variant={actions.length > 0 ? "secondary" : "primary"}
@@ -543,9 +616,14 @@ const useStyles = makeStyles((colors) => ({
   bodyInner: { paddingHorizontal: space(4), paddingBottom: space(2) },
   chosen: { ...typeScale.body, color: colors.primary, marginTop: space(2) },
   ownComment: { ...typeScale.body, color: colors.textPrimary, marginTop: space(1) },
-  sheetComment: { maxHeight: "100%" },
-  // A fixed height: a long comment scrolls inside the box and does not push Send off screen.
-  commentInput: { minHeight: 96, height: 96 },
+  // Comment step with the keyboard open: the message and the box give way, never the buttons.
+  sheetComment: { maxHeight: "100%", flexShrink: 1, minHeight: 0 },
+  bodyComment: { flexShrink: 1000, minHeight: 0 },
+  footComment: { flexShrink: 1, minHeight: 0 },
+  commentScroll: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
+  // A fixed height: a long comment scrolls inside the box.
+  commentInput: { minHeight: 64, height: 64 },
+  commentError: { backgroundColor: colors.errorContainer, borderRadius: radius.sm, padding: space(2) },
   kids: { gap: space(3), marginTop: space(3) },
   kidsHint: { ...typeScale.caption, color: colors.textSecondary },
   kidRow: { gap: space(2), borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, padding: space(3) },
