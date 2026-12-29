@@ -38,7 +38,7 @@ import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { linkSalaryPostings, monthStart, salaryRemainder } from "./SalaryLinkService";
 import { SalaryRunLock } from "../models/SalaryRunLock";
 import { SalaryPostingLink } from "../models/SalaryPostingLink";
-import { requireFinanceStudent } from "./FinanceStudentService";
+import { requireFeeStudent, requireFinanceStudent } from "./FinanceStudentService";
 import { activeSupportFor } from "./FeeSupportService";
 import { feePlanOn } from "./StudentFeePlanService";
 import { providerShare } from "../feeSplit";
@@ -250,7 +250,7 @@ export async function recordPosting(
   if (saved) return saved;
   const doc = buildPostingDoc(input, actor);
   if (input.kind === "FEE_COLLECTION") {
-    await requireFinanceStudent(input.studentId);
+    await requireFeeStudent(input.studentId);
     await stampFee(doc, input.studentId!);
   }
   const runId = opts.salaryRunId || null;
