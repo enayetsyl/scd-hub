@@ -7,6 +7,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { useMutation, useQuery } from "urql";
 import { FINANCE_STUDENT_FEE_HEADS } from "@scd/shared";
 import { SET_STUDENT_FEE_PLAN, STUDENT_FEE_PLAN_PAGE_QUERY, STUDENT_FEE_PLAN_PENDING_QUERY } from "../../graphql/finance";
+import { FeesNotStartedList, FeesNotStartedSwitch } from "./FeesNotStarted";
 import { Screen, Card, Body, Muted, Button, Field, Row, Notice, Divider, Loader } from "../../components/ui";
 import { DateField } from "../../components/DateField";
 import { FinanceStudentSelect } from "../../components/selects";
@@ -78,7 +79,7 @@ function HeadSwitch({ name, on, onPress }: { name: string; on: boolean; onPress:
 }
 
 /** Everything about ONE student. Keyed by the student, so nothing carries over to another. */
-function StudentPlan({ studentId }: { studentId: string }): React.ReactElement {
+function StudentPlan({ studentId, onFeesStopped }: { studentId: string; onFeesStopped: () => void }): React.ReactElement {
   const { can, role } = useAuth();
   const toast = useToast();
   const { confirmAction } = useConfirm();
@@ -188,6 +189,8 @@ function StudentPlan({ studentId }: { studentId: string }): React.ReactElement {
         ) : null}
       </Card>
 
+      {can("finance_ledger:fee_plan") ? <FeesNotStartedSwitch studentId={studentId} onSwitchedOn={onFeesStopped} /> : null}
+
       <Card>
         <Body style={{ fontWeight: "700" }}>{STR.finFeePlanHistory}</Body>
         {historyQ.error ? (
@@ -217,12 +220,24 @@ function StudentPlan({ studentId }: { studentId: string }): React.ReactElement {
 
 export default function StudentFeePlanScreen(): React.ReactElement {
   const [studentId, setStudentId] = useState("");
+  // Bumped when the switch is turned on above, so the list below reads again.
+  const [listVersion, setListVersion] = useState(0);
   return (
     <Screen padded={false}>
       <ScrollView contentContainerStyle={{ padding: space(4) }} keyboardShouldPersistTaps="handled">
         <Muted style={{ marginBottom: space(2) }}>{STR.finFeePlanHint}</Muted>
         <FinanceStudentSelect label={STR.finStudent} value={studentId} onChange={setStudentId} />
-        {studentId ? <StudentPlan key={studentId} studentId={studentId} /> : null}
+        {studentId ? (
+          <StudentPlan
+            key={studentId}
+            studentId={studentId}
+            onFeesStopped={() => {
+              setStudentId("");
+              setListVersion((v) => v + 1);
+            }}
+          />
+        ) : null}
+        <FeesNotStartedList version={listVersion} />
       </ScrollView>
     </Screen>
   );

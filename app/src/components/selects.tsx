@@ -240,7 +240,7 @@ export function FinanceStudentSelect({
   value: string;
   onChange: (v: string) => void;
 }): React.ReactElement {
-  const [{ data, error }] = useQuery({ query: FINANCE_STUDENTS_QUERY, variables: {} });
+  const [{ data, error }] = useQuery({ query: FINANCE_STUDENTS_QUERY, variables: {}, requestPolicy: "cache-and-network" });
   const options = (data?.financeStudents ?? []).map((s) => ({
     label: [s.name, s.classNameBn, s.schoolId, s.active ? null : STR.finStudentInactive].filter(Boolean).join(" · "),
     value: s.id,

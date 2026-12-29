@@ -1081,6 +1081,38 @@ export const STUDENT_FEE_PLAN_PENDING_QUERY = gql<{ studentFeePlanPending: boole
   }
 `;
 
+// "Fees not started" (owner 29 Dec 2026).
+export interface FeesNotStartedStudentT {
+  id: string;
+  schoolId: string;
+  name: string;
+  classNameBn: string | null;
+  active: boolean;
+  since: string | null;
+  offPending: boolean;
+}
+
+export const FEES_NOT_STARTED_PAGE_QUERY = gql<
+  { financeFeesNotStartedPage: { total: number; rows: FeesNotStartedStudentT[] } },
+  { page?: number | null; pageSize?: number | null }
+>`
+  query FinanceFeesNotStartedPage($page: Int, $pageSize: Int) {
+    financeFeesNotStartedPage(page: $page, pageSize: $pageSize) { total rows { id schoolId name classNameBn active since offPending } }
+  }
+`;
+
+export const FEES_NOT_STARTED_PENDING_QUERY = gql<{ studentFeesNotStartedPending: boolean }, { studentId: string }>`
+  query StudentFeesNotStartedPending($studentId: String!) {
+    studentFeesNotStartedPending(studentId: $studentId)
+  }
+`;
+
+export const SET_FEES_NOT_STARTED = gql<{ setStudentFeesNotStarted: boolean }, { studentId: string; on: boolean }>`
+  mutation SetStudentFeesNotStarted($studentId: String!, $on: Boolean!) {
+    setStudentFeesNotStarted(studentId: $studentId, on: $on)
+  }
+`;
+
 const FEE_PLAN_FIELDS = `id studentId heads { head active amount } effectiveDate approvedAt`;
 
 export const STUDENT_FEE_PLAN_PAGE_QUERY = gql<
