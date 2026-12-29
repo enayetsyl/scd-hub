@@ -310,6 +310,7 @@ describe("the realistic term in an in-memory world", () => {
     expect(someNotes.length).toBeGreaterThan(0);
     for (const n of someNotes) {
       const d = new Date(n.date as Date);
+      expect(d.toISOString()).toMatch(/T00:00:00\.000Z$/); // as the app stores it
       const p = new Date(n.publishedAt as Date);
       expect([p.getFullYear(), p.getMonth(), p.getDate()]).toEqual([d.getFullYear(), d.getMonth(), d.getDate()]);
       expect(p.getHours()).toBeGreaterThanOrEqual(13);

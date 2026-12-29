@@ -263,9 +263,10 @@ describe("scenario 0 + remove + re-run", () => {
     expect(notes.length).toBe(c.notes);
     expect(notes.length).toBeGreaterThan(0);
     expect(notes.some((n) => String(n.groupId) === level6Section)).toBe(false);
-    expect(notes.some((n) => (n.date as Date).getTime() === new Date(2026, 9, 11).getTime())).toBe(false);
+    expect(notes.some((n) => (n.date as Date).getTime() === new Date("2026-10-11").getTime())).toBe(false);
     for (const n of notes) {
       const d = n.date as Date;
+      expect(d.toISOString()).toMatch(/T00:00:00\.000Z$/); // as the app stores it
       expect((n.publishedAt as Date).getFullYear()).toBe(d.getFullYear());
       expect((n.publishedAt as Date).getDate()).toBe(d.getDate());
       expect((n.publishedAt as Date).getHours()).toBe(13);

@@ -147,9 +147,9 @@ export async function lessonsDay(sim: Sim, dayKey: string): Promise<void> {
         sim.bump("notesSkipped");
         continue;
       }
-       const note = await sim.safe("note", () =>
-         publishClassNote({ slotId: slot.slotId, date: new Date(day.getFullYear(), day.getMonth(), day.getDate()), taughtSummaryBn: `ফেক ক্লাস নোট — ${slot.subject}`, actorId: slot.teacherId, canManage: true }),
-       );
+      const note = await sim.safe("note", () =>
+        publishClassNote({ slotId: slot.slotId, date: new Date(dayKey), taughtSummaryBn: `ফেক ক্লাস নোট — ${slot.subject}`, actorId: slot.teacherId, canManage: true }),
+      );
       if (!note) continue;
       sim.bump("notes");
       // the note reads as made on the fake day: ~6 h after the period for a diligent teacher, later for the others (T2 4 pm, T3 6 pm)

@@ -5,7 +5,7 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 
 ## Unreleased
 
-- 2026-12-29 | Fix | Class note publishing: ensure one class note per period and day by finding existing notes in the same school day using dayBounds, preventing duplicate notes when publishing at different times on the same school day.
+- 2026-12-29 | Fix | Class notes: one note per period and school day; publishing again updates it even when it was saved at another time of that day.
 - 2026-12-29 | Fix | Academic loop 2027, three findings from the dev test: (1) the weekly assignment pages open on the hand-in Sunday, not the Thursday; the server also finds a week by any day from delivery to hand-in, so a hand-in day moved by a holiday works, and a teacher on a week with no assignment reads "no assignment" instead of a refusal; (2) with the 2027 switch on, "এই পাঠের বাড়ির কাজ তৈরি করুন" opens the homework declare form with the class, subject and date filled (switch off: the sheet screen, unchanged); (3) "View as" a guardian opens on আজ, not on the data assistant.
 - 2026-12-29 | Fix | My messages: a pop-up read again keeps its page and link buttons (before, the link was gone after the first press), and opening a page is no longer shown as "your answer".
 - 2026-12-28 | Feature | Routine versions, server part: draft, publish and keep numbered versions of the routine, with a frozen copy of each, its changes against the one before, and each teacher's own slots. No screen yet.
