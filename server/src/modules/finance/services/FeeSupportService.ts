@@ -31,7 +31,7 @@ import {
   type AllocationLike,
 } from "../feeSplit";
 import { FinanceError, type FinanceActor } from "./FinanceLedgerService";
-import { requireFinanceStudent } from "./FinanceStudentService";
+import { requireFeeStudent, requireFinanceStudent } from "./FinanceStudentService";
 import { renderTemplate } from "../../templates/services/MessageTemplateService";
 import { emitFinanceFeeDue } from "../../notifications/services/emitters";
 import { writeAudit } from "../../platform/services/AuditService";
@@ -101,7 +101,8 @@ export async function assertValidAllocation(input: SetAllocationInput): Promise<
   if (input.status === "ENDED" && input.endDate) {
     throw new FinanceError("সহায়তা ‘সমাপ্ত’ করলে শেষ তারিখ দেবেন না — কার্যকর তারিখ থেকেই বন্ধ হয়");
   }
-  await requireFinanceStudent(input.studentId);
+  // Ending a support asks for no money, so it stays possible.
+  await (input.status === "ENDED" ? requireFinanceStudent : requireFeeStudent)(input.studentId);
   if (!Types.ObjectId.isValid(input.providerId)) throw new FinanceError("প্রদানকারী পাওয়া যায়নি");
   const provider = await FeeProvider.findById(input.providerId).lean();
   if (!provider) throw new FinanceError("প্রদানকারী পাওয়া যায়নি");
@@ -359,7 +360,7 @@ export async function chaseFeeDue(
   asOf: Date = new Date(),
 ): Promise<FeeDueChaseOutcome | null> {
   if (!feeReminderOn()) throw new FinanceError("অভিভাবককে ফি রিমাইন্ডার পাঠানো এখন বন্ধ আছে");
-  await requireFinanceStudent(studentId);
+  await requireFeeStudent(studentId);
   const student = await Student.findById(studentId).lean<{ _id: Types.ObjectId; name: string; nameBn?: string; phone?: string }>();
   if (!student) throw new FinanceError("শিক্ষার্থী পাওয়া যায়নি");
 

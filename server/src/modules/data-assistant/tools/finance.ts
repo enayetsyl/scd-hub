@@ -10,6 +10,7 @@
 import { z } from "zod";
 import { monthlyReport, yearOverview, financeTrends } from "../../finance/services/FinanceRollupService";
 import { dailySnapshot, monthToDate, studentFeeHistory } from "../../finance/services/FinanceSnapshotService";
+import { Student } from "../../foundation/models/Student";
 import { assertRule, gateOf } from "../gates";
 import { ToolInvalid, type ToolDef } from "../types";
 import { cap, checkDay, currentYearIdOrThrow, DATE_KEY, MONTH_KEY, OBJECT_ID } from "./common";
@@ -118,7 +119,9 @@ export const feeDues: ToolDef = {
     return {
       data: {
         student_id: args.student_id,
-        note: DUE_UNKNOWN,
+        note: (await Student.exists({ _id: args.student_id, feesNotStarted: true }))
+          ? "ফি এখনো শুরু হয়নি — এই শিক্ষার্থীর কোনো বকেয়া নেই। Fees have not started for this student: nothing is due."
+          : DUE_UNKNOWN,
         last_payments: history.rows.map((p) => ({ date: p.date, amount: p.amount, mode: p.mode, heads: (p.feeLines ?? []).map((l) => ({ head: l.head, amount: l.amount })), reversal: !!p.reversesPostingId })),
       },
       rowCount: history.rows.length,

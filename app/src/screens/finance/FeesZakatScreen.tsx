@@ -247,7 +247,7 @@ export default function FeesZakatScreen(): React.ReactElement {
         {/* Student fee history */}
         <Card>
           <Body style={{ fontWeight: "700" }}>{STR.finFeeHistory}</Body>
-          <FinanceStudentSelect label={STR.finStudent} value={historyStudentId} onChange={setHistoryStudentId} />
+          <FinanceStudentSelect label={STR.finStudent} value={historyStudentId} onChange={setHistoryStudentId} includeFeesNotStarted />
           {historyQ.fetching ? (
             <Loader label={STR.loading} />
           ) : historyQ.error ? (

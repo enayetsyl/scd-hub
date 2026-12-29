@@ -85,6 +85,7 @@ jest.mock("../modules/finance/services/BankStatementService", () => ({
 // The student-id check is covered on a real Mongo in financeEntryFixes.test.ts; "s1" is a stand-in here.
 jest.mock("../modules/finance/services/FinanceStudentService", () => ({
   requireFinanceStudent: jest.fn().mockResolvedValue(undefined),
+  requireFeeStudent: jest.fn().mockResolvedValue(undefined),
 }));
 // Fee support on the entry's date is covered on a real Mongo in studentFeePlan.test.ts.
 jest.mock("../modules/finance/services/FeeSupportService", () => ({
