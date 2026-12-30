@@ -44,8 +44,9 @@ function makeModel(store: Row[], prefix: string) {
     },
     find: (q: Record<string, unknown> = {}) => {
       const hits = store.filter((r) => matches(r, q));
-      const p = Promise.resolve(hits) as Promise<Row[]> & { sort: () => Promise<Row[]> };
+      const p = Promise.resolve(hits) as Promise<Row[]> & { sort: () => Promise<Row[]>; select: () => { lean: () => Promise<Row[]> } };
       p.sort = () => Promise.resolve(hits);
+      p.select = () => ({ lean: () => Promise.resolve(hits) });
       return p;
     },
     findOne: (q: Record<string, unknown> = {}) => Promise.resolve(store.find((r) => matches(r, q)) ?? null),

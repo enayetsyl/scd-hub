@@ -78,8 +78,9 @@ export async function membershipTimeline(studentIds: string[], track?: GroupTrac
     if (groupId) (ever.get(studentId) ?? ever.set(studentId, new Set()).get(studentId)!).add(groupId);
   };
   for (const m of current) {
-    // A row with no track (a mocked model, or data from before the track backfill) takes the filter's.
-    const t = m.track ?? track ?? "";
+    // A row with no track (data from before the track backfill) takes the filter's, else stays
+    // on its own key so it cannot hide the child's other group.
+    const t = m.track ?? track ?? `group:${String(m.groupId)}`;
     now.set(key(String(m.studentId), t), String(m.groupId));
     seen(String(m.studentId), t, String(m.groupId));
   }

@@ -283,7 +283,7 @@ async function groupHistoryOf(studentId: string): Promise<{ all: ISubjectGroup[]
     on: (date) =>
       timeline.allOn(studentId, localDayKey(date)).flatMap((m) => {
         const g = byId.get(m.groupId);
-        return g && (m.past || g.active) ? [g] : [];
+        return g && (m.past || g.active !== false) ? [g] : [];
       }),
   };
 }
