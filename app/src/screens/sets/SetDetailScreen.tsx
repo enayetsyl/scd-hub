@@ -34,6 +34,8 @@ import { useConfirm } from "../../state/ConfirmContext";
 import { useToast } from "../../state/ToastContext";
 import { openPdf, PDF_SUPPORTED } from "../../lib/pdf";
 import { parsePayload, prettyCode, type QuestionPayload } from "../../lib/question";
+import { passagePlace } from "@scd/shared";
+import { PassageBlock } from "../../components/PassageBlock";
 import { AnswerCarrier } from "../../components/QuestionAnswer";
 import { space, useColors } from "../../theme";
 
@@ -130,6 +132,7 @@ export default function SetDetailScreen({ route, navigation }: Props): React.Rea
   }
 
   const assembled = s.status === "assembled";
+  const noPassage = s.basketItems.flatMap((it, i) => (it.passageProblem === "MISSING" ? [bnNum(i + 1)] : []));
 
   return (
     <Screen scroll>
@@ -165,6 +168,13 @@ export default function SetDetailScreen({ route, navigation }: Props): React.Rea
         {s.durationMinutes != null ? <Row label={STR.durationMinutes} value={bnNum(s.durationMinutes)} /> : null}
         {s.dueDate ? <Row label={STR.dueDate} value={s.dueDate.slice(0, 10)} /> : null}
       </Card>
+
+      {noPassage.length > 0 ? (
+        <Notice
+          tone="danger"
+          message={STR.setPassageMissing.replace("{n}", bnNum(noPassage.length)).replace("{list}", noPassage.join(", "))}
+        />
+      ) : null}
 
       {assembled ? (
         PDF_SUPPORTED ? (
@@ -209,16 +219,18 @@ export default function SetDetailScreen({ route, navigation }: Props): React.Rea
         {STR.questionsWord} ({bnNum(s.basketItems.length)})
       </Muted>
       {s.basketItems.map((item, i) => (
-        <QuestionCard
-          key={item.artifactId}
-          num={i + 1}
-          marks={item.marks}
-          qid={item.qid}
-          payload={parsePayload(item.payloadJson)}
-          removable={!assembled}
-          removing={busyId === item.artifactId}
-          onRemove={() => void onRemove(item.artifactId)}
-        />
+        <React.Fragment key={item.artifactId}>
+          <PassageBlock title={item.passageTitle} text={item.passageText} problem={item.passageProblem} place={passagePlace(s.basketItems, i)} />
+          <QuestionCard
+            num={i + 1}
+            marks={item.marks}
+            qid={item.qid}
+            payload={parsePayload(item.payloadJson)}
+            removable={!assembled}
+            removing={busyId === item.artifactId}
+            onRemove={() => void onRemove(item.artifactId)}
+          />
+        </React.Fragment>
       ))}
     </Screen>
   );

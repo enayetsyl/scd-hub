@@ -71,6 +71,18 @@ jest.mock("../modules/corpus/models/CorpusEvent", () => ({
 const mockSetCreate = jest.fn();
 const mockSetFindById = jest.fn();
 const mockSetFindByIdLean = jest.fn();
+/**
+ * The atomic append. It writes to the doc `findById` last handed out, and only if the filter
+ * still matches it (same set, still a draft, question not already there) — else null, as Mongo does.
+ */
+const mockSetFindOneAndUpdate = jest.fn(async (filter: Record<string, any>, update: Record<string, any>) => {
+  const doc = await mockSetFindById.mock.results[mockSetFindById.mock.results.length - 1]?.value;
+  const taken = filter["basketItems.artifactId"].$ne.toString();
+  if (!doc || filter._id !== doc._id || doc.status !== filter.status) return null;
+  if (doc.basketItems.some((i: { artifactId: unknown }) => String(i.artifactId) === taken)) return null;
+  doc.basketItems.push(update.$push.basketItems);
+  return doc;
+});
 
 jest.mock("../modules/assessment/models/AssessmentSet", () => ({
   AssessmentSet: {
@@ -79,6 +91,7 @@ jest.mock("../modules/assessment/models/AssessmentSet", () => ({
       // returns a Mongoose doc-like with .lean() and .save()
       return mockSetFindById(id);
     },
+    findOneAndUpdate: (f: any, u: any) => mockSetFindOneAndUpdate(f, u),
     find: jest.fn().mockReturnValue({ sort: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }) }),
   },
 }));
@@ -545,7 +558,7 @@ describe("J3.1 — basket accumulation (addQuestionToSet)", () => {
     expect(setDoc.basketItems).toHaveLength(1);
     expect(setDoc.basketItems[0].qid).toBe("QP-BAN-C5-U13-Q01");
     expect(setDoc.basketItems[0].marks).toBe(1);
-    expect(setDoc.save).toHaveBeenCalled();
+    expect(mockSetFindOneAndUpdate).toHaveBeenCalledTimes(1);
     expect(mockEventCreate).toHaveBeenCalledTimes(1);
     const event = mockEventCreate.mock.calls[0][0] as Record<string, unknown>;
     expect(event.eventKind).toBe("questions_selected");
@@ -563,6 +576,7 @@ describe("J3.1 — basket accumulation (addQuestionToSet)", () => {
     // save is NOT called when duplicate (basket unchanged)
     expect(setDoc.basketItems).toHaveLength(1);
     expect(setDoc.save).not.toHaveBeenCalled();
+    expect(mockSetFindOneAndUpdate).not.toHaveBeenCalled();
   });
 
   test("throws when set is already assembled", async () => {
@@ -1237,13 +1251,16 @@ describe("QR-3 — only a published question may enter a set (Q3.4)", () => {
   test.each(["draft", "reviewed"])(
     "addQuestionToSet refuses a '%s' question, writes nothing, emits no corpus event",
     async (status) => {
-      mockSetFindById.mockResolvedValue(setDoc());
+      const doc = setDoc();
+      mockSetFindById.mockResolvedValue(doc);
       mockArtifactFindById.mockResolvedValue(unpublished(status));
 
       await expect(
         addQuestionToSet(SET_ID.toString(), UNPUBLISHED_ID.toString(), ACTOR_ID.toString()),
       ).rejects.toThrow(/প্রকাশিত/);
 
+      expect(doc.save).not.toHaveBeenCalled();
+      expect(mockSetFindOneAndUpdate).not.toHaveBeenCalled();
       expect(mockEventCreate).not.toHaveBeenCalled();
     },
   );
@@ -1256,7 +1273,8 @@ describe("QR-3 — only a published question may enter a set (Q3.4)", () => {
     const res = await addQuestionToSet(SET_ID.toString(), UNPUBLISHED_ID.toString(), ACTOR_ID.toString());
 
     expect(res.itemCount).toBe(1);
-    expect(doc.save).toHaveBeenCalled();
+    expect(doc.basketItems).toHaveLength(1);
+    expect(mockSetFindOneAndUpdate).toHaveBeenCalledTimes(1);
   });
 
   /**
@@ -1285,6 +1303,7 @@ describe("QR-3 — only a published question may enter a set (Q3.4)", () => {
     // Nothing written, and NOT the unpublished message — the reason a teacher reads must
     // say the question was withdrawn, not that it was never published.
     expect(doc.save).not.toHaveBeenCalled();
+    expect(mockSetFindOneAndUpdate).not.toHaveBeenCalled();
     expect(mockEventCreate).not.toHaveBeenCalled();
   });
 
