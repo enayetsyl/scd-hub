@@ -77,7 +77,9 @@ jest.mock("../modules/routine/models/SubjectGroup", () => ({
 
 const mockMembershipFind = jest.fn();
 jest.mock("../modules/routine/models/SubjectGroupMembership", () => ({
-  SubjectGroupMembership: { find: (q: unknown) => ({ lean: () => mockMembershipFind(q) }) },
+  SubjectGroupMembership: {
+    find: (q: unknown) => ({ lean: () => mockMembershipFind(q), select: () => ({ lean: () => mockMembershipFind(q) }) }),
+  },
 }));
 
 const mockHolidayFindOne = jest.fn();

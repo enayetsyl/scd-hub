@@ -36,9 +36,8 @@ import { Class } from "../../foundation/models/Class";
 import { StaffProfile } from "../../foundation/models/StaffProfile";
 import { AcademicYear } from "../../foundation/models/AcademicYear";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
-import { SubjectGroupMembership } from "../../routine/models/SubjectGroupMembership";
+import { groupIdsWithPastMembers, groupRosters, membershipTimeline } from "../../routine/services/GroupMembershipService";
 import {
-  quranGroupByStudent,
   isLegacyAttendanceDate,
   isNurseryKg,
   unitKey,
@@ -278,8 +277,10 @@ async function lastMarked(byGroup: boolean | "staff"): Promise<string | null> {
 /** The units (and their rosters) a student axis covers. */
 async function resolveStudentUnits(
   axis: StudentRankAxis,
+  fromKey: string,
+  toKey: string,
   axisValue?: string,
-): Promise<{ byGroup: boolean; units: { id: string; label: string }[] }> {
+): Promise<{ byGroup: boolean; units: { id: string; label: string; track?: string }[] }> {
   if (axis === "school" || axis === "class" || axis === "section") {
     const filter: Record<string, unknown> = {};
     if (axis === "section") filter._id = axisValue;
@@ -310,14 +311,16 @@ async function resolveStudentUnits(
       }),
     };
   }
-  const filter: Record<string, unknown> = { active: true };
+  // YC-8: a group retired after a move still owns the days of its members' earlier periods.
+  const pastGroupIds = await groupIdsWithPastMembers(fromKey, toKey);
+  const filter: Record<string, unknown> = { $or: [{ active: true }, { _id: { $in: pastGroupIds } }] };
   if (axis === "group") filter._id = axisValue;
   if (axis === "track") filter.track = axisValue;
   if (axis === "level") filter.level = axisValue;
   const groups = await SubjectGroup.find(filter).select("nameBn code track level").lean();
   return {
     byGroup: true,
-    units: groups.map((g) => ({ id: g._id.toString(), label: g.nameBn ?? g.code })),
+    units: groups.map((g) => ({ id: g._id.toString(), label: g.nameBn ?? g.code, track: g.track })),
   };
 }
 
@@ -338,8 +341,8 @@ async function resolveStudentUnits(
  * Display stays class → section throughout: the group is a record-keeping unit,
  * never a display axis (prd-attendance-firstclass §3).
  *
- * One pass, no per-date queries: memberships and class levels are date-independent,
- * and only the legacy/cutover branch varies per date.
+ * One pass, no per-date queries: the membership history and class levels are loaded once;
+ * the Quran group (YC-8) and the legacy/cutover branch are resolved per date.
  */
 async function rankStudentsByUnit(
   fromKey: string,
@@ -391,9 +394,9 @@ async function rankStudentsByUnit(
     for (const sid of d.absentStudentIds ?? []) e.absent.add(sid.toString());
   }
 
-  // The date-independent inputs to unit resolution (the class comes from each span).
+  // The inputs to unit resolution (the class comes from each span, the group from the date).
   const studentIds = students.map((s) => s._id.toString());
-  const quranGroup = await quranGroupByStudent(studentIds);
+  const timeline = await membershipTimeline(studentIds, "quran");
   const classIds = [...new Set(spans.map((s) => s.classId))];
   const classes = await Class.find({ _id: { $in: classIds } }).select("nameBn level").lean();
   const levelOf = new Map(classes.map((c) => [c._id.toString(), c.level]));
@@ -412,8 +415,6 @@ async function rankStudentsByUnit(
   const rows = students.flatMap((s) => {
     const id = s._id.toString();
     const mine = spansOf.get(id) ?? [];
-    const group = quranGroup.get(id);
-    const groupKey = group ? unitKey({ unitType: "subjectgroup", unitId: group }) : null;
 
     let held = 0;
     let absent = 0;
@@ -424,8 +425,11 @@ async function rankStudentsByUnit(
       const level = levelOf.get(sp.classId) ?? 0;
       const sectionKey = unitKey({ unitType: "section", unitId: sp.sectionId });
       // The D-#292 legacy shape: before the cutover EVERYONE was section-captured.
+      const group = timeline.on(id, "quran", date)?.groupId; // YC-8: the group of that day
       const myUnit =
-        isLegacyAttendanceDate(date) || isNurseryKg(level) || !groupKey ? sectionKey : groupKey;
+        isLegacyAttendanceDate(date) || isNurseryKg(level) || !group
+          ? sectionKey
+          : unitKey({ unitType: "subjectgroup", unitId: group });
       if (!e.units.has(myUnit)) continue; // their unit did not mark that day
       held += 1;
       measuredUnits.add(myUnit);
@@ -502,9 +506,9 @@ async function rankStudentsByUnitLive(
     for (const sid of d.absentStudentIds ?? []) e.absent.add(sid.toString());
   }
 
-  // The two date-independent inputs to unit resolution.
+  // The two inputs to unit resolution.
   const studentIds = students.map((s) => s._id.toString());
-  const quranGroup = await quranGroupByStudent(studentIds);
+  const timeline = await membershipTimeline(studentIds, "quran");
   const classIds = [...new Set(students.map((s) => s.classId.toString()))];
   const classes = await Class.find({ _id: { $in: classIds } }).select("nameBn level").lean();
   const levelOf = new Map(classes.map((c) => [c._id.toString(), c.level]));
@@ -524,8 +528,6 @@ async function rankStudentsByUnitLive(
     const id = s._id.toString();
     const sectionId = s.sectionId.toString();
     const level = levelOf.get(s.classId.toString()) ?? 0;
-    const group = quranGroup.get(id);
-    const groupKey = group ? unitKey({ unitType: "subjectgroup", unitId: group }) : null;
     const sectionKey = unitKey({ unitType: "section", unitId: sectionId });
 
     let held = 0;
@@ -533,8 +535,11 @@ async function rankStudentsByUnitLive(
     for (const date of dates) {
       const e = byDate.get(date)!;
       // The D-#292 legacy shape: before the cutover EVERYONE was section-captured.
+      const group = timeline.on(id, "quran", date)?.groupId; // YC-8: the group of that day
       const myUnit =
-        isLegacyAttendanceDate(date) || isNurseryKg(level) || !groupKey ? sectionKey : groupKey;
+        isLegacyAttendanceDate(date) || isNurseryKg(level) || !group
+          ? sectionKey
+          : unitKey({ unitType: "subjectgroup", unitId: group });
       if (!e.units.has(myUnit)) continue; // their unit did not mark that day
       held += 1;
       measuredUnits.add(myUnit);
@@ -601,7 +606,7 @@ async function rankStudentsRanked(input: {
   if (input.axis === "school" || input.axis === "class" || input.axis === "section") {
     return rankStudentsByUnit(fromKey, toKey, input.axis, input.axisValue);
   }
-  const { byGroup, units } = await resolveStudentUnits(input.axis, input.axisValue);
+  const { byGroup, units } = await resolveStudentUnits(input.axis, fromKey, toKey, input.axisValue);
   const unitIds = units.map((u) => u.id);
   const labelOf = new Map(units.map((u) => [u.id, u.label]));
   if (unitIds.length === 0)
@@ -611,28 +616,34 @@ async function rankStudentsRanked(input: {
     dateKey: { $gte: fromKey, $lte: toKey },
     ...(byGroup ? { subjectGroupId: { $in: unitIds } } : { sectionId: { $in: unitIds } }),
   })
-    .select("sectionId subjectGroupId absentStudentIds")
+    .select("sectionId subjectGroupId dateKey absentStudentIds")
     .lean();
 
-  // heldDays per unit + absence tally per student.
-  const held = new Map<string, number>();
-  const absences = new Map<string, number>();
+  // The days each unit held.
+  const held = new Map<string, Array<{ dateKey: string; absent: Set<string> }>>();
   for (const d of days) {
     const unitId = (byGroup ? d.subjectGroupId : d.sectionId)?.toString();
     if (!unitId) continue;
-    held.set(unitId, (held.get(unitId) ?? 0) + 1);
-    for (const sid of d.absentStudentIds ?? []) {
-      const k = sid.toString();
-      absences.set(k, (absences.get(k) ?? 0) + 1);
-    }
+    const list = held.get(unitId) ?? held.set(unitId, []).get(unitId)!;
+    list.push({ dateKey: d.dateKey, absent: new Set((d.absentStudentIds ?? []).map(String)) });
   }
   // Only units that actually held a day can rank anyone.
   const measured = [...held.keys()];
   if (measured.length === 0)
     return { fromKey, toKey, rows: [], unitCount: 0, lastMarkedKey: await lastMarked(byGroup) };
 
-  // Roster per measured unit → student's unit membership.
-  const unitOfStudent = new Map<string, string>();
+  // Each student's own held / absent days + the unit of their latest one.
+  const tally = new Map<string, { held: number; absent: number; unitId: string; lastKey: string }>();
+  const count = (studentId: string, unitId: string, day: { dateKey: string; absent: Set<string> }) => {
+    const t = tally.get(studentId) ?? { held: 0, absent: 0, unitId, lastKey: "" };
+    t.held += 1;
+    if (day.absent.has(studentId)) t.absent += 1;
+    if (day.dateKey >= t.lastKey) {
+      t.lastKey = day.dateKey;
+      t.unitId = unitId;
+    }
+    tally.set(studentId, t);
+  };
   let students: {
     _id: { toString(): string };
     name: string;
@@ -640,11 +651,19 @@ async function rankStudentsRanked(input: {
     classId?: { toString(): string };
   }[] = [];
   if (byGroup) {
-    const memberships = await SubjectGroupMembership.find({ groupId: { $in: measured } })
-      .select("groupId studentId")
-      .lean();
-    for (const m of memberships) unitOfStudent.set(m.studentId.toString(), m.groupId.toString());
-    students = await Student.find({ _id: { $in: [...unitOfStudent.keys()] }, active: true })
+    // YC-8: a day counts for the children who were in the group ON that day.
+    const rosters = await groupRosters(measured);
+    const candidates = [...new Set(measured.flatMap((g) => rosters.within(g, fromKey, toKey)))];
+    const timeline = await membershipTimeline(candidates);
+    const trackOf = new Map(units.map((u) => [u.id, u.track ?? ""]));
+    for (const unitId of measured) {
+      for (const day of held.get(unitId)!) {
+        for (const sid of candidates) {
+          if (timeline.on(sid, trackOf.get(unitId)!, day.dateKey)?.groupId === unitId) count(sid, unitId, day);
+        }
+      }
+    }
+    students = await Student.find({ _id: { $in: [...tally.keys()] }, active: true })
       .select("name nameBn classId")
       .lean();
   } else {
@@ -652,7 +671,8 @@ async function rankStudentsRanked(input: {
       .select("name nameBn sectionId classId")
       .lean();
     for (const s of students as unknown as { _id: { toString(): string }; sectionId: { toString(): string } }[]) {
-      unitOfStudent.set(s._id.toString(), s.sectionId.toString());
+      const unitId = s.sectionId.toString();
+      for (const day of held.get(unitId) ?? []) count(s._id.toString(), unitId, day);
     }
   }
 
@@ -662,10 +682,9 @@ async function rankStudentsRanked(input: {
 
   const rows = students.flatMap((s) => {
     const id = s._id.toString();
-    const unitId = unitOfStudent.get(id);
-    const h = unitId ? held.get(unitId) ?? 0 : 0;
-    if (!unitId || h === 0) return []; // unit held no day in the window — nothing to rank on
-    const a = absences.get(id) ?? 0;
+    const t = tally.get(id);
+    if (!t) return []; // their unit held no day in the window — nothing to rank on
+    const { held: h, absent: a, unitId } = t;
     const cls = classOf.get(id);
     return [{
       id,
@@ -765,8 +784,8 @@ export interface GroupRankBlock {
   nameBn: string;
   level: string;
   gender: string;
-  /** Active members on the roster — NOT the number of ranked rows. The two differ
-   *  whenever the group held no day in the window, and the gap is worth seeing. */
+  /** Active students who were members at some point in the window — NOT the number of ranked
+   *  rows. The two differ whenever the group held no day, and the gap is worth seeing. */
   memberCount: number;
   /** Days THIS group marked in the window. Its own denominator; groups in the same
    *  breakdown routinely differ (Hifz 1 started marking a month after Ammapara). */
@@ -806,9 +825,9 @@ type BreakdownStudent = {
  * group: a per-group fan-out is the exact pattern D-#476 removed from the guardian
  * screen, and with 8 Quran groups it would mean ~40 round trips per screen open.
  *
- * A student belongs to at most one group per track (the unique `(studentId, track)`
- * index behind D-#48), so absences can be tallied per STUDENT without ambiguity about
- * which group's day the absence belongs to.
+ * A student belongs to at most one group per track on any ONE date (D-#48), but may move
+ * during the window (YC-8): each group counts only the days the child was its member, so a
+ * mover appears in both cards with their own days in each.
  */
 export async function rankStudentsByGroupBreakdown(input: {
   window: RankWindow;
@@ -831,7 +850,8 @@ export async function rankStudentsByGroupBreakdown(input: {
   // Ordered in JS, not Mongo: `level` is a free string ("Qaida", "Hifz 1", "Book 2"),
   // so a Mongo sort on it is alphabetical too — this just keeps the ordering visible
   // next to the code that depends on it.
-  const groups = (await SubjectGroup.find({ track: input.track, active: true })
+  const pastGroupIds = await groupIdsWithPastMembers(fromKey, toKey);
+  const groups = (await SubjectGroup.find({ track: input.track, $or: [{ active: true }, { _id: { $in: pastGroupIds } }] })
     .select("nameBn code level gender")
     .lean()).sort(
       (a, b) => String(a.level).localeCompare(String(b.level)) || String(a.gender).localeCompare(String(b.gender)),
@@ -843,73 +863,58 @@ export async function rankStudentsByGroupBreakdown(input: {
     dateKey: { $gte: fromKey, $lte: toKey },
     subjectGroupId: { $in: groupIds },
   })
-    .select("subjectGroupId absentStudentIds")
+    .select("subjectGroupId dateKey absentStudentIds")
     .lean();
 
-  // heldDays PER GROUP (each keeps its own denominator) + absences per student.
-  const held = new Map<string, number>();
-  const absences = new Map<string, number>();
+  // Days PER GROUP — each keeps its own denominator.
+  const held = new Map<string, Array<{ dateKey: string; absent: Set<string> }>>();
   for (const d of days) {
     const gid = d.subjectGroupId?.toString();
     if (!gid) continue;
-    held.set(gid, (held.get(gid) ?? 0) + 1);
-    for (const sid of d.absentStudentIds ?? []) {
-      const k = sid.toString();
-      absences.set(k, (absences.get(k) ?? 0) + 1);
-    }
+    const list = held.get(gid) ?? held.set(gid, []).get(gid)!;
+    list.push({ dateKey: d.dateKey, absent: new Set((d.absentStudentIds ?? []).map(String)) });
   }
 
-  const memberships = await SubjectGroupMembership.find({ groupId: { $in: groupIds } })
-    .select("groupId studentId")
-    .lean();
-  const groupOfStudent = new Map<string, string>();
-  for (const m of memberships) groupOfStudent.set(m.studentId.toString(), m.groupId.toString());
-
-  const students = (await Student.find({
-    _id: { $in: [...groupOfStudent.keys()] },
-    active: true,
-  })
-    .select("name nameBn classId")
-    .lean()) as unknown as BreakdownStudent[];
+  const rosters = await groupRosters(groupIds);
+  const memberIds = [...new Set(groupIds.flatMap((g) => rosters.within(g, fromKey, toKey)))];
+  const [students, timeline] = await Promise.all([
+    Student.find({ _id: { $in: memberIds }, active: true })
+      .select("name nameBn classId")
+      .lean() as unknown as Promise<BreakdownStudent[]>,
+    membershipTimeline(memberIds, input.track),
+  ]);
   const classOf = await classLabelByStudent(students);
-
-  const membersByGroup = new Map<string, BreakdownStudent[]>();
-  for (const s of students) {
-    const gid = groupOfStudent.get(s._id.toString());
-    if (!gid) continue;
-    const arr = membersByGroup.get(gid);
-    if (arr) arr.push(s);
-    else membersByGroup.set(gid, [s]);
-  }
+  const studentById = new Map(students.map((s) => [s._id.toString(), s]));
 
   const sortBy = input.sortBy ?? "rank";
   const blocks: GroupRankBlock[] = groups.map((g) => {
     const gid = g._id.toString();
-    const h = held.get(gid) ?? 0;
-    const members = membersByGroup.get(gid) ?? [];
+    const groupDays = held.get(gid) ?? [];
+    const h = groupDays.length;
+    const members = rosters.within(gid, fromKey, toKey).flatMap((id) => studentById.get(id) ?? []);
     const nameBn = (g as { nameBn?: string }).nameBn ?? g.code;
     // h === 0: the group held no day in this window, so there is nothing to rank on.
     // The card still ships, saying so, rather than the group vanishing.
-    const rows = h === 0
-      ? []
-      : rankRows(
-          members.map((s) => {
-            const id = s._id.toString();
-            const a = absences.get(id) ?? 0;
-            const cls = classOf.get(id);
-            return {
-              id,
-              name: personName(s),
-              unitLabel: nameBn,
-              classLabel: cls?.label,
-              classLevel: cls?.level,
-              heldDays: h,
-              absentDays: a,
-              presentPct: pct(h, a),
-              belowFloor: h < MIN_HELD_DAYS,
-            };
-          }),
-        );
+    const rows = rankRows(
+      members.flatMap((s) => {
+        const id = s._id.toString();
+        const mine = groupDays.filter((d) => timeline.on(id, input.track, d.dateKey)?.groupId === gid);
+        if (mine.length === 0) return [];
+        const a = mine.filter((d) => d.absent.has(id)).length;
+        const cls = classOf.get(id);
+        return [{
+          id,
+          name: personName(s),
+          unitLabel: nameBn,
+          classLabel: cls?.label,
+          classLevel: cls?.level,
+          heldDays: mine.length,
+          absentDays: a,
+          presentPct: pct(mine.length, a),
+          belowFloor: mine.length < MIN_HELD_DAYS,
+        }];
+      }),
+    );
     return {
       groupId: gid,
       code: g.code,
@@ -923,17 +928,18 @@ export async function rankStudentsByGroupBreakdown(input: {
   });
 
   const measured = blocks.filter((b) => b.rows.length > 0);
+  // Distinct people: a child who moved during the window has a row in two cards.
+  const ranked = measured.flatMap((b) => b.rows);
+  const rankedIds = new Set(ranked.map((r) => r.id));
+  const missedIds = new Set(ranked.filter((r) => r.presentPct < 100).map((r) => r.id));
   return {
     fromKey,
     toKey,
     lastMarkedKey: await lastMarked(true),
     groups: blocks,
     groupsMeasured: measured.length,
-    studentsRanked: measured.reduce((n, b) => n + b.rows.length, 0),
+    studentsRanked: rankedIds.size,
     maxHeldDays: measured.reduce((n, b) => Math.max(n, b.heldDays), 0),
-    perfectCount: measured.reduce(
-      (n, b) => n + b.rows.filter((r) => r.presentPct === 100).length,
-      0,
-    ),
+    perfectCount: rankedIds.size - missedIds.size,
   };
 }

@@ -24,7 +24,7 @@
  */
 import { Class } from "../foundation/models/Class";
 import { Student } from "../foundation/models/Student";
-import { SubjectGroupMembership } from "../routine/models/SubjectGroupMembership";
+import { groupMemberIdsOn, membershipOn, membershipTimeline } from "../routine/services/GroupMembershipService";
 import { routineForDate } from "../routine/services/RoutineSlotService";
 import { StaffCoverSlot } from "../hr/models/StaffCoverSlot";
 import { dateKeyOf } from "./dates";
@@ -77,13 +77,10 @@ const toLite = (s: {
   classId: s.classId.toString(),
 });
 
-/** studentId → their Quran group id (≤1 per track, unique index). Batched. */
-export async function quranGroupByStudent(studentIds: string[]): Promise<Map<string, string>> {
+/** studentId → their Quran group id on `dateKey` (no dateKey = now). Batched. */
+export async function quranGroupByStudent(studentIds: string[], dateKey?: string): Promise<Map<string, string>> {
   if (studentIds.length === 0) return new Map();
-  const rows = await SubjectGroupMembership.find({ studentId: { $in: studentIds }, track: "quran" })
-    .select("studentId groupId")
-    .lean();
-  return new Map(rows.map((r) => [r.studentId.toString(), r.groupId.toString()]));
+  return membershipOn(studentIds, "quran", dateKey);
 }
 
 /** classId → level, batched. */
@@ -99,7 +96,8 @@ async function levelsByClassId(classIds: string[]): Promise<Map<string, number>>
  * open-item default), so they are never unmarkable.
  *
  * `dateKey` (optional) makes the shape DATE-AWARE (D-#292): a pre-cutover date
- * resolves everyone to their SECTION — the shape attendance actually had then.
+ * resolves everyone to their SECTION — the shape attendance actually had then. It also
+ * reads the Quran group the child was in ON that date (YC-8).
  */
 export async function resolveUnits(
   students: StudentLite[],
@@ -113,7 +111,7 @@ export async function resolveUnits(
   }
   const [levelById, quranByStudent] = await Promise.all([
     levelsByClassId([...new Set(students.map((s) => s.classId))]),
-    quranGroupByStudent(students.map((s) => s.id)),
+    quranGroupByStudent(students.map((s) => s.id), dateKey),
   ]);
   for (const s of students) {
     const level = levelById.get(s.classId) ?? 0;
@@ -128,13 +126,57 @@ export async function resolveUnits(
   return out;
 }
 
+/** For readers that walk MANY dates: each child's unit per date, loaded once (YC-8).
+ *  No legacy rule here - the D-#292 cutover stays the caller's. */
+export interface UnitTimeline {
+  unitOn(student: StudentLite, dateKey: string): AttendanceUnit;
+  /** Every unit the child could have been captured in: the section + each Quran group ever. */
+  unitsOf(student: StudentLite): AttendanceUnit[];
+}
+
+export async function unitTimeline(students: StudentLite[]): Promise<UnitTimeline> {
+  const [levelById, timeline] = await Promise.all([
+    levelsByClassId([...new Set(students.map((s) => s.classId))]),
+    membershipTimeline([...new Set(students.map((s) => s.id))], "quran"),
+  ]);
+  const section = (s: StudentLite): AttendanceUnit => ({ unitType: "section", unitId: s.sectionId });
+  const inGroups = (s: StudentLite) => !isNurseryKg(levelById.get(s.classId) ?? 0);
+  return {
+    unitOn: (s, dateKey) => {
+      const m = inGroups(s) ? timeline.on(s.id, "quran", dateKey) : undefined;
+      return m ? { unitType: "subjectgroup", unitId: m.groupId } : section(s);
+    },
+    unitsOf: (s) => [
+      section(s),
+      ...(inGroups(s)
+        ? timeline.everGroupIds(s.id).map((unitId): AttendanceUnit => ({ unitType: "subjectgroup", unitId }))
+        : []),
+    ],
+  };
+}
+
+/** `unitTimeline` for ids (today's section pointer, like `resolveUnitsForIds`). */
+export async function unitTimelineForIds(
+  studentIds: string[],
+): Promise<(studentId: string, dateKey: string) => AttendanceUnit | undefined> {
+  const students = studentIds.length
+    ? (await Student.find({ _id: { $in: studentIds } }).select("_id sectionId classId").lean()).map(toLite)
+    : [];
+  const byId = new Map(students.map((s) => [s.id, s]));
+  const timeline = await unitTimeline(students);
+  return (studentId, dateKey) => {
+    const s = byId.get(studentId);
+    return s ? timeline.unitOn(s, dateKey) : undefined;
+  };
+}
+
 /** Resolve units for a set of student ids (loads the students first). */
-export async function resolveUnitsForIds(studentIds: string[]): Promise<Map<string, AttendanceUnit>> {
+export async function resolveUnitsForIds(studentIds: string[], dateKey?: string): Promise<Map<string, AttendanceUnit>> {
   if (studentIds.length === 0) return new Map();
   const students = await Student.find({ _id: { $in: studentIds } })
     .select("_id sectionId classId")
     .lean();
-  return resolveUnits(students.map(toLite));
+  return resolveUnits(students.map(toLite), dateKey);
 }
 
 /** One student's unit (single-student paths: history, guardian). */
@@ -177,20 +219,14 @@ export async function rosterForUnit(unit: AttendanceUnit, dateKey?: string): Pro
     // year change this equals the live roster; after it, a 2026 day keeps its 2026
     // children, so amending it still accepts them.
     if (unit.unitType === "subjectgroup") {
-      const rows = await SubjectGroupMembership.find({ groupId: unit.unitId, track: "quran" })
-        .select("studentId")
-        .lean();
-      const ids = rows.map((r) => r.studentId.toString());
+      const ids = await groupMemberIdsOn(unit.unitId, dateKey);
       if (ids.length === 0) return [];
       lites = await studentLitesOn(dateKey, { studentIds: ids });
     } else {
       lites = await studentLitesOn(dateKey, { sectionIds: [unit.unitId] });
     }
   } else if (unit.unitType === "subjectgroup") {
-    const rows = await SubjectGroupMembership.find({ groupId: unit.unitId, track: "quran" })
-      .select("studentId")
-      .lean();
-    const ids = rows.map((r) => r.studentId.toString());
+    const ids = await groupMemberIdsOn(unit.unitId, dateKey);
     if (ids.length === 0) return [];
     const students = await Student.find({ _id: { $in: ids }, active: true })
       .select("_id sectionId classId")

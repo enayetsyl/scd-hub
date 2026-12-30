@@ -284,7 +284,7 @@ describe("rankStudents — present % of held days", () => {
         absentStudentIds: i < 3 ? [oid("s1")] : [],
       })),
     );
-    mockMembershipFind.mockResolvedValue([{ groupId: oid("g1"), studentId: oid("s1") }]);
+    mockMembershipFind.mockResolvedValue([{ groupId: oid("g1"), studentId: oid("s1"), track: "quran" }]);
     mockStudentFind.mockResolvedValue([{ _id: oid("s1"), name: "Khadija" }]);
     const res = await rankStudents({ window: "month", anchorKey: "2026-08-15", axis: "track", axisValue: "quran" });
     expect(res.rows[0]).toMatchObject({ name: "Khadija", heldDays: 12, absentDays: 3, presentPct: 75 });
@@ -598,9 +598,9 @@ describe("classLabel — the cross-grade axes carry each student's own class", (
   function crossGradeGroup(): void {
     groupRegister({ s5: 0, s1: 1, sN: 2 });
     mockMembershipFind.mockResolvedValue([
-      { groupId: oid(GRP), studentId: oid("s5") },
-      { groupId: oid(GRP), studentId: oid("s1") },
-      { groupId: oid(GRP), studentId: oid("sN") },
+      { groupId: oid(GRP), studentId: oid("s5"), track: "quran" },
+      { groupId: oid(GRP), studentId: oid("s1"), track: "quran" },
+      { groupId: oid(GRP), studentId: oid("sN"), track: "quran" },
     ]);
     mockStudentFind.mockResolvedValue([
       { _id: oid("s5"), name: "Class Five Child", classId: oid("c5") },
@@ -670,8 +670,8 @@ describe("classLabel — the cross-grade axes carry each student's own class", (
     // defaulting to 0 would bury it in the middle of the list instead of the end.
     groupRegister({ sN: 0, sOrphan: 6 });
     mockMembershipFind.mockResolvedValue([
-      { groupId: oid(GRP), studentId: oid("sN") },
-      { groupId: oid(GRP), studentId: oid("sOrphan") },
+      { groupId: oid(GRP), studentId: oid("sN"), track: "quran" },
+      { groupId: oid(GRP), studentId: oid("sOrphan"), track: "quran" },
     ]);
     mockStudentFind.mockResolvedValue([
       { _id: oid("sN"), name: "Nursery Child", classId: oid("cNur") },
@@ -744,10 +744,10 @@ describe("rankStudentsByGroupBreakdown — every group against its OWN denominat
       // IDLE marked nothing at all.
     ]);
     mockMembershipFind.mockResolvedValue([
-      { groupId: oid(BIG), studentId: oid("b1") },
-      { groupId: oid(BIG), studentId: oid("b2") },
-      { groupId: oid(SMALL), studentId: oid("s1") },
-      { groupId: oid(IDLE), studentId: oid("z1") },
+      { groupId: oid(BIG), studentId: oid("b1"), track: "quran" },
+      { groupId: oid(BIG), studentId: oid("b2"), track: "quran" },
+      { groupId: oid(SMALL), studentId: oid("s1"), track: "quran" },
+      { groupId: oid(IDLE), studentId: oid("z1"), track: "quran" },
     ]);
     mockStudentFind.mockResolvedValue([
       { _id: oid("b1"), name: "Big One", classId: oid("c1") },

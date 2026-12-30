@@ -22,7 +22,8 @@ import { RevisionTarget, type IRevisionTarget, type IRevisionTargetPortion } fro
 import { RevisionListener } from "../models/RevisionListener";
 import { RevisionEntry, type IRevisionEntry } from "../models/RevisionEntry";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
-import { SubjectGroupMembership } from "../../routine/models/SubjectGroupMembership";
+import { groupIdsWithPastMembers, groupRosters } from "../../routine/services/GroupMembershipService";
+import { dateKeyOf } from "../../attendance/dates";
 import { Student } from "../../foundation/models/Student";
 import { User } from "../../foundation/models/User";
 import { resolveDayType } from "../../routine/calendar";
@@ -38,9 +39,12 @@ import { deliverEntry, type RevisionDeliveryOutcome } from "./RevisionDeliverySe
 
 type GroupLite = { _id: Types.ObjectId; code: string; nameBn: string; level: string; gender: string };
 
-/** Every active Hifz Qur'an group, by level then code. */
-async function hifzGroups(): Promise<GroupLite[]> {
-  const groups = (await SubjectGroup.find({ track: "quran", active: { $ne: false } })
+/** Every active Hifz Qur'an group, by level then code. With a past `date`, also a group
+ *  retired since that still had members then (YC-8). */
+async function hifzGroups(date?: Date): Promise<GroupLite[]> {
+  const day = date ? dateKeyOf(date) : null;
+  const then = day ? await groupIdsWithPastMembers(day, day) : [];
+  const groups = (await SubjectGroup.find({ track: "quran", $or: [{ active: { $ne: false } }, { _id: { $in: then } }] })
     .select("code nameBn level gender")
     .lean()) as unknown as GroupLite[];
   return groups
@@ -64,13 +68,15 @@ interface HifzStudent {
   level: string;
 }
 
-async function hifzStudents(groups?: GroupLite[]): Promise<HifzStudent[]> {
-  const gs = groups ?? (await hifzGroups());
+async function hifzStudents(groups?: GroupLite[], date?: Date): Promise<HifzStudent[]> {
+  const gs = groups ?? (await hifzGroups(date));
   if (gs.length === 0) return [];
   const groupById = new Map(gs.map((g) => [g._id.toString(), g]));
-  const memberships = (await SubjectGroupMembership.find({ groupId: { $in: gs.map((g) => g._id) } })
-    .select("groupId studentId")
-    .lean()) as unknown as Array<{ groupId: Types.ObjectId; studentId: Types.ObjectId }>;
+  const rosters = await groupRosters(gs.map((g) => g._id.toString()));
+  const day = date ? dateKeyOf(date) : undefined; // YC-8: the roster of that Saturday
+  const memberships = gs.flatMap((g) =>
+    rosters.on(g._id.toString(), day).map((studentId) => ({ groupId: g._id, studentId })),
+  );
   const students = (await Student.find({ _id: { $in: memberships.map((m) => m.studentId) }, active: { $ne: false } })
     .select("name nameBn")
     .lean()) as unknown as Array<{ _id: Types.ObjectId; name?: string; nameBn?: string }>;
@@ -167,10 +173,10 @@ export async function teacherLevels(actorId: string): Promise<string[]> {
 /** Every Hifz level × this Saturday's target (and last week's, for prefill). */
 export async function revisionTargets(date: Date): Promise<RevisionLevelTarget[]> {
   if (Number.isNaN(date.getTime())) throw new RevisionError("Invalid date");
-  const groups = await hifzGroups();
+  const groups = await hifzGroups(date);
   const levels = [...new Set(groups.map((g) => g.level))];
   if (levels.length === 0) return [];
-  const students = await hifzStudents(groups);
+  const students = await hifzStudents(groups, date);
   const current = (await RevisionTarget.find({ level: { $in: levels }, date }).lean()) as unknown as IRevisionTarget[];
   const earlier = (await RevisionTarget.aggregate([
     { $match: { level: { $in: levels }, date: { $lt: date } } },
@@ -344,7 +350,7 @@ export async function myListening(actorId: string, date: Date): Promise<Listenin
     .lean()) as unknown as Array<{ studentId: Types.ObjectId }>;
   if (mine.length === 0) return [];
   const mineIds = new Set(mine.map((m) => m.studentId.toString()));
-  const students = (await hifzStudents()).filter((s) => mineIds.has(s.studentId));
+  const students = (await hifzStudents(undefined, date)).filter((s) => mineIds.has(s.studentId));
   if (students.length === 0) return [];
   const entries = (await RevisionEntry.find({
     studentId: { $in: students.map((s) => new Types.ObjectId(s.studentId)) },
@@ -397,7 +403,7 @@ export interface ReleaseBoard {
 
 export async function releaseBoard(date: Date): Promise<ReleaseBoard> {
   if (Number.isNaN(date.getTime())) throw new RevisionError("Invalid date");
-  const students = await hifzStudents();
+  const students = await hifzStudents(undefined, date);
   const byId = new Map(students.map((s) => [s.studentId, s]));
   const entries = (await RevisionEntry.find({
     studentId: { $in: students.map((s) => new Types.ObjectId(s.studentId)) },

@@ -363,7 +363,7 @@ describe("roster resolution (D-#507)", () => {
   const C = oid();
 
   test("a group exam's roster is the group's ACTIVE members, from any section", () => {
-    mockMembershipFind.mockReturnValue(leanChain([{ studentId: A }, { studentId: B }, { studentId: C }]));
+    mockMembershipFind.mockReturnValue(leanChain([A, B, C].map((studentId) => ({ studentId, groupId: GROUP_OID }))));
     // C has left the school — an inactive student is not on the roster.
     mockStudentFind.mockReturnValue(leanChain([{ _id: A }, { _id: B }]));
 

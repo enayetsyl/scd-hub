@@ -21,7 +21,7 @@ import { ExamRoutine, EXAM_ROUTINE_KINDS, type IExamRoutineSlot, type ExamRoutin
 import { Class } from "../../foundation/models/Class";
 import { Student } from "../../foundation/models/Student";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
-import { SubjectGroupMembership } from "../../routine/models/SubjectGroupMembership";
+import { membershipTimeline } from "../../routine/services/GroupMembershipService";
 import { QuranExamPlan } from "../../quran-exam/models/QuranExamPlan";
 import { QuranExamSitting } from "../../quran-exam/models/QuranExamSitting";
 import { writeAudit } from "../../platform/services/AuditService";
@@ -275,8 +275,10 @@ export async function publishExamRoutine(ctx: AppContext, examId: string, publis
  * gender split is a teaching arrangement; both groups sit the same paper). Null when the
  * child has no Arabic group (Nursery/KG are taught Arabic by class).
  */
-export async function arabicBookOf(studentId: Types.ObjectId): Promise<string | null> {
-  const m = await SubjectGroupMembership.findOne({ studentId, track: "arabic" }, { groupId: 1 }).lean();
+export async function arabicBookOf(studentId: Types.ObjectId, dateKey?: string | null): Promise<string | null> {
+  // YC-8: the group the child was in on the exam's first day (a coming exam = today's).
+  const id = String(studentId);
+  const m = (await membershipTimeline([id], "arabic")).on(id, "arabic", dateKey ?? undefined);
   if (!m) return null;
   const g = await SubjectGroup.findById(m.groupId, { nameBn: 1, level: 1 }).lean();
   if (!g) return null;
@@ -299,7 +301,7 @@ export async function guardianExamRoutine(ctx: AppContext, examId: string, stude
     : [];
   // Arabic from class one up is sat by Arabic group, not class (owner, 2026-11-01): the
   // family sees their child's own book ("বুক ২") in place of the class-wide note.
-  const book = await arabicBookOf(student._id);
+  const book = await arabicBookOf(student._id, exam.startDateKey);
   return {
     examId: String(exam._id),
     examName: exam.name,

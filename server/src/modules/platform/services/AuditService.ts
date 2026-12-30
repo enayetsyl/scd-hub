@@ -38,14 +38,20 @@ function attribute(params: AuditParams): AuditParams & { onBehalfOf?: Types.Obje
   };
 }
 
+/** The append that DOES throw — for a row that must exist before the write it describes
+ *  (a before-state someone may have to restore from). Everything else uses `writeAudit`. */
+export async function writeAuditStrict(params: AuditParams): Promise<void> {
+  await Audit.create({
+    ...attribute(params),
+    eventAt: new Date(),
+  });
+}
+
 /** Fire-and-forget append to the audit log. Never throws — a log failure must
  *  never take down the main request. Failures are logged to stderr only. */
 export async function writeAudit(params: AuditParams): Promise<void> {
   try {
-    await Audit.create({
-      ...attribute(params),
-      eventAt: new Date(),
-    });
+    await writeAuditStrict(params);
   } catch (err) {
     console.error("[AuditService] Failed to write audit event:", err);
   }

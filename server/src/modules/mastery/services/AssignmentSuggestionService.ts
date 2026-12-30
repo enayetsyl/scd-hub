@@ -870,7 +870,7 @@ function dayMinutes(s: SubjectLoad): { FRI: number; SAT: number } {
 
 /** Who of these children was marked absent on `dateKey` (the units they sat in; Quran-group attendance included, D-#823). */
 async function absentOnDay(studentIds: string[], dateKey: string): Promise<Set<string>> {
-  const units = await resolveUnitsForIds(studentIds);
+  const units = await resolveUnitsForIds(studentIds, dateKey);
   const or = [...new Map([...units.values()].map((u) => [`${u.unitType}:${u.unitId}`, u])).values()].flatMap((u) =>
     Types.ObjectId.isValid(u.unitId) ? [{ [u.unitType === "subjectgroup" ? "subjectGroupId" : "sectionId"]: oid(u.unitId), dateKey }] : [],
   );

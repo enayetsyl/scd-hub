@@ -4,7 +4,7 @@ import { Class } from "../../foundation/models/Class";
 import { AcademicYear } from "../../foundation/models/AcademicYear";
 import { ExamPaperDraft } from "../../exam-papers/models/ExamPaperDraft";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
-import { SubjectGroupMembership } from "../../routine/models/SubjectGroupMembership";
+import { membershipTimeline } from "../../routine/services/GroupMembershipService";
 import { arabicSchemeSetFor, arabicListFor } from "../arabicSchemes";
 import { matchDraft, buildQuestionList, writtenTotal, pickDraftForScale, type QuestionList } from "../examPaperQuestions";
 
@@ -70,22 +70,24 @@ export interface PaperQuestionLists {
   keys(): QuestionKeys;
 }
 
-/** studentId -> the `level` of the student's Arabic SubjectGroup (one bulk read; students with no group are absent). */
-export async function arabicGroupLevels(studentIds: readonly string[]): Promise<Map<string, string>> {
+/** studentId -> the `level` of the student's Arabic SubjectGroup on `dateKey` (YC-8: the exam's
+ *  first day; none = now). One bulk read; students with no group are absent. */
+export async function arabicGroupLevels(studentIds: readonly string[], dateKey?: string | null): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (!studentIds.length) return out;
-  const memberships = await SubjectGroupMembership.find({ studentId: { $in: studentIds }, track: "arabic" });
-  if (!memberships.length) return out;
-  // Defensive (mirrors ExamSeatPlanService): only ACTIVE groups of the arabic track count.
-  const groups = await SubjectGroup.find({
-    _id: { $in: [...new Set(memberships.map((m) => m.groupId.toString()))] },
-    track: "arabic",
-    active: { $ne: false },
+  const timeline = await membershipTimeline([...studentIds], "arabic");
+  const memberships = studentIds.flatMap((studentId) => {
+    const m = timeline.on(studentId, "arabic", dateKey ?? undefined);
+    return m ? [{ studentId, ...m }] : [];
   });
-  const levelOf = new Map(groups.map((g) => [g._id.toString(), g.level]));
+  if (!memberships.length) return out;
+  // Defensive (mirrors ExamSeatPlanService): only ACTIVE groups of the arabic track count -
+  // a group retired since the exam still counts for its own past days.
+  const groups = await SubjectGroup.find({ _id: { $in: [...new Set(memberships.map((m) => m.groupId))] }, track: "arabic" });
+  const byId = new Map(groups.map((g) => [g._id.toString(), g]));
   for (const m of memberships) {
-    const level = levelOf.get(m.groupId.toString());
-    if (level) out.set(m.studentId.toString(), level);
+    const g = byId.get(m.groupId);
+    if (g?.level && (m.past || g.active !== false)) out.set(String(m.studentId), g.level);
   }
   return out;
 }
@@ -97,7 +99,7 @@ async function yearTermOf(examId: IExamPaper["examId"], classId: IExamPaper["cla
   const [year, cls] = await Promise.all([AcademicYear.findById(exam.academicYearId), Class.findById(classId)]);
   if (!year || !cls) return null;
   const m = year.label.match(/\d{4}/);
-  return { year: m ? Number(m[0]) : year.startDate.getUTCFullYear(), term: exam.term, classLevel: cls.level };
+  return { year: m ? Number(m[0]) : year.startDate.getUTCFullYear(), term: exam.term, classLevel: cls.level, startDateKey: exam.startDateKey };
 }
 
 /**
@@ -119,7 +121,7 @@ export async function questionListsFor(
   const set = ctx ? arabicSchemeSetFor(ctx.year, ctx.term) : null;
   if (!ctx || !set) return flat();
 
-  const levels = ctx.classLevel >= 1 ? await arabicGroupLevels(studentIds) : new Map<string, string>();
+  const levels = ctx.classLevel >= 1 ? await arabicGroupLevels(studentIds, ctx.startDateKey) : new Map<string, string>();
   const cache = new Map<string, ReturnType<typeof arabicListFor>>();
   const forStudent = (studentId: string): QuestionList => {
     let l = cache.get(studentId);

@@ -388,12 +388,12 @@ export async function recordDelivery(
   if (await enrolmentsInUse()) {
     const lites = await studentLitesOn(dateKeyOf(new Date(note.date)), { sectionIds: [String(note.groupId)] });
     roster = lites.map((l) => ({ _id: new Types.ObjectId(l.id) }));
-    unitsByStudent = await resolveUnits(lites);
+    unitsByStudent = await resolveUnits(lites, dateKeyOf(new Date(note.date)));
   } else {
     roster = (await Student.find({ sectionId: note.groupId, active: true }).select("_id").lean()) as unknown as Array<{
       _id: Types.ObjectId;
     }>;
-    unitsByStudent = await resolveUnitsForIds(roster.map((s) => String(s._id)));
+    unitsByStudent = await resolveUnitsForIds(roster.map((s) => String(s._id)), dateKeyOf(new Date(note.date)));
   }
   const set: Record<string, unknown> = {
     slotId: note.slotId,

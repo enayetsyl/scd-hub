@@ -50,6 +50,7 @@ import { Section } from "../../foundation/models/Section";
 import { Class } from "../../foundation/models/Class";
 import { SubjectGroup, type ISubjectGroup } from "../../routine/models/SubjectGroup";
 import { SubjectGroupMembership } from "../../routine/models/SubjectGroupMembership";
+import { membershipTimeline } from "../../routine/services/GroupMembershipService";
 import { HolidayException } from "../../routine/models/HolidayException";
 import { ScheduleWindow, type IScheduleWindow } from "../../routine/models/ScheduleWindow";
 import { PeriodGrid, type IPeriodGrid } from "../../routine/models/PeriodGrid";
@@ -268,14 +269,28 @@ async function requireStudent(studentId: string): Promise<IStudent> {
   return student;
 }
 
-/** The student's Quran/Arabic groups (≤1 per track, R1.4). */
-async function groupsOf(studentId: string): Promise<ISubjectGroup[]> {
-  const memberships = await SubjectGroupMembership.find({ studentId }).lean();
-  if (memberships.length === 0) return [];
-  const ids = memberships.map((m) => m.groupId);
-  return SubjectGroup.find({ _id: { $in: ids }, active: true }).lean() as unknown as Promise<
-    ISubjectGroup[]
-  >;
+/** The child's Quran/Arabic groups over time (YC-8): `on(date)` = ≤1 per track that day,
+ *  `all` = every group they were ever in. A retired group counts only for its past days. */
+async function groupHistoryOf(studentId: string): Promise<{ all: ISubjectGroup[]; on: (date: Date) => ISubjectGroup[] }> {
+  const timeline = await membershipTimeline([studentId]);
+  const ids = timeline.everGroupIds(studentId);
+  const groups = ids.length
+    ? ((await SubjectGroup.find({ _id: { $in: ids } }).lean()) as unknown as ISubjectGroup[])
+    : [];
+  const byId = new Map(groups.map((g) => [g._id.toString(), g]));
+  return {
+    all: groups,
+    on: (date) =>
+      timeline.allOn(studentId, localDayKey(date)).flatMap((m) => {
+        const g = byId.get(m.groupId);
+        return g && (m.past || g.active !== false) ? [g] : [];
+      }),
+  };
+}
+
+/** The student's Quran/Arabic groups (≤1 per track, R1.4) on `date`. */
+async function groupsOf(studentId: string, date: Date): Promise<ISubjectGroup[]> {
+  return (await groupHistoryOf(studentId)).on(date);
 }
 
 /** Period clock times for the child's audience grid on a date (D-#55/#58):
@@ -412,7 +427,7 @@ export async function childRoutine(studentId: string, date: Date): Promise<Guard
   if (dayType === "OFF" || dayType === "HOLIDAY") return base;
 
   const student = await requireStudent(studentId);
-  const groups = await groupsOf(studentId);
+  const groups = await groupsOf(studentId, date);
 
   const slotDocs = [];
   if (dayType === "QURAN_ONLY") {
@@ -494,7 +509,8 @@ export async function childRoutineRange(
 ): Promise<GuardianRoutineDay[]> {
   assertGuardianRange(from, to);
   const student = await requireStudent(studentId);
-  const groups = await groupsOf(studentId);
+  const history = await groupHistoryOf(studentId);
+  const groups = history.all;
 
   // Every slot of every unit the child belongs to, ONCE. The per-day filter below
   // re-applies exactly what `slotsForDate` asks the database for — dayOfWeek plus
@@ -521,11 +537,6 @@ export async function childRoutineRange(
     effectiveFrom: Date;
     effectiveTo?: Date | null;
   }>;
-  /** Saturday is Quran-group only (D-#50) — the same rule `childRoutine` applies. */
-  const quranGroupIds = new Set(
-    groups.filter((g) => g.track === "quran").map((g) => g._id.toString()),
-  );
-
   const holidays = await holidaysForRange(from, to);
   const cls = await Class.findById(student.classId).lean();
   const { windows, gridBySeason } = cls
@@ -555,6 +566,10 @@ export async function childRoutineRange(
 
     if (dayType !== "OFF" && dayType !== "HOLIDAY") {
       const dayOfWeek = DAYS_OF_WEEK[date.getDay()];
+      // The child's groups of THIS day (YC-8); Saturday is Quran-group only (D-#50).
+      const dayGroups = history.on(date);
+      const dayGroupIds = new Set(dayGroups.map((g) => g._id.toString()));
+      const quranGroupIds = new Set(dayGroups.filter((g) => g.track === "quran").map((g) => g._id.toString()));
       const win = windowFor(date, windows);
       const season = win ? win.season : "regular";
       const dayStartMinutes = win ? win.dayStartMinutes : 420;
@@ -580,7 +595,7 @@ export async function childRoutineRange(
           if (dayType === "QURAN_ONLY") {
             return s.groupType === "subjectgroup" && quranGroupIds.has(String(s.groupId));
           }
-          return true;
+          return s.groupType !== "subjectgroup" || dayGroupIds.has(String(s.groupId));
         })
         // Built FRESH, never a spread of the slot document (D-#69) — a staff field
         // must not be able to ride along into a guardian payload.
@@ -610,7 +625,7 @@ export async function childRoutineRange(
 
 export async function childClassNotes(studentId: string, date: Date): Promise<GuardianClassNote[]> {
   const student = await requireStudent(studentId);
-  const groups = await groupsOf(studentId);
+  const groups = await groupsOf(studentId, date);
 
   const notes = [...(await classNotesForDate("section", student.sectionId.toString(), date))];
   for (const g of groups) {
@@ -717,13 +732,15 @@ export async function childClassNotesRange(
 ): Promise<GuardianClassNoteDay[]> {
   assertGuardianRange(from, to);
   const student = await requireStudent(studentId);
-  const groups = await groupsOf(studentId);
+  const history = await groupHistoryOf(studentId);
 
-  // One query per group (a child has at most section + Quran + Arabic), not one
+  // One query per group (a child has at most section + Quran + Arabic, more after a move), not one
   // per DAY — this is the whole point of the range read.
   const raw = [...(await classNotesForRange("section", student.sectionId.toString(), from, to))];
-  for (const g of groups) {
-    raw.push(...(await classNotesForRange("subjectgroup", g._id.toString(), from, to)));
+  for (const g of history.all) {
+    const notes = await classNotesForRange("subjectgroup", g._id.toString(), from, to);
+    // Only the notes of the days the child was in that group (YC-8).
+    raw.push(...notes.filter((n) => history.on(new Date(n.date)).some((x) => x._id.toString() === g._id.toString())));
   }
 
   const shaped = await toGuardianClassNotes(raw);

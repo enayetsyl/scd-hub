@@ -28,7 +28,7 @@ import {
   compareSlotOrder,
   isNurseryKg,
   isLegacyAttendanceDate,
-  resolveUnits,
+  unitTimeline,
   unitKey,
   type AttendanceUnit,
   type UnitType,
@@ -142,21 +142,25 @@ export async function unmarkedMarkingDays(userId: string, fullDayKeys: string[])
   // a pre-cutover day is section-shaped, so there the section counts as populated
   // whenever it has ANY active student (and subjectgroup units did not exist at all).
   const allStudents = await Student.find({ active: true }).select("_id sectionId classId").lean();
-  const unitByStudent = await resolveUnits(
-    allStudents.map((s) => ({
-      id: s._id.toString(),
-      sectionId: s.sectionId.toString(),
-      classId: s.classId.toString(),
-    })),
+  const lites = allStudents.map((s) => ({
+    id: s._id.toString(),
+    sectionId: s.sectionId.toString(),
+    classId: s.classId.toString(),
+  }));
+  // YC-8: who is in which Quran group differs by day - each day owes by that day's groups.
+  const timeline = await unitTimeline(lites);
+  const unitsOnDay = new Map(keys.map((k) => [k, new Map(lites.map((s) => [s.id, timeline.unitOn(s, k)]))] as const));
+  const populatedByDay = new Map(
+    [...unitsOnDay].map(([k, byStudent]) => [k, new Set([...byStudent.values()].map(unitKey))] as const),
   );
-  const populated = new Set([...unitByStudent.values()].map(unitKey));
+  const populated = new Set([...populatedByDay.values()].flatMap((set) => [...set]));
   const legacyPopulatedSections = new Set(
     allStudents.map((s) => unitKey({ unitType: "section", unitId: s.sectionId.toString() })),
   );
   const populatedOn = (unit: AttendanceUnit, dateKey: string): boolean =>
     isLegacyAttendanceDate(dateKey)
       ? unit.unitType === "section" && legacyPopulatedSections.has(unitKey(unit))
-      : populated.has(unitKey(unit));
+      : populatedByDay.get(dateKey)!.has(unitKey(unit));
   // Drop units empty under BOTH shapes — they can never owe anything.
   for (const [key, unit] of [...candidates.entries()]) {
     if (!populated.has(key) && !(unit.unitType === "section" && legacyPopulatedSections.has(key))) {
@@ -311,12 +315,11 @@ export async function unmarkedMarkingDays(userId: string, fullDayKeys: string[])
   // D-#1709: a unit on an exam-period day (EXAM or NO_EXAM) owes no teacher mark. The infos are
   // cached per day; the unit -> classes map comes from the students already loaded above.
   const examInfos = new Map(await Promise.all(keys.map(async (k) => [k, await examDayInfo(k)] as const)));
-  const classesByUnit = [...examInfos.values()].some((i) => i.inPeriod)
-    ? classIdsByUnit(
-        allStudents.map((s) => ({ id: s._id.toString(), sectionId: s.sectionId.toString(), classId: s.classId.toString() })),
-        unitByStudent,
-      )
-    : new Map<string, Set<string>>();
+  const classesByDay = new Map(
+    keys.flatMap((k) =>
+      examInfos.get(k)!.inPeriod ? [[k, classIdsByUnit(lites, unitsOnDay.get(k)!)] as const] : [],
+    ),
+  );
 
   const pendingDays: string[] = [];
   for (const dateKey of keys) {
@@ -324,7 +327,7 @@ export async function unmarkedMarkingDays(userId: string, fullDayKeys: string[])
     const info = examInfos.get(dateKey)!;
     const anyPending = [...candidates.values()].some(
       (unit) =>
-        statusOfClasses(info, classesByUnit.get(unitKey(unit)) ?? []) === "NONE" &&
+        statusOfClasses(info, classesByDay.get(dateKey)?.get(unitKey(unit)) ?? []) === "NONE" &&
         populatedOn(unit, dateKey) &&
         markerOf(unit, dateKey, date) === userId &&
         !marked.has(`${unitKey(unit)}|${dateKey}`),

@@ -22,7 +22,7 @@ import { Class } from "../../foundation/models/Class";
 import { Section } from "../../foundation/models/Section";
 import { Student } from "../../foundation/models/Student";
 import { StudentAttendanceDay } from "../../attendance/models/StudentAttendanceDay";
-import { resolveUnitsForIds } from "../../attendance/attendanceUnit";
+import { unitTimelineForIds } from "../../attendance/attendanceUnit";
 import { MasteryOutcome } from "../../mastery/models/MasteryOutcome";
 import { movedAliases } from "../../mastery/bank";
 import { LessonDelivery, type ILessonDelivery, type ILessonDeliverySession } from "../models/LessonDelivery";
@@ -77,7 +77,7 @@ type DeliveryRow = Pick<ILessonDelivery, "noteId" | "dateKey" | "sessions" | "ro
 
 /**
  * Who on each delivery's roster was listed absent, from the units it snapshotted (an older row with
- * no snapshot reads its roster's CURRENT units). `recorded` = every unit had a record that day.
+ * no snapshot reads its roster's units on that date). `recorded` = every unit had a record that day.
  */
 async function absencesByNote(deliveries: DeliveryRow[]): Promise<Map<string, { absent: Set<string>; recorded: boolean }>> {
   const out = new Map<string, { absent: Set<string>; recorded: boolean }>();
@@ -85,9 +85,9 @@ async function absencesByNote(deliveries: DeliveryRow[]): Promise<Map<string, { 
   const unitsOf = new Map<string, string[]>();
   const legacy = deliveries.filter((d) => !d.attendanceUnits?.length);
   if (legacy.length) {
-    const now = await resolveUnitsForIds([...new Set(legacy.flatMap((d) => d.rosterStudentIds.map(String)))]);
+    const unitOn = await unitTimelineForIds([...new Set(legacy.flatMap((d) => d.rosterStudentIds.map(String)))]);
     for (const d of legacy) {
-      const units = d.rosterStudentIds.map((s) => now.get(String(s))).filter((u): u is NonNullable<typeof u> => !!u);
+      const units = d.rosterStudentIds.map((s) => unitOn(String(s), d.dateKey)).filter((u): u is NonNullable<typeof u> => !!u);
       unitsOf.set(String(d.noteId), [...new Set(units.map((u) => `${u.unitType}:${u.unitId}`))]);
     }
   }
