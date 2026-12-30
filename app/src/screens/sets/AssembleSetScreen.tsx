@@ -24,6 +24,8 @@ import {
   Divider,
 } from "../../components/ui";
 import { DateField } from "../../components/DateField";
+import { passagePlace } from "@scd/shared";
+import { PassageBlock } from "../../components/PassageBlock";
 import { STR, setTypeLabel, bnNum } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
@@ -124,17 +126,17 @@ export default function AssembleSetScreen({ route, navigation }: Props): React.R
 
       <Divider />
       {s.basketItems.map((item, i) => (
-        <View
-          key={item.artifactId}
-          style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: space(1) }}
-        >
-          <Body>
-            {bnNum(i + 1)}. {item.qid}
-          </Body>
-          <Muted>
-            {bnNum(item.marks)} {STR.marks}
-          </Muted>
-        </View>
+        <React.Fragment key={item.artifactId}>
+          <PassageBlock title={item.passageTitle} text={item.passageText} problem={item.passageProblem} place={passagePlace(s.basketItems, i)} />
+          <View style={{ flexDirection: "row", justifyContent: "space-between", paddingVertical: space(1) }}>
+            <Body>
+              {bnNum(i + 1)}. {item.qid}
+            </Body>
+            <Muted>
+              {bnNum(item.marks)} {STR.marks}
+            </Muted>
+          </View>
+        </React.Fragment>
       ))}
     </Screen>
   );

@@ -22,6 +22,7 @@ import { Class } from "../../foundation/models/Class";
 import { AcademicYear } from "../../foundation/models/AcademicYear";
 import { ExamPaperDraft } from "../../exam-papers/models/ExamPaperDraft";
 import { ExamError } from "./ExamService";
+import { correctionRosters } from "./examClass";
 import { markIsSaved } from "./ExamScriptBatchService";
 import { savedCheck, scriptCheckBlockersOf, countableFrom } from "./ExamCheckService";
 import { reconcileCustody } from "./ExamCustodyService";
@@ -125,7 +126,7 @@ export interface BoardRow {
 
 export interface BoardRowInput {
   paper: Pick<IExamPaper, "classId" | "sectionId" | "components"> & { _id: unknown; subject: string; tabulatedAt?: Date | null };
-  /** Active students of the paper's CLASS (the section filter is applied here, as createScriptBatch does). */
+  /** The students the paper needs marks for: active students of its CLASS (the section filter is applied here, as createScriptBatch does). */
   classStudents: ReadonlyArray<{ _id: unknown; sectionId?: unknown }>;
   /** The paper's live (non-cancelled) batches. */
   batches: readonly IExamScriptBatch[];
@@ -235,7 +236,7 @@ export function computeBoardRow(input: BoardRowInput): BoardRow {
   const tabulated = !!paper.tabulatedAt;
   const readiness = readinessOf({
     componentCount: paper.components.length,
-    rosterSize: classRoster.length,
+    rosterIds: new Set(classRoster),
     marks,
     custodyBlockers: custody.blockers,
     scriptCheckBlockers: scriptCheckBlockersOf(batches, finalMarks, sectionRoster),
@@ -366,6 +367,8 @@ export async function examScriptBoard(examId: string): Promise<BoardRow[]> {
     Class.find({ _id: { $in: classIds } }),
     AcademicYear.findById(exam.academicYearId),
   ]);
+  // Papers corrected after publishing or after the year change: who sat them, not today's class.
+  const corrected = await correctionRosters(papers);
   const classById = new Map(classes.map((c) => [idStr(c._id), c]));
   const teacherIds = [...new Set(batches.map((b) => idStr(b.teacherUserId)))];
   const teachers = teacherIds.length ? await User.find({ _id: { $in: teacherIds } }) : [];
@@ -426,7 +429,10 @@ export async function examScriptBoard(examId: string): Promise<BoardRow[]> {
     }
     return computeBoardRow({
       paper,
-      classStudents: studentsBy.get(idStr(paper.classId)) ?? [],
+      classStudents:
+        corrected.get(idStr(paper._id))?.required.map((c) => ({ _id: c.student._id, sectionId: c.sectionId })) ??
+        studentsBy.get(idStr(paper.classId)) ??
+        [],
       batches: batchesBy.get(idStr(paper._id)) ?? [],
       marks: marksBy.get(idStr(paper._id)) ?? [],
       custodyEvents: eventsBy.get(idStr(paper._id)) ?? [],

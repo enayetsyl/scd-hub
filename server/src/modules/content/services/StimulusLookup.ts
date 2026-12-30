@@ -4,7 +4,12 @@ import { ContentArtifact } from "../models/ContentArtifact";
 export interface QuestionPassage {
   title: string | null;
   text: string | null;
+  /** True when the passage has pictures (an image set): only its text can be shown or printed. */
+  hasPictures?: boolean;
 }
+
+/** Why a passage question cannot stand as it is: nothing to be found, or pictures (with or without text) that are not shown. */
+export type PassageProblem = "MISSING" | "PICTURES";
 
 function nonEmpty(v: unknown): string | null {
   return typeof v === "string" && v.trim() !== "" ? v : null;
@@ -28,7 +33,7 @@ export async function loadPassages(payloads: Array<Record<string, unknown>>): Pr
   for (const a of arts) {
     const p = a.envelopeJson?.payload ?? {};
     const id = nonEmpty(p.stimulus_id);
-    if (id) out.set(id, { title: nonEmpty(p.title), text: nonEmpty(p.content) });
+    if (id) out.set(id, { title: nonEmpty(p.title), text: nonEmpty(p.content), ...(Array.isArray(p.media) && p.media.length > 0 ? { hasPictures: true } : {}) });
   }
   return out;
 }
@@ -37,4 +42,12 @@ export async function loadPassages(payloads: Array<Record<string, unknown>>): Pr
 export function passageFor(payload: Record<string, unknown>, passages: Map<string, QuestionPassage>): QuestionPassage {
   const ref = nonEmpty(payload.stimulus_ref);
   return (ref ? passages.get(ref) : undefined) ?? { title: null, text: null };
+}
+
+/** What is wrong with a question's passage; null when it has none or it can be shown whole. */
+export function passageProblemOf(payload: Record<string, unknown>, passages: Map<string, QuestionPassage>): PassageProblem | null {
+  if (!nonEmpty(payload.stimulus_ref)) return null;
+  const p = passageFor(payload, passages);
+  if (p.hasPictures) return "PICTURES";
+  return p.text ? null : "MISSING";
 }

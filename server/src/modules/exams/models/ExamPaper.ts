@@ -60,6 +60,8 @@ export interface IExamPaper extends Document {
    *  is an audited `exam_results:reopen` action. */
   tabulatedAt?: Date;
   tabulatedBy?: Types.ObjectId;
+  /** Re-opens of this exam up to this number may no longer unlock the paper (services/paperReopenGuard.ts). */
+  reopenFence?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -95,6 +97,7 @@ const ExamPaperSchema = new Schema<IExamPaper>(
     questionsPrintedCount: { type: Number, min: 0 },
     tabulatedAt: { type: Date },
     tabulatedBy: { type: Schema.Types.ObjectId },
+    reopenFence: { type: Number },
   },
   { timestamps: true },
 );
