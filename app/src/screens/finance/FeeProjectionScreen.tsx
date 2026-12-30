@@ -20,6 +20,7 @@ import { friendlyError } from "../../lib/errors";
 import { space } from "../../theme/tokens";
 import { useAuth } from "../../auth/AuthContext";
 import { useConfirm } from "../../state/ConfirmContext";
+import { useToast } from "../../state/ToastContext";
 
 /** "2031-02" as the month's name with its year. */
 function monthName(monthKey: string): string {
@@ -138,6 +139,7 @@ function EstimateCard({ data }: { data: FinanceFeeProjectionT }): React.ReactEle
 
 export default function FeeProjectionScreen(): React.ReactElement {
   const { confirmAction } = useConfirm();
+  const toast = useToast();
   const [academicYearId, setAcademicYearId] = useState("");
   const [q, refetch] = useQuery({
     query: FINANCE_FEE_PROJECTION_QUERY,
@@ -147,8 +149,6 @@ export default function FeeProjectionScreen(): React.ReactElement {
   });
   const [, setMonthComplete] = useMutation(SET_FINANCE_MONTH_COMPLETE);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [ok, setOk] = useState<string | null>(null);
 
   // While another year loads, urql still holds the previous year's answer: do not show it.
   const answer = q.data?.financeFeeProjection ?? null;
@@ -157,12 +157,10 @@ export default function FeeProjectionScreen(): React.ReactElement {
 
   async function save(monthKey: string, complete: boolean): Promise<void> {
     setSaving(true);
-    setError(null);
-    setOk(null);
     const res = await setMonthComplete({ monthKey, complete });
     setSaving(false);
-    if (res.error) return setError(friendlyError(res.error));
-    setOk(complete ? STR.finProjSavedComplete : STR.finProjSavedReopen);
+    if (res.error) return toast.show(friendlyError(res.error), "danger");
+    toast.show(complete ? STR.finProjSavedComplete : STR.finProjSavedReopen, "ok");
     refetch({ requestPolicy: "network-only" });
   }
 
@@ -190,17 +188,11 @@ export default function FeeProjectionScreen(): React.ReactElement {
   return (
     <Screen padded={false}>
       <ScrollView contentContainerStyle={{ padding: space(4) }}>
-        {error ? <Notice message={error} tone="danger" /> : null}
-        {ok ? <Notice message={ok} tone="ok" /> : null}
         <AcademicYearSelect
           variant="filter"
           label={STR.finProjYear}
           value={academicYearId}
-          onChange={(v) => {
-            setAcademicYearId(v);
-            setError(null);
-            setOk(null);
-          }}
+          onChange={setAcademicYearId}
         />
         {!academicYearId ? null : q.error && !data ? (
           <Notice message={friendlyError(q.error)} tone="danger" />

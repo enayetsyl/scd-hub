@@ -32,6 +32,12 @@ describe("fee projection screen", () => {
     expect(screen).toContain('refetch({ requestPolicy: "network-only" })');
   });
 
+  test("both outcomes of the save go to the toast", () => {
+    expect(screen).toContain('if (res.error) return toast.show(friendlyError(res.error), "danger");');
+    expect(screen).toContain('toast.show(complete ? STR.finProjSavedComplete : STR.finProjSavedReopen, "ok");');
+    expect(screen).not.toMatch(/set(Error|Ok)\(/);
+  });
+
   test("every finProj text is used", () => {
     const keys = [...new Set(read("lib/labels.ts").match(/\bfinProj\w+(?=:)/g))];
     expect(keys.length).toBeGreaterThan(30);
