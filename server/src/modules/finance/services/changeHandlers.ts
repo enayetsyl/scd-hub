@@ -290,6 +290,9 @@ const openingBalance: ChangeHandler = {
 function eximusLines(s: Awaited<ReturnType<typeof importState>>): string[] {
   const r = s.report;
   const opening = r.qard ? r.qard.opening : r.openingBalance;
+  const split = r.qard?.opening ?? null;
+  const total = (rows: { amount: number }[]) => rows.reduce((a, o) => a + o.amount, 0);
+  const names = (rows: { party: string; amount: number }[]) => rows.map((o) => `${o.party} ${taka(o.amount)}`).join(", ");
   // What came with the file and steers where the money is booked.
   const aliases = parseAliasCsv(s.upload.aliasText).pairs.length;
   const splits = r.qard?.opening?.parties ?? 0;
@@ -309,10 +312,17 @@ function eximusLines(s: Awaited<ReturnType<typeof importState>>): string[] {
     line("মোট খরচ", taka(r.newMoney.out)),
     line("নতুন সারির তারিখ", r.newMoney.firstDate ? `${r.newMoney.firstDate} থেকে ${r.newMoney.lastDate}` : null),
     line("বেছে নেওয়া সময়", s.upload.from || s.upload.to ? `${s.upload.from ?? "শুরু"} থেকে ${s.upload.to ?? "শেষ"}` : "পুরো ফাইল"),
-    line("শুরুর ব্যালেন্স", opening?.willWrite ? `লেখা হবে · ${taka(opening.amount)}` : "লেখা হবে না"),
+    line("শুরুর ব্যালেন্স", opening?.willWrite ? `লেখা হবে · ${taka(split ? total(split.willAdd) : opening.amount)}` : "লেখা হবে না"),
     // Part of the opening stands already (an import that stopped): say what this one adds.
-    ...(r.qard?.opening?.alreadyThere.length && r.qard.opening.willAdd.length
-      ? [line("শুরুর বকেয়ার সারি", `আগে থেকে আছে ${r.qard.opening.alreadyThere.length}টি, যোগ হবে ${r.qard.opening.willAdd.length}টি · ${taka(r.qard.opening.willAdd.reduce((a, o) => a + o.amount, 0))}`)]
+    ...(split?.alreadyThere.length && split.willAdd.length
+      ? [line("শুরুর বকেয়ার সারি", `আগে থেকে আছে ${split.alreadyThere.length}টি, যোগ হবে ${split.willAdd.length}টি · ${taka(total(split.willAdd))}`)]
+      : []),
+    ...(split?.replacesUndone.length ? [line("আগে বাতিল করা এই সারির বদলে নতুন ভাগ", names(split.replacesUndone))] : []),
+    ...(split?.undoneEarlier.length
+      ? [
+          line("আগে বাতিল করা, ফেরত আনা হবে না", names(split.undoneEarlier)),
+          line("শুরুর বকেয়ার প্রত্যাশিত মোট", `${taka(split.amount)} − বাতিল ${taka(total(split.undoneEarlier))} = ${taka(split.expectedTotal)} (হাতে লেখা সারি বাদে)`),
+        ]
       : []),
     ...(r.qard ? [line("নতুন পক্ষ", `${r.qard.newParties.length}টি`)] : []),
   ];
@@ -340,7 +350,8 @@ const eximusImport: ChangeHandler = {
     const r = s.report;
     return JSON.stringify([uploadHash(s.upload), r.new, r.duplicate, r.unmapped, r.excluded, r.invalid, r.studentNotLinked, r.openingBalance, r.qard ?? null]);
   },
-  // Half written, the counts no longer match; only the file must be the same, and apply skips what is there.
+  // Half written, the counts no longer match; only the file must be the same. Apply compares the
+  // rows again: what is there is skipped, and a row undone in between stays out (listed in the batch report).
   async unchangedForResume(p, snapshot) {
     return (JSON.parse(snapshot) as unknown[])[0] === uploadHash((await importState(p.batchId)).upload);
   },

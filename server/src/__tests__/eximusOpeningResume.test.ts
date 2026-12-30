@@ -1,11 +1,17 @@
 /**
  * Eximus Qard/IOU opening (one row per person): a run after a stop must complete the opening —
  * only the missing rows, never a second copy, and a stop when what is there differs from the plan.
+ * A row that was undone is a person's decision: no import writes it again, and it never blocks the file.
  * Synthetic data only (invented names/amounts).
  */
 import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
+
+jest.mock("../modules/notifications/services/NotificationService", () => ({ emit: jest.fn().mockResolvedValue({ created: true }) }));
+
 import { dryRun, apply, previewImport } from "../modules/finance/services/EximusImportService";
+import { requestChange, approveUndoRequest } from "../modules/finance/services/FinanceChangeRequestService";
+import { FinanceChangeRequest } from "../modules/finance/models/FinanceChangeRequest";
 import { reverseEntry, recordEntry } from "../modules/finance/services/QardIouService";
 import { ledgerBalanceAsOf, setOpeningBalance } from "../modules/finance/services/FinanceLedgerService";
 import { FinancePosting } from "../modules/finance/models/FinancePosting";
@@ -28,6 +34,7 @@ const END = new Date("2026-03-01T00:00:00.000Z");
 const JAN1 = new Date("2026-01-01T00:00:00.000Z");
 
 let mongo: MongoMemoryServer;
+const office = { userId: new mongoose.Types.ObjectId().toString(), role: "OFFICE" };
 const actor = { userId: new mongoose.Types.ObjectId().toString(), role: "PRINCIPAL" };
 const input = (extra: Record<string, unknown> = {}) => ({ csvText: FILE, fileName: "q.csv", ledger: "QARD_CONTROL", openingSplitText: SPLIT, ...extra });
 
@@ -41,7 +48,7 @@ afterAll(async () => {
   await mongo.stop();
 });
 beforeEach(async () => {
-  await Promise.all([FinancePosting, QardIouEntry, FinanceParty, FinanceImportBatch, LedgerOpeningBalance].map((m) => (m as typeof QardIouEntry).deleteMany({})));
+  await Promise.all([FinancePosting, QardIouEntry, FinanceParty, FinanceImportBatch, LedgerOpeningBalance, FinanceChangeRequest].map((m) => (m as typeof QardIouEntry).deleteMany({})));
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -72,9 +79,9 @@ async function liveOpening(): Promise<Record<string, number[]>> {
   for (const e of all) if (!e.reversesEntryId && !undone.has(String(e._id))) (out[names.get(String(e.partyId))!] ??= []).push(e.amount);
   return out;
 }
-const openingRow = async (name: string) => (await QardIouEntry.findOne({ direction: "ADJUSTMENT", reversesEntryId: null, partyId: (await FinanceParty.findOne({ name }))!._id }))!;
-const byHand = async (name: string, amount: number) =>
-  recordEntry({ partyId: String((await FinanceParty.findOne({ name }))!._id), type: "QARD_E_HASANA", direction: "ADJUSTMENT", amount, date: JAN1, mode: "CASH" }, actor);
+const openingRow = async (name: string) => (await QardIouEntry.findOne({ direction: "ADJUSTMENT", reversesEntryId: null, partyId: (await FinanceParty.findOne({ name }))!._id }).sort({ _id: -1 }))!;
+const byHand = async (name: string, amount: number, date = JAN1) =>
+  recordEntry({ partyId: String((await FinanceParty.findOne({ name }))!._id), type: "QARD_E_HASANA", direction: "ADJUSTMENT", amount, date, mode: "CASH" }, actor);
 
 async function expectComplete() {
   expect(await liveOpening()).toEqual(OPENING);
@@ -169,42 +176,199 @@ describe("rows that differ from the plan stop the import before anything is writ
   });
 });
 
-describe("undone rows", () => {
-  test("an undone opening row counts as missing: it is added once more, and shown as such", async () => {
+describe("undone rows are never written again and never block the file", () => {
+  const JAN5 = new Date("2026-01-05T00:00:00.000Z");
+  /** The same opening with one movement more (+70 on 10 Feb). */
+  const LONGER = [FILE, row("10-02-2026", "Transfer In from Cash (Syl)To Gamma", "T-3", "70.00", "", "1,100.00")].join("\n");
+  const undo = async (...names: string[]) => { for (const n of names) await reverseEntry(String((await openingRow(n))._id), actor); };
+  const ALL = [REST, "Alpha", "Beta", "Gamma"];
+  const balance = () => ledgerBalanceAsOf("QARD_CONTROL", END);
+  const without = (...names: string[]) => Object.fromEntries(Object.entries(OPENING).filter(([n]) => !names.includes(n)));
+  const card = async (extra: Record<string, unknown> = {}) => {
+    const { batch } = await dryRun(input(extra), actor);
+    return requestChange({ targetKind: "EXIMUS_IMPORT", payload: { batchId: batch._id.toString() }, reason: "import" }, office);
+  };
+
+  test("an undone row stays out, is listed with person and amount, and new movements import", async () => {
     await run();
-    await reverseEntry(String((await openingRow("Beta"))._id), actor);
-    const { report, applied } = await run();
-    expect(report.qard?.opening?.willAdd).toEqual([{ party: "Beta", amount: 300, undoneBefore: true }]);
-    expect(applied.written).toBe(1);
-    await expectComplete();
-    expect((await run()).applied.written).toBe(0);
-    await expectComplete();
+    await undo("Beta");
+    const { batch, report } = await dryRun(input({ csvText: LONGER }), actor);
+    const expected = { willWrite: false, willAdd: [], undoneEarlier: [{ party: "Beta", amount: 300 }], replacesUndone: [], expectedTotal: 700, conflicts: [] };
+    expect(report.qard?.opening).toMatchObject(expected);
+    expect(JSON.parse((await FinanceImportBatch.findById(batch._id))!.reportJson!).qard.opening).toMatchObject(expected);
+    expect(report.openingBalance?.reason).toMatch(/not brought back: Beta 300; expected opening total 1000 − 300 = 700/);
+    expect(await apply(batch._id.toString(), actor)).toMatchObject({ written: 1, openingWritten: false });
+    expect(await liveOpening()).toEqual(without("Beta"));
+    expect(await balance()).toBe(800);
   });
 
-  test("the whole opening undone: a corrected split can be imported", async () => {
+  test("undone, then typed by hand as 300 on 5 Jan: no second 300", async () => {
     await run();
-    for (const e of await QardIouEntry.find({ direction: "ADJUSTMENT", reversesEntryId: null })) await reverseEntry(String(e._id), actor);
-    await run({ openingSplitText: "party,amount\nAlpha,1000\n" });
-    expect(await liveOpening()).toEqual({ Alpha: [1000] });
-    expect(await ledgerBalanceAsOf("QARD_CONTROL", END)).toBe(1030);
+    await undo("Beta");
+    await byHand("Beta", 300, JAN5);
+    expect((await run()).applied.written).toBe(0);
+    expect(await balance()).toBe(1030);
   });
 
-  test("undone and typed again by hand: the hand row fills the place; with another amount it is a conflict", async () => {
+  test.each([["Beta", 250], ["Beta", 300], ["Alpha", 250]])("undone, then typed on the opening day as %s %i: no conflict, new movements import", async (name, amount) => {
     await run();
-    await reverseEntry(String((await openingRow("Beta"))._id), actor);
-    const hand = await byHand("Beta", 300);
-    expect((await run()).applied.written).toBe(0);
-    await reverseEntry(String(hand._id), actor);
+    await undo("Beta");
+    await byHand(name, amount);
+    for (const openingSplitText of [SPLIT, null]) {
+      const { report } = await dryRun(input({ csvText: LONGER, openingSplitText }), actor);
+      expect(report.qard?.opening).toMatchObject({ willWrite: false, undoneEarlier: [{ party: "Beta", amount: 300 }], expectedTotal: 700, conflicts: [] });
+    }
+    expect((await run({ csvText: LONGER })).applied.written).toBe(1);
+    expect(await balance()).toBe(800 + amount);
+  });
+
+  test("the approval card names the undone rows and the expected total", async () => {
+    await run();
+    await undo("Beta");
+    const one = (await card()).details;
+    expect(one).toContain("শুরুর ব্যালেন্স: লেখা হবে না");
+    expect(one).toContain("আগে বাতিল করা, ফেরত আনা হবে না: Beta ৳300");
+    expect(one).toContain("শুরুর বকেয়ার প্রত্যাশিত মোট: ৳1,000 − বাতিল ৳300 = ৳700 (হাতে লেখা সারি বাদে)");
+    await undo(REST, "Alpha", "Gamma");
+    const req = await card();
+    expect(req.details).toContain("শুরুর ব্যালেন্স: লেখা হবে না");
+    expect(req.details).toContain(`আগে বাতিল করা, ফেরত আনা হবে না: ${REST} ৳100, Alpha ৳400, Beta ৳300, Gamma ৳200`);
+    expect(req.details).toContain("শুরুর বকেয়ার প্রত্যাশিত মোট: ৳1,000 − বাতিল ৳1,000 = ৳0 (হাতে লেখা সারি বাদে)");
+    await approveUndoRequest(String(req._id), null, actor);
+    expect(await liveOpening()).toEqual({});
+    expect(await balance()).toBe(30);
+  });
+
+  test("a half-written approval, a row undone in between: approving again leaves that row out", async () => {
+    const id = String((await card())._id);
+    const real = QardIouEntry.insertMany.bind(QardIouEntry) as (docs: unknown[], o: unknown) => Promise<unknown>;
+    jest.spyOn(QardIouEntry, "insertMany").mockImplementationOnce((async (docs: unknown[], o: unknown) => {
+      await real(docs.slice(0, 3), o); // unsplit rest, Alpha, Beta
+      throw new Error("cut off");
+    }) as never);
+    await expect(approveUndoRequest(id, null, actor)).rejects.toThrow("cut off");
+    await undo("Beta");
+    const done = await approveUndoRequest(id, null, actor);
+    expect(await liveOpening()).toEqual(without("Beta"));
+    expect(await balance()).toBe(730);
+    const stored = JSON.parse((await FinanceImportBatch.findById(done.resultId))!.reportJson!);
+    expect(stored.qard.opening).toMatchObject({ willAdd: [{ party: "Gamma", amount: 200 }], undoneEarlier: [{ party: "Beta", amount: 300 }], expectedTotal: 700 });
+  });
+
+  test("a stop, then an undo and a retyped amount: only the rows never written are added", async () => {
+    await runStoppedAfter(3);
+    await undo("Beta");
     await byHand("Beta", 250);
-    await expect(dryRun(input(), actor)).rejects.toThrow(/Beta.*250.*300/);
+    expect((await run()).applied.written).toBe(3); // Gamma and the two movements
+    expect(await balance()).toBe(980);
+    expect((await run()).applied.written).toBe(0);
   });
 
-  test("an opening typed by hand and undone does not block the import", async () => {
-    await FinanceParty.create({ name: "Alpha", kind: "INDIVIDUAL", enteredByUserId: actor.userId });
-    const hand = await byHand("Alpha", 1000);
-    expect((await previewImport(input())).openingBalance?.willWrite).toBe(false);
+  test("a stop, then a missing row typed by hand for a later day: refused, it cannot be known", async () => {
+    await runStoppedAfter(3);
+    const hand = await byHand("Gamma", 200, JAN5);
+    await expect(dryRun(input(), actor)).rejects.toThrow(/Gamma: 200 was typed by hand for 2026-01-05/);
     await reverseEntry(String(hand._id), actor);
     await run();
     await expectComplete();
   });
+
+  test("a standing row that differs stays a conflict beside an undone one", async () => {
+    await run();
+    await undo("Beta");
+    await expect(dryRun(input({ openingSplitText: "party,amount\nAlpha,350\nBeta,300\nGamma,250\n" }), actor)).rejects.toThrow(/Alpha.*400.*350.*Gamma.*200.*250/);
+  });
+
+  test("undone and no split sent: only the total is known, nothing comes back", async () => {
+    await run();
+    await undo("Beta", REST);
+    const { report, applied } = await run({ openingSplitText: null });
+    expect(report.qard?.opening).toMatchObject({ undoneEarlier: [{ party: REST, amount: 100 }, { party: "Beta", amount: 300 }], expectedTotal: 600, conflicts: [] });
+    expect(applied.written).toBe(0);
+    await undo("Alpha", "Gamma");
+    expect((await run({ openingSplitText: null })).applied.written).toBe(0);
+    expect(await liveOpening()).toEqual({});
+  });
+
+  test("a stopped opening, undone, then no split: refused, the rest is unknown", async () => {
+    await runStoppedAfter(1);
+    await undo(REST);
+    await expect(dryRun(input({ openingSplitText: null }), actor)).rejects.toThrow(/send the same split CSV/);
+  });
+
+  test("a later file with another opening day does not bring an undone opening back", async () => {
+    await run({ to: "2026-01-02" }); // the opening alone, no movement
+    await undo(...ALL);
+    const later = [`"01-02-2026","Opening Balance","Voucher","Branch","Deposit","Withdrawal","1,000.00"`, row("05-02-2026", "Transfer Out to Cash (Syl)From Beta", "T-2", "", "20.00", "980.00")].join("\n");
+    const { report, applied } = await run({ csvText: later });
+    expect(report.openingBalance).toMatchObject({ willWrite: false, reason: expect.stringMatching(/undone/) });
+    expect(applied).toMatchObject({ written: 1, openingWritten: false });
+    expect(await balance()).toBe(-20);
+  });
+
+  describe("a corrected split after an undo", () => {
+    const ONE = { openingSplitText: "party,amount\nAlpha,1000\n" };
+
+    test("the whole opening undone: the new rows are written once, the card says what they replace", async () => {
+      await run();
+      await undo(...ALL);
+      const req = await card(ONE);
+      expect(req.details).toContain("শুরুর ব্যালেন্স: লেখা হবে · ৳1,000");
+      expect(req.details).toContain(`আগে বাতিল করা এই সারির বদলে নতুন ভাগ: ${REST} ৳100, Alpha ৳400, Beta ৳300, Gamma ৳200`);
+      await approveUndoRequest(String(req._id), null, actor);
+      expect(await liveOpening()).toEqual({ Alpha: [1000] });
+      expect(await balance()).toBe(1030);
+      for (const extra of [ONE, { openingSplitText: null }]) expect((await run(extra)).applied.written).toBe(0);
+      await expect(dryRun(input(), actor)).rejects.toThrow(/Alpha: 1000 is in the app, 400 in this plan/);
+      await undo("Alpha");
+      for (const extra of [ONE, {}, { openingSplitText: null }]) expect((await run(extra)).applied.written).toBe(0);
+      expect(await balance()).toBe(30);
+    });
+
+    test("one amount corrected (the unsplit rest moves with it)", async () => {
+      await run();
+      await undo("Beta", REST);
+      const { report, applied } = await run({ openingSplitText: "party,amount\nAlpha,400\nBeta,250\nGamma,200\n" });
+      expect(report.qard?.opening).toMatchObject({ willAdd: [{ party: REST, amount: 150 }, { party: "Beta", amount: 250 }], replacesUndone: [{ party: REST, amount: 100 }, { party: "Beta", amount: 300 }], expectedTotal: 1000 });
+      expect(applied.written).toBe(2);
+      expect(await balance()).toBe(1030);
+    });
+
+    test("an undone row the corrected split still has stays out", async () => {
+      await run();
+      await undo(...ALL);
+      const { report } = await run({ openingSplitText: "party,amount\nAlpha,400\nBeta,250\nGamma,250\n" });
+      expect(report.qard?.opening).toMatchObject({ undoneEarlier: [{ party: REST, amount: 100 }, { party: "Alpha", amount: 400 }], expectedTotal: 500 });
+      expect(await liveOpening()).toEqual({ Beta: [250], Gamma: [250] });
+      expect(await balance()).toBe(530);
+    });
+
+    test("typed by hand after the undo: refused when it cannot be known, and the earlier split still imports", async () => {
+      await run();
+      await undo("Beta", REST);
+      await byHand("Beta", 250, JAN5);
+      const split = { openingSplitText: "party,amount\nAlpha,400\nBeta,250\nGamma,200\n" };
+      const n = await QardIouEntry.countDocuments();
+      await expect(dryRun(input(split), actor)).rejects.toThrow(/Beta: 250 was typed by hand for 2026-01-05.*earlier import/);
+      expect(await QardIouEntry.countDocuments()).toBe(n);
+      expect((await run({ csvText: LONGER })).applied.written).toBe(1);
+    });
+
+    test("typed by hand on the opening day exactly as the corrected split says: complete, nothing written", async () => {
+      await run();
+      await undo(...ALL);
+      await byHand("Alpha", 1000);
+      expect((await run(ONE)).applied.written).toBe(0);
+      expect(await balance()).toBe(1030);
+    });
+  });
+});
+
+test("an opening typed by hand and undone does not block the import", async () => {
+  await FinanceParty.create({ name: "Alpha", kind: "INDIVIDUAL", enteredByUserId: actor.userId });
+  const hand = await byHand("Alpha", 1000);
+  expect((await previewImport(input())).openingBalance?.willWrite).toBe(false);
+  await reverseEntry(String(hand._id), actor);
+  await run();
+  await expectComplete();
 });
