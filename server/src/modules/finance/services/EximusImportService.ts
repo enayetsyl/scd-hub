@@ -9,6 +9,9 @@
  *       "latest opening ≤ date + ALL postings ≤ date", so the file's opening figure is written ONLY
  *       when the ledger has no opening at all and no posting before the file's first day; a later
  *       file just gets a "app balance the day before vs the file's opening" check.
+ *       The Qard/IOU opening is one row per person: when a write stopped part-way, the next run adds only
+ *       the missing rows, or refuses when a standing row differs from the plan (compareOpening). An opening
+ *       row that was undone is never written again; it is listed and the rest of the file goes on.
  *       Never edits or deletes a posting (D-#224).
  *   previewImport(file)  → the same report in memory: writes NOTHING (used by the CLI dry run).
  * Identity/operational plane; no corpus path (ADR-005). RBAC is the resolver's concern.
@@ -18,13 +21,14 @@ import { LEDGER_KINDS, EXIMUS_DEFAULT_BRANCH, EXIMUS_PARTY_ALIASES, buildAliasMa
 import { FinancePosting } from "../models/FinancePosting";
 import { FinanceImportBatch, type IFinanceImportBatch, type IImportCounts } from "../models/FinanceImportBatch";
 import { LedgerOpeningBalance } from "../models/LedgerOpeningBalance";
-import { QardIouEntry } from "../models/QardIouEntry";
+import { QardIouEntry, type IQardIouEntry } from "../models/QardIouEntry";
 import { FinanceParty } from "../models/FinanceParty";
 import { Student } from "../../foundation/models/Student";
 import { FinanceError, setOpeningBalance, ledgerBalanceAsOf, type FinanceActor } from "./FinanceLedgerService";
 import { parseEximusCsv, parseAmount, splitCsv, type ParsedEximus } from "../eximusParser";
-import { planQardIouImport, partyOfFreeText, qardTypeFor, unassignedPartyName, openingPartyName, UNASSIGNED_PARTY_KEY, type QardPlanItem, type PlannedQardEntry } from "../qardIouImportPlan";
+import { planQardIouImport, partyOfFreeText, qardTypeFor, unassignedPartyName, openingPartyName, UNASSIGNED_PARTY_KEY, compareOpening, type OpeningComparison, type QardPlanItem, type PlannedQardEntry, type PlannedOpening, type StandingOpening, type HandCorrection } from "../qardIouImportPlan";
 import { planEximusImport, parseSidecar, headOf, sourceKey, type PlanItem } from "../eximusImportPlan";
+import { taka, line, someNames } from "./changeLines";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
 import { writeAudit } from "../../platform/services/AuditService";
 import { assertPrincipalForChange } from "./undoGuard";
@@ -112,6 +116,21 @@ export interface EximusReport {
   qard: QardReport | null;
 }
 
+/** The opening row by row: what stands already, what was undone, what this run adds, and what stops it. */
+export interface OpeningRows {
+  alreadyThere: Array<{ party: string; amount: number }>;
+  willAdd: Array<{ party: string; amount: number }>;
+  /** Undone earlier, not brought back: these rows of the plan are never written again. */
+  undoneEarlier: Array<{ party: string; amount: number }>;
+  /** Undone rows with another person or amount than this split: the added rows take their place. */
+  replacesUndone: Array<{ party: string; amount: number }>;
+  /** The file's opening minus `undoneEarlier` (rows typed by hand are not in it). */
+  expectedTotal: number;
+  conflicts: string[];
+  /** Bangla lines for the dry run and the approval card: who gets a row, then the warnings (they never block). */
+  lines: string[];
+}
+
 export interface QardReport {
   type: string;
   newParties: Array<{ name: string; rows: number; net: number }>;
@@ -121,7 +140,7 @@ export interface QardReport {
   repayments: { count: number; total: number };
   /** Cash-side effect of the NEW rows per ledger (CASH/BANK/ONLINE), + = in. */
   cashSide: Array<{ mode: string; net: number }>;
-  opening: { amount: number; willWrite: boolean; parties: number; splitTotal: number; residual: number; reason: string } | null;
+  opening: { amount: number; willWrite: boolean; parties: number; splitTotal: number; residual: number; reason: string } & OpeningRows | null;
   aliasRows: number;
   aliasProblems: string[];
   /** Existing parties that share one matching key (the rows for it are AMBIGUOUS_PARTY, not posted). */
@@ -187,8 +206,33 @@ interface QardPlan {
   /** Hard errors: the dry run refuses (and apply with it) while any remain. */
   errors: string[];
   /** The 1-Jan opening as ADJUSTMENT entries (empty when it will not be written). */
-  openingEntries: Array<{ partyKey: string; partyName: string; amount: number; lineNo: number }>;
+  openingEntries: PlannedOpening[];
   opening: QardReport["opening"];
+  /** Set when this file's opening is (partly) in the register: replaces the plain opening decision. */
+  openingResume: { write: boolean; reason: string } | null;
+  /** Rows of the plan that are not in the register, also when a conflict stops this run. */
+  openingMissing: PlannedOpening[];
+}
+
+/** Opening rows an import wrote for one opening day (undone ones too). */
+interface ImportedOpening {
+  dateKey: string;
+  standing: boolean;
+  batchIds: mongoose.Types.ObjectId[];
+}
+
+/** The register around this file's opening. */
+interface OpeningState {
+  /** This file's own imported opening rows that stand. */
+  own: StandingOpening[];
+  /** This file's own imported opening rows that were undone, oldest first. */
+  undone: StandingOpening[];
+  /** Standing ADJUSTMENTs typed by hand since the opening was imported, or dated up to the opening day. */
+  byHand: HandCorrection[];
+  /** Line numbers taken in the unique source key, undone rows included. */
+  usedLines: Set<number>;
+  /** Something else also sets the balance before this file, so adding rows could count money twice. */
+  blockedBy: string | null;
 }
 
 const isControlLedger = (ledger: string): boolean => ledger === "QARD_CONTROL" || ledger === "IOU_CONTROL";
@@ -246,6 +290,8 @@ async function planQardExtras(
   aliasRows: number,
   aliasProblems: string[],
   openingWrite: boolean,
+  state: OpeningState | null,
+  dayWarnings: string[],
   index: PartyIndex,
   windowError: string | null,
 ): Promise<QardPlan> {
@@ -273,6 +319,8 @@ async function planQardExtras(
   // The 1-Jan opening of the control ledger = an ADJUSTMENT (no cash effect), optionally split by person.
   let openingEntries: QardPlan["openingEntries"] = [];
   let opening: QardReport["opening"] = null;
+  let openingResume: QardPlan["openingResume"] = null;
+  let openingMissing: PlannedOpening[] = [];
   if (parsed.opening) {
     const total = parsed.opening.balance;
     const split = new Map<string, { name: string; amount: number }>();
@@ -293,17 +341,61 @@ async function planQardExtras(
     const list: QardPlan["openingEntries"] = [];
     if (residual !== 0) list.push({ partyKey: "(opening)", partyName: openingPartyName(input.ledger), amount: residual, lineNo: 1 });
     [...split.entries()].sort((a, b) => a[0].localeCompare(b[0])).forEach(([key, v], i) => list.push({ partyKey: key, partyName: v.name, amount: v.amount, lineNo: i + 2 }));
+    const partyIdOf = (o: PlannedOpening): string | undefined => (o.partyKey === "(opening)" ? partyByName.get(o.partyName) : partyByKey.get(o.partyKey))?.toString();
+    let rows: OpeningComparison = { there: [], undone: [], replaced: [], missing: openingWrite ? list : [], conflicts: [] };
+    let expectedTotal = total;
+    if (state && (state.own.length || state.undone.length)) {
+      rows = compareOpening(list, state, partyIdOf, total, split.size > 0);
+      if (rows.missing.length && state.blockedBy) rows.conflicts.push(state.blockedBy);
+      const write = rows.missing.length > 0 && rows.conflicts.length === 0;
+      const undoneTotal = sum2(rows.undone.reduce((a, u) => a + u.amount, 0));
+      expectedTotal = sum2(total - undoneTotal);
+      const undoneNote = rows.undone.length
+        ? `undone earlier, not brought back: ${rows.undone.map((u) => `${u.partyName} ${u.amount}`).join(", ")}; expected opening total ${total} − ${undoneTotal} = ${expectedTotal}, rows typed by hand not counted`
+        : null;
+      openingResume = {
+        write,
+        reason: rows.conflicts.length
+          ? "the opening in the app differs from this plan — nothing is written"
+          : [
+              write
+                ? rows.replaced.length ? "rows of this split take the place of undone ones" : "an earlier import wrote only part of the opening — the missing rows are added"
+                : undoneNote ? null : "the opening is already complete",
+              undoneNote,
+            ].filter(Boolean).join("; "),
+      };
+      if (rows.conflicts.length) {
+        errors.push(`the opening in the app differs from this plan (already there: ${rows.there.length}, missing: ${rows.missing.length}, conflicts: ${rows.conflicts.length}): ${rows.conflicts.join("; ")} — undo the wrong rows or correct the split CSV, then run again`);
+      }
+    }
+    openingMissing = rows.missing;
+    const write = openingResume ? openingResume.write : openingWrite && list.length > 0;
+    const shown = (r: { partyName: string; amount: number }) => ({ party: r.partyName, amount: r.amount });
     opening = {
       amount: total,
-      willWrite: openingWrite && list.length > 0,
+      willWrite: write,
       parties: split.size,
       splitTotal,
       residual,
-      reason: openingWrite ? (list.length ? "written as ADJUSTMENT entries (no cash effect)" : "opening is zero — nothing to write") : "not written (see openingBalance.reason)",
+      reason: openingResume?.reason ?? (openingWrite ? (list.length ? "written as ADJUSTMENT entries (no cash effect)" : "opening is zero — nothing to write") : "not written (see openingBalance.reason)"),
+      alreadyThere: rows.there.map(shown),
+      willAdd: write ? rows.missing.map(shown) : [],
+      undoneEarlier: rows.undone.map(shown),
+      replacesUndone: write ? rows.replaced.map(shown) : [],
+      expectedTotal,
+      conflicts: rows.conflicts,
+      lines: [
+        ...(write ? [line("শুরুর বকেয়া যোগ হবে", someNames(rows.missing.map((o) => `${o.partyName} ${taka(o.amount)}`), LISTED_ROWS))] : []),
+        ...(write ? await handDisbursementWarning(rows.missing, partyIdOf, qardTypeFor(input.ledger), parsed.opening.date) : []),
+        ...dayWarnings,
+      ],
     };
-    if (openingWrite) {
-      openingEntries = list;
-      for (const o of list) touch(o.partyKey, o.partyName, o.amount, false);
+    if (write) {
+      // An undone row keeps its line number (unique key), so a row that takes its place gets the next free one.
+      const used = new Set(state?.usedLines);
+      let next = Math.max(0, ...used, ...list.map((o) => o.lineNo)) + 1;
+      openingEntries = rows.missing.map((o) => (used.has(o.lineNo) ? { ...o, lineNo: next++ } : o));
+      for (const o of openingEntries) touch(o.partyKey, o.partyName, o.amount, false);
     }
   }
   return {
@@ -315,12 +407,118 @@ async function planQardExtras(
     matchedParties: matched.size,
     openingEntries,
     opening,
+    openingResume,
+    openingMissing,
     collisions: [...collisions].map(([key, parties]) => ({ key, parties })),
     errors,
   };
 }
 
-async function plan(input: EximusImportInput): Promise<Planned> {
+/** Opening rows named on the card and in the dry run; the rest is counted. */
+const LISTED_ROWS = 10;
+
+/** People about to get an opening row who already have a standing hand-typed disbursement of that amount. */
+async function handDisbursementWarning(
+  rows: readonly PlannedOpening[],
+  partyIdOf: (o: PlannedOpening) => string | undefined,
+  type: string,
+  openingDay: Date,
+): Promise<string[]> {
+  const typed = await QardIouEntry.find({
+    type, direction: "NEW_DISBURSEMENT", reversesEntryId: null, "source.system": { $ne: "EXIMUS" },
+    date: { $gte: openingDay }, partyId: { $in: rows.map(partyIdOf).filter(Boolean) },
+  }).select("partyId amount date").sort({ date: 1, _id: 1 }).lean();
+  if (!typed.length) return [];
+  const undone = new Set((await QardIouEntry.find({ reversesEntryId: { $in: typed.map((e) => e._id) } }).select("reversesEntryId").lean()).map((e) => String(e.reversesEntryId)));
+  const hits = rows.flatMap((o) => typed
+    .filter((e) => !undone.has(String(e._id)) && String(e.partyId) === partyIdOf(o) && Math.abs(e.amount - o.amount) < 0.005)
+    .map((e) => `${o.partyName} ${taka(o.amount)} (${e.date.toISOString().slice(0, 10)})`));
+  return hits.length ? [line("সতর্কতা, হাতে লেখা আছে কি না দেখুন", hits.join(", "))] : [];
+}
+
+/** Warnings when an opening was imported for ANOTHER day than this file's. */
+async function openingDayWarnings(fileDay: string, imported: readonly ImportedOpening[]): Promise<string[]> {
+  const out: string[] = [];
+  const later = imported.find((o) => o.standing && o.dateKey > fileDay) ?? imported.find((o) => o.dateKey > fileDay);
+  if (later) {
+    out.push(line("সতর্কতা, ফাইলের শুরুর দিন আগের", `এই ফাইল শুরু ${fileDay}, কিন্তু ${later.dateKey} তারিখের শুরুর বকেয়া আগেই আমদানি করা হয়েছে${later.standing ? "। একই টাকা দুবার গোনা হতে পারে" : " (পরে বাতিল করা)"}`));
+  }
+  for (const o of imported.filter((x) => x.dateKey < fileDay)) {
+    const missing = await missingOfStopped(o.batchIds);
+    if (missing.length) {
+      out.push(line("সতর্কতা, আগের থেমে যাওয়া আমদানির শুরুর বকেয়া বাকি", `${someNames(missing.map((m) => `${m.partyName} ${taka(m.amount)}`), LISTED_ROWS)}। শুরু ${o.dateKey}; এই ফাইলের শুরু ${fileDay}, তাই এটি তা যোগ করবে না`));
+    }
+  }
+  return out;
+}
+
+/** Rows still missing from an opening whose import stopped: its newest upload compared with the register again. */
+async function missingOfStopped(batchIds: readonly mongoose.Types.ObjectId[]): Promise<PlannedOpening[]> {
+  const batches = await FinanceImportBatch.find({ _id: { $in: batchIds } }).sort({ createdAt: -1, _id: -1 }).select("+csvText +sidecarText +aliasText +openingSplitText");
+  // A run that finished and wrote opening rows wrote all that were missing.
+  if (!batches.length || batches.some((b) => b.status === "APPLIED" && b.appliedCounts?.opening)) return [];
+  return (await plan(inputOf(batches[0]), false)).qard?.openingMissing ?? [];
+}
+
+/** Read the register up to `first` (the file's first imported day) and sort out what is this file's opening. */
+async function loadOpeningState(
+  ledger: string,
+  branch: string,
+  opening: { date: Date; dateKey: string },
+  first: Date,
+  declared: boolean,
+): Promise<{ state: OpeningState; hasOpening: boolean; entryBefore: boolean; imported: ImportedOpening[] }> {
+  type Row = Pick<IQardIouEntry, "_id" | "partyId" | "direction" | "amount" | "date" | "reversesEntryId" | "source" | "createdAt">;
+  // Corrections of any date: one typed after the import may be dated later. A reversal carries its
+  // original's date and direction, so both halves of an undone pair are in this read.
+  const all = await QardIouEntry.find({ type: qardTypeFor(ledger), $or: [{ date: { $lte: first } }, { direction: "ADJUSTMENT" }] })
+    .select("partyId direction amount date reversesEntryId source createdAt")
+    .sort({ _id: 1 })
+    .lean<Row[]>();
+  const undone = new Set(all.filter((e) => e.reversesEntryId).map((e) => String(e.reversesEntryId)));
+  const isOwn = (e: Row): boolean =>
+    e.source?.system === "EXIMUS" && e.source.ledger === ledger && e.source.voucherNo === "OPENING" &&
+    e.source.dateKey === opening.dateKey && (e.source.branch ?? "").trim().toLowerCase() === branch.trim().toLowerCase();
+  const ownAll = all.filter(isOwn);
+  const live = all.filter((e) => !e.reversesEntryId && !undone.has(String(e._id)));
+  const own = live.filter(isOwn);
+  const others = live.filter((e) => !isOwn(e));
+  const ownUndone = ownAll.filter((e) => undone.has(String(e._id)));
+  const importedAt = Math.min(...ownAll.map((e) => e.createdAt?.getTime() ?? 0));
+  const byHand = others.filter((e) => e.direction === "ADJUSTMENT" && e.source?.system !== "EXIMUS" && (e.date <= opening.date || (e.createdAt?.getTime() ?? Infinity) >= importedAt));
+  const isOpening = (e: Row): boolean => e.source?.system === "EXIMUS" && e.source.voucherNo === "OPENING" && e.date <= first;
+  const importedByDay = new Map<string, ImportedOpening>();
+  for (const e of all) {
+    if (e.reversesEntryId || e.source?.system !== "EXIMUS" || e.source.voucherNo !== "OPENING") continue;
+    const dateKey = e.source.dateKey ?? e.date.toISOString().slice(0, 10);
+    const o = importedByDay.get(dateKey) ?? { dateKey, standing: false, batchIds: [] };
+    o.standing ||= !undone.has(String(e._id));
+    if (e.source.batchId) o.batchIds.push(e.source.batchId);
+    importedByDay.set(dateKey, o);
+  }
+  const parties = await FinanceParty.find({ _id: { $in: [...ownAll, ...byHand].map((e) => e.partyId) } }).select("name").lean<Array<{ _id: mongoose.Types.ObjectId; name: string }>>();
+  const nameOf = new Map(parties.map((p) => [String(p._id), p.name]));
+  const standing = (e: Row): StandingOpening => ({ partyId: String(e.partyId), partyName: nameOf.get(String(e.partyId)) ?? String(e.partyId), amount: e.amount });
+  const blockedBy = declared || others.some(isOpening)
+    ? "the ledger also has another opening balance"
+    : others.some((e) => e.direction !== "ADJUSTMENT" && e.date < opening.date) ? "the ledger has entries dated before the opening day" : null;
+  return {
+    state: {
+      own: own.map(standing),
+      undone: ownUndone.map(standing),
+      byHand: byHand.map((e) => ({ ...standing(e), dateKey: e.date.toISOString().slice(0, 10), onOpeningDay: e.date <= opening.date })),
+      usedLines: new Set(ownAll.map((e) => e.source?.lineNo ?? 0)),
+      blockedBy,
+    },
+    // An imported opening counts also when it was undone (any opening day): no later file brings it back.
+    hasOpening: all.some(isOpening) || live.some((e) => e.direction === "ADJUSTMENT" && e.date <= first),
+    entryBefore: others.some((e) => e.date < first),
+    imported: [...importedByDay.values()].sort((a, b) => a.dateKey.localeCompare(b.dateKey)),
+  };
+}
+
+/** `warn` false: planned only to compare its rows, without the warnings about other opening days. */
+async function plan(input: EximusImportInput, warn = true): Promise<Planned> {
   const parsed = parseEximusCsv(input.csvText, { branch: input.branch ?? EXIMUS_DEFAULT_BRANCH, from: input.from ?? null, to: input.to ?? null });
   const { map: sidecar, conflicts } = parseSidecar(input.sidecarText);
 
@@ -360,6 +558,8 @@ async function plan(input: EximusImportInput): Promise<Planned> {
   let appBalanceDayBefore: number | null = null;
   let fileBalanceDayBefore: number | null = null;
   let checkDateKey: string | null = null;
+  let openingState: OpeningState | null = null;
+  let dayWarnings: string[] = [];
   if (parsed.opening && !parsed.fatal) {
     // When `from` cuts the file, the file's balance on (from − 1 day) is the Eximus running balance of the
     // last row (any branch — one shared running balance) dated before `from`, or the opening row if none.
@@ -373,10 +573,13 @@ async function plan(input: EximusImportInput): Promise<Planned> {
     }
     hasDeclaration = !!(await LedgerOpeningBalance.exists({ ledger: input.ledger }));
     if (control) {
-      const type = qardTypeFor(input.ledger);
-      // A control ledger's opening is an ADJUSTMENT entry: one on/before the file's first day (this importer's own, or typed by hand) is the opening.
-      hasDeclaration = hasDeclaration || !!(await QardIouEntry.exists({ type, direction: "ADJUSTMENT", reversesEntryId: null, date: { $lte: first } }));
-      postingBefore = !!(await QardIouEntry.exists({ type, date: { $lt: first } }));
+      // A control ledger's opening is an ADJUSTMENT entry: a standing one on/before the file's first day (this importer's own, or typed by hand) is the opening.
+      const found = await loadOpeningState(input.ledger, parsed.branchFilter, parsed.opening, first, hasDeclaration);
+      hasDeclaration = hasDeclaration || found.hasOpening;
+      postingBefore = found.entryBefore;
+      if (warn) dayWarnings = await openingDayWarnings(parsed.opening.dateKey, found.imported);
+      // A mixed-branch file's opening is not this branch's figure, so it cannot be compared.
+      if (!otherBranches(parsed).length) openingState = found.state;
     } else {
       postingBefore = !!(await FinancePosting.exists({ date: { $lt: first }, $or: [{ mode: input.ledger }, { toLedger: input.ledger }] }));
     }
@@ -385,7 +588,7 @@ async function plan(input: EximusImportInput): Promise<Planned> {
   const base: Planned = { parsed, items, studentBySchoolId, sidecarConflicts: conflicts, hasDeclaration, postingBefore, appBalanceDayBefore, fileBalanceDayBefore, checkDateKey, qard: null };
   if (control && !parsed.fatal && partyIndex) {
     const od = openingDecision(base, parsed.branchFilter);
-    base.qard = await planQardExtras(input, parsed, items as QardPlanItem[], alias.display, alias.keys, aliasPairs.length, aliasProblems, od.write, partyIndex, await windowGuard(input));
+    base.qard = await planQardExtras(input, parsed, items as QardPlanItem[], alias.display, alias.keys, aliasPairs.length, aliasProblems, od.write, openingState, dayWarnings, partyIndex, await windowGuard(input));
   }
   return base;
 }
@@ -409,6 +612,8 @@ async function windowGuard(input: EximusImportInput): Promise<string | null> {
     : `the latest applied ${ref.ledger} import had no end day (whole file); run this Qard/IOU import without --to, not --to ${got}`;
 }
 
+const otherBranches = (parsed: ParsedEximus): string[] => parsed.branchesInFile.filter((b) => b.toLowerCase() !== parsed.branchFilter.toLowerCase());
+
 /**
  * The file's opening is written ONLY when the ledger has no opening declaration at all and no posting
  * before the file's first day (balance = latest opening ≤ date + ALL postings ≤ date, so a second
@@ -416,9 +621,10 @@ async function windowGuard(input: EximusImportInput): Promise<string | null> {
  */
 function openingDecision(p: Planned, branchFilter: string): { write: boolean; reason: string } {
   if (!p.parsed.opening) return { write: false, reason: "no opening row in the file" };
-  if (p.hasDeclaration) return { write: false, reason: "the ledger already has an opening balance — a later file does not write another (see openingCheck for any gap)" };
+  if (p.qard?.openingResume) return p.qard.openingResume;
+  if (p.hasDeclaration) return { write: false, reason: "the ledger already has an opening balance (or an imported one that was undone) — a later file does not write another (see openingCheck for any gap)" };
   if (p.postingBefore) return { write: false, reason: "the ledger already has postings dated before this file starts — an opening here would double-count them; set it by hand" };
-  const others = p.parsed.branchesInFile.filter((b) => b.toLowerCase() !== branchFilter.toLowerCase());
+  const others = otherBranches(p.parsed);
   if (others.length) return { write: false, reason: `file mixes other branches (${others.join(", ")}) — the opening is not the ${branchFilter} figure; set it by hand` };
   return { write: true, reason: "the ledger has no opening and nothing before this file" };
 }

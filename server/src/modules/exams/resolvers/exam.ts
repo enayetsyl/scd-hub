@@ -295,7 +295,7 @@ builder.mutationField("setExamStatus", (t) =>
     type: ExamRef,
     description:
       "Move an exam between PLANNED / IN_PROGRESS / MARKING / ARCHIVED. TABULATED is set " +
-      "by EX-4 and PUBLISHED by EX-9 — neither is reachable here. Office/Principal. Audited.",
+      "by EX-4 and PUBLISHED by EX-9 — neither is reachable here. While the results are published only ARCHIVED is allowed. Office/Principal. Audited.",
     authScopes: { hasPermission: "exam_results:settings" },
     args: {
       examId: t.arg.string({ required: true }),
