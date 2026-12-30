@@ -50,12 +50,13 @@ export default function GuardianExamScripts({ studentId, examId }: { studentId: 
         <View key={`${paper.subject}|${i}`} style={{ marginTop: space(2) }}>
           <Divider />
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space(2), marginTop: space(2) }}>
-            <Body style={{ flexGrow: 1, flexBasis: 120, fontWeight: "700" }}>{paper.subjectLabelBn}</Body>
+            {/* Several pages: the subject takes its own line, so the page buttons stay together. */}
+            <Body style={{ flexGrow: 1, flexBasis: paper.pages.length > 1 ? "100%" : 120, fontWeight: "700" }}>{paper.subjectLabelBn}</Body>
             {FILE_VIEW_SUPPORTED
               ? paperPageButtons(paper.pages).map((b) => (
                   <Button
                     key={b.fileId}
-                    title={b.page === null ? STR.gpScriptOpen : `${STR.gpScriptOpen} · ${STR.gpScriptPage} ${bnNum(b.page)}`}
+                    title={b.page === null ? STR.gpScriptOpen : `${STR.gpScriptPage} ${bnNum(b.page)}`}
                     variant="secondary"
                     loading={opening === b.fileId}
                     disabled={opening !== null}

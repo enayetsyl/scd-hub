@@ -255,7 +255,13 @@ export default function ExamScriptScanScreen({ route }: Props): React.ReactEleme
                         ) : null}
                       </View>
                     ) : null}
-                    {s.hold ? <Muted>{s.hold.note}</Muted> : null}
+                    {s.hold ? (
+                      <View style={{ marginTop: space(2) }}>
+                        <Muted>
+                          {STR.xspHoldWhy}: {s.hold.note}
+                        </Muted>
+                      </View>
+                    ) : null}
                     {canHold && (s.hold || s.pages.length > 0) ? (
                       holding === s.studentId && !s.hold ? (
                         <View style={{ gap: space(2), marginTop: space(2) }}>

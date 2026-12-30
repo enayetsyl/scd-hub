@@ -31,9 +31,10 @@ export default function ExamScriptPublishCard({ examId, onChanged }: { examId: s
     title: string,
     message: string,
     done: string,
+    tone: "primary" | "danger",
     mutate: (v: { examId: string }) => PromiseLike<{ error?: Parameters<typeof friendlyError>[0] }>,
   ): Promise<void> {
-    if (!(await confirmAction({ title, message, confirmLabel: title }))) return;
+    if (!(await confirmAction({ title, message, confirmLabel: title, tone }))) return;
     setNote(null);
     setBusy(true);
     try {
@@ -69,6 +70,7 @@ export default function ExamScriptPublishCard({ examId, onChanged }: { examId: s
                 publishTitle,
                 fillCounts(STR.xspPublishConfirm, { a: bnNum(s.publishChildren), b: bnNum(s.messageChildren) }),
                 STR.xspPublished,
+                "primary",
                 publish,
               )
             }
@@ -79,7 +81,7 @@ export default function ExamScriptPublishCard({ examId, onChanged }: { examId: s
             title={STR.xspStop}
             variant="secondary"
             disabled={busy}
-            onPress={() => void act(STR.xspStop, fillCounts(STR.xspStopConfirm, { a: bnNum(s.showingChildren) }), STR.xspStopped, unpublish)}
+            onPress={() => void act(STR.xspStop, fillCounts(STR.xspStopConfirm, { a: bnNum(s.showingChildren) }), STR.xspStopped, "danger", unpublish)}
           />
         ) : null}
       </View>
