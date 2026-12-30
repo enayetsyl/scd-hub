@@ -45,7 +45,7 @@ export default function ExamCheckingScreen({ route, navigation }: Props): React.
   const { can } = useAuth();
   const access = checkingAccess(can);
 
-  const [examsQ] = useQuery({ query: EXAMS_QUERY, variables: { academicYearId: null } });
+  const [examsQ, refetchExams] = useQuery({ query: EXAMS_QUERY, variables: { academicYearId: null } });
   const exams = examsQ.data?.exams ?? [];
   const [curQ] = useQuery({ query: CURRENT_EXAM_ID_QUERY });
   const [picked, setPicked] = useState<string | null>(null);
@@ -123,7 +123,7 @@ export default function ExamCheckingScreen({ route, navigation }: Props): React.
       ) : tab === "checks" ? (
         <ChecksTab examId={examId} access={access} />
       ) : tab === "results" ? (
-        <ExamResultsTab examId={examId} exam={exam} goTab={goTab} />
+        <ExamResultsTab key={examId ?? ""} examId={examId} exam={exam} goTab={goTab} onExamChanged={() => refetchExams({ requestPolicy: "network-only" })} />
       ) : (
         <ExamCheckingSetup examId={examId} exam={exam} />
       )}

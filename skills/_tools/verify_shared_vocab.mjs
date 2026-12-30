@@ -204,6 +204,8 @@ check("EXAM_SYLLABUS_PUBLISHED + EXAM_SYLLABUS_AWAITING_PUBLISH are registered N
   V.NOTIFICATION_KINDS.includes("EXAM_SYLLABUS_PUBLISHED") && V.NOTIFICATION_KINDS.includes("EXAM_SYLLABUS_AWAITING_PUBLISH"));
 check("syllabus.{published,awaitingPublish}.* template keys registered (title + body each — MT registry, D-#131/#643)",
   ["syllabus.published.title","syllabus.published.body","syllabus.awaitingPublish.title","syllabus.awaitingPublish.body"].every((k) => V.MESSAGE_TEMPLATE_KEYS.includes(k) && V.MESSAGE_TEMPLATE_REGISTRY[k]));
+check("exam.resultCorrected.* template keys registered (results published again → guardians; title + body)",
+  ["exam.resultCorrected.title","exam.resultCorrected.body"].every((k) => V.MESSAGE_TEMPLATE_KEYS.includes(k) && V.MESSAGE_TEMPLATE_REGISTRY[k]));
 check("no notification:* permission added (inbox is own-row, emission server-internal, D-#72)", !V.LEGACY_PERMISSIONS.some((p) => p.startsWith("notification")));
 
 console.log("=== C.6 Library vocab + RBAC invariants (D-#81–#84) ===");

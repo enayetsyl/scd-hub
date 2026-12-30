@@ -17,13 +17,13 @@ import type { ExamComponent, MarkEntryStatus, CtAggregationMode } from "@scd/sha
 import { ExamMark, type IExamMark } from "../models/ExamMark";
 import { ExamPaper, type IExamPaper } from "../models/ExamPaper";
 import { Exam, type IExam } from "../models/Exam";
-import { Student } from "../../foundation/models/Student";
 import { Section } from "../../foundation/models/Section";
 import { resolveSubjectTeacher } from "../../trackers/subjectTeacher";
 import { ClassTest } from "../../trackers/models/ClassTest";
 import { ClassTestResult } from "../../trackers/models/ClassTestResult";
 import { writeAudit } from "../../platform/services/AuditService";
 import { ExamError } from "./ExamService";
+import { paperStudents, pastExamDay } from "./examClass";
 import { questionListsFor } from "./ExamPaperQuestionService";
 import { validateParts, isHalfStep, HALF_RULE_BN, type MarkPartInput } from "../examPaperQuestions";
 import { effectiveCtAggregation } from "./ExamService";
@@ -115,7 +115,8 @@ export async function enterMarks(
   }
 
   const rosterIds = new Set(
-    (await Student.find({ classId: paper.classId, active: true })).map((s) => s._id.toString()),
+    // The children of the exam, not of the class today: after the year change they are in another class or gone.
+    (await paperStudents(paper, "all")).map((s) => s._id.toString()),
   );
 
   // MK-1: the question list is loaded once, and only when a caller sends parts.
@@ -260,7 +261,7 @@ export async function proposeCtMarks(paperId: string): Promise<CtProposal[]> {
     byStudent.set(r.studentId.toString(), list);
   }
 
-  const roster = await Student.find({ classId: paper.classId, active: true });
+  const roster = await paperStudents(paper, "sat");
   return roster.map((s) => {
     const pcts = byStudent.get(s._id.toString()) ?? [];
     return {
@@ -345,7 +346,7 @@ async function pullFromVivaPaper(paper: IExamPaper, viva: IVivaPaper, actorId: s
   }
 
   const { rows } = await vivaChildTotals(viva._id);
-  const roster = new Set((await Student.find({ classId: paper.classId, active: true })).map((s) => s._id.toString()));
+  const roster = new Set((await paperStudents(paper, "sat")).map((s) => s._id.toString()));
   const out: VivaPullResult = { written: 0, absent: 0, blank: 0, incomplete: 0 };
   for (const r of rows) {
     if (!roster.has(r.studentId)) continue;
@@ -419,7 +420,9 @@ export async function subjectTeacherIdsForPaper(paper: IExamPaper): Promise<stri
     ? [paper.sectionId.toString()]
     : (await Section.find({ classId: paper.classId })).map((s) => s._id.toString());
 
-  const on = paper.examDateKey ? new Date(paper.examDateKey) : new Date();
+  // No date on the paper: today's routine, but for a past year the routine of that exam's days.
+  const day = paper.examDateKey ?? (await pastExamDay(paper.examId));
+  const on = day ? new Date(day) : new Date();
   const resolved = await Promise.all(
     sectionIds.map((sectionId) => resolveSubjectTeacher(sectionId, paper.subject, on)),
   );

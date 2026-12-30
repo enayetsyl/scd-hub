@@ -200,6 +200,8 @@ jest.mock("../modules/exams/services/ExamSeatPlanService", () => ({
 jest.mock("../modules/exams/services/ExamAttendanceService", () => ({
   syncExamAttendance: () => Promise.resolve({ created: 0, updated: 0 }),
 }));
+// The unfinished exam-result messages are read from real exams - stubbed (own tests: examRepublish.test.ts).
+jest.mock("../modules/exams/services/ExamPublishService", () => ({ resumeResultNotices: () => Promise.resolve(0) }));
 jest.mock("../modules/trackers/services/MarkReminderService", () => ({
   MARK_ESCALATION_MINUTES: 9 * 60 + 30,
   runMarkEscalation: (now: unknown) => mockMarkEscalation(now),

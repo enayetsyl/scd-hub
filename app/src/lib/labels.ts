@@ -852,6 +852,7 @@ export const mtGroupLabel = (group: string): string => {
     case "assignment": return STR.mtGrpAssignment;
     case "credential": return STR.mtGrpCredential;
     case "tracker": return STR.mtGrpTracker;
+    case "exam": return STR.mtGrpExam;
     default: return group;
   }
 };
@@ -3010,6 +3011,7 @@ const STR_BN = {
   mtGrpAssignment: "অ্যাসাইনমেন্ট",
   mtGrpCredential: "লগইন তথ্য",
   mtGrpTracker: "ট্র্যাকার",
+  mtGrpExam: "পরীক্ষার ফলাফল",
   // Credential provisioning (D-#59 guardians, D-#60 staff)
   guardianCredentials: "অভিভাবক লগইন",
   staffCredentials: "শিক্ষক/স্টাফ লগইন",
@@ -12149,6 +12151,24 @@ const STR_BN = {
   erzSentOk: "অনুমোদনের জন্য পাঠানো হয়েছে।",
   erzApprovedOk: "ফল প্রকাশিত হয়েছে।",
   erzOpenSetup: "খুলুন",
+  erzFixTitle: "ফলাফল সংশোধন",
+  erzSendBack: "সংশোধনের জন্য ফেরত পাঠান",
+  erzSendBackReason: "কেন ফেরত পাঠাচ্ছেন (লিখতেই হবে)",
+  erzSendBackAsk: "ফলাফল ফেরত পাঠাবেন?",
+  erzSendBackOk: "ফলাফল সংশোধনের জন্য ফেরত গেছে।",
+  erzUnpublish: "প্রকাশ বন্ধ করুন",
+  erzUnpublishAsk: "ফলাফলের প্রকাশ বন্ধ করবেন?",
+  erzUnpublishOk: "প্রকাশ বন্ধ হয়েছে। অভিভাবকেরা এখন এই ফলাফল দেখছেন না।",
+  erzUnpublishNext: "নম্বর চূড়ান্তই থাকবে। ‘অনুমোদন ও প্রকাশ’ চাপলে ফলাফল আবার দেখা যাবে।",
+  erzFamHidden: "অভিভাবকেরা এই পরীক্ষার নম্বর, রিপোর্ট কার্ড ও PDF আর দেখতে পাবেন না। এখন তাঁদের কোনো বার্তা যাবে না। আবার প্রকাশ করলে তাঁরা ফলাফল দেখবেন এবং ‘সংশোধিত ফলাফল’ বার্তা পাবেন।",
+  erzFamNotSeen: "অভিভাবকেরা এখন এই ফলাফল দেখছেন না, তাঁদের কোনো বার্তাও যাবে না।",
+  erzReopen: "চূড়ান্ত পত্র আবার খুলুন",
+  erzReopenPick: "কোন পত্র খুলবেন?",
+  erzReopenReason: "কেন আবার খুলছেন (লিখতেই হবে)",
+  erzReopenAsk: "পত্রটি আবার খুলবেন?",
+  erzReopenNext: "এই পত্রের নম্বর আবার বদলানো যাবে। ফলাফল প্রকাশের আগে পত্রটি আবার চূড়ান্ত করতে হবে।",
+  erzReopenOk: "পত্রটি আবার খোলা হয়েছে।",
+  erzReopenBlocked: "ফলাফল প্রকাশিত থাকলে পত্র খোলা যায় না। আগে ফলাফল সংশোধনের জন্য ফেরত পাঠাতে হবে।",
   erzLoadError: "ফলাফল আনা যায়নি।",
   // exam UX job B: Overview tab + Paper page
   eoAttnTitle: "এখন যা করা দরকার",
@@ -14194,6 +14214,7 @@ const STR_EN: StrTable = {
   mtGrpAssignment: "Assignment",
   mtGrpCredential: "Login details",
   mtGrpTracker: "Tracker",
+  mtGrpExam: "Exam results",
   // Credential provisioning (D-#59 guardians, D-#60 staff)
   guardianCredentials: "Guardian logins",
   staffCredentials: "Teacher / staff logins",
@@ -23280,6 +23301,24 @@ const STR_EN: StrTable = {
   erzSentOk: "Sent for approval.",
   erzApprovedOk: "Results published.",
   erzOpenSetup: "Open",
+  erzFixTitle: "Correct the results",
+  erzSendBack: "Send back for correction",
+  erzSendBackReason: "Why are you sending them back? (required)",
+  erzSendBackAsk: "Send the results back?",
+  erzSendBackOk: "The results are sent back for correction.",
+  erzUnpublish: "Unpublish",
+  erzUnpublishAsk: "Unpublish the results?",
+  erzUnpublishOk: "Unpublished. Families cannot see these results now.",
+  erzUnpublishNext: "The marks stay locked. Press Approve & publish to show the results again.",
+  erzFamHidden: "Families will no longer see this exam's marks, report card or PDF. No message goes to them now. When you publish again they see the results and get a \"corrected results\" message.",
+  erzFamNotSeen: "Families do not see these results now, and no message goes to them.",
+  erzReopen: "Re-open a locked paper",
+  erzReopenPick: "Which paper?",
+  erzReopenReason: "Why are you re-opening it? (required)",
+  erzReopenAsk: "Re-open the paper?",
+  erzReopenNext: "Its marks can be changed again. The paper must be locked again before the results are published.",
+  erzReopenOk: "The paper is open again.",
+  erzReopenBlocked: "A paper cannot be re-opened while the results are published. The results must be sent back for correction first.",
   erzLoadError: "Could not load the results.",
   // exam UX job B: Overview tab + Paper page
   eoAttnTitle: "Needs attention",
