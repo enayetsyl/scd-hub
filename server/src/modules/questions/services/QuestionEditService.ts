@@ -154,6 +154,43 @@ function validatePatch(questionType: string, patch: QuestionPatch): void {
   }
 }
 
+/**
+ * The stored option each incoming option IS, or undefined for a new one. The app sends letter,
+ * text and correct only, so everything else (`why_wrong`) must be carried over from here.
+ *
+ * Text wins over letter: a re-lettered option, or two texts swapped under fixed letters, is
+ * still the same option and its explanation is about that text. The letter then identifies an
+ * option whose text was reworded. Each stored option is claimed once.
+ */
+function matchStoredOptions(
+  stored: Record<string, unknown>[],
+  incoming: QuestionOptionInput[],
+): (Record<string, unknown> | undefined)[] {
+  const found: (Record<string, unknown> | undefined)[] = incoming.map(() => undefined);
+  const claimed = new Set<Record<string, unknown>>();
+  const sameId = (s: Record<string, unknown>, o: QuestionOptionInput): boolean =>
+    o.optionId != null && s.option_id === o.optionId;
+  const sameText = (s: Record<string, unknown>, o: QuestionOptionInput): boolean =>
+    trimmed(String(s.text ?? "")) === trimmed(o.text);
+
+  // Strongest evidence first, over the WHOLE list each time, so a weak match on an early
+  // option cannot take the stored option a later one matches exactly.
+  for (const same of [
+    (s: Record<string, unknown>, o: QuestionOptionInput) => sameId(s, o) && sameText(s, o),
+    sameText,
+    sameId,
+  ]) {
+    incoming.forEach((o, i) => {
+      if (found[i]) return;
+      const hit = stored.find((s) => !claimed.has(s) && same(s, o));
+      if (!hit) return;
+      found[i] = hit;
+      claimed.add(hit);
+    });
+  }
+  return found;
+}
+
 /** Apply the patch to a payload copy, returning the new payload and what actually moved. */
 function applyPatch(
   payload: Record<string, unknown>,
@@ -174,9 +211,11 @@ function applyPatch(
   if (patch.questionText != null) set("question_text", trimmed(patch.questionText));
   if (patch.marks != null) set("marks", patch.marks);
   if (patch.options != null) {
+    const stored = matchStoredOptions((next.options ?? []) as Record<string, unknown>[], patch.options);
     set(
       "options",
       patch.options.map((o, i) => ({
+        ...stored[i],
         // Keep the existing letter when one was sent; otherwise number them stably.
         option_id: o.optionId ?? String.fromCharCode(97 + i),
         text: trimmed(o.text),
@@ -186,9 +225,12 @@ function applyPatch(
   }
   if (patch.tfAnswer != null) set("tf_answer", patch.tfAnswer);
   if (patch.blanks != null) {
+    const stored = (next.blanks ?? []) as Record<string, unknown>[];
     set(
       "blanks",
       patch.blanks.map((b) => ({
+        // Keeps the blank's own marks and normalized_match, which the input does not carry.
+        ...stored.find((s) => s.blank_no === b.blankNo),
         blank_no: b.blankNo,
         accepted: b.accepted.map(trimmed).filter((a) => a !== ""),
       })),

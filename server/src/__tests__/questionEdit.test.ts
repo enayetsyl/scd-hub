@@ -34,6 +34,7 @@ import {
   updateQuestionContent,
   retireQuestion,
   restoreQuestion,
+  type QuestionPatch,
 } from "../modules/questions/services/QuestionEditService";
 import { ReviewError } from "../modules/content/services/ReviewService";
 
@@ -218,6 +219,142 @@ describe("updateQuestionContent", () => {
         actorId: ACTOR,
       }),
     ).rejects.toThrow(/Only questions can be edited/i);
+  });
+});
+
+describe("updateQuestionContent keeps what the edit form does not send (todo 1029)", () => {
+  type Opt = { option_id: string; text: string; is_correct: boolean; why_wrong?: string };
+  const EXPLAINED = {
+    ...MCQ,
+    options: [
+      { option_id: "ক", text: "পাখির ডিম", why_wrong: "ডিম থেকে ছানা হয়", is_correct: false },
+      { option_id: "খ", text: "পাখির বাসা", why_wrong: "বাসা থাকার জায়গা", is_correct: false },
+      { option_id: "গ", text: "পাখির বাচ্চা", is_correct: true },
+      { option_id: "ঘ", text: "পাখির পালক", why_wrong: "পালক শরীরের অংশ", is_correct: false },
+    ],
+  };
+  /** What the app sends for each option: letter, text, correct — never the explanation. */
+  const sent = EXPLAINED.options.map((o) => ({
+    optionId: o.option_id as string | null,
+    text: o.text,
+    isCorrect: o.is_correct,
+  }));
+
+  async function save(payload: Record<string, unknown>, patch: QuestionPatch) {
+    const doc = questionDoc(payload);
+    mockFindById.mockResolvedValue(doc);
+    const res = await updateQuestionContent({
+      artifactId: ARTIFACT_ID.toString(),
+      patch,
+      actorId: ACTOR,
+    });
+    const saved = (doc._state.envelopeJson as { payload: Record<string, unknown> }).payload;
+    return { res, doc, saved, options: saved.options as Opt[] };
+  }
+  const whys = (options: Opt[]) => options.map((o) => o.why_wrong);
+  const [WHY_KA, WHY_KHA, , WHY_GHA] = whys(EXPLAINED.options);
+
+  test("changing only the question text leaves the options untouched", async () => {
+    // The app re-sends every option on any MCQ save, so this wiped the explanations too.
+    const { res, options } = await save(EXPLAINED, { questionText: "নতুন প্রশ্ন?", options: sent });
+    expect(res.changedFields).toEqual(["question_text"]);
+    expect(options).toEqual(EXPLAINED.options);
+  });
+
+  test("re-saving unchanged options is a no-op", async () => {
+    const { res, doc } = await save(EXPLAINED, { options: sent });
+    expect(res.changedFields).toEqual([]);
+    expect(doc.save).not.toHaveBeenCalled();
+  });
+
+  test("changing an option's text keeps its explanation", async () => {
+    const { options } = await save(EXPLAINED, {
+      options: sent.map((o, i) => (i === 1 ? { ...o, text: "পাখির নীড়" } : o)),
+    });
+    expect(options[1]).toEqual({
+      option_id: "খ",
+      text: "পাখির নীড়",
+      is_correct: false,
+      why_wrong: WHY_KHA,
+    });
+    expect(whys(options)).toEqual(whys(EXPLAINED.options));
+  });
+
+  test("changing which option is correct keeps every explanation", async () => {
+    const { options } = await save(EXPLAINED, {
+      options: sent.map((o, i) => ({ ...o, isCorrect: i === 0 })),
+    });
+    expect(options.map((o) => o.is_correct)).toEqual([true, false, false, false]);
+    expect(whys(options)).toEqual(whys(EXPLAINED.options));
+  });
+
+  test("a reordered option takes its explanation along with its letter", async () => {
+    const { options } = await save(EXPLAINED, { options: [sent[3], sent[2], sent[0], sent[1]] });
+    expect(options.map((o) => o.option_id)).toEqual(["ঘ", "গ", "ক", "খ"]);
+    expect(whys(options)).toEqual([WHY_GHA, undefined, WHY_KA, WHY_KHA]);
+  });
+
+  test("a reorder made by swapping the texts under fixed letters moves the explanations", async () => {
+    // The form has no move button, so typing the texts into each other's boxes is the reorder.
+    const { options } = await save(EXPLAINED, {
+      options: [{ ...sent[0], text: sent[1].text }, { ...sent[1], text: sent[0].text }, sent[2], sent[3]],
+    });
+    expect(options.map((o) => o.option_id)).toEqual(["ক", "খ", "গ", "ঘ"]);
+    expect(whys(options)).toEqual([WHY_KHA, WHY_KA, undefined, WHY_GHA]);
+  });
+
+  test("a deleted option's explanation goes with it, also when the rest are re-lettered", async () => {
+    const { options } = await save(EXPLAINED, {
+      options: [sent[0], { ...sent[2], optionId: "খ" }, { ...sent[3], optionId: "গ" }],
+    });
+    expect(whys(options)).toEqual([WHY_KA, undefined, WHY_GHA]);
+  });
+
+  test("a new option starts without an explanation, even in a deleted option's place", async () => {
+    const { options } = await save(EXPLAINED, {
+      options: [sent[0], { optionId: null, text: "পাখির ঠোঁট", isCorrect: false }, sent[2], sent[3]],
+    });
+    expect(options[1]).not.toHaveProperty("why_wrong");
+    expect(whys(options)).toEqual([WHY_KA, undefined, undefined, WHY_GHA]);
+  });
+
+  test("options sent without letters keep the explanations of unchanged texts", async () => {
+    const { options } = await save(EXPLAINED, { options: sent.map((o) => ({ ...o, optionId: null })) });
+    expect(whys(options)).toEqual(whys(EXPLAINED.options));
+  });
+
+  test("correcting a blank keeps its marks and matching rule", async () => {
+    const { saved } = await save(
+      {
+        ...SHORT,
+        question_type: "fill_blank",
+        answer_key: undefined,
+        blanks: [
+          { blank_no: 1, accepted: ["এক"], normalized_match: true, marks: 0.5 },
+          { blank_no: 2, accepted: ["দুই"], marks: 0.5 },
+        ],
+      },
+      { blanks: [{ blankNo: 2, accepted: ["দুটি"] }, { blankNo: 1, accepted: ["এক"] }] },
+    );
+    expect(saved.blanks).toEqual([
+      { blank_no: 2, accepted: ["দুটি"], marks: 0.5 },
+      { blank_no: 1, accepted: ["এক"], normalized_match: true, marks: 0.5 },
+    ]);
+  });
+
+  test("the fields around the options and inside the answer key survive", async () => {
+    // Already safe before the fix; pinned so it stays so.
+    const media = [{ media_type: "diagram", ref: "m1", alt_text: "চিত্র", curation_status: "clean" }];
+    const glossary = [{ term: "ছানা", gloss: "বাচ্চা" }];
+    const mcq = await save({ ...EXPLAINED, media, glossary }, { options: sent.slice(0, 3) });
+    expect(mcq.saved).toMatchObject({ media, glossary });
+
+    const step_breakdown = [{ step: "ধাপ ১", marks: 1 }];
+    const short = await save(
+      { ...SHORT, answer_key: { accepted: ["ক"], normalized_match: true, step_breakdown } },
+      { answerAccepted: ["খ"] },
+    );
+    expect(short.saved.answer_key).toEqual({ accepted: ["খ"], normalized_match: true, step_breakdown });
   });
 });
 
