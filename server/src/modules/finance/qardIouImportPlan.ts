@@ -224,11 +224,14 @@ export function compareOpening(
     if (!hasSplit && replaced.length) {
       conflicts.push("opening rows were undone and they do not add up to this file's opening — send the same split CSV as the first time");
     } else {
-      // A hand row of a person whose undone row is in this plan stands for that row, not for a missing one.
+      // A hand row of a person whose undone row is in this plan stands for that row, not for a missing one —
+      // unless more was typed than was undone: then it may be the whole opening typed anew.
       const undoneParties = new Set(undone.paired.map((r) => r.partyId));
       const missingParties = new Set(missing.map(partyIdOf));
-      const unclear = byHand.filter((h) => !typed.paired.includes(h) && !undoneParties.has(h.partyId) &&
-        (replaced.length > 0 || missingParties.has(h.partyId) || (h.onOpeningDay && !undoneParties.size)));
+      const loose = byHand.filter((h) => !typed.paired.includes(h));
+      const typedOver = undoneParties.size > 0 && sum(loose.filter((h) => h.amount > 0)) > sum(undone.paired) + 0.005;
+      const unclear = loose.filter((h) => (typedOver && h.amount > 0) || (!undoneParties.has(h.partyId) &&
+        (replaced.length > 0 || missingParties.has(h.partyId) || (h.onOpeningDay && !undoneParties.size))));
       conflicts.push(...unclear.map((h) => `${h.partyName}: ${h.amount} was typed by hand for ${h.dateKey} and may already stand for a row this import would add — undo the hand row first${replaced.length ? ", or send the split CSV of the earlier import (its undone rows stay out)" : ""}`));
     }
   }

@@ -264,6 +264,14 @@ describe("undone rows are never written again and never block the file", () => {
     expect((await run()).applied.written).toBe(0);
   });
 
+  test.each([JAN1, JAN5])("a stop, the written row undone, the whole opening typed by hand (%s): refused, not added on top", async (date) => {
+    await runStoppedAfter(1);
+    await undo(REST);
+    await byHand(REST, 1000, date);
+    await expect(dryRun(input(), actor)).rejects.toThrow(/1000 was typed by hand/);
+    expect(await liveOpening()).toEqual({ [REST]: [1000] });
+  });
+
   test("a stop, then a missing row typed by hand for a later day: refused, it cannot be known", async () => {
     await runStoppedAfter(3);
     const hand = await byHand("Gamma", 200, JAN5);
