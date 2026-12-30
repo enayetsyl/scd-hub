@@ -1,5 +1,5 @@
 /**
- * Showing scanned exam papers to guardians (D-#TBD).
+ * Showing scanned exam papers to guardians (D-#1749).
  *
  *   guardianExamScripts                        — the child's own guardian (guardian:read_child + link).
  *   examScriptPublishState                     — staff who read the scan desk.

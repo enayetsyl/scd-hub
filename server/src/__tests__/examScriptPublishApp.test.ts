@@ -1,4 +1,4 @@
-/** Showing exam papers to guardians (D-#TBD): the app's pure helpers. The app has no test runner of its own. */
+/** Showing exam papers to guardians (D-#1749): the app's pure helpers. The app has no test runner of its own. */
 export {};
 type Input = { resultsPublished: boolean; published: boolean; readyCount: number; newCount: number };
 const lib = require("../../../app/src/lib/examScriptPublish") as {

@@ -6,7 +6,7 @@
  *
  * Roster = the ACTIVE students of the paper's class; for a paper corrected after publishing or after the
  * year change, the ones who sat the exam (./examClass.ts).
- * A guardian sees a script only after it is published (ExamScriptPublishService, D-#TBD); adding or removing
+ * A guardian sees a script only after it is published (ExamScriptPublishService, D-#1749); adding or removing
  * a page takes that release away. The resolver gates permissions; this service trusts the actor.
  */
 import { Types } from "mongoose";

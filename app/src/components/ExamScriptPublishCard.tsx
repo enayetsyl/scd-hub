@@ -1,5 +1,5 @@
 /**
- * ExamScriptPublishCard (D-#TBD) — "অভিভাবকদের দেখানো" on the exam's script scan screen: whether the
+ * ExamScriptPublishCard (D-#1749) — "অভিভাবকদের দেখানো" on the exam's script scan screen: whether the
  * scanned papers are shown, the counts, and publish / stop. Each press asks first. The caller shows
  * it only to `exam_results:publish`; the server is the gate.
  */

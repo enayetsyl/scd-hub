@@ -1,4 +1,4 @@
-/** Pure helpers for showing scanned exam papers to guardians (D-#TBD). No RN imports: jest reads this file. */
+/** Pure helpers for showing scanned exam papers to guardians (D-#1749). No RN imports: jest reads this file. */
 
 export interface PublishCardInput {
   resultsPublished: boolean;

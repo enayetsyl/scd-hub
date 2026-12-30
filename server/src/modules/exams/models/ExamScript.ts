@@ -5,7 +5,7 @@
  * with no row is simply "not scanned yet" — the archive gate counts those.
  *
  * A guardian sees the pages only after the paper is released by a publish and while it is not held
- * (D-#TBD, `isScriptGuardianVisible` in services/ExamScriptPublishService.ts). Old rows: neither.
+ * (D-#1749, `isScriptGuardianVisible` in services/ExamScriptPublishService.ts). Old rows: neither.
  */
 import { Schema, model, Document, Types } from "mongoose";
 

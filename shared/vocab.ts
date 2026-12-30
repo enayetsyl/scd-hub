@@ -1680,7 +1680,7 @@ export const NOTIFICATION_KINDS = [
   // PUBLISHED → the exam's guardians via the guardian portal path.
   "EXAM_RESULT_SUBMITTED",
   "EXAM_RESULT_PUBLISHED",
-  // The school showed a child's scanned exam papers to the family (guardian, D-#TBD).
+  // The school showed a child's scanned exam papers to the family (guardian, D-#1749).
   "EXAM_SCRIPT_PUBLISHED",
   "LESSON_MISSED",
   // Student support profile (docs/prd-child-support-profile.md §9.7, D-#1546–#1566). App-native.

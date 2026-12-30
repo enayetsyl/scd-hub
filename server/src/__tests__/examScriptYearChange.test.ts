@@ -1,5 +1,5 @@
 /**
- * Scanned papers after the year change (D-#TBD on top of the roster rules of D-#1747), on an in-memory MongoDB:
+ * Scanned papers after the year change (D-#1749 on top of the roster rules of D-#1747), on an in-memory MongoDB:
  * real roster code (services/examClass.ts), real scan and publish services, real `GET /files/:id` (Drive stubbed).
  * Fake data only. Annual 2026 is published, then the children move to their 2027 classes and one leaves.
  */
