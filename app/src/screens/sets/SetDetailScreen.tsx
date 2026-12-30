@@ -34,6 +34,8 @@ import { useConfirm } from "../../state/ConfirmContext";
 import { useToast } from "../../state/ToastContext";
 import { openPdf, PDF_SUPPORTED } from "../../lib/pdf";
 import { parsePayload, prettyCode, type QuestionPayload } from "../../lib/question";
+import { PassageBlock } from "../../components/PassageBlock";
+import { startsPassage } from "../../lib/passageGroups";
 import { AnswerCarrier } from "../../components/QuestionAnswer";
 import { space, useColors } from "../../theme";
 
@@ -130,6 +132,8 @@ export default function SetDetailScreen({ route, navigation }: Props): React.Rea
   }
 
   const assembled = s.status === "assembled";
+  const printNo = (i: number): string => bnNum(s.basketItems[i].printNo ?? i + 1);
+  const noPassage = s.basketItems.flatMap((it, i) => (it.passageProblem === "MISSING" ? [printNo(i)] : []));
 
   return (
     <Screen scroll>
@@ -165,6 +169,13 @@ export default function SetDetailScreen({ route, navigation }: Props): React.Rea
         {s.durationMinutes != null ? <Row label={STR.durationMinutes} value={bnNum(s.durationMinutes)} /> : null}
         {s.dueDate ? <Row label={STR.dueDate} value={s.dueDate.slice(0, 10)} /> : null}
       </Card>
+
+      {noPassage.length > 0 ? (
+        <Notice
+          tone="danger"
+          message={STR.setPassageMissing.replace("{n}", bnNum(noPassage.length)).replace("{list}", noPassage.join(", "))}
+        />
+      ) : null}
 
       {assembled ? (
         PDF_SUPPORTED ? (
@@ -209,16 +220,20 @@ export default function SetDetailScreen({ route, navigation }: Props): React.Rea
         {STR.questionsWord} ({bnNum(s.basketItems.length)})
       </Muted>
       {s.basketItems.map((item, i) => (
-        <QuestionCard
-          key={item.artifactId}
-          num={i + 1}
-          marks={item.marks}
-          qid={item.qid}
-          payload={parsePayload(item.payloadJson)}
-          removable={!assembled}
-          removing={busyId === item.artifactId}
-          onRemove={() => void onRemove(item.artifactId)}
-        />
+        <React.Fragment key={item.artifactId}>
+          {startsPassage(s.basketItems, i) ? (
+            <PassageBlock title={item.passageTitle} text={item.passageText} problem={item.passageProblem} />
+          ) : null}
+          <QuestionCard
+            num={printNo(i)}
+            marks={item.marks}
+            qid={item.qid}
+            payload={parsePayload(item.payloadJson)}
+            removable={!assembled}
+            removing={busyId === item.artifactId}
+            onRemove={() => void onRemove(item.artifactId)}
+          />
+        </React.Fragment>
       ))}
     </Screen>
   );
@@ -234,7 +249,8 @@ function QuestionCard({
   removing,
   onRemove,
 }: {
-  num: number;
+  /** The number as printed, digits already in the app's language. */
+  num: string;
   marks: number;
   qid: string;
   payload: QuestionPayload;
@@ -253,7 +269,7 @@ function QuestionCard({
         <Badge text={`${bnNum(marks)} ${STR.marks}`} tone="brand" />
       </View>
       <Body style={{ marginTop: 4 }}>
-        {bnNum(num)}. {text || "—"}
+        {num}. {text || "—"}
       </Body>
       {type ? <View style={{ marginTop: space(1) }}><Badge text={prettyCode(type)} tone="muted" /></View> : null}
 

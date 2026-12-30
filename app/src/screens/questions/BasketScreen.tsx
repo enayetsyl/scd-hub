@@ -30,6 +30,8 @@ import {
 } from "../../components/ui";
 import { STR, setTypeLabel, bnNum, classLevelLabel } from "../../lib/labels";
 import { getActiveLang } from "../../lib/labels";
+import { PassageBlock } from "../../components/PassageBlock";
+import { startsPassage } from "../../lib/passageGroups";
 import { friendlyError } from "../../lib/errors";
 import { useBasket } from "../../state/BasketContext";
 import { useSectionContext } from "../../state/SectionContext";
@@ -100,16 +102,21 @@ export default function BasketScreen({ navigation }: Props): React.ReactElement 
         <EmptyState message={STR.basketEmpty} />
       ) : (
         <>
-          {basket.items.map((item) => (
-            <Card key={item.artifactId}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space(2) }}>
-                <Body style={{ flex: 1 }}>{item.label}</Body>
-                <Muted>
-                  {bnNum(item.marks)} {STR.marks}
-                </Muted>
-              </View>
-              <Button title={STR.remove} variant="ghost" onPress={() => basket.remove(item.artifactId)} />
-            </Card>
+          {basket.items.map((item, idx) => (
+            <React.Fragment key={item.artifactId}>
+              {startsPassage(basket.items, idx) ? (
+                <PassageBlock title={item.passageTitle} text={item.passageText} problem={item.passageProblem} />
+              ) : null}
+              <Card>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space(2) }}>
+                  <Body style={{ flex: 1 }}>{item.label}</Body>
+                  <Muted>
+                    {bnNum(item.marks)} {STR.marks}
+                  </Muted>
+                </View>
+                <Button title={STR.remove} variant="ghost" onPress={() => basket.remove(item.artifactId)} />
+              </Card>
+            </React.Fragment>
           ))}
 
           <Row label={STR.totalMarks} value={bnNum(basket.totalMarks)} />

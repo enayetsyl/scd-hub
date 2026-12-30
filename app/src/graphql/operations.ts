@@ -1809,6 +1809,10 @@ export interface QuestionListItem {
   retired: boolean;
   /** Full payload JSON — list rows read question_text from it. */
   payloadJson: string;
+  /** The passage the question is built on; `passageProblem`: MISSING | PICTURES. */
+  passageTitle: string | null;
+  passageText: string | null;
+  passageProblem: string | null;
 }
 
 export interface QuestionsVars {
@@ -1903,6 +1907,9 @@ export const QUESTIONS_QUERY = gql<{ questions: QuestionListItem[] }, QuestionsV
       examPool
       retired
       payloadJson
+      passageTitle
+      passageText
+      passageProblem
     }
   }
 `;
@@ -1949,6 +1956,9 @@ export const QUESTION_QUERY = gql<{ question: QuestionDetail | null }, { id: str
       subject
       classLevel
       payloadJson
+      passageTitle
+      passageText
+      passageProblem
       qid
       topicTag
       questionType
@@ -1977,6 +1987,13 @@ export interface BasketItemT {
   marks: number;
   /** Full question payload JSON — present on the single-set detail query only. */
   payloadJson?: string | null;
+  /** Single-set detail query only: items come in print order, with the printed number ("3", "2(ক)") and passage. */
+  printNo?: string | null;
+  stimulusRef?: string | null;
+  passageTitle?: string | null;
+  passageText?: string | null;
+  /** MISSING | PICTURES */
+  passageProblem?: string | null;
 }
 
 export interface AssessmentSetT {
@@ -2192,7 +2209,7 @@ export const ASSESSMENT_SET_QUERY = gql<{ assessmentSet: AssessmentSetT | null }
       classId
       subjectId
       status
-      basketItems { artifactId qid marks payloadJson }
+      basketItems { artifactId qid marks payloadJson printNo stimulusRef passageTitle passageText passageProblem }
       totalMarks
       durationMinutes
       examMinutes

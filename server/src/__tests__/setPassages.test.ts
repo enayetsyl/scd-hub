@@ -1,0 +1,216 @@
+/**
+ * Question sets show and print the passage of passage questions (stimulus_ref → stimulus artifact).
+ *
+ *   PDF     GET /pdf/set/:id — the passage once, above its first question; its questions together; the teacher's
+ *           order otherwise; numbers and marks right on both copies; a missing / empty passage is said, never silent
+ *   screen  the assessmentSet query — same order and numbers as the paper, the passage text, the problem code
+ *   bank    question / questions — the passage of a question, ONE lookup per page and only when asked for
+ *
+ * In-memory MongoDB, the real route and the real pdfkit; only the text calls are recorded. Fake data.
+ */
+import express from "express";
+import request from "supertest";
+import mongoose, { Types } from "mongoose";
+import { MongoMemoryServer } from "mongodb-memory-server";
+import { graphql } from "graphql";
+
+const mockCalls: { doc: unknown; text: string }[] = [];
+jest.mock("../routes/pdfRenderer", () => {
+  const real = jest.requireActual("../routes/pdfRenderer");
+  return {
+    ...real,
+    mixedText: (d: unknown, t: string, o: unknown) => { mockCalls.push({ doc: d, text: t }); real.mixedText(d, t, o); },
+    renderPdfTable: (d: unknown, rows: string[][], ...rest: unknown[]) => { rows.flat().forEach((text) => mockCalls.push({ doc: d, text })); real.renderPdfTable(d, rows, ...rest); },
+    mixedTextInBox: (d: unknown, t: string, ...rest: unknown[]) => { mockCalls.push({ doc: d, text: t }); real.mixedTextInBox(d, t, ...rest); },
+  };
+});
+const mockAuth = { role: "PRINCIPAL", userId: "000000000000000000000001" };
+jest.mock("../context", () => ({ ...jest.requireActual("../context"), buildContext: () => ({ auth: mockAuth }) }));
+
+import { AssessmentSet } from "../modules/assessment/models/AssessmentSet";
+import { ContentArtifact } from "../modules/content/models/ContentArtifact";
+import { setPdfRouter } from "../modules/assessment/routes/setPdf";
+import { builder } from "../schema";
+import "../modules/assessment/resolvers/assessment";
+import "../modules/questions/resolvers/questions";
+
+jest.setTimeout(120_000);
+
+let mongo: MongoMemoryServer;
+const app = express().use("/pdf/set", setPdfRouter);
+const schema = builder.toSchema();
+const run = (source: string) => graphql({ schema, source, contextValue: { auth: mockAuth } });
+
+const artifact = (docType: "question" | "stimulus", payload: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
+  _id: new Types.ObjectId(), docType, subject: "ENG", classLevel: 2, current: true, reviewStatus: "gold", curationTag: "clean",
+  importedAt: new Date(), envelopeJson: { tags: {}, payload }, ...over,
+});
+const q = (qid: string, text: string, ref: string | null, over: Record<string, unknown> = {}) =>
+  artifact("question", { qid, question_text: text, question_type: "short_answer", marks: 2, answer_key: { accepted: [`ans-${qid}`] }, ...(ref ? { stimulus_ref: ref } : {}), ...over });
+
+const CROW = "The crow has a nest.\nThere are three eggs in the nest.";
+// Basket order: N1, P2 (nest), N2, P1 (nest), B1 (Bangla), M1 (missing), E1 (empty).
+const N1 = q("Q-01", "Write your name.", null);
+const P2 = q("Q-03", "How many eggs are in the nest?", "STIM-ENG-C2-U2-01");
+const N2 = q("Q-04", "Name two birds.", null, { marks: 5 });
+const P1 = q("Q-02", "Who has a nest?", "STIM-ENG-C2-U2-01");
+const B1 = q("Q-05", "নদীটি কোথায়?", "STIM-BAN-C2-U1-01");
+const M1 = q("Q-06", "What did the fox say?", "STIM-ENG-C2-U9-99");
+const E1 = q("Q-07", "What did the hen say?", "STIM-ENG-C2-U9-98");
+
+const insert = (docs: ReturnType<typeof artifact>[]) => ContentArtifact.collection.insertMany(docs as never[]);
+const makeSet = async (docs: ReturnType<typeof artifact>[]) =>
+  (await AssessmentSet.create({
+    setType: "HW", sectionId: new Types.ObjectId(), classId: new Types.ObjectId(), status: "assembled", createdBy: new Types.ObjectId(),
+    basketItems: docs.map((d) => { const p = d.envelopeJson.payload as { qid: string; marks: number }; return { artifactId: d._id, qid: p.qid, marks: p.marks }; }),
+  }))._id.toString();
+
+/** Every text drawn on the paper itself, in order (the first document the route draws on). */
+async function printed(setId: string, query = ""): Promise<string[]> {
+  mockCalls.length = 0;
+  const res = await request(app).get(`/pdf/set/${setId}${query}`);
+  expect(res.status).toBe(200);
+  expect(res.headers["content-type"]).toContain("application/pdf");
+  return mockCalls.filter((c) => c.doc === mockCalls[0].doc).map((c) => c.text);
+}
+const spyFind = () => jest.spyOn(ContentArtifact, "find") as unknown as jest.SpyInstance<unknown, unknown[]>;
+const stimulusLookups = (find: { mock: { calls: unknown[][] } }) => find.mock.calls.filter((c) => (c[0] as { docType?: string } | undefined)?.docType === "stimulus");
+const at = (lines: string[], needle: string) => lines.findIndex((l) => l.includes(needle));
+
+let setId = "";
+beforeAll(async () => {
+  mongo = await MongoMemoryServer.create();
+  await mongoose.connect(mongo.getUri());
+  await insert([
+    N1, P2, N2, P1, B1, M1, E1,
+    // Passages are never gated by publish status: these stay "draft".
+    artifact("stimulus", { stimulus_id: "STIM-ENG-C2-U2-01", stimulus_type: "passage", title: "The Crow's Nest", content: CROW }, { reviewStatus: "draft" }),
+    artifact("stimulus", { stimulus_id: "STIM-BAN-C2-U1-01", stimulus_type: "passage", title: "আমাদের নদী", content: "নদীটি গ্রামের পাশে।" }, { reviewStatus: "draft" }),
+    artifact("stimulus", { stimulus_id: "STIM-ENG-C2-U9-98", stimulus_type: "passage", title: "The Hen", content: "   " }),
+  ]);
+  setId = await makeSet([N1, P2, N2, P1, B1, M1, E1]);
+});
+afterAll(async () => {
+  await mongoose.disconnect();
+  await mongo.stop();
+});
+
+describe("the set PDF", () => {
+  test("the passage prints once, above its first question; its questions stand together; other questions keep their order", async () => {
+    const lines = await printed(setId);
+    expect(lines.filter((l) => l.includes("The Crow's Nest"))).toHaveLength(1);
+    expect(lines.filter((l) => l.includes("There are three eggs in the nest."))).toHaveLength(1);
+    const order = ["Write your name.", "The Crow's Nest", "The crow has a nest.", "How many eggs", "Who has a nest?", "Name two birds.", "আমাদের নদী", "নদীটি গ্রামের পাশে।", "নদীটি কোথায়?"].map((t) => at(lines, t));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  test("numbers and marks stay with their question, on the student copy and on the answer copy", async () => {
+    for (const query of ["?marks=1", "?marks=1&answers=1"]) {
+      const lines = await printed(setId, query);
+      expect(lines).toEqual(expect.arrayContaining([
+        "1. Write your name.   [2 marks]",
+        "2(ক). How many eggs are in the nest?   [2 marks]",
+        "2(খ). Who has a nest?   [2 marks]",
+        "3. Name two birds.   [5 marks]",
+        "4. নদীটি কোথায়?   [2 marks]",
+      ]));
+    }
+    const answers = await printed(setId, "?answers=1");
+    expect(at(answers, "ans-Q-03")).toBe(at(answers, "How many eggs") + 1);
+    expect(at(answers, "ans-Q-02")).toBe(at(answers, "Who has a nest?") + 1);
+  });
+
+  test("a passage that is missing or empty is said on the paper, above the question", async () => {
+    const lines = await printed(setId);
+    for (const text of ["What did the fox say?", "What did the hen say?"]) {
+      expect(lines[at(lines, text) - 1]).toContain("অনুচ্ছেদটি পাওয়া যায়নি");
+    }
+  });
+
+  test("one passage lookup for the whole set", async () => {
+    const find = spyFind();
+    await printed(setId);
+    expect(stimulusLookups(find)).toHaveLength(1);
+    find.mockRestore();
+  });
+
+  test("a table in a passage prints as cells, its other lines stay lines", async () => {
+    const T = q("Q-20", "Who has two?", "STIM-ENG-C2-U3-01");
+    await insert([T, artifact("stimulus", { stimulus_id: "STIM-ENG-C2-U3-01", stimulus_type: "passage", title: "Pets", content: "Look at the table.\n| Name | Pets |\n|---|---|\n| Rafi | 2 |\nThe end." })]);
+    const lines = await printed(await makeSet([T]));
+    expect(lines).toEqual(expect.arrayContaining(["Look at the table.", "Name", "Pets", "Rafi", "2", "The end."]));
+    expect(lines.some((l) => l.includes("|"))).toBe(false);
+  });
+
+  test("a passage near the foot of a page moves to the next page with its first question", async () => {
+    const fill = Array.from({ length: 60 }, (_, i) => q(`Q-F${i}`, `Filler ${i}`, null));
+    await insert(fill);
+    // Whatever room is left, the passage title and the first question are drawn on the same page.
+    for (const n of [18, 19, 20, 21, 22, 23, 24, 25, 26, 27]) {
+      mockCalls.length = 0;
+      const pages: Record<string, number> = {};
+      const id = await makeSet([...fill.slice(0, n), P2]);
+      const push = mockCalls.push.bind(mockCalls);
+      let paper: unknown = null;
+      let page = 0;
+      mockCalls.push = (c: { doc: unknown; text: string }) => {
+        if (!paper) { paper = c.doc; (c.doc as { on: (e: string, f: () => void) => void }).on("pageAdded", () => { page += 1; }); }
+        if (c.doc === paper && (c.text.includes("The Crow's Nest") || c.text.includes("How many eggs"))) pages[c.text.includes("How many") ? "q" : "p"] = page;
+        return push(c);
+      };
+      await request(app).get(`/pdf/set/${id}`).expect(200);
+      mockCalls.push = push;
+      expect(pages.p).toBeDefined();
+      expect(pages.p).toBe(pages.q);
+    }
+  });
+});
+
+describe("the set screen's query", () => {
+  test("print order, printed numbers, the passage and the problem code", async () => {
+    const find = spyFind();
+    const r = await run(`query { assessmentSet(id: "${setId}") { basketItems { qid marks printNo stimulusRef passageTitle passageText passageProblem } } }`);
+    expect(r.errors).toBeUndefined();
+    expect(stimulusLookups(find)).toHaveLength(1);
+    find.mockRestore();
+    const rows = (r.data as { assessmentSet: { basketItems: Record<string, unknown>[] } }).assessmentSet.basketItems;
+    expect(rows.map((x) => [x.qid, x.printNo, x.passageProblem])).toEqual([
+      ["Q-01", "1", null], ["Q-03", "2(ক)", null], ["Q-02", "2(খ)", null], ["Q-04", "3", null], ["Q-05", "4", null], ["Q-06", "5", "MISSING"], ["Q-07", "6", "MISSING"],
+    ]);
+    expect(rows[1]).toMatchObject({ stimulusRef: "STIM-ENG-C2-U2-01", passageTitle: "The Crow's Nest", passageText: CROW });
+    expect(rows[0]).toMatchObject({ stimulusRef: null, passageTitle: null, passageText: null });
+  });
+
+  test("a picture passage says its pictures are not shown", async () => {
+    const I = q("Q-30", "Which one is round?", "STIM-MATH-C2-U1-01");
+    await insert([I, artifact("stimulus", { stimulus_id: "STIM-MATH-C2-U1-01", stimulus_type: "image_set", content: "Look at the shapes.", media: [{ media_type: "diagram", ref: "x", alt_text: "a", curation_status: "clean" }] })]);
+    const id = await makeSet([I]);
+    const r = await run(`query { assessmentSet(id: "${id}") { basketItems { passageText passageProblem } } }`);
+    expect((r.data as { assessmentSet: { basketItems: unknown[] } }).assessmentSet.basketItems).toEqual([{ passageText: "Look at the shapes.", passageProblem: "PICTURES" }]);
+    expect((await printed(id)).some((l) => l.includes("ছবি"))).toBe(true);
+  });
+});
+
+describe("the question bank", () => {
+  test("a page of questions carries its passages with one lookup — and none when they are not asked for", async () => {
+    const find = spyFind();
+    const lookups = () => stimulusLookups(find).length;
+    const plain = await run(`query { questions(limit: 100) { qid } }`);
+    expect(plain.errors).toBeUndefined();
+    expect(lookups()).toBe(0);
+    const r = await run(`query { questions(limit: 100) { qid passageText passageProblem } }`);
+    expect(r.errors).toBeUndefined();
+    expect(lookups()).toBe(1);
+    find.mockRestore();
+    const rows = (r.data as { questions: { qid: string; passageText: string | null; passageProblem: string | null }[] }).questions;
+    expect(rows.find((x) => x.qid === "Q-02")).toMatchObject({ passageText: CROW, passageProblem: null });
+    expect(rows.find((x) => x.qid === "Q-06")).toMatchObject({ passageText: null, passageProblem: "MISSING" });
+    expect(rows.find((x) => x.qid === "Q-01")).toMatchObject({ passageText: null, passageProblem: null });
+  });
+
+  test("one question opened in the preview shows its passage", async () => {
+    const r = await run(`query { question(id: "${P1._id.toString()}") { passageTitle passageText } }`);
+    expect(r.data).toEqual({ question: { passageTitle: "The Crow's Nest", passageText: CROW } });
+  });
+});
