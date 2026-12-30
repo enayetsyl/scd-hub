@@ -144,7 +144,9 @@ export async function notifyGuardiansOfResults(exam: IExam): Promise<number> {
   return sent;
 }
 
-/** Send the card set back with a REQUIRED reason; the exam returns to MARKING. */
+/** Send the card set back with a REQUIRED reason; the exam returns to MARKING. A published set also
+ *  leaves guardian view here (`publishedAt` cleared, as `unpublishExamResults` does) until it is
+ *  submitted and approved again. Marks are untouched; no guardian is messaged. */
 export async function sendBackExamResults(
   examId: string,
   reason: string,
@@ -155,6 +157,8 @@ export async function sendBackExamResults(
   if (!exam.submittedAt) throw new ExamError("ফলাফল এখনও জমা পড়েনি");
   if (!reason.trim()) throw new ExamError("ফেরত পাঠানোর কারণ দিতে হবে");
 
+  const wasPublished = isGuardianVisible(exam);
+  exam.publishedAt = undefined;
   exam.submittedAt = undefined;
   exam.submittedBy = undefined;
   exam.sendBackReason = reason.trim();
@@ -168,7 +172,7 @@ export async function sendBackExamResults(
     actorId,
     targetId: exam._id,
     targetKind: "Exam",
-    meta: { reason: reason.trim() },
+    meta: { reason: reason.trim(), wasPublished, publishedVersion: exam.publishedVersion ?? 0 },
   });
   return exam;
 }
