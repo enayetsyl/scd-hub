@@ -16,7 +16,10 @@
  * In-memory MongoDB, real services, real pdf-lib; Drive, pdftotext and the renderer stubbed.
  */
 import { GuardianFeatureAccess } from "../modules/guardian-access/models/GuardianFeatureAccess";
+import express, { Router } from "express";
+import jwt from "jsonwebtoken";
 import mongoose, { Types } from "mongoose";
+import request from "supertest";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { PDFDocument } from "pdf-lib";
 import type { AppContext } from "../context";
@@ -56,6 +59,7 @@ import { Student } from "../modules/foundation/models/Student";
 import { Guardian } from "../modules/foundation/models/Guardian";
 import { GuardianLink } from "../modules/foundation/models/GuardianLink";
 import { StoredFile } from "../modules/platform/models/StoredFile";
+import { registerActivityFileRoutes } from "../routes/activityFiles";
 import { ActivityBank } from "../modules/activity-sheets/models/ActivityBank";
 import { ActivitySheet } from "../modules/activity-sheets/models/ActivitySheet";
 import { ActivitySettings } from "../modules/activity-sheets/models/ActivitySettings";
@@ -297,8 +301,34 @@ describe("new edition", () => {
   it("counts on a dry run and writes nothing", async () => {
     await importSD();
     const before = await snapshot();
-    expect(await edition({ dryRun: true })).toMatchObject({ updated: 6, added: 1, answersFound: 0, warnings: ["7টি শিটের উত্তর উত্তরপত্রে পাওয়া যায়নি"] });
+    expect(await edition({ dryRun: true })).toMatchObject({ updated: 6, added: 1, answersFound: 5, warnings: ["2টি শিটের উত্তর উত্তরপত্রে পাওয়া যায়নি"] });
     expect(await snapshot()).toEqual(before);
+  });
+});
+
+describe("POST /files/activity-bank with a bankId", () => {
+  const app = express();
+  const router = Router();
+  registerActivityFileRoutes(router);
+  app.use("/files", router);
+  const token = () => jwt.sign({ userId: officeId, role: "OFFICE" }, process.env.JWT_SECRET ?? "dev-secret");
+  const post = (bankId: string) => request(app).post("/files/activity-bank").set("Authorization", `Bearer ${token()}`).field("bankId", bankId);
+
+  it("attaches without a csv; with one it is an edition, and dryRun=1 writes nothing", async () => {
+    const { bank } = await importSD();
+    const id = bank._id.toString();
+    const attached = await post(id).attach("answers", await pdf(1), "a.pdf");
+    expect([attached.status, attached.body]).toEqual([200, { bankId: id, code: "SD" }]);
+
+    const files = await StoredFile.countDocuments();
+    const rows = ["SD-E-001", "SD-E-002", "SD-M-001", "SD-M-002", "SD-H-001", "SD-H-002"].map((x, i) => `${x},SD,${x.split("-")[1]},Class 2,x,${i + 2}`);
+    const csvFile = Buffer.from(["Item ID,Bank,Level,Classes,Details,Page in bank PDF", ...rows].join("\n"));
+    const dry = await post(id).field("dryRun", "1").attach("csv", csvFile, "i.csv").attach("sheets", await pdf(7), "s.pdf");
+    expect([dry.status, dry.body]).toEqual([200, { bankId: id, code: "SD", updated: 6, added: 0, answersFound: 0, warnings: [] }]);
+    expect(await StoredFile.countDocuments()).toBe(files);
+
+    const noSheets = await post(id).attach("csv", csvFile, "i.csv");
+    expect([noSheets.status, noSheets.body]).toEqual([422, { error: ACTIVITY_ERRORS_BN.pdfNeeded }]);
   });
 });
 
