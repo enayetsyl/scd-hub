@@ -14,10 +14,12 @@ import { Exam } from "../modules/exams/models/Exam";
 import { ExamMark } from "../modules/exams/models/ExamMark";
 import { ExamPaper } from "../modules/exams/models/ExamPaper";
 import {
-  approveExamResults, notifyGuardiansOfCorrection, sendBackExamResults, submitExamResults, unpublishExamResults,
+  approveExamResults, notifyGuardiansOfCorrection, resumeResultNotices, sendBackExamResults, submitExamResults, unpublishExamResults,
 } from "../modules/exams/services/ExamPublishService";
 import { reopenPaper } from "../modules/exams/services/ExamRecheckService";
 import { setExamStatus } from "../modules/exams/services/ExamService";
+import { PAPER_REOPEN_DEAD_MS } from "../modules/exams/services/paperReopenGuard";
+import { runSchedulerTick } from "../modules/notifications/services/SchedulerService";
 import { Notification } from "../modules/notifications/models/Notification";
 import { registerChannel } from "../modules/notifications/services/NotificationService";
 import { Audit } from "../modules/platform/models/Audit";
@@ -289,5 +291,212 @@ describe("Q2: who may do it (the server's gates, unchanged)", () => {
     expect((await run(REOPEN(), as("OFFICE"))).errors![0]!.message).toMatch(/আগে ফলাফল সংশোধনের জন্য ফেরত পাঠান/);
     await sendBack();
     expect(await run(REOPEN(), as("OFFICE"))).toEqual({ data: { reopenExamPaper: { tabulatedAt: null } } });
+  });
+});
+
+describe("a result message that was cut off in the middle", () => {
+  const LATER = () => new Date(Date.now() + 6 * 60_000);
+  const familyRows = async () => (await Notification.find({ kind: "EXAM_RESULT_PUBLISHED" }).lean()).length;
+
+  /** Approve in a process that dies while telling family `n + 1`: that write never happens, nor anything after it. */
+  async function approveDyingAfter(n: number) {
+    let left = n;
+    const real = Notification.updateOne.bind(Notification) as (...a: unknown[]) => unknown;
+    let died: () => void;
+    const dead = new Promise<void>((resolve) => (died = resolve));
+    const spy = jest.spyOn(Notification, "updateOne").mockImplementation(((...a: unknown[]) => {
+      if (!String((a[0] as { dedupeKey?: string }).dedupeKey).startsWith("exam-result-") || left-- > 0) return real(...a);
+      died();
+      return new Promise(() => undefined);
+    }) as never);
+    void approve();
+    await dead;
+    spy.mockRestore();
+  }
+
+  test("one family's send fails: the others are told, and that one a little later", async () => {
+    const real = Notification.updateOne.bind(Notification) as (...a: unknown[]) => unknown;
+    let first = true;
+    const log = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const spy = jest.spyOn(Notification, "updateOne").mockImplementation(((...a: unknown[]) => {
+      if (!first) return real(...a);
+      first = false;
+      return Promise.reject(new Error("write failed"));
+    }) as never);
+    await approve();
+    spy.mockRestore();
+    log.mockRestore();
+    expect(await familyRows()).toBe(3);
+    expect(await resumeResultNotices(LATER())).toBe(1);
+    expect(await familyRows()).toBe(4);
+  });
+
+  test("first publish: a retry sends only the rest; the next one sends nothing", async () => {
+    await approveDyingAfter(2);
+    expect(await familyRows()).toBe(2);
+    expect((await exam()).resultNotice).toMatchObject({ version: 1 });
+    expect(await resumeResultNotices(new Date())).toBe(0); // the sender still has it to itself
+    expect(await resumeResultNotices(LATER())).toBe(2);
+    expect(await notices(FIRST)).toEqual([...FAMILIES, `${lateMum}/${lateKid}`].sort());
+    expect(pushed).toHaveLength(4);
+    expect((await exam()).resultNotice).toBeUndefined();
+    expect(await resumeResultNotices(LATER())).toBe(0);
+  });
+
+  test("corrected message: finished for its own version, by the scheduler, two at once, never twice", async () => {
+    await approve();
+    await sendBack();
+    await submit();
+    pushed.length = 0;
+    await approveDyingAfter(1);
+    const sent = await Promise.all([resumeResultNotices(LATER()), resumeResultNotices(LATER()), resumeResultNotices(LATER())]);
+    expect(sent.reduce((a, b) => a + b, 0)).toBe(2);
+    expect(await notices(CORRECTED)).toEqual(FAMILIES);
+    expect(pushed).toEqual([CORRECTED, CORRECTED, CORRECTED]);
+  });
+
+  test("the retry overlaps the first sender: still one each", async () => {
+    await approveDyingAfter(0);
+    await Exam.updateOne({ _id: examId }, { $set: { "resultNotice.retryAt": new Date(0) } });
+    const row = (await Exam.findById(examId))!;
+    row.publishedVersion = 2;
+    await Exam.updateOne({ _id: examId }, { $set: { publishedVersion: 2, "resultNotice.version": 2 } });
+    await Promise.all([notifyGuardiansOfCorrection(row), resumeResultNotices()]);
+    expect(await notices(CORRECTED)).toEqual(FAMILIES);
+    expect(pushed).toHaveLength(FAMILIES.length);
+  });
+
+  test("the scheduler tick does it", async () => {
+    await approveDyingAfter(0);
+    await Exam.updateOne({ _id: examId }, { $set: { "resultNotice.retryAt": new Date(0) } });
+    await runSchedulerTick(new Date());
+    expect(await familyRows()).toBe(4);
+  });
+
+  test("sent back or unpublished meanwhile, or a week old: nothing more goes out", async () => {
+    await approveDyingAfter(1);
+    await unpublish();
+    expect(await resumeResultNotices(LATER())).toBe(0);
+    await approveDyingAfter(0);
+    await sendBack();
+    expect((await exam()).resultNotice).toBeUndefined();
+    expect(await resumeResultNotices(LATER())).toBe(0);
+    await submit();
+    await approveDyingAfter(0);
+    expect(await resumeResultNotices(new Date(Date.now() + 8 * 24 * 60 * 60_000))).toBe(0);
+    expect(await familyRows()).toBe(1);
+  });
+});
+
+describe("published without a submission on record", () => {
+  beforeEach(async () => {
+    await approve();
+    await Exam.updateOne({ _id: examId }, { $unset: { submittedAt: 1, submittedBy: 1 } });
+  });
+
+  test("it can be sent back, corrected and published again", async () => {
+    await sendBack();
+    expect(await exam()).toMatchObject({ status: "MARKING" });
+    await reopen();
+    await ExamPaper.updateOne({ _id: paperId }, { $set: { tabulatedAt: new Date() } });
+    await submit();
+    await approve();
+    expect((await exam()).publishedVersion).toBe(2);
+  });
+
+  test("unpublished: back to marking, submitted, approved", async () => {
+    await unpublish();
+    expect(await exam()).toMatchObject({ status: "MARKING" });
+    await submit();
+    await approve();
+    expect((await exam()).publishedAt).toBeTruthy();
+  });
+
+  test("already unpublished by the older version (stage APPROVED, no submission): send back works", async () => {
+    await Exam.updateOne({ _id: examId }, { $set: { status: "APPROVED" }, $unset: { publishedAt: 1 } });
+    await sendBack();
+    expect(await exam()).toMatchObject({ status: "MARKING" });
+  });
+
+  test("still marking and nothing sent: refused as before", async () => {
+    await sendBack();
+    await expect(sendBack()).rejects.toThrow(/জমা পড়েনি/);
+  });
+
+  test("the stage was set back by hand after a submission: it can be submitted again", async () => {
+    await sendBack();
+    await submit();
+    await expect(submit()).rejects.toThrow(/আগেই জমা/);
+    await toMarking();
+    await submit();
+    await approve();
+    expect((await exam()).status).toBe("PUBLISHED");
+  });
+});
+
+describe("a re-open that stops or hangs between its two writes", () => {
+  const BUSY = /একটু পরে আবার চেষ্টা/;
+  const age = () => Exam.updateOne({ _id: examId }, { $set: { "paperReopen.at": new Date(Date.now() - PAPER_REOPEN_DEAD_MS - 1000) } });
+
+  /** Re-open whose process "dies" at the unlock, before or after the write. */
+  async function reopenDying(when: "before" | "after") {
+    const real = ExamPaper.findOneAndUpdate.bind(ExamPaper) as (...a: unknown[]) => Promise<unknown>;
+    const spy = jest.spyOn(ExamPaper, "findOneAndUpdate").mockImplementationOnce((async (...a: unknown[]) => {
+      if (when === "after") await real(...a);
+      throw new Error("process died");
+    }) as never);
+    await expect(reopen()).rejects.toThrow("process died");
+    spy.mockRestore();
+  }
+
+  test("the publish lands between the mark and the unlock: refused, and the paper opens", async () => {
+    const real = ExamPaper.findOneAndUpdate.bind(ExamPaper) as (...a: unknown[]) => Promise<unknown>;
+    const spy = jest.spyOn(ExamPaper, "findOneAndUpdate").mockImplementationOnce((async (...a: unknown[]) => {
+      await expect(approve()).rejects.toThrow(BUSY);
+      return real(...a);
+    }) as never);
+    await reopen();
+    spy.mockRestore();
+    expect((await exam()).publishedAt).toBeUndefined();
+    expect((await exam()).paperReopen).toBeUndefined();
+    expect(await isLocked()).toBe(false);
+  });
+
+  test("died before the unlock: refused for a moment, then it can be published", async () => {
+    await reopenDying("before");
+    await expect(approve()).rejects.toThrow(BUSY);
+    await expect(reopen()).rejects.toThrow(BUSY);
+    await age();
+    await approve();
+    expect((await exam()).publishedAt).toBeTruthy();
+    expect(await isLocked()).toBe(true);
+  });
+
+  test("died after the unlock: never published with the open paper", async () => {
+    await reopenDying("after");
+    await age();
+    await expect(approve()).rejects.toThrow(/সংকলিত হয়নি/);
+    expect((await exam()).paperReopen).toBeUndefined();
+  });
+
+  test("only slow, and declared dead: it can no longer open the paper that was published meanwhile", async () => {
+    const real = ExamPaper.findOneAndUpdate.bind(ExamPaper) as (...a: unknown[]) => Promise<unknown>;
+    const spy = jest.spyOn(ExamPaper, "findOneAndUpdate").mockImplementationOnce((async (...a: unknown[]) => {
+      await age();
+      await approve();
+      return real(...a);
+    }) as never);
+    await expect(reopen()).rejects.toThrow();
+    spy.mockRestore();
+    expect((await exam()).publishedAt).toBeTruthy();
+    expect(await isLocked()).toBe(true);
+  });
+
+  test("a dead re-open does not stop the next one", async () => {
+    await reopenDying("before");
+    await age();
+    await reopen();
+    expect(await isLocked()).toBe(false);
+    expect((await exam()).paperReopen).toBeUndefined();
   });
 });

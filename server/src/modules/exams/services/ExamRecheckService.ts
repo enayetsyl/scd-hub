@@ -21,9 +21,10 @@ import { ExamMark, type IExamMark } from "../models/ExamMark";
 import { ExamPaper, type IExamPaper } from "../models/ExamPaper";
 import { Exam } from "../models/Exam";
 import { examRecheckMode } from "../examDefaults";
-import { Student } from "../../foundation/models/Student";
 import { writeAudit } from "../../platform/services/AuditService";
 import { ExamError, RESULTS_PUBLISHED_REFUSAL } from "./ExamService";
+import { paperStudents } from "./examClass";
+import { clearPaperReopen, PAPER_REOPEN_BUSY, settlePaperReopen } from "./paperReopenGuard";
 import { entryScaleFor } from "./ExamMarkService";
 import { custodyBalance } from "./ExamCustodyService";
 import { isHalfStep, HALF_RULE_BN } from "../examPaperQuestions";
@@ -305,18 +306,19 @@ export interface TabulationReadiness {
 }
 
 /** The readiness rules over already-fetched rows — pure, so the MK-5 board can run them for every paper from one read.
- *  `rosterSize` = active students of the paper's class; `marks` = every component mark of the paper. */
+ *  `rosterIds` = the students who must have every mark; `marks` = every component mark of the paper. A mark of
+ *  anybody else (a child who left) never stands in for a missing one. */
 export function readinessOf(input: {
   componentCount: number;
-  rosterSize: number;
+  rosterIds: ReadonlySet<string>;
   marks: readonly IExamMark[];
   custodyBlockers: readonly string[];
   scriptCheckBlockers: readonly string[];
   batched: boolean;
 }): TabulationReadiness {
   const { marks } = input;
-  const expected = input.rosterSize * input.componentCount;
-  const missingMarks = Math.max(0, expected - marks.length);
+  const expected = input.rosterIds.size * input.componentCount;
+  const missingMarks = Math.max(0, expected - marks.filter((m) => input.rosterIds.has(String(m.studentId))).length);
   const unresolvedDivergences = marks.filter((m) => isDivergent(m) && !isSettled(m)).length;
   const notRechecked = marks.filter((m) => m.recheckStatus === undefined || m.recheckStatus === null).length;
   return {
@@ -338,7 +340,7 @@ export async function tabulationReadiness(paperId: string): Promise<TabulationRe
   const paper = await ExamPaper.findById(paperId);
   if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
 
-  const roster = await Student.find({ classId: paper.classId, active: true });
+  const roster = await paperStudents(paper, "required");
   const marks = await ExamMark.find({ paperId: paper._id });
 
   // EX-7: the custody chain is a GATE, not a logbook. A paper cannot be locked while the
@@ -347,7 +349,7 @@ export async function tabulationReadiness(paperId: string): Promise<TabulationRe
 
   return readinessOf({
     componentCount: paper.components.length,
-    rosterSize: roster.length,
+    rosterIds: new Set(roster.map((s) => String(s._id))),
     marks,
     custodyBlockers,
     scriptCheckBlockers: await scriptCheckBlockers(paperId),
@@ -392,10 +394,8 @@ export async function tabulatePaper(paperId: string, actorId: string): Promise<I
 }
 
 /** Re-open a tabulated paper — an audited manager action, never a side effect. Refused while the results are
- *  published (owner 30 Dec 2026, Q3 A). The paper and the exam are two documents, so the order matters: unlock
- *  first, then register the re-open on the exam ONLY IF it is still unpublished. A publish that won the race
- *  makes the second step miss: the lock goes back as it was and the caller is refused. A publish still on its
- *  way misses instead, because `paperReopenSeq` is in its filter. */
+ *  published (owner 30 Dec 2026, Q3 A). The exam is marked first, in one write that needs it unpublished, and a
+ *  marked exam cannot be submitted or approved: see ./paperReopenGuard.ts, also for a process that dies midway. */
 export async function reopenPaper(paperId: string, reason: string, actorId: string): Promise<IExamPaper> {
   const paper = await ExamPaper.findById(paperId);
   if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
@@ -405,19 +405,26 @@ export async function reopenPaper(paperId: string, reason: string, actorId: stri
   const exam = await Exam.findById(paper.examId);
   if (!exam) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
   if (exam.publishedAt) throw new ExamError(RESULTS_PUBLISHED_REFUSAL);
+  await settlePaperReopen(exam);
 
-  const { tabulatedAt, tabulatedBy } = paper;
+  const marked = await Exam.findOneAndUpdate(
+    { _id: exam._id, publishedAt: null, paperReopen: null },
+    { $set: { paperReopen: { paperId: paper._id, at: new Date() } }, $inc: { paperReopenSeq: 1 } },
+    { new: true },
+  );
+  if (!marked) {
+    const now = await Exam.findById(exam._id);
+    throw new ExamError(now?.publishedAt ? RESULTS_PUBLISHED_REFUSAL : PAPER_REOPEN_BUSY);
+  }
+
   const opened = await ExamPaper.findOneAndUpdate(
-    { _id: paper._id, tabulatedAt },
+    { _id: paper._id, tabulatedAt: paper.tabulatedAt, $or: [{ reopenFence: null }, { reopenFence: { $lt: marked.paperReopenSeq } }] },
     { $unset: { tabulatedAt: 1, tabulatedBy: 1 } },
     { new: true },
   );
-  if (!opened) throw new ExamError("এই বিষয়পত্র এর মধ্যে অন্য কেউ খুলেছেন। পাতাটি নতুন করে খুলে দেখুন");
-
-  const held = await Exam.findOneAndUpdate({ _id: exam._id, publishedAt: null }, { $inc: { paperReopenSeq: 1 } });
-  if (!held) {
-    await ExamPaper.findOneAndUpdate({ _id: paper._id, tabulatedAt: null }, { $set: { tabulatedAt, tabulatedBy } });
-    throw new ExamError(RESULTS_PUBLISHED_REFUSAL);
+  if (!opened) {
+    await clearPaperReopen(marked);
+    throw new ExamError("এই বিষয়পত্র এর মধ্যে অন্য কেউ খুলেছেন। পাতাটি নতুন করে খুলে দেখুন");
   }
 
   await writeAudit({
@@ -427,5 +434,6 @@ export async function reopenPaper(paperId: string, reason: string, actorId: stri
     targetKind: "ExamPaper",
     meta: { examId: paper.examId.toString(), subject: paper.subject, reason: reason.trim() },
   });
+  await clearPaperReopen(marked);
   return opened;
 }

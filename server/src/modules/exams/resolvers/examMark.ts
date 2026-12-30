@@ -26,12 +26,12 @@ import {
   type MarkEntryInput,
 } from "../services/ExamMarkService";
 import { ExamError } from "../services/ExamService";
+import { paperStudents } from "../services/examClass";
 import { assertAssignedTo } from "../services/ExamAssignmentService";
 import { assertCheckerMayEnter } from "../services/ExamScriptBatchService";
 import { questionListsFor } from "../services/ExamPaperQuestionService";
 import type { MarkPartInput } from "../examPaperQuestions";
 import { ExamPaper } from "../models/ExamPaper";
-import { Student } from "../../foundation/models/Student";
 import type { IExamMark } from "../models/ExamMark";
 
 const isManager = (ctx: AppContext): boolean =>
@@ -185,7 +185,8 @@ builder.queryField("examPaperRoster", (t) =>
   t.field({
     type: [RosterStudentRef],
     description:
-      "Active students for a paper's class (narrowed to its section when it has one). " +
+      "Active students for a paper's class (narrowed to its section when it has one). When the paper is corrected " +
+      "after publishing or after the year change: the students who sat the exam, whatever class they are in now. " +
       "Exposed as its own read so no screen has to re-derive how a paper maps to a roster.",
     authScopes: { hasPermission: "exam_results:view" },
     args: { paperId: t.arg.string({ required: true }) },
@@ -193,9 +194,7 @@ builder.queryField("examPaperRoster", (t) =>
       assertExamReader(ctx);
       const paper = await ExamPaper.findById(args.paperId);
       if (!paper) throw new ForbiddenError("বিষয়পত্র পাওয়া যায়নি");
-      const filter: Record<string, unknown> = { classId: paper.classId, active: true };
-      if (paper.sectionId) filter.sectionId = paper.sectionId;
-      const rows = await Student.find(filter);
+      const rows = await paperStudents(paper, "all", { bySection: true });
       return rows
         .map((s) => ({
           id: s._id.toString(),

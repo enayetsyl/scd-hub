@@ -17,7 +17,6 @@
 import { Types } from "mongoose";
 import { writeAudit } from "../../platform/services/AuditService";
 import { User } from "../../foundation/models/User";
-import { Student } from "../../foundation/models/Student";
 import { StudentAttendanceDay } from "../../attendance/models/StudentAttendanceDay";
 import { resolveUnits, rosterForUnit, studentLitesOn, unitKey, type AttendanceUnit } from "../../attendance/attendanceUnit";
 import { examDayInfo } from "../../attendance/examDayStatus";
@@ -152,8 +151,8 @@ export async function syncExamAttendance(dateKey: string, opts: { dryRun?: boole
     return out;
   }
 
-  const students = await Student.find({ _id: { $in: [...facts.keys()] }, active: true }).select("_id sectionId classId").lean();
-  const lites = students.map((s) => ({ id: String(s._id), sectionId: String(s.sectionId), classId: String(s.classId) }));
+  // The section of THAT day: an oral mark can be corrected after the year change, when the child is elsewhere.
+  const lites = await studentLitesOn(dateKey, { studentIds: [...facts.keys()] });
   const units = await resolveUnits(lites, dateKey);
 
   const byUnit = new Map<string, { unit: AttendanceUnit; absent: Set<string> }>();
