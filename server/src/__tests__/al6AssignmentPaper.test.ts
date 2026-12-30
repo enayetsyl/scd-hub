@@ -44,6 +44,7 @@ import { MasteryAction } from "../modules/mastery/models/MasteryAction";
 import { MasteryEnablement } from "../modules/mastery/models/MasteryEnablement";
 import { MasteryEvidence } from "../modules/mastery/models/MasteryEvidence";
 import { MasteryPaper } from "../modules/mastery/models/MasteryPaper";
+import { MasteryResult } from "../modules/mastery/models/MasteryResult";
 import { importCatalogue, getPolicy, savePolicy, setEnablement, settleLoopRecompute } from "../modules/mastery/services/MasteryCatalogueService";
 import { classTestSheetLink, confirmPaper, createPaper, saveResults } from "../modules/mastery/services/MasteryWorkService";
 import { buildAssignment, assignmentFor, sendAssignment } from "../modules/mastery/services/MasteryAssignmentService";
@@ -681,140 +682,113 @@ describe("switch ON: a delivered item gets its AS paper (Part A only)", () => {
 });
 
 // ---------------------------------------------------------------------------
-describe("syncAsPaperForItem — set-made AS paper keeps basket order, no part labels", () => {
+describe("set-made AS paper keeps basket order", () => {
   const STIM_ID = "STIM-MATH-C3-U07-P01";
-  const MQ_STIM = (n: number) => `QP-MATH-C3-U07-Q97${String(n).padStart(3, "0")}`;
+  const PART = (n: number) => `QP-MATH-C3-U07-Q97${String(n).padStart(3, "0")}`;
+  /** Basket order: question, passage part 2, passage part 1, question. */
+  const BASKET = [MQ(17), PART(2), PART(1), MQ(18)];
 
   beforeAll(async () => {
     await setLoop(true, { minutesPerMark: 1.8 });
-    // Create a stimulus and two passage parts + two regular questions
-    const base = { docType: "question", classLevel: 3, address: { anchorWord: "অধ্যায়", number: 7 }, curationTag: "KEEP_AS_IS", current: true, importedBy: new Types.ObjectId(), reviewStatus: "gold", subject: "MATH" };
-    const [stim] = await ContentArtifact.create([{ ...base, docType: "stimulus", envelopeJson: { payload: { stimulus_id: STIM_ID, title: "গল্প", content: "একটি গল্পেরাংশ।" } } }]);
-    gold.set(STIM_ID, String(stim._id));
-    for (let n = 1; n <= 2; n++) {
-      const [a] = await ContentArtifact.create([{ ...base, envelopeJson: { tags: { topic_tag: A }, payload: { qid: MQ_STIM(n), topic_tag: A, marks: 2, question_text: `${MQ_STIM(n)} (অংশ ${n})`, stimulus_ref: STIM_ID } } }]);
-      gold.set(MQ_STIM(n), String(a._id));
+    const base = { docType: "question", subject: "MATH", classLevel: 3, address: { anchorWord: "অধ্যায়", number: 7 }, curationTag: "KEEP_AS_IS", current: true, importedBy: new Types.ObjectId(), reviewStatus: "gold" };
+    await ContentArtifact.create([{ ...base, docType: "stimulus", envelopeJson: { payload: { stimulus_id: STIM_ID, title: "passage", content: "a short passage" } } }]);
+    for (const [qid, text, stimulus_ref] of [[PART(1), "passage part 1", STIM_ID], [PART(2), "passage part 2", STIM_ID], [MQ(17), "question A"], [MQ(18), "question B"]]) {
+      const [a] = await ContentArtifact.create([{ ...base, envelopeJson: { tags: { topic_tag: A }, payload: { qid, topic_tag: A, marks: 2, question_text: text, ...(stimulus_ref ? { stimulus_ref } : {}) } } }]);
+      gold.set(qid!, String(a._id));
     }
-    const [qA] = await ContentArtifact.create([{ ...base, envelopeJson: { tags: { topic_tag: A }, payload: { qid: MQ(17), topic_tag: A, marks: 2, question_text: `${MQ(17)} eigenständig` } } }]);
-    gold.set(MQ(17), String(qA._id));
-    const [qB] = await ContentArtifact.create([{ ...base, envelopeJson: { tags: { topic_tag: A }, payload: { qid: MQ(18), topic_tag: A, marks: 2, question_text: `${MQ(18)} eigenständig` } } }]);
-    gold.set(MQ(18), String(qB._id));
   });
 
-  it("basket order [Q-A, passage part 2, passage part 1, Q-B] → items 1..4, no partLabel, no stimulusRef", async () => {
-    const math = await schedule("MATH", 9);
-    // Basket order: Q-A (regular), passage part 2, passage part 1, Q-B (regular)
-    const set = await AssessmentSet.create({
-      setType: "AS", sectionId: new Types.ObjectId(sectionId), classId, status: "assembled", createdBy: new Types.ObjectId(TEACHER_ID),
-      basketItems: [
-        { artifactId: new Types.ObjectId(gold.get(MQ(17))!), qid: MQ(17), marks: 2 },
-        { artifactId: new Types.ObjectId(gold.get(MQ_STIM(2))!), qid: MQ_STIM(2), marks: 2 },
-        { artifactId: new Types.ObjectId(gold.get(MQ_STIM(1))!), qid: MQ_STIM(1), marks: 2 },
-        { artifactId: new Types.ObjectId(gold.get(MQ(18))!), qid: MQ(18), marks: 2 },
-      ],
-    });
-    const { deliverAssignmentItem } = await import("../modules/trackers/services/AssignmentService");
-    const d = await deliverAssignmentItem({ entryId: math.entryId, weekNumber: math.weekNumber, setId: String(set._id), actorId: TEACHER_ID, isAdmin: true });
-    const paper = (await MasteryPaper.findOne({ "links.asItemId": new Types.ObjectId(d.itemId) }))!;
-    expect(paper.items.map((i) => i.qid)).toEqual([MQ(17), MQ_STIM(2), MQ_STIM(1), MQ(18)]);
-    expect(paper.items.map((i) => i.itemNo)).toEqual([1, 2, 3, 4]);
-    expect(paper.items.every((i) => i.partLabel === undefined)).toBe(true);
-    expect(paper.items.every((i) => i.stimulusRef === undefined)).toBe(true);
-    // The app's printedLabels helper derives labels from stimulusRef — with no stimulusRef, it gives 1,2,3,4
-    expect(paper.items.every((i) => i.stimulusRef === undefined)).toBe(true);
-    const nos = paper.items.map((_, i) => i + 1);
-    expect(nos).toEqual([1, 2, 3, 4]);
-  });
-
-  it("resync of an open old-style paper (with part labels) rebuilds in basket order", async () => {
-    const math = await schedule("MATH", 10);
-    const set = await AssessmentSet.create({
-      setType: "AS", sectionId: new Types.ObjectId(sectionId), classId, status: "assembled", createdBy: new Types.ObjectId(TEACHER_ID),
-      basketItems: [
-        { artifactId: new Types.ObjectId(gold.get(MQ(17))!), qid: MQ(17), marks: 2 },
-        { artifactId: new Types.ObjectId(gold.get(MQ_STIM(2))!), qid: MQ_STIM(2), marks: 2 },
-        { artifactId: new Types.ObjectId(gold.get(MQ_STIM(1))!), qid: MQ_STIM(1), marks: 2 },
-        { artifactId: new Types.ObjectId(gold.get(MQ(18))!), qid: MQ(18), marks: 2 },
-      ],
-    });
-    const { onAssignmentItemDelivered, syncAsPaperForItem } = await import("../modules/mastery/services/AssignmentPaperService");
-    const item = await trackerItem("MATH", "2027-06-20", { setId: new Types.ObjectId(set._id) });
+  /** A delivered item of a BASKET set, with its paper made. */
+  async function delivered(due: string, qids = BASKET) {
+    const setId = await basketSet("MATH", qids);
+    const item = await trackerItem("MATH", due, { setId: new Types.ObjectId(setId) });
+    const { onAssignmentItemDelivered } = await import("../modules/mastery/services/AssignmentPaperService");
     await onAssignmentItemDelivered(item, TEACHER_ID);
-    // Manually corrupt the paper to have old-style part labels and stimulusRef
-    const paper = (await MasteryPaper.findOne({ "links.asItemId": item._id }))!;
-    paper.items = paper.items.map((x, i) => ({ ...x.toObject(), partLabel: i >= 1 && i <= 2 ? (i === 1 ? "ক" : "খ") : undefined, stimulusRef: i >= 1 && i <= 2 ? STIM_ID : undefined }));
-    await paper.save();
-    // Now resync — should rebuild in basket order without labels
-    await syncAsPaperForItem(item, TEACHER_ID);
-    const fixed = (await MasteryPaper.findOne({ "links.asItemId": item._id }))!;
-    expect(fixed.items.map((i) => i.qid)).toEqual([MQ(17), MQ_STIM(2), MQ_STIM(1), MQ(18)]);
-    expect(fixed.items.map((i) => i.itemNo)).toEqual([1, 2, 3, 4]);
-    expect(fixed.items.every((i) => i.partLabel === undefined)).toBe(true);
-    expect(fixed.items.every((i) => i.stimulusRef === undefined)).toBe(true);
-  });
+    return { item, setId };
+  }
+  const paperOf = async (itemId: unknown) => (await MasteryPaper.findOne({ "links.asItemId": itemId }))!;
+  const resync = async (itemId: unknown) => {
+    const { resyncAssignmentPaper } = await import("../modules/mastery/services/AssignmentPaperService");
+    return resyncAssignmentPaper(String(itemId), TEACHER_ID);
+  };
+  const shape = (p: { items: { qid?: string; itemNo: number; partLabel?: string; stimulusRef?: string }[] }) =>
+    p.items.map((i) => [i.qid, i.itemNo, i.partLabel ?? null, i.stimulusRef ?? null]);
+  const PLAIN = BASKET.map((qid, i) => [qid, i + 1, null, null]);
+  /** The paper as it was made before the fix: parts in qid order, lettered ক/খ. */
+  const OLD = [[MQ(17), 1, null, null], [PART(1), 2, "ক", STIM_ID], [PART(2), 3, "খ", STIM_ID], [MQ(18), 4, null, null]];
 
-  it("resync of a locked old-style paper with SAME questions does not throw and does not change it", async () => {
-    const math = await schedule("MATH", 11);
-    const set = await AssessmentSet.create({
-      setType: "AS", sectionId: new Types.ObjectId(sectionId), classId, status: "assembled", createdBy: new Types.ObjectId(TEACHER_ID),
-      basketItems: [
-        { artifactId: new Types.ObjectId(gold.get(MQ(17))!), qid: MQ(17), marks: 2 },
-        { artifactId: new Types.ObjectId(gold.get(MQ_STIM(2))!), qid: MQ_STIM(2), marks: 2 },
-        { artifactId: new Types.ObjectId(gold.get(MQ_STIM(1))!), qid: MQ_STIM(1), marks: 2 },
-        { artifactId: new Types.ObjectId(gold.get(MQ(18))!), qid: MQ(18), marks: 2 },
-      ],
+  /** Rewrite the stored items to `rows` ([qid, itemNo, partLabel, stimulusRef]). */
+  async function rewrite(itemId: unknown, rows: unknown[][], over: Record<string, unknown> = {}) {
+    const paper = await paperOf(itemId);
+    const byQid = new Map(paper.toObject().items.map((x) => [x.qid, x]));
+    paper.set({
+      ...over,
+      items: rows.map(([qid, itemNo, partLabel, stimulusRef]) => ({ ...byQid.get(qid as string)!, itemNo, partLabel: partLabel ?? undefined, stimulusRef: stimulusRef ?? undefined })),
     });
-    const { onAssignmentItemDelivered, syncAsPaperForItem, resyncAssignmentPaper } = await import("../modules/mastery/services/AssignmentPaperService");
-    const item = await trackerItem("MATH", "2027-06-21", { setId: new Types.ObjectId(set._id) });
-    await onAssignmentItemDelivered(item, TEACHER_ID);
-    // Corrupt with old-style labels
-    const paper = (await MasteryPaper.findOne({ "links.asItemId": item._id }))!;
-    paper.items = paper.items.map((x, i) => ({ ...x.toObject(), partLabel: i >= 1 && i <= 2 ? (i === 1 ? "ক" : "খ") : undefined, stimulusRef: i >= 1 && i <= 2 ? STIM_ID : undefined }));
-    // Lock it
-    paper.lockedAt = new Date();
     await paper.save();
-    // Resync with same questions (basket unchanged) — should NOT throw, should NOT change
-    const result = await resyncAssignmentPaper(String(item._id), TEACHER_ID);
-    expect(result.changed).toBe(false);
-    const unchanged = (await MasteryPaper.findOne({ "links.asItemId": item._id }))!;
-    expect(unchanged.lockedAt).toBeTruthy();
-    // The old labels are preserved (no rebuild)
-    expect(unchanged.items.some((i) => i.partLabel === "ক")).toBe(true);
+  }
+
+  it("basket order is kept: itemNo 1..4, no partLabel, no stimulusRef, and the app grid prints 1, 2, 3, 4", async () => {
+    const { printedLabels } = require("../../../app/src/lib/homeworkGrid") as {
+      printedLabels: (items: readonly { stimulusRef?: string | null }[], num: (n: number | string) => string) => string[];
+    };
+    const { item } = await delivered("2027-06-20");
+    const paper = await paperOf(item._id);
+    expect(shape(paper)).toEqual(PLAIN);
+    expect(printedLabels(paper.items, String)).toEqual(["1", "2", "3", "4"]);
   });
 
-  it("resync of a locked paper with DIFFERENT questions still refuses", async () => {
-    const math = await schedule("MATH", 12);
-    const set = await AssessmentSet.create({
-      setType: "AS", sectionId: new Types.ObjectId(sectionId), classId, status: "assembled", createdBy: new Types.ObjectId(TEACHER_ID),
-      basketItems: [
-        { artifactId: new Types.ObjectId(gold.get(MQ(17))!), qid: MQ(17), marks: 2 },
-        { artifactId: new Types.ObjectId(gold.get(MQ_STIM(1))!), qid: MQ_STIM(1), marks: 2 },
-      ],
+  it("resync rebuilds an open old-style paper (regrouped, lettered) in basket order", async () => {
+    const { item } = await delivered("2027-06-27");
+    await rewrite(item._id, OLD);
+    await resync(item._id);
+    expect(shape(await paperOf(item._id))).toEqual(PLAIN);
+  });
+
+  it("resync removes left-over labels when the order is already right", async () => {
+    const { item } = await delivered("2027-07-04");
+    await rewrite(item._id, [[MQ(17), 1], [PART(2), 2, "ক", STIM_ID], [PART(1), 3, "খ", STIM_ID], [MQ(18), 4]]);
+    await resync(item._id);
+    expect(shape(await paperOf(item._id))).toEqual(PLAIN);
+  });
+
+  it("a locked old-style paper with the SAME questions is left exactly as it is, even if marks-only differs", async () => {
+    const { item } = await delivered("2027-07-11");
+    await rewrite(item._id, OLD, { lockedAt: new Date(), marksOnly: true });
+    expect((await resync(item._id)).changed).toBe(false);
+    const paper = await paperOf(item._id);
+    expect(shape(paper)).toEqual(OLD);
+    expect(paper.marksOnly).toBe(true);
+  });
+
+  it("a locked paper with a DIFFERENT question refuses", async () => {
+    const { item, setId } = await delivered("2027-07-18", [MQ(17), PART(1)]);
+    await MasteryPaper.updateOne({ "links.asItemId": item._id }, { $set: { lockedAt: new Date() } });
+    await AssessmentSet.updateOne({ _id: setId }, { $push: { basketItems: { artifactId: new Types.ObjectId(gold.get(MQ(18))!), qid: MQ(18), marks: 2 } } });
+    await expect(resync(item._id)).rejects.toThrow(PAPER_LOCKED_MESSAGE);
+  });
+
+  it("an unlocked paper with results and a different question refuses with the marks-entry message", async () => {
+    const { item, setId } = await delivered("2027-07-25", [MQ(17), PART(1)]);
+    await MasteryResult.collection.insertOne({ paperId: (await paperOf(item._id))._id });
+    await AssessmentSet.updateOne({ _id: setId }, { $push: { basketItems: { artifactId: new Types.ObjectId(gold.get(MQ(18))!), qid: MQ(18), marks: 2 } } });
+    await expect(resync(item._id)).rejects.toThrow("নম্বর তোলা শুরু হয়েছে — প্রশ্ন বদলানো যায় না।");
+  });
+
+  it("a tailored assignment's paper keeps its ক/খ labels, also after a resync of its item", async () => {
+    const due = "2027-08-01";
+    const item = await trackerItem("MATH", due);
+    const asg = await draftAssignment("MATH", due, 2, 4, { bankA: true });
+    const part = (n: number) => ({
+      origin: "BANK", artifactId: new Types.ObjectId(gold.get(PART(n))!), qid: PART(n), loCode: A, chapterNumber: 7,
+      questionTypeCode: "QT-SHORT", marks: 2, band: "SECTION", stimulusRef: STIM_ID,
     });
-    const { onAssignmentItemDelivered, resyncAssignmentPaper, PAPER_LOCKED_MESSAGE } = await import("../modules/mastery/services/AssignmentPaperService");
-    const item = await trackerItem("MATH", "2027-06-22", { setId: new Types.ObjectId(set._id) });
-    await onAssignmentItemDelivered(item, TEACHER_ID);
-    const paper = (await MasteryPaper.findOne({ "links.asItemId": item._id }))!;
-    paper.lockedAt = new Date();
-    await paper.save();
-    // Change the set's basket
-    await AssessmentSet.updateOne({ _id: set._id }, { $push: { basketItems: { artifactId: new Types.ObjectId(gold.get(MQ(18))!), qid: MQ(18), marks: 2 } } });
-    // Resync should refuse
-    await expect(resyncAssignmentPaper(String(item._id), TEACHER_ID)).rejects.toThrow(PAPER_LOCKED_MESSAGE);
-  });
-
-  it("a tailored assignment's paper still has ক/খ labels (links.assignmentId)", async () => {
-    const week = "2027-07-01";
-    const asg = await draftAssignment("MATH", week, 2, 4, { bankA: true });
-    const { sendAssignment } = await import("../modules/mastery/services/MasteryAssignmentService");
+    await MasteryAssignment.updateOne({ _id: asg._id }, { $set: { asItemId: item._id, partA: [part(1), part(2)] } });
     await send(asg._id);
-    const stored = await MasteryAssignment.findById(asg._id);
-    const paper = await MasteryPaper.findById(stored!.paperId);
-    expect(paper!.links.assignmentId).toBeTruthy();
-    // The tailored paper uses groupStimulusParts/printPlan — it should have part labels for stimulus parts
-    // Our test questions don't have stimulus parts in Part A, but the code path is preserved
-    // Just verify it doesn't strip labels when links.assignmentId exists
-    expect(paper!.items.length).toBeGreaterThan(0);
+    const labels = async () => (await paperOf(item._id)).items.filter((i) => i.stimulusRef === STIM_ID).map((i) => i.partLabel);
+    expect(await labels()).toEqual(["ক", "খ"]);
+    await resync(item._id);
+    expect(await labels()).toEqual(["ক", "খ"]);
   });
 });
 
