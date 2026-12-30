@@ -1,12 +1,12 @@
 /**
  * Who was absent at each marked class (LP-4, D-#827/#828) — from the day attendance of the units the
  * delivery snapshotted at marking (D-#823). A delivery from before `attendanceUnits` existed reads
- * the roster's CURRENT units instead. `recorded` = every unit had a record that day; when it is
+ * the units its roster had on that date instead (YC-8). `recorded` = every unit had a record that day; when it is
  * false, nobody may be called present or absent beyond the names actually listed.
  */
 import { Types } from "mongoose";
 import { StudentAttendanceDay } from "../attendance/models/StudentAttendanceDay";
-import { resolveUnitsForIds } from "../attendance/attendanceUnit";
+import { unitTimelineForIds } from "../attendance/attendanceUnit";
 
 export interface DeliveryForPresence {
   noteId: Types.ObjectId | string;
@@ -29,9 +29,9 @@ export async function absencesByNote(deliveries: DeliveryForPresence[]): Promise
   const legacy = deliveries.filter((d) => !d.attendanceUnits?.length);
   if (legacy.length) {
     const ids = [...new Set(legacy.flatMap((d) => d.rosterStudentIds.map(String)))];
-    const now = await resolveUnitsForIds(ids);
+    const unitOn = await unitTimelineForIds(ids);
     for (const d of legacy) {
-      unitsOf.set(String(d.noteId), [...new Set(d.rosterStudentIds.map((s) => now.get(String(s))).filter(Boolean).map((u) => `${u!.unitType}:${u!.unitId}`))]);
+      unitsOf.set(String(d.noteId), [...new Set(d.rosterStudentIds.map((s) => unitOn(String(s), d.dateKey)).filter(Boolean).map((u) => `${u!.unitType}:${u!.unitId}`))]);
     }
   }
   for (const d of deliveries) if (d.attendanceUnits?.length) unitsOf.set(String(d.noteId), d.attendanceUnits);

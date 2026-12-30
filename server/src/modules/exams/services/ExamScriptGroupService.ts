@@ -66,12 +66,12 @@ export interface SubjectRosterRow {
   checkerIds: string[];
 }
 
-async function examYear(examId: string): Promise<{ year: number | null; term: string } | null> {
+async function examYear(examId: string): Promise<{ year: number | null; term: string; startDateKey?: string | null } | null> {
   const exam = await Exam.findById(examId);
   if (!exam) return null;
   const ay = await AcademicYear.findById(exam.academicYearId);
   const m = ay?.label?.match(/\d{4}/);
-  return { year: m ? Number(m[0]) : ay ? ay.startDate.getUTCFullYear() : null, term: exam.term };
+  return { year: m ? Number(m[0]) : ay ? ay.startDate.getUTCFullYear() : null, term: exam.term, startDateKey: exam.startDateKey };
 }
 
 /** Every student who sits `subject` in this exam, across all classes, with their book and batch state. */
@@ -94,7 +94,7 @@ export async function examSubjectRoster(examId: string, subject: string): Promis
   if (subject === "ARABIC") {
     const yt = await examYear(examId);
     set = yt && yt.year !== null ? arabicSchemeSetFor(yt.year, yt.term as never) : null;
-    levels = await arabicGroupLevels(studentIds);
+    levels = await arabicGroupLevels(studentIds, yt?.startDateKey);
   }
 
   const batches = await ExamScriptBatch.find({

@@ -713,7 +713,7 @@ builder.queryField("myMarkingUnits", (t) =>
       const out: MarkingUnitShape[] = [];
       for (const item of list) {
         const unit: AttendanceUnit = { unitType: item.unitType, unitId: item.unitId };
-        const roster = await rosterForUnit(unit);
+        const roster = await rosterForUnit(unit, args.dateKey);
         // A unit with NO students has nothing to mark. Skipping it here (for BOTH unit
         // shapes) keeps the worklist in step with the backlog alert, which also drops
         // empty units — a Class 1–5 section unit is usually empty, since its students

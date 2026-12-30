@@ -25,7 +25,8 @@ import type { ClassTestAttendanceStatus } from "@scd/shared";
 import { ClassTest, type IClassTest } from "../models/ClassTest";
 import { ClassTestResult, type IClassTestResult } from "../models/ClassTestResult";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
-import { SubjectGroupMembership } from "../../routine/models/SubjectGroupMembership";
+import { groupMemberIdsOn } from "../../routine/services/GroupMembershipService";
+import { examKeyOf } from "../classTestAnchor";
 import { writeAudit } from "../../platform/services/AuditService";
 import { rosterCount } from "../classTestAnchor";
 import { deriveScore, type DerivedScore } from "../classTestScoring";
@@ -145,13 +146,9 @@ export async function enterResult(input: EnterResultInput): Promise<ClassTestRes
   // existing behaviour: the section grant is the check, and a mid-year section move
   // must not invalidate marks already entered.
   if (test.subjectGroupId) {
-    const member = await SubjectGroupMembership.findOne({
-      groupId: test.subjectGroupId,
-      studentId: new Types.ObjectId(input.studentId),
-    })
-      .select("_id")
-      .lean();
-    if (!member) {
+    // YC-8: a member ON THE EXAM DATE - marks can still be entered after the child moves.
+    const members = await groupMemberIdsOn(String(test.subjectGroupId), examKeyOf(test.examDate) ?? undefined);
+    if (!members.includes(input.studentId)) {
       throw new ClassTestResultError("That student is not a member of this exam's group");
     }
   }

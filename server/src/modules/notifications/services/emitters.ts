@@ -27,7 +27,7 @@ import { GuardianLink } from "../../foundation/models/GuardianLink";
 import { Section } from "../../foundation/models/Section";
 import { Class } from "../../foundation/models/Class";
 import { RoutineSlot } from "../../routine/models/RoutineSlot";
-import { SubjectGroupMembership } from "../../routine/models/SubjectGroupMembership";
+import { groupMemberIdsOn } from "../../routine/services/GroupMembershipService";
 import { dateKeyOf } from "../../attendance/dates";
 import { actingAsFilter } from "../../foundation/services/RoleScope";
 import { holderIdsOf } from "../../access-control/services/holders";
@@ -242,14 +242,13 @@ export interface ClassNotePublishedEvent {
 
 export async function emitClassNotePublished(note: ClassNotePublishedEvent): Promise<void> {
   return bestEffort("class-note publish", async () => {
-    const studentIds =
+    const dateKey = dateKeyOf(new Date(note.date));
+    const studentIds: IdLike[] =
       note.groupType === "section"
         ? (
             (await Student.find({ sectionId: note.groupId, active: true }).select("_id").lean()) as unknown as Array<{ _id: IdLike }>
           ).map((s) => s._id)
-        : (
-            (await SubjectGroupMembership.find({ groupId: note.groupId }).select("studentId").lean()) as unknown as Array<{ studentId: IdLike }>
-          ).map((m) => m.studentId);
+        : await groupMemberIdsOn(note.groupId.toString(), dateKey); // YC-8: that day's members
     if (studentIds.length === 0) return;
 
     const links = (await GuardianLink.find({
@@ -267,7 +266,6 @@ export async function emitClassNotePublished(note: ClassNotePublishedEvent): Pro
       .select("_id")
       .lean()) as unknown as Array<{ _id: IdLike }>;
 
-    const dateKey = dateKeyOf(new Date(note.date));
     const subjectBn = (ROUTINE_SUBJECT_LABELS_BN as Record<string, string>)[note.subject] ?? note.subject;
     const titleBn = await renderTemplate("classNote.published.title");
     const bodyBn = await renderTemplate("classNote.published.body", { subject: subjectBn });

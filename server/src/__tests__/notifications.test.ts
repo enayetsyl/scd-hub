@@ -293,7 +293,7 @@ describe("N1.3 emitClassNotePublished", () => {
   });
 
   test("subjectgroup: members resolve via SubjectGroupMembership, not Section students", async () => {
-    mockMembershipFind.mockResolvedValue([{ studentId: oid() }]);
+    mockMembershipFind.mockResolvedValue([{ groupId: GROUP_ID, studentId: oid(), track: "quran" }]);
     mockLinkFind.mockResolvedValue([{ guardianId: G_LOGIN }]);
     mockGuardianFind.mockResolvedValue([{ _id: G_LOGIN }]);
 

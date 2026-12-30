@@ -120,7 +120,8 @@ const SAT = new Date("2026-06-13T00:00:00Z"); // a Saturday
 function happyContext() {
   mockGroupFindById.mockReturnValue(leanChain({ track: "quran", level: "Hifz 1", active: true }));
   mockResolveDayType.mockResolvedValue("QURAN_ONLY");
-  mockMembershipFindOne.mockReturnValue(leanChain({ _id: oid() }));
+  // YC-8: membership is read by date from the child's rows.
+  mockMembershipFind.mockReturnValue(leanChain([{ groupId: GROUP_OID, studentId: STUDENT_OID, track: "quran" }]));
   mockStudentFindById.mockReturnValue(leanChain({ active: true }));
 }
 
@@ -268,7 +269,7 @@ describe("recordEntry", () => {
 
   test("rejects a student who is not a member", async () => {
     happyContext();
-    mockMembershipFindOne.mockReturnValue(leanChain(null));
+    mockMembershipFind.mockReturnValue(leanChain([]));
     await expect(
       recordEntry({ groupId: GROUP_OID.toString(), studentId: STUDENT_OID.toString(), date: SAT, present: false, actorId: TEACHER_ID }),
     ).rejects.toThrow(/not a member/i);
@@ -330,7 +331,7 @@ describe("groupSaturday (the grid)", () => {
   test("returns a row per active student, joined to that Saturday's entry", async () => {
     const s1 = oid();
     const s2 = oid();
-    mockMembershipFind.mockReturnValue(leanChain([{ studentId: s1 }, { studentId: s2 }]));
+    mockMembershipFind.mockReturnValue(leanChain([{ groupId: GROUP_OID, studentId: s1 }, { groupId: GROUP_OID, studentId: s2 }]));
     mockStudentFind.mockReturnValue(leanChain([
       { _id: s1, nameBn: "আমিনা" },
       { _id: s2, nameBn: "বিলাল" },

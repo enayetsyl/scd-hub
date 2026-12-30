@@ -81,7 +81,11 @@ jest.mock("../modules/attendance/attendanceUnit", () => {
     isNurseryKg: actual.isNurseryKg,
     isLegacyAttendanceDate: actual.isLegacyAttendanceDate,
     unitKey: actual.unitKey,
-    resolveUnits: (...a: unknown[]) => mockResolveUnits(...a),
+    // YC-8: the backlog asks per day; these children never move, so every day reads the same map.
+    unitTimeline: async (students: unknown[]) => {
+      const units = await mockResolveUnits(students);
+      return { unitOn: (s: { id: string }) => units.get(s.id) };
+    },
   };
 });
 

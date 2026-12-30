@@ -32,8 +32,8 @@ import { HomeworkStudentRecord } from "../../trackers/models/HomeworkStudentReco
 import { AssignmentItem } from "../../trackers/models/AssignmentItem";
 import { AssignmentStudentRecord } from "../../trackers/models/AssignmentStudentRecord";
 import { StudentAttendanceDay } from "../../attendance/models/StudentAttendanceDay";
+import { membershipTimeline } from "../../routine/services/GroupMembershipService";
 import {
-  quranGroupByStudent,
   isLegacyAttendanceDate,
   isNurseryKg,
   unitKey,
@@ -120,18 +120,20 @@ async function attendanceByStudent(
     for (const sid of d.absentStudentIds ?? []) e.absent.add(sid.toString());
   }
 
-  const quranGroup = await quranGroupByStudent(students.map((s) => s.id));
+  const timeline = await membershipTimeline(students.map((s) => s.id), "quran");
   const dates = [...byDate.keys()].sort();
   const out = new Map<string, { held: number; absent: number }>();
   for (const s of students) {
-    const group = quranGroup.get(s.id);
-    const groupKey = group ? unitKey({ unitType: "subjectgroup", unitId: group }) : null;
     const sectionKey = unitKey({ unitType: "section", unitId: s.sectionId });
     let held = 0;
     let absent = 0;
     for (const date of dates) {
       const e = byDate.get(date)!;
-      const myUnit = isLegacyAttendanceDate(date) || isNurseryKg(s.level) || !groupKey ? sectionKey : groupKey;
+      const group = timeline.on(s.id, "quran", date)?.groupId; // YC-8: the group of that day
+      const myUnit =
+        isLegacyAttendanceDate(date) || isNurseryKg(s.level) || !group
+          ? sectionKey
+          : unitKey({ unitType: "subjectgroup", unitId: group });
       if (!e.units.has(myUnit)) continue;
       held += 1;
       if (e.absent.has(s.id)) absent += 1;

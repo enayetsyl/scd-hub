@@ -27,7 +27,7 @@ import { GuardianLink } from "../../foundation/models/GuardianLink";
 import { Student } from "../../foundation/models/Student";
 import { User } from "../../foundation/models/User";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
-import { SubjectGroupMembership } from "../../routine/models/SubjectGroupMembership";
+import { membershipOn } from "../../routine/services/GroupMembershipService";
 import { writeAudit } from "../../platform/services/AuditService";
 import { emitExamSeatDayNotice, emitExamSeatPlanComment, emitExamSeatPlanPublished } from "../../notifications/services/emitters";
 import { Exam } from "../models/Exam";
@@ -403,10 +403,12 @@ async function namesOf(ids: (Types.ObjectId | null | undefined)[]): Promise<Map<
 }
 
 /** The Arabic book of each given child ("Book 2"), from their Arabic group. */
-async function arabicBooks(studentIds: Types.ObjectId[]): Promise<Map<string, string>> {
+async function arabicBooks(studentIds: Types.ObjectId[], dateKey?: string): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (!studentIds.length) return out;
-  const members = await SubjectGroupMembership.find({ studentId: { $in: studentIds }, track: "arabic" }, { studentId: 1, groupId: 1 }).lean();
+  // YC-8: the book of the plan's day.
+  const byStudent = await membershipOn(studentIds.map(String), "arabic", dateKey);
+  const members = [...byStudent].map(([studentId, groupId]) => ({ studentId, groupId }));
   if (!members.length) return out;
   const groups = await SubjectGroup.find({ _id: { $in: members.map((m) => m.groupId) } }, { nameBn: 1, level: 1 }).lean();
   const gName = new Map(groups.map((g) => [String(g._id), (g.nameBn || g.level).replace(/\s*\([^)]*\)\s*$/, "").trim()]));
@@ -430,7 +432,7 @@ async function hydrate(plan: Pick<IExamSeatPlan, "examId" | "dateKey" | "rooms">
   const [studs, routine, arabic] = await Promise.all([
     Student.find({ _id: { $in: ids } }, { name: 1, schoolId: 1, gender: 1, classId: 1 }).lean(),
     ExamRoutine.findOne({ examId: plan.examId }, { slots: 1 }).lean(),
-    arabicBooks(ids),
+    arabicBooks(ids, plan.dateKey),
   ]);
   const classIds = [...new Set(studs.map((s) => String(s.classId)))];
   const classes = await Class.find({ _id: { $in: classIds } }, { nameBn: 1 }).lean();
