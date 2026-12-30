@@ -5,6 +5,7 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 
 ## Unreleased
 
+- 2026-12-30 | Tooling | Mutation check (`node skills/_tools/mutation_check.mjs`, skill `skills/mutation-check`): changes small things in a copy of changed server/shared lines and lists those no test noticed. Advises only; Stryker 9.6.1 in its own folder (10.x needs Node 22), app installs unchanged. Tests added for gaps it found in report-card and fees-not-started rules.
 - 2026-12-29 | Docs | Help guides for the pop-up comment box: a new guide (turn it on, what the person sees, where the office reads it) and updated report, "আমার বার্তা", guardian-answer and per-child guides.
 - 2026-12-28 | Feature | Pop-up messages: a "choice" button can open a text box for a comment (switch in the composer); the comment shows in the per-person report and when the person reads the message again. App part.
 - 2026-12-29 | Fix | Class notes: one note per period and school day; publishing again updates it even when it was saved at another time of that day.
