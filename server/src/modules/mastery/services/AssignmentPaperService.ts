@@ -268,19 +268,44 @@ export async function syncAsPaperForItem(item: IAssignmentItem, actorId: string)
   const ctx = await sectionContext(String(item.sectionId));
   const enabled = await isMasteryEnabled(ctx.academicYearId, ctx.classToken, item.subject as MasterySubject);
   const { built } = await bankItemsOf(item, qids, enabled, ctx);
-  const grouped = groupStimulusParts(built);
-  const labels = printPlan(grouped).map((l) => l.partLabel);
-  const items: IMasteryPaperItem[] = grouped.map((x, i) => ({ ...x, itemNo: i + 1, ...(labels[i] ? { partLabel: labels[i]! } : {}) }));
+  // For a set-made AS paper (non-tailored, no links.assignmentId): keep basket order, itemNo 1..n,
+  // no partLabel and no stimulusRef so the printed sheet and the app grid both show 1, 2, 3...
+  // Tailored assignments (links.assignmentId), homework papers, extra homework keep their ক/খ labels.
+  const isTailored = existing?.links?.assignmentId ?? false;
+  const items: IMasteryPaperItem[] = isTailored
+    ? (() => {
+        const grouped = groupStimulusParts(built);
+        const labels = printPlan(grouped).map((l) => l.partLabel);
+        return grouped.map((x, i) => ({ ...x, itemNo: i + 1, ...(labels[i] ? { partLabel: labels[i]! } : {}) }));
+      })()
+    : built.map((x, i) => {
+        const { stimulusRef, partLabel, ...rest } = x;
+        return { ...rest, itemNo: i + 1 };
+      });
 
   if (existing) {
-    const same =
-      existing.items.length === items.length && existing.items.every((x, i) => x.qid === items[i]!.qid && x.marks === items[i]!.marks);
-    if (!same || Boolean(existing.marksOnly) !== !enabled) {
-      if (existing.lockedAt || existing.entryState === "CONFIRMED") throw new MasteryWorkError(PAPER_LOCKED_MESSAGE);
-      if (await MasteryResult.exists({ paperId: existing._id })) throw new MasteryWorkError("নম্বর তোলা শুরু হয়েছে — প্রশ্ন বদলানো যায় না।");
-      existing.items = items as never;
-      existing.marksOnly = !enabled;
-      await existing.save();
+    const worked = existing.lockedAt || existing.entryState === "CONFIRMED" || (await MasteryResult.exists({ paperId: existing._id }));
+    // Compare as a set (qid + marks) for worked papers; by order for open papers.
+    const existingSig = existing.items.map((x) => `${x.qid}:${x.marks}`).sort().join(",");
+    const newSig = items.map((x) => `${x.qid}:${x.marks}`).sort().join(",");
+    const sameSet = existingSig === newSig;
+    const sameOrder = existing.items.length === items.length && existing.items.every((x, i) => x.qid === items[i]!.qid && x.marks === items[i]!.marks);
+    const marksOnlyChanged = Boolean(existing.marksOnly) !== !enabled;
+
+    if (worked) {
+      // Locked/confirmed/with results: compare as a set. Same set → leave as is. Different set → refuse.
+      if (!sameSet || marksOnlyChanged) {
+        if (!sameSet) throw new MasteryWorkError(PAPER_LOCKED_MESSAGE);
+        if (marksOnlyChanged) throw new MasteryWorkError("নম্বর তোলা শুরু হয়েছে — প্রশ্ন বদলানো যায় না।");
+      }
+      // same set, no marksOnly change → leave exactly as is (preserve old labels/order)
+    } else {
+      // Open, not worked: rebuild in new basket order (also when only labels differ).
+      if (!sameOrder || marksOnlyChanged) {
+        existing.items = items as never;
+        existing.marksOnly = !enabled;
+        await existing.save();
+      }
     }
   } else {
     const paper = await MasteryPaper.create({
