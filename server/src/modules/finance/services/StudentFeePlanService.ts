@@ -10,7 +10,7 @@ import { FinancePosting } from "../models/FinancePosting";
 import { FinanceChangeRequest } from "../models/FinanceChangeRequest";
 import { providerShare, type CoverageItem } from "../feeSplit";
 import { FinanceError, type FinanceActor } from "./FinanceLedgerService";
-import { requireFinanceStudent } from "./FinanceStudentService";
+import { requireFeeStudent, requireFinanceStudent } from "./FinanceStudentService";
 import { activeSupportFor } from "./FeeSupportService";
 import { assertPrincipalForChange } from "./undoGuard";
 import { writeAudit } from "../../platform/services/AuditService";
@@ -39,7 +39,7 @@ function effectiveDay(value: unknown): string {
 /** Validate what was asked and put the heads in the standard order. */
 export async function checkedFeePlan(raw: { studentId?: unknown; heads?: unknown; effectiveDate?: unknown }): Promise<Required<FeePlanInput>> {
   const studentId = typeof raw.studentId === "string" ? raw.studentId.trim() : "";
-  await requireFinanceStudent(studentId);
+  await requireFeeStudent(studentId);
   if (!Array.isArray(raw.heads) || raw.heads.length === 0) throw new FinanceError("অন্তত একটি ফি খাত প্রয়োজন");
   const byHead = new Map<string, FeePlanHead>();
   for (const h of raw.heads as Array<Partial<FeePlanHead> | null>) {
@@ -126,7 +126,7 @@ export interface StudentFeeHeads {
 
 /** What Daily Entry fills in for a student on a date: the active heads of the plan in force then. */
 export async function studentFeeHeads(studentId: string, date: Date): Promise<StudentFeeHeads> {
-  await requireFinanceStudent(studentId);
+  await requireFeeStudent(studentId);
   const id = studentId.trim();
   const [plan, support] = await Promise.all([feePlanOn(id, date), activeSupportFor(id, date)]);
   const provider = support ? await FeeProvider.findById(support.providerId).lean() : null;

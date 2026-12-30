@@ -87,6 +87,8 @@ The only gate is `finance:manage`. `actor.role` reaches the services only as the
 | server/src/modules/finance/resolvers/financePosting.ts:187 | reverseFinancePosting | finance:manage | `finance_ledger:reverse` |
 | server/src/modules/finance/resolvers/financeChange.ts:154 | requestFinanceChange | new (27 Dec 2026) | the direct change's own permission (`qard:create`, `finance_ledger:settings`, `finance_ledger:create`, `reconciliation:create` incl. bank hand settle, line ignore and match change, `budget:edit`, `fee_support:edit`, `finance_ledger:fee_plan`) |
 | server/src/modules/finance/resolvers/studentFeePlan.ts | setStudentFeePlan | new (27 Dec 2026) | `finance_ledger:fee_plan`; PRINCIPAL only in the service (others ask: FEE_PLAN_CHANGE) |
+| server/src/modules/finance/resolvers/studentFeePlan.ts | setStudentFeesNotStarted | new (29 Dec 2026) | `finance_ledger:fee_plan`; PRINCIPAL only in the service (others ask: FEES_NOT_STARTED_CHANGE) |
+| server/src/modules/finance/resolvers/studentFeePlan.ts | financeFeesNotStartedPage, studentFeesNotStartedPending | new (29 Dec 2026) | `finance_ledger:create` |
 | server/src/modules/finance/resolvers/financeChange.ts:134 | requestFinanceUndo | new (27 Dec 2026) | `finance_ledger:request_undo` |
 | server/src/modules/finance/resolvers/financeChange.ts:144 | requestQardIouUndo | new (27 Dec 2026) | `finance_ledger:request_undo` |
 | server/src/modules/finance/resolvers/financeChange.ts:182 | withdrawFinanceChangeRequest | new (27 Dec 2026) | own request only; `finance_ledger:request_undo` for an undo, else the direct change's own permission |

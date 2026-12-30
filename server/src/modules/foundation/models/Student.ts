@@ -27,6 +27,14 @@ export interface IStudent extends Document {
    *  the flag and no existing roster needs backfilling. It scopes the scholarship module
    *  only: she stays in every class list, tracker, attendance and report. */
   scholarshipExcluded?: boolean;
+  /** "Fees not started" (ফি এখনো শুরু হয়নি, owner 29 Dec 2026): the child is at school like any other,
+   *  but is left out of every place that asks for money until the Principal switches it off.
+   *  Absent means off. Finance only (FeesNotStartedService); never filter anything else by it. */
+  feesNotStarted?: boolean;
+  feesNotStartedSince?: Date;
+  feesNotStartedBy?: Types.ObjectId;
+  /** The approved change request that last set or cleared it. */
+  feesNotStartedRequestId?: Types.ObjectId;
   active: boolean;
   /** Year-change run that admitted this child (YC-4): inactive until the cut-over. */
   yearChangeRunId?: string;
@@ -48,6 +56,10 @@ const StudentSchema = new Schema<IStudent>(
     address: { type: String, trim: true },
     bloodGroup: { type: String, trim: true },
     scholarshipExcluded: { type: Boolean },
+    feesNotStarted: { type: Boolean },
+    feesNotStartedSince: { type: Date },
+    feesNotStartedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    feesNotStartedRequestId: { type: Schema.Types.ObjectId },
     active: { type: Boolean, default: true },
     yearChangeRunId: { type: String },
   },

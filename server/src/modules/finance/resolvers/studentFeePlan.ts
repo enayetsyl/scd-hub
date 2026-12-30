@@ -18,6 +18,12 @@ import {
   type StudentFeePaid,
 } from "../services/StudentFeePlanService";
 import type { FeePlanHead, IStudentFeePlan } from "../models/StudentFeePlan";
+import {
+  feesNotStartedPage,
+  feesNotStartedPending,
+  setFeesNotStarted,
+  type FeesNotStartedRow,
+} from "../services/FeesNotStartedService";
 import { CoverageItemRef } from "./feeSupport";
 import { pageRef } from "../../../pageRef";
 
@@ -164,5 +170,59 @@ builder.mutationField("setStudentFeePlan", (t) =>
         },
         actorOf(ctx),
       ),
+  }),
+);
+
+const FeesNotStartedRef = builder.objectRef<FeesNotStartedRow>("FinanceFeesNotStartedStudent");
+FeesNotStartedRef.implement({
+  description: "A student whose fees have not started (ফি এখনো শুরু হয়নি).",
+  fields: (t) => ({
+    id: t.exposeID("id"),
+    schoolId: t.exposeString("schoolId"),
+    name: t.exposeString("name"),
+    classNameBn: t.string({ nullable: true, resolve: (r) => r.classNameBn }),
+    active: t.exposeBoolean("active"),
+    since: t.string({ nullable: true, description: "YYYY-MM-DD (Dhaka).", resolve: (r) => r.since }),
+    pending: t.string({
+      nullable: true,
+      description: "ON or OFF: what the request waiting for the Principal asks; null when none waits.",
+      resolve: (r) => r.pending,
+    }),
+  }),
+});
+const FeesNotStartedPageRef = pageRef("FinanceFeesNotStartedPage", FeesNotStartedRef);
+
+builder.queryField("financeFeesNotStartedPage", (t) =>
+  t.field({
+    type: FeesNotStartedPageRef,
+    description: "Students whose fees have not started (those not yet active included), by name, paged. Requires finance_ledger:create.",
+    authScopes: { hasPermission: "finance_ledger:create" },
+    args: { page: t.arg.int({ required: false }), pageSize: t.arg.int({ required: false }) },
+    resolve: (_root, args) => feesNotStartedPage({ page: args.page, pageSize: args.pageSize }),
+  }),
+);
+
+builder.queryField("studentFeesNotStartedPending", (t) =>
+  t.string({
+    nullable: true,
+    description:
+      "ON or OFF: what the fees-not-started request waiting for the Principal asks; null when none waits. Requires finance_ledger:create.",
+    authScopes: { hasPermission: "finance_ledger:create" },
+    args: { studentId: t.arg.string({ required: true }) },
+    resolve: (_root, args) => feesNotStartedPending(args.studentId),
+  }),
+);
+
+builder.mutationField("setStudentFeesNotStarted", (t) =>
+  t.boolean({
+    description:
+      "Switch a student's fees-not-started setting on or off. PRINCIPAL only (others: requestFinanceChange " +
+      "FEES_NOT_STARTED_CHANGE). Refused on when money or an active fee plan is saved. Audited STUDENT_FEES_NOT_STARTED_SET.",
+    authScopes: { hasPermission: "finance_ledger:fee_plan" },
+    args: { studentId: t.arg.string({ required: true }), on: t.arg.boolean({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      await setFeesNotStarted(args.studentId, args.on, actorOf(ctx));
+      return true;
+    },
   }),
 );

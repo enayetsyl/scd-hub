@@ -768,7 +768,7 @@ export const FEATURE_CATALOGUE = {
       create: { en: "Record income / expense", bn: "আয়-ব্যয় লেখা", desc: "Append a posting", teacher: false, office: true, flags: [] },
       reverse: { en: "Undo an entry (Principal only)", bn: "ভুল এন্ট্রি উল্টানো (শুধু প্রধান শিক্ষক)", desc: "Append a negating posting; only the Principal can, whatever this switch says", teacher: false, office: true, flags: [] },
       request_undo: { en: "Ask to undo an entry", bn: "এন্ট্রি বাতিলের অনুরোধ", desc: "Ask the Principal to undo a daily-book or Qard entry, or take the request back", teacher: false, office: true, flags: [] },
-      fee_plan: { en: "Student fee heads and amounts", bn: "শিক্ষার্থীর ফি খাত ও পরিমাণ", desc: "Ask to set a student's fixed fee heads; only the Principal's approval makes it count", teacher: false, office: true, flags: [] },
+      fee_plan: { en: "Student fee heads and amounts", bn: "শিক্ষার্থীর ফি খাত ও পরিমাণ", desc: "Ask to set a student's fixed fee heads, or to switch fees-not-started on or off; only the Principal's approval makes it count", teacher: false, office: true, flags: [] },
       settings: { en: "Opening balance", bn: "শুরুর ব্যালান্স ঠিক করা", desc: "Effective-dated opening per ledger; a change needs the Principal", teacher: false, office: true, flags: [] },
       remind: { en: "Fee-due reminder", bn: "বকেয়া ফির রিমাইন্ডার", desc: "wa.me + push to the guardian", teacher: false, office: true, flags: [] },
     },

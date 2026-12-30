@@ -240,6 +240,8 @@ import ReviewSupervisionReviewerScreen from "../screens/review/ReviewSupervision
 import QuestionReviewerRoundsScreen from "../screens/review/QuestionReviewerRoundsScreen";
 import RoutineHomeScreen from "../screens/routine/RoutineHomeScreen";
 import MyRoutineScreen from "../screens/routine/MyRoutineScreen";
+import RoutineVersionsScreen from "../screens/routine/RoutineVersionsScreen";
+import RoutineVersionDetailScreen from "../screens/routine/RoutineVersionDetailScreen";
 import RoutineMasterScreen from "../screens/routine/RoutineMasterScreen";
 import LiveClassBoardScreen from "../screens/routine/LiveClassBoardScreen";
 import GroupRoutineScreen from "../screens/routine/GroupRoutineScreen";
@@ -1136,6 +1138,8 @@ function RoutineNavigator(): React.ReactElement {
     <RoutineStack.Navigator screenOptions={stackOptions}>
       <RoutineStack.Screen name="RoutineHome" component={RoutineHomeScreen} options={{ title: STR.routineTitle }} />
       <RoutineStack.Screen name="MyRoutine" component={MyRoutineScreen} options={{ title: STR.myRoutineTitle }} />
+      <RoutineStack.Screen name="RoutineVersions" component={RoutineVersionsScreen} options={{ title: STR.rvTitle }} />
+      <RoutineStack.Screen name="RoutineVersionDetail" component={RoutineVersionDetailScreen} options={{ title: STR.rvTitle }} />
       <RoutineStack.Screen name="TeacherClassLoadDetail" component={TeacherClassLoadDetailScreen} options={{ title: STR.clMyLoad }} />
       <RoutineStack.Screen name="RoutineMaster" component={RoutineMasterScreen} options={{ title: STR.rtMasterTitle }} />
       <RoutineStack.Screen name="LiveClassBoard" component={LiveClassBoardScreen} options={{ title: STR.lcbBoardTitle }} />
@@ -2563,6 +2567,8 @@ export function AppTabs(): React.ReactElement {
       >
         {/* Registered FIRST → the drawer's initial route: staff land on Today (UX-4). */}
         {canHome ? <Drawer.Screen name="HomeTab" component={HomeNavigator} /> : null}
+        {/* Next → a guardian lands on their Today too, also in "View as", which adds the data assistant (D-#1570). */}
+        {canGuardian ? <Drawer.Screen name="GuardianHomeTab" component={GuardianHomeNavigator} /> : null}
         {canContent ? <Drawer.Screen name="ContentTab" component={ContentNavigator} /> : null}
         {canQuestions ? <Drawer.Screen name="QuestionsTab" component={QuestionsNavigator} /> : null}
         {canSets ? <Drawer.Screen name="SetsTab" component={SetsNavigator} /> : null}
@@ -2617,7 +2623,6 @@ export function AppTabs(): React.ReactElement {
         {canBookLc ? <Drawer.Screen name="BookLcTab" component={BookLcNavigator} /> : null}
         {canBookLcTeacher ? <Drawer.Screen name="BookLcTeacherTab" component={BookLcTeacherNavigator} /> : null}
         {canAdmin ? <Drawer.Screen name="AdminTab" component={AdminNavigator} /> : null}
-        {canGuardian ? <Drawer.Screen name="GuardianHomeTab" component={GuardianHomeNavigator} /> : null}
         {canGuardian ? <Drawer.Screen name="GuardianHomeworkTab" component={GuardianHomeworkNavigator} /> : null}
         {canGuardian ? <Drawer.Screen name="GuardianRoutineTab" component={GuardianRoutineNavigator} /> : null}
         {canGuardian ? <Drawer.Screen name="GuardianSyllabusTab" component={GuardianSyllabusNavigator} /> : null}

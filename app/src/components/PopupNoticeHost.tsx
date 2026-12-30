@@ -24,6 +24,7 @@ import { useAuth } from "../auth/AuthContext";
 import { openAppScreen } from "../navigation/navigationRef";
 import { friendlyError } from "../lib/errors";
 import { useSystemPopupActive } from "../lib/popupSlot";
+import { answerIsFinal } from "../lib/popupSend";
 
 const REFRESH_AFTER_MS = 10 * 60 * 1000;
 const keyOf = (s: PopupShowT): string => `${s.noticeId}:${s.test ? "t" : "r"}`;
@@ -122,9 +123,12 @@ export function PopupNoticeHost(): React.ReactElement | null {
     [record],
   );
 
+  // Only closes the pop-up it was made for: a late answer must not close the next one.
   const done = useCallback(() => {
-    if (current) handled.current.add(keyOf(current.show));
-    setCurrent(null);
+    if (!current) return;
+    const key = keyOf(current.show);
+    handled.current.add(key);
+    setCurrent((c) => (c && keyOf(c.show) === key ? null : c));
   }, [current]);
 
   if (!authed || !current) return null;
@@ -138,7 +142,8 @@ export function PopupNoticeHost(): React.ReactElement | null {
       onSeen={() => void send(show, { kind: "SEEN" })}
       onRead={(readMs) => void send(show, { kind: "READ", readMs })}
       onClose={(method, readMs) => {
-        void send(show, { kind: "CLOSED", method, readMs });
+        // The server refuses CLOSED on a must-answer notice; a final answer already counted it.
+        if (!(show.rules.mustAct && answerIsFinal(show, false))) void send(show, { kind: "CLOSED", method, readMs });
         done();
       }}
       onSnooze={(readMs) => {
@@ -153,13 +158,21 @@ export function PopupNoticeHost(): React.ReactElement | null {
         if (complete) done();
         return { error: null, children: next?.children, complete };
       }}
-      onAct={async (action: PopupActionT, readMs) => {
-        const res = await send(show, { kind: "ACTED", choiceId: action.id, readMs });
-        if (res?.error) return friendlyError(res.error);
+      onAct={async (action: PopupActionT, readMs, text) => {
+        const res = await send(show, { kind: "ACTED", choiceId: action.id, readMs, text });
+        // A written comment is kept on screen unless the send is known to have worked.
+        if (res?.error || (!res && text !== undefined)) return { error: friendlyError(res?.error) };
+        return { error: null, savedText: res?.data?.recordPopupEvent?.answerText };
+      }}
+      onActed={(action) => {
         done();
         if (action.kind === "OPEN_SCREEN") openPopupTarget(action.target);
         if (action.kind === "OPEN_LINK" && action.target) void Linking.openURL(action.target);
-        return null;
+      }}
+      onOpenAgain={(action) => {
+        done();
+        if (action.kind === "OPEN_SCREEN") openPopupTarget(action.target);
+        if (action.kind === "OPEN_LINK" && action.target) void Linking.openURL(action.target);
       }}
     />
   );
