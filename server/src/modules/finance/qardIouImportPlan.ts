@@ -129,3 +129,111 @@ export function planQardIouImport(input: QardPlanInput): QardPlanItem[] {
   }
   return items;
 }
+
+/** One planned opening row (one per person, plus the unsplit rest). */
+export interface PlannedOpening {
+  partyKey: string;
+  partyName: string;
+  amount: number;
+  lineNo: number;
+}
+/** An imported opening row in the register (standing, or undone). */
+export interface StandingOpening {
+  partyId: string;
+  partyName: string;
+  amount: number;
+}
+/** A correction typed by hand since the opening was imported (or dated up to the opening day). */
+export interface HandCorrection extends StandingOpening {
+  dateKey: string;
+  /** Dated on/before the opening day: with the same person and amount it stands for a row never written. */
+  onOpeningDay: boolean;
+}
+export interface OpeningComparison {
+  there: StandingOpening[];
+  /** Undone rows of this plan: a person's decision, never written again. */
+  undone: StandingOpening[];
+  /** Undone rows this (corrected) plan no longer has; the missing rows take their place. */
+  replaced: StandingOpening[];
+  missing: PlannedOpening[];
+  conflicts: string[];
+}
+
+/**
+ * Pair the planned opening rows with the register: the same person and the same amount is the same row.
+ * Standing rows first, then undone ones (kept out), then hand rows of the opening day. A standing imported
+ * row without a pair is a conflict; a planned row left over is missing. An undone row is never a conflict.
+ * Missing rows are refused only when a hand correction may already stand for one of them.
+ * Without a split CSV only the total is known, so rows that add up to it are complete.
+ */
+export function compareOpening(
+  planned: readonly PlannedOpening[],
+  register: { own: readonly StandingOpening[]; /** oldest first */ undone: readonly StandingOpening[]; byHand: readonly HandCorrection[] },
+  partyIdOf: (o: PlannedOpening) => string | undefined,
+  total: number,
+  hasSplit: boolean,
+): OpeningComparison {
+  const same = (a: number, b: number): boolean => Math.abs(a - b) < 0.005;
+  const sum = (rows: readonly StandingOpening[]): number => rows.reduce((a, r) => a + r.amount, 0);
+  const { own, byHand } = register;
+  const onDay = byHand.filter((h) => h.onOpeningDay);
+  if (!hasSplit) {
+    const complete = (there: readonly StandingOpening[], undone: StandingOpening[]): OpeningComparison => ({ there: [...there], undone, replaced: [], missing: [], conflicts: [] });
+    let gap = total - sum(own);
+    if (same(gap, 0)) return complete(own, []);
+    // The newest undone row of each person without a standing one, until they explain the gap.
+    const seen = new Set(own.map((r) => r.partyId));
+    const undone: StandingOpening[] = [];
+    for (const r of [...register.undone].reverse()) {
+      if (seen.has(r.partyId)) continue;
+      seen.add(r.partyId);
+      undone.unshift(r);
+      gap -= r.amount;
+      if (same(gap, 0)) return complete(own, undone);
+    }
+    if (same(sum(own) + sum(onDay), total)) return complete([...own, ...onDay], []);
+  }
+
+  const missing = [...planned];
+  const pair = <T extends StandingOpening>(rows: readonly T[]): { paired: T[]; left: T[] } => {
+    const paired: T[] = [];
+    const left: T[] = [];
+    for (const r of rows) {
+      const i = missing.findIndex((o) => partyIdOf(o) === r.partyId && same(o.amount, r.amount));
+      if (i < 0) left.push(r);
+      else { missing.splice(i, 1); paired.push(r); }
+    }
+    return { paired, left };
+  };
+  const standing = pair(own);
+  const undone = pair(register.undone);
+  const typed = pair(onDay);
+  const there = [...standing.paired, ...typed.paired];
+  // An older undone row of a person whose planned row is accounted for is only history.
+  const settled = new Set([...there, ...undone.paired].map((r) => r.partyId));
+  const replaced = undone.left.filter((r) => !settled.has(r.partyId));
+
+  const conflicts = standing.left.map((r) => {
+    const i = missing.findIndex((o) => partyIdOf(o) === r.partyId);
+    if (i >= 0) missing.splice(i, 1);
+    const plan = planned.find((o) => partyIdOf(o) === r.partyId);
+    return plan ? `${r.partyName}: ${r.amount} is in the app, ${plan.amount} in this plan` : `${r.partyName}: ${r.amount} is in the app but not in this plan`;
+  });
+  if (conflicts.length && !hasSplit) conflicts.push("no opening split was sent — send the same split CSV as the first time");
+  if (!conflicts.length && missing.length) {
+    if (!hasSplit && replaced.length) {
+      conflicts.push("opening rows were undone and they do not add up to this file's opening — send the same split CSV as the first time");
+    } else {
+      // A hand row of a person whose undone row is in this plan stands for that row, not for a missing one —
+      // unless more was typed than was undone: then it may be the whole opening typed anew.
+      const undoneParties = new Set(undone.paired.map((r) => r.partyId));
+      const missingParties = new Set(missing.map(partyIdOf));
+      const loose = byHand.filter((h) => !typed.paired.includes(h));
+      const typedOver = undoneParties.size > 0 && sum(loose.filter((h) => h.amount > 0)) > sum(undone.paired) + 0.005;
+      const unclear = loose.filter((h) => (typedOver && h.amount > 0) || (!undoneParties.has(h.partyId) &&
+        (replaced.length > 0 || missingParties.has(h.partyId) || (h.onOpeningDay && !undoneParties.size))));
+      conflicts.push(...unclear.map((h) => `${h.partyName}: ${h.amount} was typed by hand for ${h.dateKey} and may already stand for a row this import would add — undo the hand row first${replaced.length ? ", or send the split CSV of the earlier import (its undone rows stay out)" : ""}`));
+    }
+  }
+  return { there, undone: undone.paired, replaced: missing.length ? replaced : [], missing, conflicts };
+}
