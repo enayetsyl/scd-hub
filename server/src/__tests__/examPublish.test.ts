@@ -52,6 +52,15 @@ function makeModel(store: Row[], prefix: string) {
     },
     findOne: (q: Record<string, unknown> = {}) => Promise.resolve(store.find((r) => matches(r, q)) ?? null),
     findById: (id: unknown) => Promise.resolve(store.find((r) => r._id.toString() === idOf(id)) ?? null),
+    findOneAndUpdate: (q: Record<string, unknown>, u: Record<string, Record<string, unknown>>) => {
+      // As in MongoDB, a null in the filter also matches a missing field.
+      const row = store.find((r) => Object.entries(q).every(([k, v]) => (v === null ? r[k] == null : matchVal(r[k], v))));
+      if (!row) return Promise.resolve(null);
+      Object.assign(row, u.$set);
+      for (const k of Object.keys(u.$unset ?? {})) delete row[k];
+      for (const [k, n] of Object.entries(u.$inc ?? {})) row[k] = ((row[k] as number) ?? 0) + (n as number);
+      return Promise.resolve(row);
+    },
     distinct: (field: string, q: Record<string, unknown> = {}) =>
       Promise.resolve([...new Set(store.filter((r) => matches(r, q)).map((r) => r[field]))]),
   };
