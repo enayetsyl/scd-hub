@@ -171,7 +171,8 @@ function matchStoredOptions(
   const sameId = (s: Record<string, unknown>, o: QuestionOptionInput): boolean =>
     o.optionId != null && s.option_id === o.optionId;
   const sameText = (s: Record<string, unknown>, o: QuestionOptionInput): boolean =>
-    trimmed(String(s.text ?? "")) === trimmed(o.text);
+    // NFC for the comparison only: য়/ড়/ঢ় arrive as one character or letter + nukta.
+    trimmed(String(s.text ?? "")).normalize("NFC") === trimmed(o.text).normalize("NFC");
 
   // Strongest evidence first, over the WHOLE list each time, so a weak match on an early
   // option cannot take the stored option a later one matches exactly.

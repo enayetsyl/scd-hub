@@ -303,6 +303,24 @@ describe("updateQuestionContent keeps what the edit form does not send (todo 102
     expect(whys(options)).toEqual([WHY_KHA, WHY_KA, undefined, WHY_GHA]);
   });
 
+  test("swapped texts retyped in the other Unicode form still take their explanations", async () => {
+    // য়/ড় can be one character or letter + nukta, depending on the keyboard.
+    const single = ["\u09AA\u09BE\u09DF\u09BE", "\u09AC\u09BE\u09DC\u09BF"];
+    const withNukta = ["\u09AA\u09BE\u09AF\u09BC\u09BE", "\u09AC\u09BE\u09A1\u09BC\u09BF"];
+    for (const [from, to] of [[single, withNukta], [withNukta, single]]) {
+      const payload = {
+        ...EXPLAINED,
+        options: EXPLAINED.options.map((o, i) => (i < 2 ? { ...o, text: from[i] } : o)),
+      };
+      const { options } = await save(payload, {
+        options: [{ ...sent[0], text: to[1] }, { ...sent[1], text: to[0] }, sent[2], sent[3]],
+      });
+      expect(whys(options)).toEqual([WHY_KHA, WHY_KA, undefined, WHY_GHA]);
+      // Only the comparison is normalised; the text is stored as sent.
+      expect(options.slice(0, 2).map((o) => o.text)).toEqual([to[1], to[0]]);
+    }
+  });
+
   test("a deleted option's explanation goes with it, also when the rest are re-lettered", async () => {
     const { options } = await save(EXPLAINED, {
       options: [sent[0], { ...sent[2], optionId: "খ" }, { ...sent[3], optionId: "গ" }],
