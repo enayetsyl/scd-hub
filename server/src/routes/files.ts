@@ -1694,7 +1694,7 @@ filesRouter.get("/:id", async (req: Request, res: Response) => {
       await assertClassTestScriptReadAccess(ctx, file);
     } else if (file.kind === "exam_script") {
       // A scanned page of a term-exam script (EF-3, D-#1692): the scan desk and exam readers; the
-      // child's own guardian while the paper is shown (D-#1749).
+      // child's own guardian while the paper is shown (D-#1750).
       await assertExamScriptReadAccess(ctx, file);
     } else if (file.kind === "archive_photo") {
       // A bundle photo is operational staff metadata (AR-3): the class-test

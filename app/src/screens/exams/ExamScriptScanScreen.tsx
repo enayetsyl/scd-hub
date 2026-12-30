@@ -11,7 +11,7 @@
  * pick an active box, confirm, and the paper's scripts are filed (source EXAM, refId = paper id).
  * A paper already filed shows "আর্কাইভ করা হয়েছে" and no button.
  *
- * Showing papers to guardians (D-#1749): step 1 has the exam's publish card (`exam_results:publish`); step 2 holds
+ * Showing papers to guardians (D-#1750): step 1 has the exam's publish card (`exam_results:publish`); step 2 holds
  * one child's paper back (`class_test_script:scan` or `exam_results:publish`), archived papers included.
  */
 import React, { useState } from "react";

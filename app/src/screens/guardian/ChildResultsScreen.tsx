@@ -6,7 +6,7 @@
  * Every number is derived server-side (the same card the staff and the PDF use); this screen
  * never recomputes. Quran and Arabic are not in the GPA and the screen says so. The result
  * notice opens this screen for its own child and exam (route params). The scanned papers the
- * school has shown for that exam are listed under the table (D-#1749).
+ * school has shown for that exam are listed under the table (D-#1750).
  */
 import React from "react";
 import { ScrollView, View } from "react-native";

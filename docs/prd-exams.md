@@ -256,7 +256,7 @@ A one-off, **re-runnable, idempotent** script under `server/scripts/`, not a UI 
 
 ---
 
-### EF-6 — Guardians open the scanned paper (D-#1749)
+### EF-6 — Guardians open the scanned paper (D-#1750)
 Scanning (EF-3) shows nothing by itself. `exam_results:publish` presses **খাতা প্রকাশ করুন** on the scan screen.
 
 **Data (all additive; absent = off).** `Exam.scriptsPublishedAt/By`, `Exam.scriptPublishSeq`; `ExamScript.releasedAt`, `releasedSeq`, `hold {at, by, note}`.
