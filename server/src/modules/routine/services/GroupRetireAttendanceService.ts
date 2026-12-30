@@ -22,12 +22,16 @@
  *                                 nobody recorded them. Idempotent (re-running copies
  *                                 nothing new). Audited ATTENDANCE_DAYS_COPIED.
  *
+ * YC-8: group changes now keep dated periods (`GroupMembershipService`) and history reads the
+ * group of each date, so the copy runs only for children who left with no period recorded.
+ *
  * Identity plane; no corpus path (ADR-005).
  */
 import { Types } from "mongoose";
 import { SubjectGroup } from "../models/SubjectGroup";
 import { SubjectGroupMembership } from "../models/SubjectGroupMembership";
 import { SubjectGroupDeparture } from "../models/SubjectGroupDeparture";
+import { SubjectGroupPastMembership } from "../models/SubjectGroupPastMembership";
 import { StudentAttendanceDay } from "../../attendance/models/StudentAttendanceDay";
 import { writeAudit } from "../../platform/services/AuditService";
 
@@ -59,9 +63,13 @@ export async function copyRetiredGroupAttendance(
   const oldDays = await StudentAttendanceDay.find({ subjectGroupId: old._id }).lean();
   if (oldDays.length === 0) return result; // nothing was recorded on it (e.g. an Arabic group)
 
-  const departed = new Set(
-    (await SubjectGroupDeparture.find({ groupId: old._id }).select("studentId").lean()).map((d) => d.studentId.toString()),
+  const left = (await SubjectGroupDeparture.find({ groupId: old._id }).select("studentId").lean()).map((d) => d.studentId);
+  // YC-8: a child with a dated period still reads THIS group's days for that time - a copy
+  // would count them twice. Only children who left before periods were recorded need one.
+  const dated = new Set(
+    (await SubjectGroupPastMembership.distinct("studentId", { studentId: { $in: left }, track: old.track })).map(String),
   );
+  const departed = new Set(left.map(String).filter((id) => !dated.has(id)));
   if (departed.size === 0) return result;
 
   // Where the departed children sit now, on the same track.

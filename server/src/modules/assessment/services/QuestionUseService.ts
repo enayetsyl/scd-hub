@@ -30,7 +30,7 @@ import { Enrolment } from "../../foundation/models/Enrolment";
 import { AssessmentSet } from "../models/AssessmentSet";
 import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { ClassTest } from "../../trackers/models/ClassTest";
-import { SubjectGroupMembership } from "../../routine/models/SubjectGroupMembership";
+import { groupMemberIdsOn } from "../../routine/services/GroupMembershipService";
 import { getPolicy } from "../../mastery/services/MasteryCatalogueService";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { bnNum } from "../../../lib/bnNum";
@@ -545,8 +545,9 @@ async function planOfSet(setId: string | Types.ObjectId, classTestId?: string | 
 
   const targets: SetTarget[] = [];
   if (test?.subjectGroupId) {
-    const members = await SubjectGroupMembership.find({ groupId: test.subjectGroupId }).select("studentId").lean(); // bounded: one group
-    const kids = await Student.find({ _id: { $in: members.map((m) => m.studentId) }, active: true }).select("sectionId").lean();
+    // YC-8: the group as it was on the exam day (bounded: one group).
+    const memberIds = await groupMemberIdsOn(String(test.subjectGroupId), examDay ?? undefined);
+    const kids = await Student.find({ _id: { $in: memberIds }, active: true }).select("sectionId").lean();
     const bySection = new Map<string, string[]>();
     for (const k of kids) bySection.set(String(k.sectionId), [...(bySection.get(String(k.sectionId)) ?? []), String(k._id)]);
     for (const [sid, ids] of bySection) {

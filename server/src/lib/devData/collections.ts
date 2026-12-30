@@ -24,7 +24,7 @@ export const COPY_MODELS: ModelRef[] = [
   m("Class"), m("Section"), m("SectionMerge"), m("Subject"), m("AcademicYear"), m("AcademicPause"),
   m("ClassTeacherAssignment"), m("ScopeGrant"), m("RoleTemplateOverride"),
   // routine
-  m("RoutineSlot"), m("PeriodGrid"), m("Room"), m("SubjectGroup"), m("SubjectGroupMembership"),
+  m("RoutineSlot"), m("PeriodGrid"), m("Room"), m("SubjectGroup"), m("SubjectGroupMembership"), m("SubjectGroupPastMembership"),
   m("HolidayException"), m("ScheduleWindow"),
   m("AssignmentSchedule"),
   // content

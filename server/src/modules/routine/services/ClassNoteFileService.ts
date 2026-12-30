@@ -24,6 +24,8 @@ import { GuardianLink } from "../../foundation/models/GuardianLink";
 import { Student } from "../../foundation/models/Student";
 import { ClassNote } from "../models/ClassNote";
 import { SubjectGroupMembership } from "../models/SubjectGroupMembership";
+import { groupMemberIdsOn } from "./GroupMembershipService";
+import { dateKeyOf } from "../../attendance/dates";
 
 const DENY_BN = "এই ফাইলটি দেখার অনুমতি নেই";
 
@@ -44,7 +46,7 @@ export async function assertClassNoteFileReadAccess(ctx: AppContext, fileId: str
   if (ctx.auth.role !== "GUARDIAN") throw new ForbiddenError(DENY_BN);
 
   // Which note owns this attachment? No back-ref exists, so resolve the other way.
-  const note = await ClassNote.findOne({ attachmentIds: fileId }).select("groupType groupId").lean();
+  const note = await ClassNote.findOne({ attachmentIds: fileId }).select("groupType groupId date").lean();
   if (!note) throw new ForbiddenError(DENY_BN); // orphan upload — never readable by a guardian
 
   const studentIds = await linkedStudentIds(ctx.auth.userId);
@@ -54,7 +56,9 @@ export async function assertClassNoteFileReadAccess(ctx: AppContext, fileId: str
   const hasChildInGroup =
     note.groupType === "section"
       ? (await Student.exists({ _id: { $in: studentIds }, sectionId: groupId, active: true })) !== null
-      : (await SubjectGroupMembership.exists({ groupId, studentId: { $in: studentIds } })) !== null;
+      : (await SubjectGroupMembership.exists({ groupId, studentId: { $in: studentIds } })) !== null ||
+        // YC-8: a note the child had in their group of that day stays readable after a move.
+        (await groupMemberIdsOn(groupId, dateKeyOf(new Date(note.date)))).some((id) => studentIds.map(String).includes(id));
 
   if (!hasChildInGroup) throw new ForbiddenError(DENY_BN);
 }

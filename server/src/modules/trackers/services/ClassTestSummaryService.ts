@@ -28,7 +28,7 @@ import { ClassTest, type IClassTest } from "../models/ClassTest";
 import { ClassTestResult, type IClassTestResult } from "../models/ClassTestResult";
 import { Student } from "../../foundation/models/Student";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
-import { SubjectGroupMembership } from "../../routine/models/SubjectGroupMembership";
+import { groupRosters } from "../../routine/services/GroupMembershipService";
 import { User } from "../../foundation/models/User";
 import { deriveScore } from "../classTestScoring";
 import { emptiedSectionCandidates, enrolledByOf, examKeyOf, sittingBy } from "../classTestAnchor";
@@ -355,24 +355,17 @@ export async function reportsStatus(
   // Batched exactly like the section roster above — the D-#500 property (a fixed
   // number of queries for the whole exam set) must survive this addition.
   const groupIds = [...new Set(exams.filter((e) => e.subjectGroupId).map((e) => e.subjectGroupId!.toString()))];
-  const rosterByGroup = new Map<string, number>();
-  if (groupIds.length) {
-    const memberCounts = (await SubjectGroupMembership.aggregate([
-      { $match: { groupId: { $in: groupIds.map((id) => new Types.ObjectId(id)) } } },
-      {
-        $lookup: {
-          from: "students",
-          localField: "studentId",
-          foreignField: "_id",
-          as: "student",
-          pipeline: [{ $match: { active: true } }, { $project: { _id: 1 } }],
-        },
-      },
-      { $match: { "student.0": { $exists: true } } },
-      { $group: { _id: "$groupId", n: { $sum: 1 } } },
-    ])) as Array<{ _id: Types.ObjectId; n: number }>;
-    for (const r of memberCounts) rosterByGroup.set(r._id.toString(), r.n);
-  }
+  // YC-8: the denominator is who was in the group on the EXAM DATE. Still a fixed number
+  // of queries: the dated rosters once, then the active children among them once.
+  const rosters = await groupRosters(groupIds);
+  const everIds = [...new Set(groupIds.flatMap((g) => rosters.ever(g)))];
+  const activeIds = new Set(
+    everIds.length
+      ? (await Student.find({ _id: { $in: everIds }, active: true }).select("_id").lean()).map((s) => String(s._id))
+      : [],
+  );
+  const groupCount = (groupId: string, examDate: Date): number =>
+    rosters.on(groupId, examKeyOf(examDate) ?? undefined).filter((id) => activeIds.has(id)).length;
 
   const statusCounts = (await ClassTestResult.aggregate([
     { $match: { testId: { $in: exams.map((e) => e._id) } } },
@@ -396,7 +389,7 @@ export async function reportsStatus(
       now,
       isOpenDay,
       rosterCount: exam.subjectGroupId
-        ? rosterByGroup.get(exam.subjectGroupId.toString()) ?? 0
+        ? groupCount(exam.subjectGroupId.toString(), exam.examDate)
         : sectionRosterFor(exam),
       enteredCount: enteredByTest.get(exam._id.toString()) ?? 0,
       presentCount: presentByTest.get(exam._id.toString()) ?? 0,

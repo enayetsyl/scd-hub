@@ -18,6 +18,7 @@ import {
 import { Room, type IRoom } from "../models/Room";
 import { SubjectGroup, type ISubjectGroup } from "../models/SubjectGroup";
 import { SubjectGroupMembership } from "../models/SubjectGroupMembership";
+import { moveGroupMembers, todayKey, type GroupTrack } from "../services/GroupMembershipService";
 import { copyRetiredGroupAttendance, recordGroupDeparture } from "../services/GroupRetireAttendanceService";
 import { Student } from "../../foundation/models/Student";
 import { PeriodGrid, type IPeriodGrid, type IGridPeriod } from "../models/PeriodGrid";
@@ -426,7 +427,7 @@ builder.mutationField("addGroupMember", (t) =>
       groupId: t.arg.string({ required: true }),
       studentId: t.arg.string({ required: true }),
     },
-    resolve: async (_r, args) => {
+    resolve: async (_r, args, ctx) => {
       const group = await SubjectGroup.findById(args.groupId).lean();
       if (!group) throw new Error("SubjectGroup not found");
       const sameTrack = await SubjectGroup.find({ track: group.track }).select("_id").lean();
@@ -437,18 +438,12 @@ builder.mutationField("addGroupMember", (t) =>
       }).lean();
       if (existing && existing.groupId.toString() !== args.groupId)
         throw new Error(`Student is already in a ${group.track} group`);
-      // `track` is denormalized so the unique (studentId, track) index is the hard
-      // backstop if the check above is ever bypassed (race / direct write).
-      await SubjectGroupMembership.updateOne(
-        { groupId: args.groupId, studentId: args.studentId },
-        {
-          $setOnInsert: {
-            groupId: new Types.ObjectId(args.groupId),
-            studentId: new Types.ObjectId(args.studentId),
-            track: group.track,
-          },
-        },
-        { upsert: true },
+      // YC-8: joining today closes the "no group" period, so past days are not read as this group's.
+      await moveGroupMembers(
+        [{ studentId: args.studentId, track: group.track as GroupTrack, toGroupId: args.groupId }],
+        todayKey(),
+        ctx.auth?.userId ?? null,
+        "ADDED",
       );
       return true;
     },
@@ -463,11 +458,20 @@ builder.mutationField("removeGroupMember", (t) =>
       groupId: t.arg.string({ required: true }),
       studentId: t.arg.string({ required: true }),
     },
-    resolve: async (_r, args) => {
-      // D-#865: memberships keep no history — note where the child came from so a
-      // later retire of this group can carry its attendance days to the child's new group.
+    resolve: async (_r, args, ctx) => {
+      const member = await SubjectGroupMembership.findOne({ groupId: args.groupId, studentId: args.studentId })
+        .select("track")
+        .lean();
+      if (!member) return true;
+      // D-#865: note where the child came from.
       await recordGroupDeparture(args.groupId, args.studentId);
-      await SubjectGroupMembership.deleteOne({ groupId: args.groupId, studentId: args.studentId });
+      // YC-8: the period up to yesterday stays on this group.
+      await moveGroupMembers(
+        [{ studentId: args.studentId, track: member.track as GroupTrack, toGroupId: null }],
+        todayKey(),
+        ctx.auth?.userId ?? null,
+        "REMOVED",
+      );
       return true;
     },
   }),

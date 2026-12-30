@@ -36,6 +36,7 @@ import { SectionMerge } from "../foundation/models/SectionMerge";
 import { Class } from "../foundation/models/Class";
 import { SubjectGroup } from "../routine/models/SubjectGroup";
 import { SubjectGroupMembership } from "../routine/models/SubjectGroupMembership";
+import { groupMemberIdsOn } from "../routine/services/GroupMembershipService";
 import { Subject } from "../foundation/models/Subject";
 import { taughtSectionSubjectOn, teachesSectionSubject, teachesSubjectGroup } from "./subjectTeacher";
 import { enrolmentsInUse, sectionRosterIdsOn } from "../foundation/services/EnrolmentService";
@@ -267,13 +268,9 @@ export async function rosterStudentIds(test: AnchoredTest): Promise<string[]> {
  *  screen then names each child's CURRENT section, as it does for a group exam). */
 async function resolveRoster(test: AnchoredTest): Promise<{ ids: string[]; movedOn: boolean }> {
   if (test.subjectGroupId) {
-    const memberships = (await SubjectGroupMembership.find({
-      groupId: new Types.ObjectId(test.subjectGroupId),
-    })
-      .select("studentId")
-      .lean()) as unknown as Array<{ studentId: Types.ObjectId }>;
-    if (memberships.length === 0) return { ids: [], movedOn: false };
-    const ids = memberships.map((m) => m.studentId);
+    // YC-8: who was in the group on the exam date (a future exam = today's members).
+    const ids = await groupMemberIdsOn(String(test.subjectGroupId), examKeyOf(test.examDate) ?? undefined);
+    if (ids.length === 0) return { ids: [], movedOn: false };
     const students = (await Student.find({ _id: { $in: ids }, active: true })
       .select("_id")
       .lean()) as unknown as Array<{ _id: Types.ObjectId }>;

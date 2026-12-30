@@ -405,7 +405,7 @@ export async function examScriptBoard(examId: string): Promise<BoardRow[]> {
     students.filter((s) => arabicClassIds.has(idStr(s.classId))).map((s) => idStr(s._id)),
   );
   for (const b of batches) if (arabicPaperIds.has(idStr(b.paperId))) for (const sid of b.studentIds) arabicIds.add(idStr(sid));
-  const groupLevels = arabicSet && arabicClassIds.size ? await arabicGroupLevels([...arabicIds]) : new Map<string, string>();
+  const groupLevels = arabicSet && arabicClassIds.size ? await arabicGroupLevels([...arabicIds], exam.startDateKey) : new Map<string, string>();
 
   const rows = papers.map((paper) => {
     const cls = classById.get(idStr(paper.classId));
