@@ -30,6 +30,7 @@ import { writeAudit } from "../../platform/services/AuditService";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { recordUsesSafe, usesOfPaper } from "../../assessment/services/QuestionUseService";
 import { groupStimulusParts, printPlan } from "../parts";
+import { schoolWeekKey } from "../diagnosis";
 import { isMasteryEnabled } from "./MasteryCatalogueService";
 import { MasteryWorkError, nextPaperId, sectionContext } from "./MasteryWorkService";
 import { PAPER_LOCKED_MESSAGE, bankItemsOf, lockPaper, removePaperById, removePaperOfAsItem } from "./HomeworkPaperService";
@@ -73,13 +74,22 @@ const dayNum = (key: string): number => Date.parse(`${key}T00:00:00.000Z`) / DAY
 /**
  * The paper ↔ item ↔ peers match is by the TRACKER week, never by the due date's ISO week: a holiday / Eid roll can land a
  * Sunday due date on a Monday and two tracker weeks' dues in one ISO week. Two due days belong to the same tracker week
- * when they are within 3 days (a roll moves a due day by a few days; the next week's is a week away), and an explicit
- * `asItemId` link always wins.
+ * when they fall in the same school week (Sun–Sat; see `assignmentWeekKey`), and an explicit `asItemId` link always wins.
  */
-export const sameTrackerWeek = (a: string, b: string): boolean => Math.abs(dayNum(a) - dayNum(b)) <= 3;
-const dueRange = (key: string) => ({ $gte: new Date((dayNum(key) - 3) * DAY_MS), $lte: new Date((dayNum(key) + 3) * DAY_MS) });
+const schoolWeekOf = (key: string): string => schoolWeekKey(new Date(`${key}T00:00:00.000Z`));
+export const sameTrackerWeek = (a: string, b: string): boolean => schoolWeekOf(a) === schoolWeekOf(b);
+/** Sunday 00:00Z to the end of Saturday — for date-only UTC keys (`MasteryAssignment.dueDate`). */
+const dueRange = (key: string) => {
+  const sunday = dayNum(schoolWeekOf(key)) * DAY_MS;
+  return { $gte: new Date(sunday), $lte: new Date(sunday + 7 * DAY_MS - 1) };
+};
+/** Tracker items store a LOCAL-midnight due day: fetch a day wider on each side, then keep by `sameTrackerWeek`. */
+const itemDueRange = (key: string) => {
+  const { $gte, $lte } = dueRange(key);
+  return { $gte: new Date($gte.getTime() - DAY_MS), $lte: new Date($lte.getTime() + DAY_MS) };
+};
 
-/** The tailored assignment (any status) of this item's tracker week: linked to it, or unlinked with a due day within the week. */
+/** The tailored assignment (any status) of this item's tracker week: linked to it, or unlinked with a due day in that week. */
 async function tailoredFor(item: Pick<IAssignmentItem, "_id" | "sectionId" | "subject" | "dueDate">) {
   return MasteryAssignment.findOne({
     sectionId: item.sectionId,
@@ -105,7 +115,7 @@ export async function weekPeers(sectionId: Types.ObjectId | string, dueKey: stri
       minutesByDay: t.minutesByDay ? { FRI: t.minutesByDay.FRI ?? 0, SAT: t.minutesByDay.SAT ?? 0 } : null,
     }));
   const covered = new Set([...tailored.map((t) => t.subject as string), ...(exceptSubject ? [exceptSubject] : [])]);
-  // Tracker items of that tracker week (due days within the week window; see `sameTrackerWeek`).
+  // Tracker items of that tracker week (see `sameTrackerWeek`).
   const items = await AssignmentItem.find({ sectionId: oid(sectionId) })
     .sort({ dueDate: -1 })
     .limit(80)
@@ -141,9 +151,10 @@ export interface FinalisePlan {
 async function findItemForWeek(a: IMasteryAssignment): Promise<Types.ObjectId | null> {
   if (a.asItemId) return a.asItemId;
   const key = a.dueDate.toISOString().slice(0, 10);
-  const near = await AssignmentItem.find({ sectionId: a.sectionId, subject: a.subject, dueDate: dueRange(key) })
+  const near = (await AssignmentItem.find({ sectionId: a.sectionId, subject: a.subject, dueDate: itemDueRange(key) })
     .select("dueDate")
-    .lean(); // bounded: a subject's items within one week window
+    .lean()) // bounded: a subject's items within one week window
+    .filter((i) => sameTrackerWeek(dueDayKey(i.dueDate), key));
   const taken = new Set((await MasteryAssignment.find({ asItemId: { $in: near.map((i) => i._id) } }).select("asItemId").lean()).map((x) => String(x.asItemId)));
   const free = near.filter((i) => !taken.has(String(i._id))).sort((x, y) => Math.abs(dayNum(dueDayKey(x.dueDate)) - dayNum(key)) - Math.abs(dayNum(dueDayKey(y.dueDate)) - dayNum(key)));
   return free[0] ? (free[0]._id as Types.ObjectId) : null;

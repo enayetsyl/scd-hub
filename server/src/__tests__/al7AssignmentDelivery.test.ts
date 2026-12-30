@@ -46,7 +46,9 @@ import * as scheduleService from "../modules/trackers/services/AssignmentSchedul
 import { assignmentFor } from "../modules/mastery/services/MasteryAssignmentService";
 import { HolidayException } from "../modules/routine/models/HolidayException";
 import { createPause } from "../modules/academic-pause/services/AcademicPauseService";
-import { isoWeekKey } from "../modules/mastery/evidence";
+import { assignmentWeekKey, isoWeekKey } from "../modules/mastery/evidence";
+import { buildAssignment } from "../modules/mastery/services/MasteryAssignmentService";
+import { assignmentOfficeWeeksPage } from "../modules/mastery/services/AssignmentCommentService";
 
 jest.setTimeout(300_000);
 
@@ -415,7 +417,7 @@ describe("a date inside the week finds the week", () => {
     try {
       expect(await dueDayFor(yearId, WK3)).toBe("2027-01-25");
       const v = await assignmentSuggestionWeek(sectionId, WK3, PRINCIPAL);
-      expect(v).toMatchObject({ hasWeek: true, dueDate: "2027-01-25", week: isoWeekKey(new Date("2027-01-25T00:00:00.000Z")) });
+      expect(v).toMatchObject({ hasWeek: true, dueDate: "2027-01-25", week: assignmentWeekKey(new Date("2027-01-25T00:00:00.000Z")) });
     } finally {
       await HolidayException.deleteOne({ _id: h._id });
     }
@@ -434,7 +436,7 @@ describe("a date inside the week finds the week", () => {
     const h = await HolidayException.create({ fromDate: new Date(2027, 0, 24), toDate: new Date(2027, 0, 24), type: "govt", nameBn: "ছুটি", active: true });
     try {
       const moved = await assignmentFor(sectionId, "MATH", "2027-01-21", mk(T_MATH));
-      expect(moved.week).toBe(isoWeekKey(new Date("2027-01-25T00:00:00.000Z")));
+      expect(moved.week).toBe(assignmentWeekKey(new Date("2027-01-25T00:00:00.000Z")));
     } finally {
       await HolidayException.deleteOne({ _id: h._id });
     }
@@ -442,5 +444,46 @@ describe("a date inside the week finds the week", () => {
   it("a week with no assignment says so to a teacher instead of refusing the read", async () => {
     const v = await assignmentSuggestionWeek(sectionId, "2027-01-20", mk(T_MATH));
     expect(v).toMatchObject({ hasWeek: false, subjects: [], swapCard: null });
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("two weekly assignments never share one week (a holiday Sunday)", () => {
+  const holidayOn10 = () => HolidayException.create({ fromDate: new Date(2027, 0, 10), toDate: new Date(2027, 0, 10), type: "govt", nameBn: "ছুটি", active: true });
+  const build = async (dueDate: string) => {
+    const start = await assignmentFor(sectionId, "MATH", dueDate, mk(T_MATH));
+    return buildAssignment({ sectionId, subject: "MATH", dueDate, layout: start.startingLayout, rememberLayout: false }, mk(T_MATH));
+  };
+
+  it("week 1 (due Monday 11) and week 2 (due Sunday 17) are both built, each found by its own dates and listed only in its own week", async () => {
+    const h = await holidayOn10();
+    try {
+      const one = await build("2027-01-10");
+      const two = await build("2027-01-17");
+      expect([one.dueDate, two.dueDate]).toEqual(["2027-01-11", "2027-01-17"]);
+      expect(two.id).not.toBe(one.id);
+      expect(one.week).toBe("2027-W01");
+      expect(two.week).toBe("2027-W02");
+      for (const d of ["2027-01-07", "2027-01-10", "2027-01-11"]) expect((await assignmentFor(sectionId, "MATH", d, mk(T_MATH))).assignment?.id).toBe(one.id);
+      for (const d of ["2027-01-14", "2027-01-17"]) expect((await assignmentFor(sectionId, "MATH", d, mk(T_MATH))).assignment?.id).toBe(two.id);
+      const listed = async (d: string) => (await assignmentOfficeWeeksPage(d, {})).rows.map((r) => r.assignmentId);
+      expect(await listed("2027-01-10")).toEqual([one.id]);
+      expect(await listed("2027-01-11")).toEqual([one.id]);
+      expect(await listed("2027-01-17")).toEqual([two.id]);
+    } finally {
+      await HolidayException.deleteOne({ _id: h._id });
+    }
+  });
+
+  it("switch OFF: a Thursday due date keeps its ISO week, byte for byte", async () => {
+    await setLoop(false);
+    try {
+      const a = await build("2027-01-14");
+      expect(a.week).toBe(isoWeekKey(new Date("2027-01-14T00:00:00.000Z")));
+      expect(a.week).toBe("2027-W02");
+      expect((await assignmentFor(sectionId, "MATH", "2027-01-14", mk(T_MATH))).week).toBe("2027-W02");
+    } finally {
+      await setLoop(true);
+    }
   });
 });

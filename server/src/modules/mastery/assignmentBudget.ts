@@ -143,7 +143,7 @@ export function loadsOf(placements: { minutesByDay?: Partial<DayLoads> | null }[
 // Refusal sentences (Bangla, naming the overage — AC-C4)
 // ---------------------------------------------------------------------------
 
-/** AC-C12: a second assignment for one ISO week × শাখা × subject points to the extra homework. */
+/** AC-C12: a second assignment for one school week × শাখা × subject points to the extra homework. */
 export const SECOND_ASSIGNMENT_MESSAGE =
   "এই সপ্তাহে এই শাখা-বিষয়ের অ্যাসাইনমেন্ট আগেই দেওয়া হয়েছে — সপ্তাহের মাঝে সাহায্যের জন্য ‘দুর্বলদের বাড়তি বাড়ির কাজ’ দিন।";
 

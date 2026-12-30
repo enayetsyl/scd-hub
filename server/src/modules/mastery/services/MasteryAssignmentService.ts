@@ -47,7 +47,7 @@ import { buildPartA, buildPartB, pickQuestion, typeOfQuestion, type BankQuestion
 import { sectionOutcomeSummary } from "../diagnosis";
 import { loCodeMongoFilter, loCodesOf, movedAliases, questionTypeCodeOf } from "../bank";
 import { groupStimulusParts, partLabelsByItem, printLabel, printPlan, stimulusRefOf } from "../parts";
-import { isoWeekKey } from "../evidence";
+import { assignmentWeekKey, isoWeekKey } from "../evidence";
 import { notifyAssignmentSent } from "../notify";
 import { isTaggedRow } from "../rollup";
 import { untaggedRefusal } from "../taggedGuard";
@@ -377,6 +377,9 @@ async function dueDayOf(academicYearId: Types.ObjectId, dueDate: string): Promis
   return dayOf((await dueDayFor(academicYearId, dueDate)) ?? dueDate);
 }
 
+/** 2027: the school week of the hand-in day. Off: the 2026 key (the ISO week of the date as given). */
+const weekKeyOf = async (due: Date): Promise<string> => ((await isLoop2027On()) ? assignmentWeekKey(due) : isoWeekKey(due));
+
 export async function assignmentFor(
   sectionId: string,
   subject: MasterySubject,
@@ -385,7 +388,7 @@ export async function assignmentFor(
 ): Promise<{ week: string; assignment: AssignmentView | null; startingLayout: LayoutInput }> {
   const ctx = await sectionContext(sectionId);
   await assertMayWork(auth, ctx.sectionId, subject, appNow());
-  const week = isoWeekKey(await dueDayOf(ctx.academicYearId, dueDate));
+  const week = await weekKeyOf(await dueDayOf(ctx.academicYearId, dueDate));
   const a = await MasteryAssignment.findOne({ sectionId: ctx.sectionId, subject, week });
   return {
     week,
@@ -413,7 +416,7 @@ export async function buildAssignment(input: BuildInput, auth: Auth): Promise<As
   await assertMayWork(auth, ctx.sectionId, input.subject, appNow());
   if (!Types.ObjectId.isValid(auth.userId)) throw new MasteryWorkError("ব্যবহারকারী পাওয়া যায়নি।");
   const due = await dueDayOf(ctx.academicYearId, input.dueDate);
-  const week = isoWeekKey(due);
+  const week = await weekKeyOf(due);
 
   const [outcomes, marks, rows, policy, roster] = await Promise.all([
     lockedOutcomes(ctx.classToken, input.subject),
@@ -438,7 +441,7 @@ export async function buildAssignment(input: BuildInput, auth: Auth): Promise<As
   }
 
   let a = await MasteryAssignment.findOne({ sectionId: ctx.sectionId, subject: input.subject, week });
-  // AL-6 / AC-C12 (switch on): a second assignment for one ISO week × শাখা × subject is refused, pointing to extra homework.
+  // AL-6 / AC-C12 (switch on): a second assignment for one school week × শাখা × subject is refused, pointing to extra homework.
   if (a && a.status !== "DRAFT" && (await isLoop2027On())) throw new MasteryWorkError(SECOND_ASSIGNMENT_MESSAGE);
   if (a) assertDraft(a);
 

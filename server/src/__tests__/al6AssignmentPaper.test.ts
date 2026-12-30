@@ -52,7 +52,8 @@ import { evaluateSectionTriggers } from "../modules/mastery/services/MasteryActi
 import { recomputeForSwitch } from "../modules/mastery/services/Loop2027Recompute";
 import { PAPER_LOCKED_MESSAGE } from "../modules/mastery/services/HomeworkPaperService";
 import { manualCheckRefusal } from "../modules/mastery/paperLink";
-import { isoWeekKey } from "../modules/mastery/evidence";
+import { assignmentWeekKey, isoWeekKey } from "../modules/mastery/evidence";
+import { onAssignmentItemDelivered, weekPeers } from "../modules/mastery/services/AssignmentPaperService";
 import {
   DEFAULT_BUDGET_POLICY,
   SECOND_ASSIGNMENT_MESSAGE,
@@ -265,6 +266,26 @@ describe("the budget arithmetic (pure)", () => {
     expect(hasAssignmentBudget("NUR")).toBe(false);
     expect(hasAssignmentBudget("KG")).toBe(false);
     expect(hasAssignmentBudget("C1")).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("the assignment's week is the school week of its hand-in day (pure)", () => {
+  const day = (ymd: string) => new Date(`${ymd}T00:00:00.000Z`);
+  const key = (ymd: string) => assignmentWeekKey(day(ymd));
+  it("a Sunday hand-in keeps exactly its ISO week key (no migration)", () => {
+    expect(key("2027-01-10")).toBe(isoWeekKey(day("2027-01-10")));
+  });
+  it("a hand-in rolled to Monday … Thursday stays in that Sunday's week; the next Sunday is the next week", () => {
+    for (const d of ["2027-01-11", "2027-01-13", "2027-01-14", "2027-01-16"]) expect(key(d)).toBe(key("2027-01-10"));
+    expect(key("2027-01-17")).toBe(isoWeekKey(day("2027-01-17")));
+    expect(key("2027-01-17")).not.toBe(key("2027-01-11"));
+  });
+  it("around New Year", () => {
+    expect(key("2027-01-03")).toBe(isoWeekKey(day("2027-01-03")));
+    expect(key("2026-12-28")).toBe(key("2026-12-27"));
+    expect(key("2027-01-02")).toBe(key("2026-12-27"));
+    expect(key("2027-01-03")).not.toBe(key("2026-12-28"));
   });
 });
 
@@ -603,6 +624,22 @@ describe("switch ON: a delivered item gets its AS paper (Part A only)", () => {
     const item2 = await trackerItem("MATH", "2027-06-01", { setId: new Types.ObjectId(await basketSet("MATH", [MQ(13), MQ(14)])) });
     await onAssignmentItemDelivered(item2, TEACHER_ID);
     expect(await MasteryPaper.countDocuments({ "links.asItemId": item2._id })).toBe(0);
+  });
+
+  it("a hand-in moved to Thursday never matches the next week's tracker item (3 days away); its own week's Sunday does", async () => {
+    const thursday = await draftAssignment("MATH", "2027-10-07", 2, 4, { bankA: true });
+    const next = await trackerItem("MATH", "2027-10-10", { setId: new Types.ObjectId(await basketSet("MATH", [MQ(13), MQ(14)])) });
+    await send(thursday._id);
+    expect((await MasteryAssignment.findById(thursday._id))!.asItemId ?? null).toBeNull();
+    expect((await weekPeers(sectionId, "2027-10-10")).filter((p) => p.subject === "MATH")).toEqual([{ subject: "MATH", minutes: 20, minutesByDay: null }]);
+    await onAssignmentItemDelivered(next, TEACHER_ID);
+    const papers = await MasteryPaper.find({ "links.asItemId": next._id });
+    expect(papers).toHaveLength(1);
+    expect(papers[0]!.links.assignmentId).toBeUndefined();
+    // the item of its own school week (the plain Sunday) is the one it matches
+    const own = await trackerItem("MATH", "2027-10-03", { setId: new Types.ObjectId(await basketSet("MATH", [MQ(13), MQ(14)])) });
+    await onAssignmentItemDelivered(own, TEACHER_ID);
+    expect(String((await MasteryPaper.findOne({ "links.asItemId": own._id }))!.links.assignmentId)).toBe(String(thursday._id));
   });
 
   it("a failing tailored send leaves the untailored paper in place; the successful send replaces it", async () => {
