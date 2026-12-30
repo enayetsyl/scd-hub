@@ -129,3 +129,53 @@ export function planQardIouImport(input: QardPlanInput): QardPlanItem[] {
   }
   return items;
 }
+
+/** One planned opening row (one per person, plus the unsplit rest). */
+export interface PlannedOpening {
+  partyKey: string;
+  partyName: string;
+  amount: number;
+  lineNo: number;
+}
+/** An opening row that stands in the register (undone rows are not passed). */
+export interface StandingOpening {
+  partyId: string;
+  partyName: string;
+  amount: number;
+}
+export interface OpeningComparison {
+  there: StandingOpening[];
+  missing: PlannedOpening[];
+  conflicts: string[];
+}
+
+/**
+ * Pair the planned opening rows with the standing ones: the same person and the same amount is the same row.
+ * A standing row left without a pair is a conflict; a planned row left over is missing.
+ * Without a split CSV only the total is known, so standing rows that add up to it are complete.
+ */
+export function compareOpening(
+  planned: readonly PlannedOpening[],
+  standing: readonly StandingOpening[],
+  partyIdOf: (o: PlannedOpening) => string | undefined,
+  total: number,
+  hasSplit: boolean,
+): OpeningComparison {
+  const same = (a: number, b: number): boolean => Math.abs(a - b) < 0.005;
+  if (!hasSplit && same(standing.reduce((a, r) => a + r.amount, 0), total)) return { there: [...standing], missing: [], conflicts: [] };
+  const missing = [...planned];
+  const there: StandingOpening[] = [];
+  const unpaired: StandingOpening[] = [];
+  for (const r of standing) {
+    const i = missing.findIndex((o) => partyIdOf(o) === r.partyId && same(o.amount, r.amount));
+    if (i < 0) unpaired.push(r);
+    else { missing.splice(i, 1); there.push(r); }
+  }
+  const conflicts = unpaired.map((r) => {
+    const i = missing.findIndex((o) => partyIdOf(o) === r.partyId);
+    if (i < 0) return `${r.partyName}: ${r.amount} is in the app but not in this plan`;
+    return `${r.partyName}: ${r.amount} is in the app, ${missing.splice(i, 1)[0].amount} in this plan`;
+  });
+  if (conflicts.length && !hasSplit) conflicts.push("no opening split was sent — send the same split CSV as the first time");
+  return { there, missing, conflicts };
+}

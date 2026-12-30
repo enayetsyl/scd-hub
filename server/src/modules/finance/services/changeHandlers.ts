@@ -310,6 +310,10 @@ function eximusLines(s: Awaited<ReturnType<typeof importState>>): string[] {
     line("নতুন সারির তারিখ", r.newMoney.firstDate ? `${r.newMoney.firstDate} থেকে ${r.newMoney.lastDate}` : null),
     line("বেছে নেওয়া সময়", s.upload.from || s.upload.to ? `${s.upload.from ?? "শুরু"} থেকে ${s.upload.to ?? "শেষ"}` : "পুরো ফাইল"),
     line("শুরুর ব্যালেন্স", opening?.willWrite ? `লেখা হবে · ${taka(opening.amount)}` : "লেখা হবে না"),
+    // Part of the opening stands already (an import that stopped): say what this one adds.
+    ...(r.qard?.opening?.alreadyThere.length && r.qard.opening.willAdd.length
+      ? [line("শুরুর বকেয়ার সারি", `আগে থেকে আছে ${r.qard.opening.alreadyThere.length}টি, যোগ হবে ${r.qard.opening.willAdd.length}টি · ${taka(r.qard.opening.willAdd.reduce((a, o) => a + o.amount, 0))}`)]
+      : []),
     ...(r.qard ? [line("নতুন পক্ষ", `${r.qard.newParties.length}টি`)] : []),
   ];
 }
