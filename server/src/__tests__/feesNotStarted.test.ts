@@ -32,6 +32,7 @@ import { setStudentFeePlan, studentFeeHeads } from "../modules/finance/services/
 import { dailySnapshot, recordPosting, reversePosting, studentFeeHistory } from "../modules/finance/services/FinanceSnapshotService";
 import { approveUndoRequest as approve, requestChange } from "../modules/finance/services/FinanceChangeRequestService";
 import { chaseFeeDue, createFeeProvider, setFeeSupportAllocation } from "../modules/finance/services/FeeSupportService";
+import { dhakaDayKey } from "../lib/dhakaDay";
 import { childFeeDue } from "../modules/guardian/services/GuardianPortalService";
 import { apply, dryRun } from "../modules/finance/services/EximusImportService";
 import { ledgerBalanceAsOf } from "../modules/finance/services/FinanceLedgerService";
@@ -118,6 +119,12 @@ describe("the switch", () => {
     expect((await flag()).feesNotStarted).toBe(false);
   });
 
+  it("a direct change leaves another child's waiting request alone", async () => {
+    const theirs = await requestChange({ targetKind: "FEES_NOT_STARTED_CHANGE", payload: { studentId: sibling, on: true }, reason: "new child" }, office);
+    await on(little);
+    expect((await FinanceChangeRequest.findById(theirs._id).lean())!.status).toBe("PENDING");
+  });
+
   it("says whether the waiting request is to switch on or off", async () => {
     const PENDING = "query($studentId: String!) { studentFeesNotStartedPending(studentId: $studentId) }";
     const pending = async () => (await gql(PENDING, office, { studentId: little })).data!.studentFeesNotStartedPending;
@@ -165,6 +172,24 @@ describe("refused while money or a plan is saved", () => {
     await plan(little, false, "2099-01-01");
     await on();
     expect((await flag()).feesNotStarted).toBe(true);
+  });
+
+  it("goes by the plan in force today: any head on blocks, an older or stopped plan does not", async () => {
+    const heads = (tuition: boolean, admission: boolean) => [
+      { head: "TUITION", active: tuition, amount: 500 },
+      { head: "ADMISSION", active: admission, amount: 900 },
+    ];
+    const set = (studentId: string, tuition: boolean, admission: boolean, effectiveDate: string) =>
+      setStudentFeePlan({ studentId, heads: heads(tuition, admission), effectiveDate }, principal);
+    // one head still on today, and a later plan that stops everything: still refused today
+    await set(little, true, false, "2026-01-01");
+    await set(little, false, false, "2099-01-01");
+    await expect(on(little)).rejects.toThrow(FEES_NOT_STARTED_HAS_PLAN);
+    // an old plan that a later one (already in force) stopped no longer counts
+    await set(sibling, true, true, "2025-01-01");
+    await set(sibling, false, false, dhakaDayKey(new Date())); // a stop counts from its own day
+    await on(sibling);
+    expect((await flag(sibling)).feesNotStarted).toBe(true);
   });
 
   it("also at approval time", async () => {

@@ -267,6 +267,22 @@ describe("F. edges", () => {
     expect(row.point).toBe(0);
   });
 
+  // An exam stores its own scale (D-#377), so the order of its bands must not matter.
+  test("a scale saved lowest band first grades the same", () => {
+    const upward = [...scale].reverse();
+    expect(bandFor(upward, 85).letter).toBe("A_PLUS");
+    expect(letterForGpa(upward, 4.2)).toBe("A");
+  });
+
+  test("a subject with no full marks is 0% and F, never an A+", () => {
+    expect(computeSubjectRow({ subject: "BAN", obtained: 5, fullMarks: 0 }, scale)).toMatchObject({ percent: 0, letter: "F" });
+  });
+
+  test("a card with only Quran and Arabic has GPA 0, not a broken number; the marks stay", () => {
+    const t = computeTotals(card(["QURAN", "ARABIC"], [80, 90]), scale);
+    expect(t).toMatchObject({ totalObtained: 170, gpa: 0, letter: "F", failedBySubject: false });
+  });
+
   test("round2 matches the printed 2-dp GPA column", () => {
     expect(round2(4.7999999)).toBe(4.8);
     expect(round2(14 / 3)).toBe(4.67); // Abida Chowdhury's printed 4.67

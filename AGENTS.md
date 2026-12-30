@@ -100,6 +100,7 @@ auto-deploys (`.github/workflows`, `scripts/deploy.sh`). So:
 | Import-envelope conformance | `python server/import/validate_import.py <envelope.json> --envelope-schema docs/import-contract.schema.json [--plan-schema <plan-schema.json>]` |
 | Auto-wrap a plan → envelope | `python server/import/build_envelope.py --json <plan.json> --md <plan.md> --envelope-schema docs/import-contract.schema.json --out <envelope.json>` (then run the conformance check above) |
 | Help-guide check | `node skills/_tools/verify_help_guides.mjs [--list-missing]` — every guide in `server/assets/help/` is well-formed, names real catalogue permissions, has its screenshots; reports actions with no guide yet (needs the shared build). |
+| Mutation check (do the tests catch mistakes?) | `node skills/_tools/mutation_check.mjs` — changed server/shared lines vs `origin/dev`; advises only. When and how: `/skills/mutation-check` |
 | Typecheck (server) | `npm run typecheck --workspace=server` |
 | Typecheck (shared) | `npm run typecheck --workspace=shared` |
 | Build shared | `npm run build --workspace=shared` (required before server typecheck if dist/ is stale) |
@@ -187,6 +188,7 @@ auto-deploys (`.github/workflows`, `scripts/deploy.sh`). So:
   feature-lifecycle/  ← add or change a feature, end to end
   contract-sync/      ← the two-place enum/schema sync procedure
   verify-before-commit/ ← the executed-verification gate
+  mutation-check/     ← after green tests on fees/marks/permissions/dates: what would the tests NOT catch
   log-issue/          ← capture a pasted testing bug into docs/issues/BACKLOG.md
   section-split/      ← split a combined section into বালক/বালিকা: phases, plan file, checklist (+ _tools/section_split_by_gender.cjs)
 ```
