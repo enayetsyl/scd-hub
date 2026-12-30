@@ -11,7 +11,7 @@
  * un-tabulated — which in turn (EX-7) cannot happen while custody is unbalanced. So the
  * physical chain reaches all the way to the guardian's screen.
  */
-import { Types } from "mongoose";
+import { Types, type FilterQuery, type UpdateQuery } from "mongoose";
 import { Exam, type IExam } from "../models/Exam";
 import { ExamPaper } from "../models/ExamPaper";
 import { ExamMark } from "../models/ExamMark";
@@ -31,25 +31,39 @@ async function notifyQuietly(fn: () => Promise<unknown>): Promise<void> {
   }
 }
 
+/** Every publish-state change goes through here: ONE atomic update with the state the caller read in
+ *  the filter. If someone else changed the state in between, nothing is written and the caller is told. */
+async function moveExamState(seen: IExam, update: UpdateQuery<IExam>): Promise<IExam> {
+  const filter = { _id: seen._id, submittedAt: seen.submittedAt ?? null, publishedAt: seen.publishedAt ?? null };
+  const moved = await Exam.findOneAndUpdate(filter as FilterQuery<IExam>, update, { new: true });
+  if (!moved) throw new ExamError("এর মধ্যে অন্য কেউ এই ফলাফলের অবস্থা বদলেছেন। পাতাটি নতুন করে খুলে দেখে আবার চেষ্টা করুন");
+  return moved;
+}
+
+/** Submitted and still waiting for an answer (send-back clears `submittedAt`; approval stamps `approvedAt`). */
+function isAwaitingApproval(exam: IExam): boolean {
+  return !!exam.submittedAt && !exam.publishedAt && (!exam.approvedAt || exam.approvedAt < exam.submittedAt);
+}
+
 /** Every paper must be tabulated before the card set can go for approval. */
 export async function submitExamResults(examId: string, actorId: string): Promise<IExam> {
-  const exam = await Exam.findById(examId);
-  if (!exam) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
-  if (exam.publishedAt) throw new ExamError("এই পরীক্ষার ফল আগেই প্রকাশিত");
+  const seen = await Exam.findById(examId);
+  if (!seen) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
+  if (seen.publishedAt) throw new ExamError("এই পরীক্ষার ফল আগেই প্রকাশিত");
+  if (isAwaitingApproval(seen)) throw new ExamError("ফলাফল আগেই জমা পড়েছে, অনুমোদনের অপেক্ষায় আছে");
 
-  const papers = await ExamPaper.find({ examId: exam._id });
+  const papers = await ExamPaper.find({ examId: seen._id });
   if (!papers.length) throw new ExamError("এই পরীক্ষার কোনো বিষয়পত্র নেই");
   const pending = papers.filter((p) => !p.tabulatedAt);
   if (pending.length) {
     throw new ExamError(`${pending.length}টি বিষয়পত্র এখনও সংকলিত হয়নি`);
   }
 
-  exam.submittedAt = new Date();
-  exam.submittedBy = new Types.ObjectId(actorId);
-  exam.sendBackReason = undefined;
-  exam.sendBackAt = undefined;
-  exam.status = "TABULATED";
-  await exam.save();
+  const submittedAt = new Date();
+  const exam = await moveExamState(seen, {
+    $set: { submittedAt, submittedBy: new Types.ObjectId(actorId), status: "TABULATED" },
+    $unset: { sendBackReason: 1, sendBackAt: 1 },
+  });
 
   await writeAudit({
     eventKind: "EXAM_RESULTS_SUBMITTED",
@@ -60,6 +74,7 @@ export async function submitExamResults(examId: string, actorId: string): Promis
   });
 
   // "Who should be told" = whoever may approve (D-#796), not a role list.
+  // The submit time is in the key: each submission tells every approver once.
   const managers = await holdersOf("exam_results:publish");
   for (const m of managers) {
     await notifyQuietly(() =>
@@ -69,7 +84,7 @@ export async function submitExamResults(examId: string, actorId: string): Promis
         titleBn: "ফলাফল অনুমোদনের অপেক্ষায়",
         bodyBn: `${exam.name} — রিপোর্ট কার্ড অনুমোদনের জন্য জমা পড়েছে।`,
         refs: { examId: exam._id.toString() },
-        dedupeKey: `exam-result-submitted:${exam._id.toString()}:${m._id.toString()}`,
+        dedupeKey: `exam-result-submitted:${exam._id.toString()}:${submittedAt.getTime()}:${m._id.toString()}`,
       }),
     );
   }
@@ -78,16 +93,16 @@ export async function submitExamResults(examId: string, actorId: string): Promis
 
 /** Approve + publish. THIS is what makes a card guardian-visible. */
 export async function approveExamResults(examId: string, actorId: string): Promise<IExam> {
-  const exam = await Exam.findById(examId);
-  if (!exam) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
-  if (!exam.submittedAt) throw new ExamError("ফলাফল এখনও জমা পড়েনি");
+  const seen = await Exam.findById(examId);
+  if (!seen) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
+  if (!seen.submittedAt) throw new ExamError("ফলাফল এখনও জমা পড়েনি");
+  if (seen.publishedAt) throw new ExamError("এই পরীক্ষার ফল আগেই প্রকাশিত");
 
-  exam.approvedAt = new Date();
-  exam.approvedBy = new Types.ObjectId(actorId);
-  exam.publishedAt = new Date();
-  exam.publishedVersion = (exam.publishedVersion ?? 0) + 1;
-  exam.status = "PUBLISHED";
-  await exam.save();
+  const now = new Date();
+  const exam = await moveExamState(seen, {
+    $set: { approvedAt: now, approvedBy: new Types.ObjectId(actorId), publishedAt: now, status: "PUBLISHED" },
+    $inc: { publishedVersion: 1 },
+  });
 
   await writeAudit({
     eventKind: "EXAM_RESULTS_PUBLISHED",
@@ -144,44 +159,42 @@ export async function notifyGuardiansOfResults(exam: IExam): Promise<number> {
   return sent;
 }
 
-/** Send the card set back with a REQUIRED reason; the exam returns to MARKING. */
+/** Send the card set back with a REQUIRED reason; the exam returns to MARKING. A published set also
+ *  leaves guardian view here (`publishedAt` cleared, as `unpublishExamResults` does) until it is
+ *  submitted and approved again. Marks are untouched; no guardian is messaged. */
 export async function sendBackExamResults(
   examId: string,
   reason: string,
   actorId: string,
 ): Promise<IExam> {
-  const exam = await Exam.findById(examId);
-  if (!exam) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
-  if (!exam.submittedAt) throw new ExamError("ফলাফল এখনও জমা পড়েনি");
+  const seen = await Exam.findById(examId);
+  if (!seen) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
+  if (!seen.submittedAt) throw new ExamError("ফলাফল এখনও জমা পড়েনি");
   if (!reason.trim()) throw new ExamError("ফেরত পাঠানোর কারণ দিতে হবে");
 
-  exam.submittedAt = undefined;
-  exam.submittedBy = undefined;
-  exam.sendBackReason = reason.trim();
-  exam.sendBackAt = new Date();
-  exam.sendBackBy = new Types.ObjectId(actorId);
-  exam.status = "MARKING";
-  await exam.save();
+  const wasPublished = isGuardianVisible(seen);
+  const exam = await moveExamState(seen, {
+    $set: { sendBackReason: reason.trim(), sendBackAt: new Date(), sendBackBy: new Types.ObjectId(actorId), status: "MARKING" },
+    $unset: { publishedAt: 1, submittedAt: 1, submittedBy: 1 },
+  });
 
   await writeAudit({
     eventKind: "EXAM_RESULTS_SENT_BACK",
     actorId,
     targetId: exam._id,
     targetKind: "Exam",
-    meta: { reason: reason.trim() },
+    meta: { reason: reason.trim(), wasPublished, publishedVersion: exam.publishedVersion ?? 0 },
   });
   return exam;
 }
 
 /** Pull a published card set back out of guardian view. */
 export async function unpublishExamResults(examId: string, actorId: string): Promise<IExam> {
-  const exam = await Exam.findById(examId);
-  if (!exam) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
-  if (!exam.publishedAt) throw new ExamError("এই পরীক্ষার ফল প্রকাশিতই নয়");
+  const seen = await Exam.findById(examId);
+  if (!seen) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
+  if (!seen.publishedAt) throw new ExamError("এই পরীক্ষার ফল প্রকাশিতই নয়");
 
-  exam.publishedAt = undefined;
-  exam.status = "APPROVED";
-  await exam.save();
+  const exam = await moveExamState(seen, { $set: { status: "APPROVED" }, $unset: { publishedAt: 1 } });
 
   await writeAudit({
     eventKind: "EXAM_RESULTS_UNPUBLISHED",
