@@ -4,7 +4,8 @@
  * rostered student, or mark "খাতা নেই". The archive (ArchiveService, source EXAM) refuses a paper
  * until every rostered student is resolved ({@link assertExamScriptsComplete}).
  *
- * Roster = the ACTIVE students of the paper's class (the same query ExamMarkService uses).
+ * Roster = the ACTIVE students of the paper's class; for a paper corrected after publishing or after the
+ * year change, the ones who sat the exam (./examClass.ts).
  * Guardians never see exam scripts. The resolver gates permissions; this service trusts the actor.
  */
 import { Types } from "mongoose";
@@ -18,6 +19,7 @@ import { StoredFile } from "../../platform/models/StoredFile";
 import { ScriptBundle } from "../../archive/models/ScriptBundle";
 import { writeAudit } from "../../platform/services/AuditService";
 import { bnNum } from "../../../lib/bnNum";
+import { correctionRosters } from "./examClass";
 
 export class ExamScriptError extends Error {}
 
@@ -80,6 +82,8 @@ async function loadPaper(paperId: string): Promise<IExamPaper> {
 }
 
 async function rosterOf(paper: IExamPaper): Promise<RosterStudent[]> {
+  const corrected = (await correctionRosters([paper])).get(paper._id.toString());
+  if (corrected) return corrected.required.map((c) => c.student as unknown as RosterStudent);
   return (await Student.find({ classId: paper.classId, active: true })
     .select("name nameBn schoolId")
     .lean()) as unknown as RosterStudent[];
@@ -182,6 +186,7 @@ export async function scanQueue(examId: string): Promise<ExamScriptPaperRow[]> {
   const papers = (await ExamPaper.find({ examId: examOid })).filter((p) => !isOralOnly(p));
   if (papers.length === 0) return [];
   const classOids = [...new Set(papers.map((p) => p.classId.toString()))].map((id) => new Types.ObjectId(id));
+  const corrected = await correctionRosters(papers);
   const [info, students, scripts, archived] = await Promise.all([
     classInfo(classOids),
     Student.find({ classId: { $in: classOids }, active: true }).select("classId").lean() as unknown as Promise<
@@ -203,7 +208,7 @@ export async function scanQueue(examId: string): Promise<ExamScriptPaperRow[]> {
   const rows = papers.map((p) =>
     rowFor(
       p,
-      rosterByClass.get(p.classId.toString()) ?? [],
+      corrected.get(p._id.toString())?.required.map((c) => c.student._id.toString()) ?? rosterByClass.get(p.classId.toString()) ?? [],
       scriptsByPaper.get(p._id.toString()) ?? [],
       info.get(p.classId.toString()),
       archived.has(p._id.toString()),
@@ -253,7 +258,10 @@ export async function examScriptSheet(paperId: string): Promise<ExamScriptSheet>
 
 async function assertRostered(paper: IExamPaper, studentId: string): Promise<void> {
   if (!Types.ObjectId.isValid(studentId)) throw new ExamScriptError("শিক্ষার্থী পাওয়া যায়নি");
-  const ok = await Student.exists({ _id: studentId, classId: paper.classId, active: true });
+  const corrected = (await correctionRosters([paper])).get(paper._id.toString());
+  const ok = corrected
+    ? corrected.required.some((c) => c.student._id.toString() === studentId)
+    : await Student.exists({ _id: studentId, classId: paper.classId, active: true });
   if (!ok) throw new ExamScriptError("এই শিক্ষার্থী এই বিষয়পত্রের শ্রেণিতে নেই");
 }
 

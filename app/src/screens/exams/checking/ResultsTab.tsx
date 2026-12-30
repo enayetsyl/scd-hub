@@ -23,6 +23,7 @@ import {
   NON_GENERAL_SUBJECTS,
   applyQuery,
   checklistOf,
+  correctionsOf,
   classSummary,
   sortBySubject,
   sortByTotal,
@@ -41,16 +42,19 @@ import type { ExamsStackParamList } from "../../../navigation/types";
 import { ResultsTable } from "./ResultsTable";
 import { StudentResultView } from "./StudentResultView";
 import { PublishChecklist } from "./PublishChecklist";
+import { ResultCorrections } from "./ResultCorrections";
 
 export interface ResultsTabProps {
   examId: string | null;
   exam: { status: string | null; publishedAt: string | null } | null;
   goTab: (tab: CheckTab, paperId?: string) => void;
+  /** Re-read the exam row (its status and publish date live in the parent's query). */
+  onExamChanged: () => void;
 }
 
 const num = (n: number): string => bnNum(Math.round(n * 10) / 10);
 
-export function ExamResultsTab({ examId, exam, goTab }: ResultsTabProps): React.ReactElement {
+export function ExamResultsTab({ examId, exam, goTab, onExamChanged }: ResultsTabProps): React.ReactElement {
   const c = useColors();
   const navigation = useNavigation<NativeStackNavigationProp<ExamsStackParamList>>();
   const { can } = useAuth();
@@ -90,6 +94,7 @@ export function ExamResultsTab({ examId, exam, goTab }: ResultsTabProps): React.
     return p ? `${k?.nameBn ?? ""} · ${routineSubjectLabel(p.subject, k?.level)}` : "—";
   };
   const refetchAll = (): void => {
+    onExamChanged();
     refetchOv({ requestPolicy: "network-only" });
     refetchBoard({ requestPolicy: "network-only" });
   };
@@ -205,6 +210,13 @@ export function ExamResultsTab({ examId, exam, goTab }: ResultsTabProps): React.
             canApprove={access.act && can("exam_results:publish")}
             onChanged={refetchAll}
             onGo={onGo}
+          />
+          <ResultCorrections
+            examId={examId}
+            allowed={correctionsOf({ can, sent, published, papersLocked: checklist.papersLocked })}
+            published={published}
+            lockedPapers={ov.papers.filter((p) => p.tabulated).map((p) => ({ paperId: p.paperId, name: paperName(p.paperId) }))}
+            onChanged={refetchAll}
           />
         </View>
       </View>

@@ -332,8 +332,25 @@ export function checklistOf(i: ChecklistInput): Checklist {
     papersLocked,
     readyPaperIds,
     canSend: allLocked && !i.sent && !i.published,
-    canApprove: i.sent && !i.published,
+    canApprove: allLocked && i.sent && !i.published, // a paper re-opened after sending must be locked again first
   };
+}
+
+/** Which correction actions the Results tab offers. Mirrors the server: `exam_results:publish` sends back and
+ *  unpublishes, `exam_results:reopen` re-opens a paper; the server re-checks all of it. */
+export interface Corrections {
+  sendBack: boolean;
+  unpublish: boolean;
+  /** "blocked" = may re-open, but not while the results are published. */
+  reopen: "no" | "blocked" | "yes";
+  any: boolean;
+}
+export function correctionsOf(i: { can: (perm: string) => boolean; sent: boolean; published: boolean; papersLocked: number }): Corrections {
+  const publish = i.can("exam_results:publish");
+  const sendBack = publish && (i.sent || i.published);
+  const unpublish = publish && i.published;
+  const reopen = !i.can("exam_results:reopen") || i.papersLocked === 0 ? "no" : i.published ? "blocked" : "yes";
+  return { sendBack, unpublish, reopen, any: sendBack || unpublish || reopen !== "no" };
 }
 
 /** Outcome of one paper in "Lock the ready papers". */

@@ -2766,6 +2766,10 @@ export const MESSAGE_TEMPLATE_KEYS = [
   "syllabus.published.body",
   "syllabus.awaitingPublish.title",
   "syllabus.awaitingPublish.body",
+  // Exam results published AGAIN after a send-back or an unpublish (owner 30 Dec 2026).
+  // Guardian-facing; the first publish keeps its own fixed text.
+  "exam.resultCorrected.title",
+  "exam.resultCorrected.body",
 ] as const;
 export type MessageTemplateKey = (typeof MESSAGE_TEMPLATE_KEYS)[number];
 
@@ -3313,6 +3317,15 @@ export const MESSAGE_TEMPLATE_REGISTRY: Record<MessageTemplateKey, MessageTempla
     placeholders: ["examName", "className", "subject", "teacherName"],
     bnDefault: "{examName} — {className}-এর {subject} সিলেবাস {teacherName} অনুমোদন করেছেন। প্রকাশ করলে অভিভাবকেরা দেখতে পাবেন।",
     defaultLangMode: "BN",
+  },
+  // --- Exam results published again ---
+  "exam.resultCorrected.title": {
+    group: "exam", labelBn: "পরীক্ষার সংশোধিত ফলাফল — শিরোনাম", placeholders: [],
+    bnDefault: "সংশোধিত ফলাফল প্রকাশিত হয়েছে", defaultLangMode: "BN",
+  },
+  "exam.resultCorrected.body": {
+    group: "exam", labelBn: "পরীক্ষার সংশোধিত ফলাফল — বার্তা", placeholders: ["examName", "studentName"],
+    bnDefault: "{examName} — {studentName}-এর সংশোধিত ফলাফল প্রকাশিত হয়েছে। নতুন ফলাফল দেখুন।", defaultLangMode: "BN",
   },
 };
 

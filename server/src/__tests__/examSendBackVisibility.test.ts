@@ -122,7 +122,7 @@ test("sent back before it was ever published: audited as not visible", async () 
   expect(row!.meta).toEqual({ reason: "check again", wasPublished: false, publishedVersion: 0 });
 });
 
-test("correct, submit, publish again: the guardian sees the corrected card once, version 2, no second message", async () => {
+test("correct, submit, publish again: the guardian sees the corrected card once, version 2, and one corrected notice", async () => {
   await sendBackExamResults(examId, "one total is wrong", ACTOR);
   // It cannot skip the queue: publishing needs a fresh submit.
   await expect(approveExamResults(examId, ACTOR)).rejects.toThrow(/জমা পড়েনি/);
@@ -139,7 +139,7 @@ test("correct, submit, publish again: the guardian sees the corrected card once,
   expect(exam.publishedVersion).toBe(2);
   expect(await guardianTotals()).toEqual([85]);
   expect(await guardianResultsAvailable(GUARDIAN, SID)).toBe(true);
-  expect(await guardianNotices()).toBe(1);
+  expect(await guardianNotices()).toBe(2); // the first notice and the corrected one (examRepublish.test.ts)
 });
 
 // ---- Approver notices: one per submission ----

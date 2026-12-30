@@ -4,7 +4,7 @@
  * "Send for approval" (off until every paper is locked) and "Approve & publish". Each button is hidden for a person
  * who lacks that action; the server stays the gate and re-checks every lock.
  */
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useMutation } from "urql";
 import { Badge, Body, Button, Card, Muted, Notice } from "../../../components/ui";
@@ -55,6 +55,11 @@ export function PublishChecklist(p: PublishChecklistProps): React.ReactElement {
   const [outcome, setOutcome] = useState<LockOutcome[] | null>(null);
   const [msg, setMsg] = useState<{ text: string; tone: "ok" | "danger" } | null>(null);
   const ready = p.checklist.readyPaperIds;
+  const published = !!p.checklist.items.find((i) => i.key === "published")?.ok;
+  // Sent back or unpublished since: "published" / "sent" would no longer be true.
+  useEffect(() => {
+    if (!published) setMsg((m) => (m?.tone === "ok" ? null : m));
+  }, [published]);
 
   async function onLock(): Promise<void> {
     if (!ready.length) return;
