@@ -444,6 +444,7 @@ builder.mutationField("addGroupMember", (t) =>
         todayKey(),
         ctx.auth?.userId ?? null,
         "ADDED",
+        { allowMarkedDays: true }, // a change made today reads today's new unit, as before YC-8
       );
       return true;
     },
@@ -471,6 +472,7 @@ builder.mutationField("removeGroupMember", (t) =>
         todayKey(),
         ctx.auth?.userId ?? null,
         "REMOVED",
+        { allowMarkedDays: true }, // a change made today reads today's new unit, as before YC-8
       );
       return true;
     },

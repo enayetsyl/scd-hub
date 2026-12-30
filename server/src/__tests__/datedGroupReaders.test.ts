@@ -11,6 +11,13 @@ import { SubjectGroup } from "../modules/routine/models/SubjectGroup";
 import { SubjectGroupMembership } from "../modules/routine/models/SubjectGroupMembership";
 import { SubjectGroupPastMembership } from "../modules/routine/models/SubjectGroupPastMembership";
 import { ClassNote } from "../modules/routine/models/ClassNote";
+import { Class } from "../modules/foundation/models/Class";
+import { Guardian } from "../modules/foundation/models/Guardian";
+import { GuardianLink } from "../modules/foundation/models/GuardianLink";
+import { StudentAttendanceDay } from "../modules/attendance/models/StudentAttendanceDay";
+import { Notification } from "../modules/notifications/models/Notification";
+import { emitClassNotePublished } from "../modules/notifications/services/emitters";
+import { buildIssueRoster } from "../modules/trackers/services/HomeworkAutoIssueService";
 import { moveGroupMembers, membershipOn } from "../modules/routine/services/GroupMembershipService";
 import { rosterStudentIds } from "../modules/trackers/classTestAnchor";
 import { groupSaturday } from "../modules/saturday-revision/services/RevisionService";
@@ -98,6 +105,28 @@ describe("past-date readers after a move", () => {
     expect((await childClassNotes(x, new Date("2026-12-20T06:00:00"))).map((n) => n.taughtSummaryBn)).toEqual(["a-dec"]);
   });
 
+  it("a class note published late tells the guardians of that day's members", async () => {
+    const { a, b, x } = await movedChild();
+    const stayer = await child(b);
+    const guardianOf = async (studentId: string) => {
+      const g = await insert(Guardian, { name: "Guardian", identifierKind: "phone", identifier: `g-${studentId}`, loginEnabled: true, active: true });
+      await insert(GuardianLink, { studentId: oid(studentId), guardianId: oid(g), active: true });
+      return g;
+    };
+    const [gx, gs] = [await guardianOf(x), await guardianOf(stayer)];
+    const told = async (groupId: string, day: string) => {
+      await Notification.deleteMany({});
+      await emitClassNotePublished({
+        _id: new Types.ObjectId(), slotId: new Types.ObjectId(), groupType: "subjectgroup", groupId, date: new Date(`${day}T06:00:00`), subject: "QURAN",
+      });
+      return (await Notification.find().lean()).map((n) => String(n.recipientGuardianId)).sort();
+    };
+    expect(await told(a, "2026-12-20")).toEqual([gx]);
+    expect(await told(b, "2026-12-20")).toEqual([gs]);
+    expect(await told(a, "2027-01-05")).toEqual([]);
+    expect(await told(b, "2027-01-05")).toEqual([gx, gs].sort());
+  });
+
   it("an exam reads the Arabic book of its own date", async () => {
     const [one, two] = [await group("AR1", "arabic", "Book 1"), await group("AR2", "arabic", "Book 2")];
     const x = await child(one, "arabic");
@@ -133,5 +162,56 @@ describe("the app's add / remove member", () => {
     await add(b, x);
     expect(await on(x, "2026-12-20")).toBeUndefined();
     expect(await on(x, "2027-01-10")).toBe(b);
+  });
+
+  describe("with attendance", () => {
+    async function classOf(...groupIds: Array<string | undefined>) {
+      const classId = await insert(Class, { level: 2, nameBn: "দ্বিতীয়" });
+      const sectionId = new Types.ObjectId().toString();
+      const kids: string[] = [];
+      for (const g of groupIds) kids.push(await child(g));
+      await Student.updateMany({ _id: { $in: kids } }, { $set: { classId: oid(classId), sectionId: oid(sectionId) } });
+      return { sectionId, kids };
+    }
+    const mark = (groupId: string, dateKey: string, absent: string[] = []) =>
+      insert(StudentAttendanceDay, {
+        subjectGroupId: oid(groupId), dateKey, absentStudentIds: absent.map(oid), markedBy: oid(ACTOR), markedAt: new Date(),
+      });
+
+    it("a first group added late lets an earlier marked day issue its homework", async () => {
+      const a = await group("A");
+      const { sectionId, kids: [y, x] } = await classOf(a, undefined);
+      await mark(a, "2027-01-07", [y]);
+      expect(await buildIssueRoster(sectionId, "2027-01-07")).toBeNull();
+      await add(a, x);
+      expect(await buildIssueRoster(sectionId, "2027-01-07")).toEqual([
+        { studentId: y, present: false },
+        { studentId: x, present: true },
+      ]);
+      expect(await buildIssueRoster(sectionId, "2027-01-06")).toBeNull(); // nobody marked it
+      expect(await on(x, "2027-01-07")).toBeUndefined(); // the dated history is unchanged
+    });
+
+    it("a moved child still waits for the group they were in that day", async () => {
+      const [a, b] = [await group("A"), await group("B")];
+      const { sectionId, kids: [x] } = await classOf(a);
+      await mark(b, "2027-01-07");
+      await remove(a, x);
+      await add(b, x);
+      expect(await buildIssueRoster(sectionId, "2027-01-07")).toBeNull();
+      await mark(a, "2027-01-07", [x]);
+      expect(await buildIssueRoster(sectionId, "2027-01-07")).toEqual([{ studentId: x, present: false }]);
+    });
+
+    it("the app can still change a group on a day that is already marked", async () => {
+      const [a, b] = [await group("A"), await group("B")];
+      const { kids: [x] } = await classOf(a);
+      await mark(a, "2027-01-10", [x]);
+      await mark(b, "2027-01-10");
+      await remove(a, x);
+      await add(b, x);
+      expect(await on(x, "2027-01-10")).toBe(b);
+      expect(await on(x, "2027-01-09")).toBe(a);
+    });
   });
 });

@@ -23,7 +23,10 @@
  *                                 nothing new). Audited ATTENDANCE_DAYS_COPIED.
  *
  * YC-8: group changes now keep dated periods (`GroupMembershipService`) and history reads the
- * group of each date, so the copy runs only for children who left with no period recorded.
+ * group of each date. So each day is copied only to the group a departed child reads for THAT
+ * date: a child with a period in the retired group reads it itself (a copy would count twice),
+ * and one who left before periods were recorded still gets the copy. "Made up only of children
+ * from the retired group" is likewise judged on that date's members.
  *
  * Identity plane; no corpus path (ADR-005).
  */
@@ -32,6 +35,7 @@ import { SubjectGroup } from "../models/SubjectGroup";
 import { SubjectGroupMembership } from "../models/SubjectGroupMembership";
 import { SubjectGroupDeparture } from "../models/SubjectGroupDeparture";
 import { SubjectGroupPastMembership } from "../models/SubjectGroupPastMembership";
+import { groupRosters, membershipTimeline, type GroupTrack } from "./GroupMembershipService";
 import { StudentAttendanceDay } from "../../attendance/models/StudentAttendanceDay";
 import { writeAudit } from "../../platform/services/AuditService";
 
@@ -64,43 +68,42 @@ export async function copyRetiredGroupAttendance(
   if (oldDays.length === 0) return result; // nothing was recorded on it (e.g. an Arabic group)
 
   const left = (await SubjectGroupDeparture.find({ groupId: old._id }).select("studentId").lean()).map((d) => d.studentId);
-  // YC-8: a child with a dated period still reads THIS group's days for that time - a copy
-  // would count them twice. Only children who left before periods were recorded need one.
+  // A child with a period in THIS group is covered by the dated history: never a reason to copy.
   const dated = new Set(
-    (await SubjectGroupPastMembership.distinct("studentId", { studentId: { $in: left }, track: old.track })).map(String),
+    (await SubjectGroupPastMembership.distinct("studentId", { groupId: old._id, studentId: { $in: left } })).map(String),
   );
   const departed = new Set(left.map(String).filter((id) => !dated.has(id)));
   if (departed.size === 0) return result;
 
-  // Where the departed children sit now, on the same track.
-  const landed = await SubjectGroupMembership.find({
-    studentId: { $in: [...departed].map((id) => new Types.ObjectId(id)) },
-    track: old.track,
-    groupId: { $ne: old._id },
-  })
-    .select("groupId")
-    .lean();
-  const successorIds = [...new Set(landed.map((m) => m.groupId.toString()))];
+  // date → the groups the departed children read for it, on the same track (never this one).
+  const timeline = await membershipTimeline([...departed], old.track as GroupTrack);
+  const successorsOn = new Map(
+    oldDays.map((d) => {
+      const ids = [...departed].map((id) => timeline.on(id, old.track, d.dateKey)?.groupId);
+      return [d.dateKey, new Set(ids.filter((id) => id && id !== String(old._id)))] as const;
+    }),
+  );
+  const successorIds = [...new Set([...successorsOn.values()].flatMap((ids) => [...ids] as string[]))];
+  const rosters = await groupRosters(successorIds);
 
   for (const sid of successorIds) {
     const successor = await SubjectGroup.findById(sid).select("code").lean();
-    const members = (await SubjectGroupMembership.find({ groupId: sid }).select("studentId").lean()).map((m) =>
-      m.studentId.toString(),
-    );
-    if (members.some((id) => !departed.has(id))) {
+    const days = oldDays
+      .filter((d) => successorsOn.get(d.dateKey)!.has(sid))
+      .map((day) => ({ day, members: new Set(rosters.on(sid, day.dateKey)) }));
+    const pure = days.filter(({ members }) => [...members].every((id) => departed.has(id)));
+    if (pure.length < days.length) {
       result.skipped.push({ groupId: sid, code: successor?.code ?? "", reason: "MIXED_ORIGIN" });
-      continue;
     }
-    const memberSet = new Set(members);
     const own = new Set(await StudentAttendanceDay.distinct("dateKey", { subjectGroupId: new Types.ObjectId(sid) }));
-    const docs = oldDays
-      .filter((d) => !own.has(d.dateKey))
-      .map((d) => ({
+    const docs = pure
+      .filter(({ day }) => !own.has(day.dateKey))
+      .map(({ day, members }) => ({
         subjectGroupId: new Types.ObjectId(sid),
-        dateKey: d.dateKey,
-        absentStudentIds: (d.absentStudentIds ?? []).filter((id) => memberSet.has(id.toString())),
-        markedBy: d.markedBy,
-        markedAt: d.markedAt,
+        dateKey: day.dateKey,
+        absentStudentIds: (day.absentStudentIds ?? []).filter((id) => members.has(id.toString())),
+        markedBy: day.markedBy,
+        markedAt: day.markedAt,
       }));
     let inserted = 0;
     if (docs.length > 0) {

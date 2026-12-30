@@ -72,6 +72,7 @@ export type AuditEventKind =
   | "YEAR_CHANGE_CUT_OVER_UNDONE" // step 2 reversed from the audit before-state (YC-4) - meta.runId + work left on next-year sections
   | "YEAR_CHANGE_SECTIONS_RETIRED" // the past year's sections set inactive after the grace date (YC-4) - meta.yearId + counts
   | "ENROLMENT_MOVED"     // one child moved to another section from a date (YC-1 moveStudent); meta: from/to section, onKey
+  | "GROUP_MOVE_STARTED"   // written before the first write of a group move (YC-8) - meta.changes = the whole before-state
   | "GROUP_MEMBERS_MOVED"  // children moved between Quran/Arabic groups from a date (YC-8) - meta.changes = before-state
   | "GROUP_MOVES_UNDONE"   // a group move reversed from its before-state (YC-8)
   | "ATTENDANCE_DAYS_COPIED" // a retired Quran/Arabic group's attendance days copied to the groups its children moved to (D-#865)

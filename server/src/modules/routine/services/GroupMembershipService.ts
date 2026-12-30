@@ -13,9 +13,14 @@ import { SubjectGroup } from "../models/SubjectGroup";
 import { SubjectGroupMembership } from "../models/SubjectGroupMembership";
 import { SubjectGroupPastMembership } from "../models/SubjectGroupPastMembership";
 import { Student } from "../../foundation/models/Student";
+import { Class } from "../../foundation/models/Class";
+import { Section } from "../../foundation/models/Section";
+import { StudentAttendanceDay } from "../../attendance/models/StudentAttendanceDay";
+import { isNurseryKg } from "../../attendance/attendanceUnit";
+import { Audit } from "../../platform/models/Audit";
 import { dayBefore } from "../../foundation/services/EnrolmentService";
 import { isValidDateKey, parseDateKey, dateKeyOf } from "../../attendance/dates";
-import { writeAudit } from "../../platform/services/AuditService";
+import { writeAudit, writeAuditStrict } from "../../platform/services/AuditService";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { appNow } from "../../../lib/devClock";
 
@@ -225,18 +230,102 @@ async function setCurrent(studentId: string, track: GroupTrack, groupId: string 
   await SubjectGroupMembership.updateOne(who, { $set: { groupId: new Types.ObjectId(groupId) } }, { upsert: true });
 }
 
+const moveKey = (m: { studentId: string; track: string }): string => `${m.studentId}|${m.track}`;
+
+/**
+ * The registers already marked from `effectiveKey` on that these moves would change for a
+ * child: a day marked on the group they leave would stop counting, and one marked on the
+ * group they join would call them present though nobody recorded them there. "No group" is
+ * the section's register; a Nursery/KG child is always on the section's, so no move matters.
+ * Returns "CODE (dates)" labels - never a child.
+ */
+async function markedRegisters(changes: GroupMoveUndo[], effectiveKey: string): Promise<string[]> {
+  const quran = changes.filter((c) => c.track === "quran");
+  if (quran.length === 0) return [];
+  const students = await Student.find({ _id: { $in: quran.map((c) => c.studentId) } }).select("classId sectionId").lean();
+  const classes = await Class.find({ _id: { $in: students.map((s) => s.classId) } }).select("level").lean();
+  const levels = new Map(classes.map((c) => [String(c._id), c.level]));
+  const sectionOf = new Map(
+    students.filter((s) => !isNurseryKg(levels.get(String(s.classId)) ?? 0)).map((s) => [String(s._id), String(s.sectionId)]),
+  );
+  const groupIds = new Set<string>();
+  const sectionIds = new Set<string>();
+  for (const c of quran) {
+    const sectionId = sectionOf.get(c.studentId);
+    if (!sectionId) continue;
+    for (const id of [c.fromGroupId, c.toGroupId]) {
+      if (id) groupIds.add(id);
+      else sectionIds.add(sectionId);
+    }
+  }
+  const days = await StudentAttendanceDay.find({
+    dateKey: { $gte: effectiveKey },
+    $or: [{ subjectGroupId: { $in: [...groupIds] } }, { sectionId: { $in: [...sectionIds] } }],
+  })
+    .select("subjectGroupId sectionId dateKey")
+    .sort({ dateKey: 1 })
+    .lean();
+  if (days.length === 0) return [];
+  const [groups, sections] = await Promise.all([
+    SubjectGroup.find({ _id: { $in: [...groupIds] } }).select("code").lean(),
+    Section.find({ _id: { $in: [...sectionIds] } }).select("code").lean(),
+  ]);
+  const label = new Map([
+    ...groups.map((g) => [String(g._id), g.code] as const),
+    ...sections.map((s) => [String(s._id), `শাখা ${s.code}`] as const),
+  ]);
+  const datesOf = new Map<string, string[]>();
+  for (const d of days) {
+    const id = String(d.subjectGroupId ?? d.sectionId);
+    (datesOf.get(id) ?? datesOf.set(id, []).get(id)!).push(d.dateKey);
+  }
+  return [...datesOf].map(([id, dates]) => `${label.get(id) ?? id} (${dates.join(", ")})`);
+}
+
+/**
+ * The before-state of asked children whose last group event is a move that STARTED (same
+ * date, same target) and never finished - a crashed run. Key: `moveKey`.
+ */
+async function unfinishedMoves(moves: GroupMove[], effectiveKey: string): Promise<Map<string, GroupMoveUndo>> {
+  const asked = new Map(moves.map((m) => [moveKey(m), m]));
+  const events = await Audit.find({
+    eventKind: { $in: ["GROUP_MOVE_STARTED", "GROUP_MEMBERS_MOVED", "GROUP_MOVES_UNDONE"] },
+    "meta.changes.studentId": { $in: moves.map((m) => m.studentId) },
+  })
+    .sort({ eventAt: -1, _id: -1 })
+    .select("eventKind meta")
+    .lean();
+  const seen = new Set<string>();
+  const out = new Map<string, GroupMoveUndo>();
+  for (const e of events) {
+    for (const c of (e.meta?.changes ?? []) as GroupMoveUndo[]) {
+      const k = moveKey(c);
+      if (seen.has(k)) continue;
+      seen.add(k); // only the child's latest event counts
+      const open = e.eventKind === "GROUP_MOVE_STARTED" && e.meta?.effectiveKey === effectiveKey;
+      if (open && asked.get(k)?.toGroupId === c.toGroupId) out.set(k, c);
+    }
+  }
+  return out;
+}
+
 /**
  * Move children between groups from `effectiveKey` (the first day in the new group, not in
  * the future). The old period is closed on the day before. A child already in the target is
  * left alone, so running the same moves twice changes nothing. Every check runs before the
- * first write; per child the past row is written first, so a crashed run is finished by
- * running it again.
+ * first write, and the whole before-state is saved in the audit log (GROUP_MOVE_STARTED)
+ * before it too. A crashed run is finished by running it again; that result's `undo` also
+ * holds the children the crashed run had already moved.
+ *
+ * Refused when attendance is already marked on or after `effectiveKey` (see
+ * `markedRegisters`), unless `allowMarkedDays` - the app's own add/remove of today.
  */
 export async function moveGroupMembers(
   moves: GroupMove[],
   effectiveKey: string,
   actor: string | null,
   reason = "MOVED",
+  { allowMarkedDays = false }: { allowMarkedDays?: boolean } = {},
 ): Promise<GroupMoveResult> {
   if (!isValidDateKey(effectiveKey)) throw new GroupMembershipError("তারিখটি সঠিক নয় (YYYY-MM-DD)।");
   if (effectiveKey > todayKey()) {
@@ -249,19 +338,26 @@ export async function moveGroupMembers(
     if (m.track !== "quran" && m.track !== "arabic") throw new GroupMembershipError("Invalid track");
     if (!Types.ObjectId.isValid(m.studentId)) throw new GroupMembershipError("Invalid student id");
     if (m.toGroupId !== null && !Types.ObjectId.isValid(m.toGroupId)) throw new GroupMembershipError("Invalid group id");
-    const k = `${m.studentId}|${m.track}`;
+    const k = moveKey(m);
     if (asked.has(k)) throw new GroupMembershipError("একই শিক্ষার্থীকে একই ট্র্যাকে দুবার দেওয়া হয়েছে।");
     asked.add(k);
   }
 
   const studentIds = [...new Set(moves.map((m) => m.studentId))];
-  const [current, past] = await Promise.all([
+  const [current, past, unfinished] = await Promise.all([
     SubjectGroupMembership.find({ studentId: { $in: studentIds } }).select("studentId groupId track").lean(),
     pastRows({ studentId: { $in: studentIds } }),
+    unfinishedMoves(moves, effectiveKey),
   ]);
   const currentOf = new Map(current.map((m) => [`${String(m.studentId)}|${m.track}`, String(m.groupId)]));
-  const changed = moves.filter((m) => (currentOf.get(`${m.studentId}|${m.track}`) ?? null) !== m.toGroupId);
-  if (changed.length === 0) return { effectiveKey, moved: 0, undo: [] };
+  const written = new Set(past.map((r) => String(r._id)));
+  const changed = moves.filter((m) => (currentOf.get(moveKey(m)) ?? null) !== m.toGroupId);
+  const changing = new Set(changed.map(moveKey));
+  /** Fully moved by the crashed run: nothing to write, but this run's undo must know them. */
+  const alreadyMoved = [...unfinished.values()].filter(
+    (u) => !changing.has(moveKey(u)) && (!u.pastRowId || written.has(u.pastRowId)),
+  );
+  if (changed.length === 0 && alreadyMoved.length === 0) return { effectiveKey, moved: 0, undo: [] };
 
   const targetIds = [...new Set(changed.map((m) => m.toGroupId).filter((id): id is string => !!id))];
   const targets = new Map(
@@ -289,34 +385,52 @@ export async function moveGroupMembers(
         `এই শিক্ষার্থীর গ্রুপ ${fromKey} তারিখে আগেই বদলানো হয়েছে — তার আগের তারিখ দেওয়া যাবে না।`,
       );
     }
-    return { move: m, fromKey, fromGroupId: currentOf.get(`${m.studentId}|${m.track}`) ?? null };
+    const fromGroupId = currentOf.get(moveKey(m)) ?? null;
+    const crashed = unfinished.get(moveKey(m));
+    // The crashed run closed this child's period but did not reach the current row.
+    const closedAlready = !!crashed?.pastRowId && written.has(crashed.pastRowId) && crashed.fromGroupId === fromGroupId;
+    const close = !closedAlready && fromKey < effectiveKey;
+    const pastRowId = closedAlready ? crashed.pastRowId : close ? String(new Types.ObjectId()) : null;
+    const change: GroupMoveUndo = { studentId: m.studentId, track: m.track, fromGroupId, toGroupId: m.toGroupId, pastRowId };
+    return { change, fromKey, close };
   });
 
-  const undo: GroupMoveUndo[] = [];
-  for (const { move, fromKey, fromGroupId } of plan) {
-    let pastRowId: string | null = null;
-    if (fromKey < effectiveKey) {
-      const row = await SubjectGroupPastMembership.create({
-        studentId: new Types.ObjectId(move.studentId),
-        groupId: fromGroupId ? new Types.ObjectId(fromGroupId) : null,
-        track: move.track,
+  if (!allowMarkedDays) {
+    const marked = await markedRegisters(plan.map((p) => p.change), effectiveKey);
+    if (marked.length) {
+      throw new GroupMembershipError(
+        `${effectiveKey} বা তার পরে উপস্থিতি নেওয়া হয়ে গেছে: ${marked.join("; ")}। ` +
+          "সরালে ঐ দিনগুলোর হিসাব বদলে যাবে, তাই কাউকে সরানো হয়নি — শেষ নেওয়া দিনের পরের তারিখ দিন।",
+      );
+    }
+  }
+
+  const undo = [...alreadyMoved, ...plan.map((p) => p.change)];
+  const audit = {
+    actorId: actor ?? undefined,
+    targetKind: "SubjectGroupMembership",
+    meta: { effectiveKey, reason, moved: plan.length, changes: undo },
+  };
+  // Must be saved first: after a crash it is the only full record of who sat where.
+  if (plan.length) await writeAuditStrict({ eventKind: "GROUP_MOVE_STARTED", ...audit });
+
+  for (const { change, fromKey, close } of plan) {
+    if (close) {
+      await SubjectGroupPastMembership.create({
+        _id: new Types.ObjectId(change.pastRowId!),
+        studentId: new Types.ObjectId(change.studentId),
+        groupId: change.fromGroupId ? new Types.ObjectId(change.fromGroupId) : null,
+        track: change.track,
         fromKey,
         toKey: dayBefore(effectiveKey),
         reason,
       });
-      pastRowId = String(row._id);
     }
-    await setCurrent(move.studentId, move.track, move.toGroupId);
-    undo.push({ studentId: move.studentId, track: move.track, fromGroupId, toGroupId: move.toGroupId, pastRowId });
+    await setCurrent(change.studentId, change.track, change.toGroupId);
   }
 
-  await writeAudit({
-    eventKind: "GROUP_MEMBERS_MOVED",
-    actorId: actor ?? undefined,
-    targetKind: "SubjectGroupMembership",
-    meta: { effectiveKey, reason, moved: undo.length, changes: undo },
-  });
-  return { effectiveKey, moved: undo.length, undo };
+  await writeAudit({ eventKind: "GROUP_MEMBERS_MOVED", ...audit });
+  return { effectiveKey, moved: plan.length, undo };
 }
 
 /**
