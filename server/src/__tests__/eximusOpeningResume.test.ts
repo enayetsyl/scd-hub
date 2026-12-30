@@ -372,6 +372,110 @@ describe("undone rows are never written again and never block the file", () => {
   });
 });
 
+describe("card and dry run: who gets an opening row, and the warnings", () => {
+  const ADD = "শুরুর বকেয়া যোগ হবে: ";
+  const TYPED = "সতর্কতা, হাতে লেখা আছে কি না দেখুন: ";
+  const STOPPED = "সতর্কতা, আগের থেমে যাওয়া আমদানির শুরুর বকেয়া বাকি: ";
+  const EARLIER = "সতর্কতা, ফাইলের শুরুর দিন আগের: ";
+  const ALL_ROWS = `${REST} ৳100, Alpha ৳400, Beta ৳300, Gamma ৳200`;
+  /** An opening on the 1st and one movement on the 5th of that month. */
+  const opened = (day: string, balance = "1,000.00") => [
+    `"${day}","Opening Balance","Voucher","Branch","Deposit","Withdrawal","${balance}"`,
+    row(day.replace(/^01/, "05"), "Transfer In from Cash (Syl)To Alpha", "T-9", "10.00", "", "0.00"),
+  ].join("\n");
+  const LATER = opened("01-02-2026");
+  const BEFORE = opened("01-12-2025");
+  const JAN5 = new Date("2026-01-05T00:00:00.000Z");
+  /** The lines of the dry run; the stored report and the approval card must carry the same ones. */
+  const linesOf = async (extra: Record<string, unknown> = {}) => {
+    const { batch, report } = await dryRun(input(extra), actor);
+    const lines = report.qard!.opening!.lines;
+    expect(JSON.parse((await FinanceImportBatch.findById(batch._id))!.reportJson!).qard.opening.lines).toEqual(lines);
+    const req = await requestChange({ targetKind: "EXIMUS_IMPORT", payload: { batchId: batch._id.toString() }, reason: "import" }, office);
+    expect(req.details.filter((d) => d.startsWith("সতর্কতা") || d.startsWith(ADD))).toEqual(lines);
+    return { lines, req };
+  };
+  const party = async (name: string) => String((await FinanceParty.findOne({ name }) ?? await FinanceParty.create({ name, kind: "INDIVIDUAL", enteredByUserId: actor.userId }))._id);
+  const lend = async (name: string, amount: number, date: Date, type = "QARD_E_HASANA") =>
+    recordEntry({ partyId: await party(name), type, direction: "NEW_DISBURSEMENT", amount, date, mode: "CASH" }, actor);
+
+  test("a first import names every row; a run after a stop only the missing ones; a complete one none", async () => {
+    expect((await linesOf()).lines).toEqual([ADD + ALL_ROWS]);
+    await FinanceChangeRequest.deleteMany({});
+    await runStoppedAfter(2);
+    expect((await linesOf()).lines).toEqual([`${ADD}Beta ৳300, Gamma ৳200`]);
+    await run();
+    expect((await linesOf()).lines).toEqual([]);
+  });
+
+  test.each([[10, ""], [13, ", আরও ৩ জন"]])("%i people: the first 10, then how many more", async (n, more) => {
+    const names = Array.from({ length: n }, (_, i) => `Person ${String.fromCharCode(65 + i)}`);
+    const { lines } = await linesOf({ csvText: opened("01-01-2026", `${n}00.00`), openingSplitText: names.map((p) => `${p},100`).join("\n") });
+    expect(lines).toEqual([ADD + names.slice(0, 10).map((p) => `${p} ৳100`).join(", ") + more]);
+  });
+
+  test("a hand-typed disbursement of the same person and amount on or after the opening day: warned, not blocked", async () => {
+    await lend("Alpha", 400, JAN1);
+    await lend("Beta", 300, JAN5);
+    const { lines, req } = await linesOf();
+    expect(lines).toEqual([ADD + ALL_ROWS, `${TYPED}Alpha ৳400 (2026-01-01), Beta ৳300 (2026-01-05)`]);
+    await approveUndoRequest(String(req._id), null, actor);
+    expect(await liveOpening()).toEqual(OPENING);
+  });
+
+  test("no such warning for another amount, the other register, an undone row or a person not being added", async () => {
+    await runStoppedAfter(2); // unsplit rest, Alpha
+    await lend("Alpha", 400, JAN5);
+    await lend("Beta", 299, JAN5);
+    await lend("Beta", 300, JAN5, "IOU");
+    await reverseEntry(String((await lend("Gamma", 200, JAN5))._id), actor);
+    expect((await linesOf()).lines).toEqual([`${ADD}Beta ৳300, Gamma ৳200`]);
+  });
+
+  test("a disbursement typed while the request waits does not close it", async () => {
+    await party("Beta");
+    const { req } = await linesOf();
+    await lend("Beta", 300, JAN5);
+    await approveUndoRequest(String(req._id), null, actor);
+    expect(await liveOpening()).toEqual(OPENING);
+  });
+
+  test("a stopped opening and a file with a later opening day: the missing rows are named, nothing is added", async () => {
+    await runStoppedAfter(2);
+    const { lines, req } = await linesOf({ csvText: LATER });
+    expect(lines).toEqual([`${STOPPED}Beta ৳300, Gamma ৳200। শুরু 2026-01-01; এই ফাইলের শুরু 2026-02-01, তাই এটি তা যোগ করবে না`]);
+    await approveUndoRequest(String(req._id), null, actor);
+    expect(await liveOpening()).toEqual({ [REST]: [100], Alpha: [400] });
+  });
+
+  test("still named when the stopped batch was later marked applied without its opening", async () => {
+    const id = await runStoppedAfter(2);
+    await FinanceImportBatch.updateOne({ _id: id }, { $set: { status: "APPLIED", appliedCounts: { postings: 2, opening: false } } });
+    expect((await linesOf({ csvText: LATER })).lines).toEqual([expect.stringContaining(`${STOPPED}Beta ৳300, Gamma ৳200।`)]);
+  });
+
+  test("no such line when the opening is complete: in one run, by a second run, or stopped only after it", async () => {
+    await runStoppedAfter(5);
+    expect((await linesOf({ csvText: LATER })).lines).toEqual([]);
+    await QardIouEntry.deleteMany({});
+    await FinanceChangeRequest.deleteMany({});
+    await runStoppedAfter(2);
+    await run();
+    await reverseEntry(String((await openingRow("Beta"))._id), actor);
+    expect((await linesOf({ csvText: LATER })).lines).toEqual([]);
+  });
+
+  test("a file with an earlier opening day than the imported one is said, standing or undone", async () => {
+    await run({ to: "2026-01-02" });
+    expect((await linesOf({ csvText: BEFORE })).lines).toEqual([
+      ADD + ALL_ROWS,
+      `${EARLIER}এই ফাইল শুরু 2025-12-01, কিন্তু 2026-01-01 তারিখের শুরুর বকেয়া আগেই আমদানি করা হয়েছে। একই টাকা দুবার গোনা হতে পারে`,
+    ]);
+    for (const n of [REST, "Alpha", "Beta", "Gamma"]) await reverseEntry(String((await openingRow(n))._id), actor);
+    expect((await previewImport(input({ csvText: BEFORE }))).qard!.opening!.lines[1]).toBe(`${EARLIER}এই ফাইল শুরু 2025-12-01, কিন্তু 2026-01-01 তারিখের শুরুর বকেয়া আগেই আমদানি করা হয়েছে (পরে বাতিল করা)`);
+  });
+});
+
 test("an opening typed by hand and undone does not block the import", async () => {
   await FinanceParty.create({ name: "Alpha", kind: "INDIVIDUAL", enteredByUserId: actor.userId });
   const hand = await byHand("Alpha", 1000);

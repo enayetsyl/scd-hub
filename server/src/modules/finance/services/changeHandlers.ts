@@ -77,7 +77,7 @@ import { BankStatementUpload } from "../models/BankStatementUpload";
 import { withStatementImportLock } from "./statementImportLock";
 import { BankStatementLine } from "../models/BankStatementLine";
 import { isAlreadyReversed } from "./undoGuard";
-import { taka, label, line, change } from "./changeLines";
+import { taka, label, line, change, someNames } from "./changeLines";
 import { FeeProvider } from "../models/FeeProvider";
 import { AcademicYear } from "../../foundation/models/AcademicYear";
 
@@ -139,12 +139,6 @@ async function peopleOf(
     if (who) out.set(String(p._id), who);
   }
   return out;
-}
-
-/** The first five names, then how many more. */
-function someNames(names: string[]): string {
-  const rest = names.length - 5;
-  return [...names.slice(0, 5), ...(rest > 0 ? [`আরও ${rest.toLocaleString("bn-BD")} জন`] : [])].join(", ");
 }
 
 // --- Undo of a saved row ----------------------------------------------------
@@ -313,6 +307,8 @@ function eximusLines(s: Awaited<ReturnType<typeof importState>>): string[] {
     line("নতুন সারির তারিখ", r.newMoney.firstDate ? `${r.newMoney.firstDate} থেকে ${r.newMoney.lastDate}` : null),
     line("বেছে নেওয়া সময়", s.upload.from || s.upload.to ? `${s.upload.from ?? "শুরু"} থেকে ${s.upload.to ?? "শেষ"}` : "পুরো ফাইল"),
     line("শুরুর ব্যালেন্স", opening?.willWrite ? `লেখা হবে · ${taka(split ? total(split.willAdd) : opening.amount)}` : "লেখা হবে না"),
+    // Who gets an opening row, and the warnings about it: the same text as in the dry run.
+    ...(split?.lines ?? []),
     // Part of the opening stands already (an import that stopped): say what this one adds.
     ...(split?.alreadyThere.length && split.willAdd.length
       ? [line("শুরুর বকেয়ার সারি", `আগে থেকে আছে ${split.alreadyThere.length}টি, যোগ হবে ${split.willAdd.length}টি · ${taka(total(split.willAdd))}`)]
@@ -348,7 +344,9 @@ const eximusImport: ChangeHandler = {
   async state(p) {
     const s = await importState(p.batchId);
     const r = s.report;
-    return JSON.stringify([uploadHash(s.upload), r.new, r.duplicate, r.unmapped, r.excluded, r.invalid, r.studentNotLinked, r.openingBalance, r.qard ?? null]);
+    // `lines` is text to read, not what is written: a new warning must not close the request.
+    const qard = r.qard?.opening ? { ...r.qard, opening: { ...r.qard.opening, lines: undefined } } : r.qard ?? null;
+    return JSON.stringify([uploadHash(s.upload), r.new, r.duplicate, r.unmapped, r.excluded, r.invalid, r.studentNotLinked, r.openingBalance, qard]);
   },
   // Half written, the counts no longer match; only the file must be the same. Apply compares the
   // rows again: what is there is skipped, and a row undone in between stays out (listed in the batch report).
