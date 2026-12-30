@@ -454,10 +454,16 @@ describe("D-#1476 review fixes", () => {
     await expect(assertStudentProfileRead(ctxOf(new Types.ObjectId()), girl.toString(), { onKey: "2026-09-15" })).rejects.toBeInstanceOf(ForbiddenError);
   });
 
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   test("placement spans: from today on only ACTIVE children; the past still answers for a deactivated child", async () => {
     const world = await seedPastReadersWorld();
     const gone = world.boys[2];
     await Student.updateOne({ _id: gone }, { $set: { active: false } });
+    // "today" must fall inside the straddling range below; only Date is faked, Mongo keeps its real timers.
+    jest.useFakeTimers({ now: new Date("2026-12-01T10:00:00+06:00"), advanceTimers: true, doNotFake: ["hrtime", "nextTick", "performance", "queueMicrotask", "requestAnimationFrame", "cancelAnimationFrame", "requestIdleCallback", "cancelIdleCallback", "setImmediate", "clearImmediate", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
     const today = dhakaDayKey(new Date());
     const sec = [world.c3Boys2026.sectionId];
     const idsOf = (spans: Array<{ studentId: string }>): string[] => [...new Set(spans.map((x) => x.studentId))].sort();
