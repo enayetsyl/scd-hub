@@ -1,612 +1,336 @@
 /**
- * feeProjection tests — real in-memory MongoDB; invented names and IDs only.
+ * Fee projection (owner 28 Dec 2026). Real in-memory MongoDB; invented names and IDs only.
  * Worked example checked to the taka.
  */
 import mongoose, { Types } from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
-import { FinanceError, type FinanceActor } from "../modules/finance/services/FinanceLedgerService";
+import { buildProjection, type PlannedMonth, type ProjectionInput } from "../modules/finance/feeProjectionMath";
 import {
-  MONTHLY_FEE_HEADS,
-  buildProjection,
-  type ProjectionInput,
-  type PlannedMonth,
-} from "../modules/finance/feeProjectionMath";
+  MONTH_KEY_BAD,
+  MONTH_NO_EXPENSE,
+  MONTH_NOT_OVER,
+  MONTH_PRINCIPAL_ONLY,
+  YEAR_NOT_FOUND,
+} from "../modules/finance/feeProjectionText";
+import { aggregateActuals, monthsBetween, type ActualPostingLike } from "../modules/finance/budgetMath";
 import { feeProjection, setMonthComplete } from "../modules/finance/services/FeeProjectionService";
-import { BudgetService } from "../modules/finance/services/BudgetService";
+import { setBudgetLine } from "../modules/finance/services/BudgetService";
 import { setStudentFeePlan } from "../modules/finance/services/StudentFeePlanService";
 import { createFeeProvider, setFeeSupportAllocation } from "../modules/finance/services/FeeSupportService";
 import { recordPosting, reversePosting } from "../modules/finance/services/FinanceSnapshotService";
+import * as AuditService from "../modules/platform/services/AuditService";
+import { Audit } from "../modules/platform/models/Audit";
+import { FinanceMonthClose } from "../modules/finance/models/FinanceMonthClose";
+import { StudentFeePlan } from "../modules/finance/models/StudentFeePlan";
 import { AcademicYear } from "../modules/foundation/models/AcademicYear";
-import { Class } from "../modules/foundation/models/Class";
-import { Section } from "../modules/foundation/models/Section";
 import { Student } from "../modules/foundation/models/Student";
 import { Enrolment } from "../modules/foundation/models/Enrolment";
-import { FinancePosting } from "../modules/finance/models/FinancePosting";
-import { FinanceMonthClose } from "../modules/finance/models/FinanceMonthClose";
-import { FeeSupportAllocation } from "../modules/finance/models/FeeSupportAllocation";
 import { PayrollRun } from "../modules/hr/models/PayrollRun";
 import { Payslip } from "../modules/hr/models/Payslip";
-import { Audit } from "../modules/platform/models/Audit";
-import { dhakaDayKey } from "../lib/dhakaDay";
-import { monthsBetween, monthKeyOf, aggregateActuals } from "../modules/finance/budgetMath";
 
 let mongo: MongoMemoryServer;
-
-const principal: FinanceActor = { userId: String(new Types.ObjectId()), role: "PRINCIPAL" };
-const office: FinanceActor = { userId: String(new Types.ObjectId()), role: "OFFICE" };
+const principal = { userId: String(new Types.ObjectId()), role: "PRINCIPAL" };
+const office = { userId: String(new Types.ObjectId()), role: "OFFICE" };
 const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+const NOW = d("2031-02-10");
+const YEAR = monthsBetween(d("2031-01-01"), d("2031-12-31"));
 
-async function setupYear() {
-  await Promise.all(Object.values(mongoose.connection.collections).map((c) => c.deleteMany({})));
+let yearId = "";
+let child1 = "";
+let child2 = "";
+let fundId = "";
 
-  const year = await AcademicYear.create({
-    _id: new Types.ObjectId(),
-    name: "2031",
-    label: "2031",
-    startDate: d("2031-01-01"),
-    endDate: d("2031-12-31"),
+/** A child of the year with an optional TUITION plan from the start day. */
+async function addChild(tuition: number | null, extra: { start?: string; end?: string; feesNotStarted?: boolean } = {}) {
+  const _id = new Types.ObjectId();
+  const startKey = extra.start ?? "2031-01-01";
+  await Student.collection.insertOne({ _id, schoolId: `SYN-${_id}`, name: "Syn Child", active: true });
+  await Enrolment.create({
+    studentId: _id,
+    academicYearId: yearId,
+    classId: new Types.ObjectId(),
+    classLevel: 1,
+    sectionId: new Types.ObjectId(),
+    status: extra.end ? "CLOSED" : "ACTIVE",
+    startKey,
+    endKey: extra.end,
   });
+  if (tuition !== null) await plan(String(_id), [["TUITION", tuition]], startKey);
+  if (extra.feesNotStarted) await Student.updateOne({ _id }, { feesNotStarted: true });
+  return String(_id);
+}
 
-  const cls = await Class.create({ _id: new Types.ObjectId(), name: "Class 1", level: 1 });
-  const sec = await Section.create({ _id: new Types.ObjectId(), classId: cls._id, name: "A" });
+const plan = (studentId: string, heads: Array<[string, number]>, effectiveDate: string) =>
+  setStudentFeePlan({ studentId, heads: heads.map(([head, amount]) => ({ head, amount, active: true })), effectiveDate }, principal);
 
-  const child1 = await Student.create({ _id: new Types.ObjectId(), schoolId: "C1", name: "Child One", active: true });
-  const child2 = await Student.create({ _id: new Types.ObjectId(), schoolId: "C2", name: "Child Two", active: true });
-
-  await Enrolment.create([
-    { studentId: child1._id, academicYearId: year._id, classId: cls._id, classLevel: 1, sectionId: sec._id, status: "ACTIVE", startKey: "2031-01-01" },
-    { studentId: child2._id, academicYearId: year._id, classId: cls._id, classLevel: 1, sectionId: sec._id, status: "ACTIVE", startKey: "2031-01-01" },
-  ]);
-
-  await setStudentFeePlan({ studentId: String(child1._id), heads: [{ head: "TUITION", active: true, amount: 1000 }], effectiveDate: "2031-01-01" }, principal);
-  await setStudentFeePlan({ studentId: String(child2._id), heads: [{ head: "TUITION", active: true, amount: 1000 }], effectiveDate: "2031-01-01" }, principal);
-
-  const provider = await createFeeProvider({ name: "Test Fund" });
-  await setFeeSupportAllocation(
-    { studentId: String(child1._id), providerId: String(provider._id), coverage: [{ head: "TUITION", type: "AMOUNT", amount: 400 }], effectiveDate: d("2031-01-01"), status: "ACTIVE" },
-    principal
+const support = (studentId: string, from: string, extra: { status?: string; endDate?: Date } = {}) =>
+  setFeeSupportAllocation(
+    { studentId, providerId: fundId, coverage: [{ head: "TUITION", type: "AMOUNT", amount: 400 }], effectiveDate: d(from), ...extra },
+    principal,
   );
 
-  return { yearId: String(year._id), child1Id: String(child1._id), child2Id: String(child2._id), classId: String(cls._id), sectionId: String(sec._id) };
+const spend = (date: string, amount: number, expenseHead: string) =>
+  recordPosting({ date: d(date), kind: "EXPENSE", mode: "CASH", amount, expenseHead }, office);
+const earn = (date: string, amount: number, incomeHead: string) =>
+  recordPosting({ date: d(date), kind: "OTHER_INCOME", mode: "CASH", amount, incomeHead }, office);
+const fee = (date: string, amount: number, head: string) =>
+  recordPosting({ date: d(date), kind: "FEE_COLLECTION", mode: "CASH", studentId: child2, feeLines: [{ head, amount }] }, office);
+
+async function payroll(monthKey: string, status: string, ...nets: number[]) {
+  const run = await PayrollRun.create({ monthKey, status, workingDays: 26, preparedBy: new Types.ObjectId(), preparedAt: new Date() });
+  await Payslip.collection.insertMany(nets.map((netPay) => ({ payrollRunId: run._id, staffProfileId: new Types.ObjectId(), netPay })));
+}
+
+const view = () => feeProjection(yearId, NOW);
+const month = async (key: string) => (await view()).months.find((m) => m.monthKey === key)!;
+const line = async (head: string) => (await view()).estimate!.lines.find((l) => l.head === head);
+/** Expense history of the two months before the year. */
+async function history() {
+  await spend("2030-11-15", 900, "RENT");
+  await spend("2030-11-20", 300, "LUNCH");
+  await spend("2030-12-10", 1100, "RENT");
+  await spend("2030-12-15", 500, "LUNCH");
 }
 
 beforeAll(async () => {
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());
-  await Promise.all([
-    AcademicYear.init(), Class.init(), Section.init(), Student.init(), Enrolment.init(),
-    FinancePosting.init(), FinanceMonthClose.init(), FeeSupportAllocation.init(),
-    PayrollRun.init(), Payslip.init(), Audit.init()
-  ]);
+  await Promise.all([FinanceMonthClose, StudentFeePlan].map((m) => m.init()));
 });
-
 afterAll(async () => {
   await mongoose.disconnect();
   await mongo.stop();
 });
-
 beforeEach(async () => {
   await Promise.all(Object.values(mongoose.connection.collections).map((c) => c.deleteMany({})));
+  yearId = String((await AcademicYear.create({ label: "2031", startDate: d("2031-01-01"), endDate: d("2031-12-31") }))._id);
+  child1 = await addChild(1000);
+  child2 = await addChild(1000);
+  fundId = String((await createFeeProvider({ name: "Syn Fund" }))._id);
+  await support(child1, "2031-01-01");
 });
 
-describe("feeProjectionMath - buildProjection (pure)", () => {
-  it("computes the worked example to the taka", () => {
-    const yearMonths = monthsBetween(d("2031-01-01"), d("2031-12-31"));
-    const currentMonth = "2031-02";
-    const completeMonths = new Set<string>(["2031-01"]);
-
-    const postings = [
-      { kind: "EXPENSE", date: d("2030-11-15"), amount: 900, expenseHead: "RENT" },
-      { kind: "EXPENSE", date: d("2030-11-20"), amount: 300, expenseHead: "LUNCH" },
-      { kind: "EXPENSE", date: d("2030-12-10"), amount: 1100, expenseHead: "RENT" },
-      { kind: "EXPENSE", date: d("2030-12-15"), amount: 500, expenseHead: "LUNCH" },
-      { kind: "EXPENSE", date: d("2031-01-05"), amount: 1000, expenseHead: "RENT" },
-      { kind: "EXPENSE", date: d("2031-01-10"), amount: 900, expenseHead: "SALARY" },
-      { kind: "EXPENSE", date: d("2031-01-15"), amount: 700, expenseHead: "LUNCH" },
-      { kind: "EXPENSE", date: d("2031-01-20"), amount: 400, expenseHead: "ASSETS" },
-      { kind: "FEE_COLLECTION", date: d("2031-01-05"), amount: 500, feeLines: [{ head: "SESSION", amount: 500 }] },
-    ];
-
-    const actuals = aggregateActuals(postings);
-
-    const planned = new Map<string, PlannedMonth>();
-    for (const month of yearMonths) {
-      planned.set(month, { byHead: { TUITION: 2000, REVISION: 0, TRANSPORT: 0 }, fund: 400, studentsWithoutPlan: 0 });
-    }
-
-    const budgets = new Map<string, { annualAmount: number; overrides: Record<string, number> | null }>();
-    const payrollTotal = 800;
-
-    const input: ProjectionInput = {
-      yearMonths,
-      currentMonth,
-      completeMonths,
-      actuals,
-      planned,
-      budgets,
-      payrollTotal,
-    };
-
-    const result = buildProjection(input);
-
-    expect(result.basisMonths).toEqual(["2030-11", "2030-12", "2031-01"]);
-
-    const janMonth = result.months.find((m) => m.monthKey === "2031-01");
-    expect(janMonth!.deficit).toBe(500);
-    expect(janMonth!.complete).toBe(true);
-
-    const febMonth = result.months.find((m) => m.monthKey === "2031-02");
-    expect(febMonth!.deficit).toBe(433);
-    expect(febMonth!.complete).toBe(false);
-
-    expect(result.totals.deficit).toBe(5263);
-    expect(result.totals.completeDeficit).toBe(500);
-    expect(result.totals.openDeficit).toBe(4763);
+describe("buildProjection", () => {
+  const build = (postings: ActualPostingLike[], extra: Partial<ProjectionInput> = {}) =>
+    buildProjection({
+      yearMonths: YEAR,
+      currentMonth: "2031-02",
+      completeMonths: new Set(),
+      actuals: aggregateActuals(postings),
+      planned: new Map<string, PlannedMonth>(),
+      budgets: new Map(),
+      payrollTotal: null,
+      ...extra,
+    });
+  const rent = (date: string, amount = 100): ActualPostingLike => ({ kind: "EXPENSE", date: d(date), amount, expenseHead: "RENT" });
+  const feeRow = (date: string, amount: number): ActualPostingLike => ({
+    kind: "FEE_COLLECTION",
+    date: d(date),
+    amount,
+    feeLines: [{ head: "REVISION", amount }],
   });
 
-  it("open month before any complete: uses estimates for all months, Jan deficit -200", () => {
-    const yearMonths = monthsBetween(d("2031-01-01"), d("2031-12-31"));
-    const currentMonth = "2031-02";
-    const completeMonths = new Set<string>();
-
-    const postings = [
-      { kind: "EXPENSE", date: d("2030-11-15"), amount: 900, expenseHead: "RENT" },
-      { kind: "EXPENSE", date: d("2030-12-10"), amount: 1100, expenseHead: "RENT" },
-      { kind: "EXPENSE", date: d("2030-12-28"), amount: 800, expenseHead: "SALARY" },
-    ];
-
-    const actuals = aggregateActuals(postings);
-
-    const planned = new Map<string, PlannedMonth>();
-    for (const month of yearMonths) {
-      planned.set(month, { byHead: { TUITION: 2000, REVISION: 0, TRANSPORT: 0 }, fund: 400, studentsWithoutPlan: 0 });
-    }
-
-    const budgets = new Map<string, { annualAmount: number; overrides: Record<string, number> | null }>();
-    const payrollTotal = 800;
-
-    const input: ProjectionInput = {
-      yearMonths,
-      currentMonth,
-      completeMonths,
-      actuals,
-      planned,
-      budgets,
-      payrollTotal,
-    };
-
-    const result = buildProjection(input);
-
-    expect(result.basisMonths).toEqual(["2030-11", "2030-12"]);
-
-    const janMonth = result.months.find((m) => m.monthKey === "2031-01");
-    expect(janMonth!.complete).toBe(false);
-    expect(janMonth!.deficit).toBe(-200);
+  it("keeps the latest 12 basis months", () => {
+    const earlier = monthsBetween(d("2029-01-01"), d("2030-12-31")).map((m) => rent(`${m}-15`));
+    const result = build(earlier, { completeMonths: new Set(["2031-01", "2031-02"]) });
+    expect(result.basisMonths).toEqual([...monthsBetween(d("2030-03-01"), d("2030-12-31")), "2031-01", "2031-02"]);
   });
 
-  it("more than 12 candidate months keeps the latest 12", () => {
-    const yearMonths = monthsBetween(d("2031-01-01"), d("2031-12-31"));
-    const currentMonth = "2031-02";
-    const completeMonths = new Set<string>(yearMonths.slice(0, 12));
-
-    const postings: any[] = [];
-    for (let y = 2029; y <= 2030; y++) {
-      for (let m = 1; m <= 12; m++) {
-        postings.push({ kind: "EXPENSE", date: d(`${y}-${String(m).padStart(2, "0")}-15`), amount: 100, expenseHead: "RENT" });
-      }
-    }
-
-    const actuals = aggregateActuals(postings);
-
-    const planned = new Map<string, PlannedMonth>();
-    for (const month of yearMonths) {
-      planned.set(month, { byHead: { TUITION: 2000, REVISION: 0, TRANSPORT: 0 }, fund: 400, studentsWithoutPlan: 0 });
-    }
-
-    const budgets = new Map<string, { annualAmount: number; overrides: Record<string, number> | null }>();
-    const payrollTotal = 800;
-
-    const input: ProjectionInput = {
-      yearMonths,
-      currentMonth,
-      completeMonths,
-      actuals,
-      planned,
-      budgets,
-      payrollTotal,
-    };
-
-    const result = buildProjection(input);
-    expect(result.basisMonths.length).toBe(12);
-    expect(result.basisMonths[0]).toBe("2030-01");
-    expect(result.basisMonths[11]).toBe("2031-12");
+  it("uses the received or average fee where no plan says an amount, planned entry or not", () => {
+    const result = build([
+      rent("2030-11-15"),
+      rent("2030-12-15"),
+      feeRow("2030-11-05", 600),
+      feeRow("2030-12-05", 400),
+      feeRow("2031-03-05", 700),
+    ]);
+    expect(result.months[0]).toMatchObject({ fees: 500, feesReceived: 0 });
+    expect(result.months[2]).toMatchObject({ fees: 700, feesReceived: 700 });
   });
 
-  it("two planned heads count the fund once", () => {
-    const yearMonths = monthsBetween(d("2031-01-01"), d("2031-12-31"));
-    const currentMonth = "2031-02";
-    const completeMonths = new Set<string>(["2031-01"]);
-
-    const postings = [
-      { kind: "EXPENSE", date: d("2030-11-15"), amount: 900, expenseHead: "RENT" },
-      { kind: "EXPENSE", date: d("2030-12-10"), amount: 1100, expenseHead: "RENT" },
-    ];
-
-    const actuals = aggregateActuals(postings);
-
-    const planned = new Map<string, PlannedMonth>();
-    for (const month of yearMonths) {
-      planned.set(month, { byHead: { TUITION: 1000, REVISION: 500, TRANSPORT: 0 }, fund: 400, studentsWithoutPlan: 0 });
-    }
-
-    const budgets = new Map<string, { annualAmount: number; overrides: Record<string, number> | null }>();
-    const payrollTotal = 800;
-
-    const input: ProjectionInput = {
-      yearMonths,
-      currentMonth,
-      completeMonths,
-      actuals,
-      planned,
-      budgets,
-      payrollTotal,
-    };
-
-    const result = buildProjection(input);
-    const janMonth = result.months.find((m) => m.monthKey === "2031-01");
-    expect(janMonth!.feesFromFund).toBe(400);
-  });
-
-  it("REVISION received without a plan is averaged in open months", () => {
-    const yearMonths = monthsBetween(d("2031-01-01"), d("2031-12-31"));
-    const currentMonth = "2031-02";
-    const completeMonths = new Set<string>();
-
-    const postings = [
-      { kind: "FEE_COLLECTION", date: d("2030-11-15"), amount: 600, feeLines: [{ head: "REVISION", amount: 600 }] },
-      { kind: "FEE_COLLECTION", date: d("2030-12-10"), amount: 400, feeLines: [{ head: "REVISION", amount: 400 }] },
-      { kind: "EXPENSE", date: d("2030-11-15"), amount: 100, expenseHead: "RENT" },
-      { kind: "EXPENSE", date: d("2030-12-10"), amount: 100, expenseHead: "RENT" },
-    ];
-
-    const actuals = aggregateActuals(postings);
-
-    const planned = new Map<string, PlannedMonth>();
-    for (const month of yearMonths) {
-      planned.set(month, { byHead: { TUITION: 1000, REVISION: 0, TRANSPORT: 0 }, fund: 0, studentsWithoutPlan: 0 });
-    }
-
-    const budgets = new Map<string, { annualAmount: number; overrides: Record<string, number> | null }>();
-    const payrollTotal = 800;
-
-    const input: ProjectionInput = {
-      yearMonths,
-      currentMonth,
-      completeMonths,
-      actuals,
-      planned,
-      budgets,
-      payrollTotal,
-    };
-
-    const result = buildProjection(input);
-    const janMonth = result.months.find((m) => m.monthKey === "2031-01");
-    expect(janMonth!.fees).toBeGreaterThan(1000);
+  it("has no estimate when every month is complete", () => {
+    expect(build([], { completeMonths: new Set(YEAR) }).estimate).toBeNull();
   });
 });
 
-describe("FeeProjectionService - feeProjection + setMonthComplete", () => {
-  it("full worked example: projection before/after complete, reopen", async () => {
-    const { yearId, child1Id, child2Id } = await setupYear();
+describe("feeProjection", () => {
+  it("the worked example: before the button, after it, and opened again", async () => {
+    await history();
+    await payroll("2030-12", "approved_locked", 500, 300);
+    await spend("2031-01-05", 1000, "RENT");
+    await spend("2031-01-10", 900, "SALARY");
+    await spend("2031-01-15", 700, "LUNCH");
+    await spend("2031-01-20", 400, "ASSETS");
+    await fee("2031-01-05", 500, "SESSION");
 
-    await recordPosting({ date: d("2030-11-15"), kind: "EXPENSE", mode: "CASH", amount: 900, expenseHead: "RENT" }, office);
-    await recordPosting({ date: d("2030-11-20"), kind: "EXPENSE", mode: "CASH", amount: 300, expenseHead: "LUNCH" }, office);
+    const before = await view();
+    expect(before.months.map((m) => m.fees)).toEqual(Array(12).fill(2000));
+    expect(before.months.map((m) => m.feesFromFund)).toEqual(Array(12).fill(400));
+    expect(before.months.map((m) => m.deficit)).toEqual([500, ...Array(11).fill(200)]);
+    expect(before.totals.deficit).toBe(2700);
+    expect(before.basisMonths).toEqual(["2030-11", "2030-12"]);
 
-    await recordPosting({ date: d("2030-12-10"), kind: "EXPENSE", mode: "CASH", amount: 1100, expenseHead: "RENT" }, office);
-    await recordPosting({ date: d("2030-12-15"), kind: "EXPENSE", mode: "CASH", amount: 500, expenseHead: "LUNCH" }, office);
+    await expect(setMonthComplete("2031-01", true, principal, NOW)).resolves.toBe(true);
+    const after = await view();
+    expect(after.months.map((m) => m.deficit)).toEqual([500, ...Array(11).fill(433)]);
+    expect(after.totals).toMatchObject({ deficit: 5263, completeDeficit: 500, openDeficit: 4763, completeCount: 1 });
+    expect(after.basisMonths).toEqual(["2030-11", "2030-12", "2031-01"]);
+    expect(after.months[0]).toMatchObject({ complete: true, completedAt: NOW.toISOString(), canComplete: false });
 
-    const run = await PayrollRun.create({ monthKey: "2030-12", status: "approved_locked", runByUserId: principal.userId, lockedAt: new Date() });
-    await Payslip.create({ payrollRunId: run._id, staffId: new Types.ObjectId(), netPay: 500 });
-    await Payslip.create({ payrollRunId: run._id, staffId: new Types.ObjectId(), netPay: 300 });
-
-    await recordPosting({ date: d("2031-01-05"), kind: "EXPENSE", mode: "CASH", amount: 1000, expenseHead: "RENT" }, office);
-    await recordPosting({ date: d("2031-01-10"), kind: "EXPENSE", mode: "CASH", amount: 900, expenseHead: "SALARY" }, office);
-    await recordPosting({ date: d("2031-01-15"), kind: "EXPENSE", mode: "CASH", amount: 700, expenseHead: "LUNCH" }, office);
-    await recordPosting({ date: d("2031-01-20"), kind: "EXPENSE", mode: "CASH", amount: 400, expenseHead: "ASSETS" }, office);
-    await recordPosting({ date: d("2031-01-05"), kind: "FEE_COLLECTION", mode: "CASH", studentId: child1Id, amount: 500, feeLines: [{ head: "SESSION", amount: 500 }] }, office);
-
-    const proj1 = await feeProjection(yearId, d("2031-02-10"));
-
-    expect(proj1.basisMonths).toEqual(["2030-11", "2030-12"]);
-
-    const janMonth = proj1.months.find((m) => m.monthKey === "2031-01");
-    expect(janMonth!.deficit).toBe(500);
-
-    const febMonth = proj1.months.find((m) => m.monthKey === "2031-02");
-    expect(febMonth!.deficit).toBe(200);
-
-    expect(proj1.totals.deficit).toBe(2700);
-
-    const nowJanEnd = d("2031-01-31");
-    const completed = await setMonthComplete("2031-01", true, principal, nowJanEnd);
-    expect(completed).toBe(true);
-
-    const proj2 = await feeProjection(yearId, d("2031-02-10"));
-
-    const janMonth2 = proj2.months.find((m) => m.monthKey === "2031-01");
-    expect(janMonth2!.complete).toBe(true);
-    expect(janMonth2!.deficit).toBe(500);
-
-    expect(proj2.totals.deficit).toBe(5263);
-    expect(proj2.totals.completeDeficit).toBe(500);
-    expect(proj2.totals.openDeficit).toBe(4763);
-    expect(proj2.basisMonths).toEqual(["2030-11", "2030-12", "2031-01"]);
-
-    const reopened = await setMonthComplete("2031-01", false, principal);
-    expect(reopened).toBe(false);
-
-    const proj3 = await feeProjection(yearId, d("2031-02-10"));
-    expect(proj3.totals.deficit).toBe(2700);
+    await expect(setMonthComplete("2031-01", false, principal)).resolves.toBe(false);
+    expect((await view()).totals.deficit).toBe(2700);
+    expect(await Audit.countDocuments({ eventKind: "FINANCE_MONTH_REOPENED" })).toBe(1);
+    await expect(setMonthComplete("2031-01", false, principal)).resolves.toBe(false);
+    expect(await Audit.countDocuments({ eventKind: "FINANCE_MONTH_REOPENED" })).toBe(1);
   });
 
-  it("surplus month is negative and not clamped", async () => {
-    const { yearId } = await setupYear();
-
-    await recordPosting({ date: d("2031-01-05"), kind: "OTHER_INCOME", mode: "CASH", amount: 5000, incomeHead: "SADAKA" }, office);
-    await recordPosting({ date: d("2031-01-10"), kind: "EXPENSE", mode: "CASH", amount: 100, expenseHead: "RENT" }, office);
-
-    const proj = await feeProjection(yearId, d("2031-02-10"));
-    const janMonth = proj.months.find((m) => m.monthKey === "2031-01");
-    expect(janMonth!.deficit).toBeLessThan(0);
+  it("counts session and admission money as other income", async () => {
+    await fee("2031-01-05", 500, "SESSION");
+    await fee("2031-01-06", 300, "ADMISSION");
+    expect(await month("2031-01")).toMatchObject({ fees: 2000, otherIncome: 800, income: 2800 });
   });
 
-  it("reversal posting lowers the expense", async () => {
-    const { yearId } = await setupYear();
-
-    const expense = await recordPosting({ date: d("2031-01-05"), kind: "EXPENSE", mode: "CASH", amount: 1000, expenseHead: "RENT" }, office);
-    await reversePosting({ originalPostingId: String(expense._id), actor: principal });
-
-    const proj = await feeProjection(yearId, d("2031-02-10"));
-    const janMonth = proj.months.find((m) => m.monthKey === "2031-01");
-    expect(janMonth!.expenseEntered).toBe(0);
+  it("shows a surplus month as negative", async () => {
+    await earn("2031-01-05", 5000, "SADAKA");
+    await spend("2031-01-10", 100, "RENT");
+    expect((await month("2031-01")).deficit).toBe(-6900);
   });
 
-  it("ZAKAT_PASSED_ON / ZAKAT_RECEIVED / SUBSIDY change nothing", async () => {
-    const { yearId } = await setupYear();
-
-    await recordPosting({ date: d("2031-01-05"), kind: "OTHER_INCOME", mode: "CASH", amount: 1000, incomeHead: "ZAKAT_RECEIVED" }, office);
-    await recordPosting({ date: d("2031-01-05"), kind: "EXPENSE", mode: "CASH", amount: 1000, expenseHead: "ZAKAT_PASSED_ON" }, office);
-    await recordPosting({ date: d("2031-01-05"), kind: "OTHER_INCOME", mode: "CASH", amount: 500, incomeHead: "SUBSIDY" }, office);
-
-    const proj = await feeProjection(yearId, d("2031-02-10"));
-    const janMonth = proj.months.find((m) => m.monthKey === "2031-01");
-
-    const { yearId: yearId2 } = await setupYear();
-    await recordPosting({ date: d("2031-01-10"), kind: "EXPENSE", mode: "CASH", amount: 100, expenseHead: "RENT" }, office);
-    const proj2 = await feeProjection(yearId2, d("2031-02-10"));
-    const janMonth2 = proj2.months.find((m) => m.monthKey === "2031-01");
-
-    expect(janMonth!.expense).toBe(janMonth2!.expense);
-    expect(janMonth!.income).toBe(janMonth2!.income);
-    expect(janMonth!.deficit).toBe(janMonth2!.deficit);
-    expect(janMonth!.otherIncome).toBe(0);
+  it("lowers the expense by a reversal", async () => {
+    const posting = await spend("2031-01-05", 1000, "RENT");
+    await spend("2031-01-06", 100, "RENT");
+    await reversePosting(String(posting._id), principal);
+    expect((await month("2031-01")).expenseEntered).toBe(100);
   });
 
-  it("budget 0 removes a head's estimate", async () => {
-    const { yearId } = await setupYear();
-
-    await recordPosting({ date: d("2030-11-15"), kind: "EXPENSE", mode: "CASH", amount: 900, expenseHead: "RENT" }, office);
-    await recordPosting({ date: d("2030-12-10"), kind: "EXPENSE", mode: "CASH", amount: 1100, expenseHead: "RENT" }, office);
-
-    await BudgetService.setBudgetLine({ academicYearId: yearId, head: "RENT", kind: "EXPENSE", annualAmount: 0 }, principal);
-
-    const proj = await feeProjection(yearId, d("2031-02-10"));
-    const rentLine = proj.estimate?.lines.find((l) => l.head === "RENT");
-    expect(rentLine?.amount).toBe(0);
+  it("is not changed by Zakat or Subsidy rows", async () => {
+    await history();
+    await spend("2031-01-10", 100, "RENT");
+    const without = await view();
+    await earn("2030-12-05", 1000, "ZAKAT_RECEIVED");
+    await spend("2030-12-06", 1000, "ZAKAT_PASSED_ON");
+    await earn("2031-01-05", 1000, "ZAKAT_RECEIVED");
+    await spend("2031-01-06", 1000, "ZAKAT_PASSED_ON");
+    await earn("2031-01-07", 500, "SUBSIDY");
+    expect(await view()).toEqual(without);
   });
 
-  it("budget override of one month", async () => {
-    const { yearId } = await setupYear();
-
-    await BudgetService.setBudgetLine({ academicYearId: yearId, head: "RENT", kind: "EXPENSE", annualAmount: 12000, monthlyOverrides: { "2031-01": 5000 } }, principal);
-
-    const proj = await feeProjection(yearId, d("2031-02-10"));
-    const janMonth = proj.months.find((m) => m.monthKey === "2031-01");
-    expect(janMonth!.expense).toBeGreaterThanOrEqual(5000);
+  it("estimates nothing for a head with a budget of 0", async () => {
+    await history();
+    expect(await line("RENT")).toEqual({ head: "RENT", amount: 1000, source: "AVERAGE" });
+    await setBudgetLine({ academicYearId: yearId, head: "RENT", kind: "EXPENSE", annualAmount: 0 }, principal);
+    expect(await line("RENT")).toBeUndefined();
+    expect((await month("2031-02")).expense).toBe(400);
   });
 
-  it("open month where more is written than estimated uses the written amount", async () => {
-    const { yearId } = await setupYear();
-
-    await recordPosting({ date: d("2031-02-05"), kind: "EXPENSE", mode: "CASH", amount: 2000, expenseHead: "RENT" }, office);
-
-    const proj = await feeProjection(yearId, d("2031-02-10"));
-    const febMonth = proj.months.find((m) => m.monthKey === "2031-02");
-    expect(febMonth!.expense).toBe(2000);
-  });
-
-  it("child who left (CLOSED, endKey 2031-03-15) counts in March and not in April", async () => {
-    const { yearId, classId, sectionId } = await setupYear();
-    const child3 = await Student.create({ _id: new Types.ObjectId(), schoolId: "C3", name: "Child Three", active: true });
-    await Enrolment.create({ studentId: child3._id, academicYearId: new Types.ObjectId(yearId), classId: new Types.ObjectId(classId), classLevel: 1, sectionId: new Types.ObjectId(sectionId), status: "CLOSED", startKey: "2031-01-01", endKey: "2031-03-15" });
-    await setStudentFeePlan({ studentId: String(child3._id), heads: [{ head: "TUITION", active: true, amount: 1000 }], effectiveDate: "2031-01-01" }, principal);
-
-    const proj = await feeProjection(yearId, d("2031-02-10"));
-    const marMonth = proj.months.find((m) => m.monthKey === "2031-03");
-    const aprMonth = proj.months.find((m) => m.monthKey === "2031-04");
-
-    expect(marMonth!.fees).toBeGreaterThan(0);
-    expect(aprMonth!.fees).toBe(2000);
-  });
-
-  it("child starting 2031-05-10 counts from May", async () => {
-    const { yearId, classId, sectionId } = await setupYear();
-    const child3 = await Student.create({ _id: new Types.ObjectId(), schoolId: "C3", name: "Child Three", active: true });
-    await Enrolment.create({ studentId: child3._id, academicYearId: new Types.ObjectId(yearId), classId: new Types.ObjectId(classId), classLevel: 1, sectionId: new Types.ObjectId(sectionId), status: "ACTIVE", startKey: "2031-05-10" });
-    await setStudentFeePlan({ studentId: String(child3._id), heads: [{ head: "TUITION", active: true, amount: 1000 }], effectiveDate: "2031-05-10" }, principal);
-
-    const proj = await feeProjection(yearId, d("2031-02-10"));
-    const aprMonth = proj.months.find((m) => m.monthKey === "2031-04");
-    const mayMonth = proj.months.find((m) => m.monthKey === "2031-05");
-
-    expect(aprMonth!.fees).toBe(2000);
-    expect(mayMonth!.fees).toBe(3000);
-  });
-
-  it("plan version from 2031-07-01 changes fees from July", async () => {
-    const { yearId, child1Id } = await setupYear();
-
-    await setStudentFeePlan({ studentId: child1Id, heads: [{ head: "TUITION", active: true, amount: 1500 }], effectiveDate: "2031-07-01" }, principal);
-
-    const proj = await feeProjection(yearId, d("2031-02-10"));
-    const junMonth = proj.months.find((m) => m.monthKey === "2031-06");
-    const julMonth = proj.months.find((m) => m.monthKey === "2031-07");
-
-    expect(junMonth!.fees).toBe(2000);
-    expect(julMonth!.fees).toBe(2500);
-  });
-
-  it("support with endDate 2031-06-30 stops in July", async () => {
-    const { yearId, child1Id } = await setupYear();
-    const provider = await createFeeProvider({ name: "Test Fund 2" });
-
-    await setFeeSupportAllocation(
-      { studentId: child1Id, providerId: String(provider._id), coverage: [{ head: "TUITION", type: "AMOUNT", amount: 400 }], effectiveDate: d("2031-07-01"), status: "ACTIVE", endDate: d("2031-06-30") },
-      principal
+  it("follows the budget override of one month", async () => {
+    await setBudgetLine(
+      { academicYearId: yearId, head: "RENT", kind: "EXPENSE", annualAmount: 12000, monthlyOverrides: { "2031-01": 5000 } },
+      principal,
     );
-
-    const proj = await feeProjection(yearId, d("2031-02-10"));
-    const junMonth = proj.months.find((m) => m.monthKey === "2031-06");
-    const julMonth = proj.months.find((m) => m.monthKey === "2031-07");
-
-    expect(junMonth!.feesFromFund).toBe(400);
-    expect(julMonth!.feesFromFund).toBe(0);
+    expect((await month("2031-01")).expense).toBe(5000);
+    expect((await month("2031-02")).expense).toBe(1000);
   });
 
-  it("later ENDED row stops the support", async () => {
-    const { yearId, child1Id } = await setupYear();
-    const provider = await createFeeProvider({ name: "Test Fund 3" });
-
-    await setFeeSupportAllocation(
-      { studentId: child1Id, providerId: String(provider._id), coverage: [{ head: "TUITION", type: "AMOUNT", amount: 400 }], effectiveDate: d("2031-01-01"), status: "ACTIVE", endDate: null },
-      principal
-    );
-    await setFeeSupportAllocation(
-      { studentId: child1Id, providerId: String(provider._id), coverage: [{ head: "TUITION", type: "AMOUNT", amount: 400 }], effectiveDate: d("2031-07-01"), status: "ENDED", endDate: d("2031-06-30") },
-      principal
-    );
-
-    const proj = await feeProjection(yearId, d("2031-02-10"));
-    const junMonth = proj.months.find((m) => m.monthKey === "2031-06");
-    const julMonth = proj.months.find((m) => m.monthKey === "2031-07");
-
-    expect(junMonth!.feesFromFund).toBe(400);
-    expect(julMonth!.feesFromFund).toBe(0);
+  it("uses the written amount when it is more than the estimate", async () => {
+    await history();
+    await spend("2031-02-05", 2000, "RENT");
+    expect((await month("2031-02")).expense).toBe(2400);
   });
 
-  it("feesNotStarted child not counted as 'without plan'", async () => {
-    const { yearId, classId, sectionId } = await setupYear();
-    const child3 = await Student.create({ _id: new Types.ObjectId(), schoolId: "C3", name: "Child Three", active: true, feesNotStarted: true });
-    await Enrolment.create({ studentId: child3._id, academicYearId: new Types.ObjectId(yearId), classId: new Types.ObjectId(classId), classLevel: 1, sectionId: new Types.ObjectId(sectionId), status: "ACTIVE", startKey: "2031-01-01" });
-
-    const proj = await feeProjection(yearId, d("2031-02-10"));
-    const janMonth = proj.months.find((m) => m.monthKey === "2031-01");
-    expect(janMonth!.studentsWithoutPlan).toBe(0);
+  it("counts a child who left up to the month they left", async () => {
+    await addChild(1000, { end: "2031-03-15" });
+    expect((await month("2031-03")).fees).toBe(3000);
+    expect((await month("2031-04")).fees).toBe(2000);
   });
 
-  it("unlocked payroll and one older than 3 months are ignored", async () => {
-    const { yearId } = await setupYear();
-
-    const run1 = await PayrollRun.create({ monthKey: "2031-01", status: "draft", runByUserId: principal.userId });
-    await Payslip.create({ payrollRunId: run1._id, staffId: new Types.ObjectId(), netPay: 1000 });
-
-    const run2 = await PayrollRun.create({ monthKey: "2030-10", status: "approved_locked", runByUserId: principal.userId, lockedAt: new Date() });
-    await Payslip.create({ payrollRunId: run2._id, staffId: new Types.ObjectId(), netPay: 1000 });
-
-    const proj = await feeProjection(yearId, d("2031-02-10"));
-    const estimate = proj.estimate;
-    const salaryLine = estimate?.lines.find((l) => l.head === "SALARY");
-    expect(salaryLine?.amount).toBe(800);
+  it("counts a child from the month they start", async () => {
+    await addChild(1000, { start: "2031-05-10" });
+    expect((await month("2031-04")).fees).toBe(2000);
+    expect((await month("2031-05")).fees).toBe(3000);
   });
 
-  it("payroll test: 2030-12 locked run 500+300, then only unlocked and old run", async () => {
-    const { yearId } = await setupYear();
-
-    const run = await PayrollRun.create({ monthKey: "2030-12", status: "approved_locked", runByUserId: principal.userId, lockedAt: new Date() });
-    await Payslip.create({ payrollRunId: run._id, staffId: new Types.ObjectId(), netPay: 500 });
-    await Payslip.create({ payrollRunId: run._id, staffId: new Types.ObjectId(), netPay: 300 });
-
-    const proj1 = await feeProjection(yearId, d("2031-02-10"));
-    const salaryLine1 = proj1.estimate?.lines.find((l) => l.head === "SALARY");
-    expect(salaryLine1?.amount).toBe(800);
-
-    await Promise.all(Object.values(mongoose.connection.collections).map((c) => c.deleteMany({})));
-    await setupYear();
-
-    const runDraft = await PayrollRun.create({ monthKey: "2031-01", status: "draft", runByUserId: principal.userId });
-    await Payslip.create({ payrollRunId: runDraft._id, staffId: new Types.ObjectId(), netPay: 1000 });
-
-    const runOld = await PayrollRun.create({ monthKey: "2030-10", status: "approved_locked", runByUserId: principal.userId, lockedAt: new Date() });
-    await Payslip.create({ payrollRunId: runOld._id, staffId: new Types.ObjectId(), netPay: 1000 });
-
-    const proj2 = await feeProjection(yearId, d("2031-02-10"));
-    const salaryLine2 = proj2.estimate?.lines.find((l) => l.head === "SALARY");
-    expect(salaryLine2).toBeUndefined();
+  it("changes the fees from the month of a new plan version", async () => {
+    await plan(child1, [["TUITION", 1500]], "2031-07-01");
+    expect((await month("2031-06")).fees).toBe(2000);
+    expect((await month("2031-07")).fees).toBe(2500);
   });
 
-  it("setMonthComplete refuses: OFFICE", async () => {
-    const { yearId } = await setupYear();
-    await expect(setMonthComplete("2031-01", true, office, d("2031-01-31"))).rejects.toThrow(/প্রধান শিক্ষক/);
+  it("counts the fund once for a plan with two heads", async () => {
+    await plan(child1, [["TUITION", 1000], ["TRANSPORT", 300]], "2031-01-01");
+    expect(await month("2031-01")).toMatchObject({ fees: 2300, feesFromFund: 400 });
   });
 
-  it("setMonthComplete refuses: invalid monthKey 2031-13", async () => {
-    const { yearId } = await setupYear();
-    await expect(setMonthComplete("2031-13", true, principal, d("2031-01-31"))).rejects.toThrow(/মাস বৈধ নয়/);
+  it("stops the support after its end date", async () => {
+    await support(child1, "2031-01-01", { endDate: d("2031-06-30") });
+    expect((await month("2031-06")).feesFromFund).toBe(400);
+    expect((await month("2031-07")).feesFromFund).toBe(0);
   });
 
-  it("setMonthComplete refuses: month before its last day", async () => {
-    const { yearId } = await setupYear();
-    await recordPosting({ date: d("2031-02-05"), kind: "EXPENSE", mode: "CASH", amount: 100, expenseHead: "RENT" }, office);
-    await expect(setMonthComplete("2031-02", true, principal, new Date("2031-02-27T12:00:00Z"))).rejects.toThrow(/মাস শেষ হওয়ার আগে/);
-    const result = await setMonthComplete("2031-02", true, principal, new Date("2031-02-28T00:30:00+06:00"));
-    expect(result).toBe(true);
+  it("stops the support from a later ENDED row", async () => {
+    await support(child1, "2031-07-01", { status: "ENDED" });
+    expect((await month("2031-06")).feesFromFund).toBe(400);
+    expect((await month("2031-07")).feesFromFund).toBe(0);
   });
 
-  it("setMonthComplete refuses: month with no expense", async () => {
-    const { yearId } = await setupYear();
-    await expect(setMonthComplete("2031-03", true, principal, d("2031-03-31"))).rejects.toThrow(/খরচ লেখা নেই/);
+  it("counts children without a plan, a 0 plan too, but not one whose fees have not started", async () => {
+    await addChild(null);
+    const zero = await addChild(null);
+    await StudentFeePlan.collection.insertOne({
+      studentId: new Types.ObjectId(zero),
+      heads: [{ head: "TUITION", active: true, amount: 0 }],
+      effectiveDate: d("2031-01-01"),
+    });
+    await addChild(null, { feesNotStarted: true });
+    expect((await month("2031-01")).studentsWithoutPlan).toBe(2);
   });
 
-  it("completing twice writes one audit row", async () => {
-    const { yearId } = await setupYear();
-    await recordPosting({ date: d("2031-01-05"), kind: "EXPENSE", mode: "CASH", amount: 100, expenseHead: "RENT" }, office);
-
-    await setMonthComplete("2031-01", true, principal, d("2031-01-31"));
-    await setMonthComplete("2031-01", true, principal, d("2031-01-31"));
-
-    const audits = await Audit.find({ eventKind: "FINANCE_MONTH_COMPLETED", "meta.monthKey": "2031-01" }).lean();
-    expect(audits.length).toBe(1);
+  it("takes the salary from a locked payroll of the last 3 months", async () => {
+    await payroll("2030-12", "approved_locked", 500, 300);
+    expect(await line("SALARY")).toEqual({ head: "SALARY", amount: 800, source: "PAYROLL" });
   });
 
-  it("bad and unknown year ids are refused", async () => {
-    await expect(feeProjection("invalid-id")).rejects.toThrow(/শिक्षাবর্ষ পাওয়া যায়নি/);
-    await expect(feeProjection(String(new Types.ObjectId()))).rejects.toThrow(/শিক্ষাবর্ষ পাওয়া যায়নি/);
+  it("ignores an unlocked payroll and one older than 3 months", async () => {
+    await payroll("2031-01", "prepared", 1000);
+    await payroll("2030-10", "approved_locked", 1000);
+    expect(await line("SALARY")).toBeUndefined();
   });
 
-  it("canComplete true/false", async () => {
-    const { yearId } = await setupYear();
-    await recordPosting({ date: d("2031-01-05"), kind: "EXPENSE", mode: "CASH", amount: 100, expenseHead: "RENT" }, office);
+  it("refuses a bad or unknown year", async () => {
+    await expect(feeProjection("nope")).rejects.toThrow(YEAR_NOT_FOUND);
+    await expect(feeProjection(String(new Types.ObjectId()))).rejects.toThrow(YEAR_NOT_FOUND);
+  });
+});
 
-    const proj1 = await feeProjection(yearId, d("2031-01-15"));
-    const janMonth1 = proj1.months.find((m) => m.monthKey === "2031-01");
-    expect(janMonth1!.canComplete).toBe(false);
+describe("setMonthComplete", () => {
+  const close = (key: string, at: Date = NOW, actor = principal) => setMonthComplete(key, true, actor, at);
 
-    const proj2 = await feeProjection(yearId, d("2031-01-31"));
-    const janMonth2 = proj2.months.find((m) => m.monthKey === "2031-01");
-    expect(janMonth2!.canComplete).toBe(true);
+  it("refuses anyone but the Principal, a bad month and a month with no expense", async () => {
+    await expect(close("2031-01", NOW, office)).rejects.toThrow(MONTH_PRINCIPAL_ONLY);
+    await expect(close("2031-13")).rejects.toThrow(MONTH_KEY_BAD);
+    await expect(close("2031-01")).rejects.toThrow(MONTH_NO_EXPENSE);
+  });
 
-    const proj3 = await feeProjection(yearId, d("2031-02-10"));
-    const febMonth = proj3.months.find((m) => m.monthKey === "2031-02");
-    expect(febMonth!.canComplete).toBe(false);
+  it("opens the button only from the month's last Dhaka day", async () => {
+    await spend("2031-02-02", 100, "RENT");
+    await expect(close("2031-02", d("2031-02-03"))).rejects.toThrow(MONTH_NOT_OVER);
+    await expect(close("2031-02", new Date("2031-02-27T12:00:00Z"))).rejects.toThrow(MONTH_NOT_OVER);
+    expect((await feeProjection(yearId, d("2031-02-27"))).months[1].canComplete).toBe(false);
+    expect((await feeProjection(yearId, d("2031-02-28"))).months[1].canComplete).toBe(true);
+    await expect(close("2031-02", new Date("2031-02-28T00:30:00+06:00"))).resolves.toBe(true);
+  });
+
+  it("writes one audit row when completed twice", async () => {
+    await spend("2031-01-05", 100, "RENT");
+    await close("2031-01");
+    await expect(close("2031-01")).resolves.toBe(true);
+    expect(await Audit.countDocuments({ eventKind: "FINANCE_MONTH_COMPLETED" })).toBe(1);
+  });
+
+  it("does not take a failing audit for a second click", async () => {
+    await spend("2031-01-05", 100, "RENT");
+    const spy = jest.spyOn(AuditService, "writeAudit").mockRejectedValueOnce(Object.assign(new Error("audit down"), { code: 11000 }));
+    await expect(close("2031-01")).rejects.toThrow("audit down");
+    spy.mockRestore();
   });
 });

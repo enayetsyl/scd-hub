@@ -3,11 +3,7 @@
  * Pure calculation: no DB, no clock.
  */
 
-import {
-  ActualsByHead,
-  monthlyTarget,
-  FEE_HEAD_TO_INCOME_HEAD,
-} from "./budgetMath";
+import { monthlyTarget, FEE_HEAD_TO_INCOME_HEAD, type ActualsByHead } from "./budgetMath";
 
 export const MONTHLY_FEE_HEADS = ["TUITION", "REVISION", "TRANSPORT"] as const;
 export type EstimateSource = "BUDGET" | "PAYROLL" | "AVERAGE";
@@ -56,209 +52,111 @@ export interface Projection {
   basisMonths: string[];
 }
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
+type ByHead = ReadonlyMap<string, ReadonlyMap<string, number>>;
+
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+const sumOfMonth = (byHead: ByHead, monthKey: string): number =>
+  [...byHead.values()].reduce((sum, byMonth) => sum + (byMonth.get(monthKey) ?? 0), 0);
+
+/** A head's whole-taka average over the basis months (0 when there are none). */
+function average(byHead: ByHead, head: string, months: readonly string[]): number {
+  if (months.length === 0) return 0;
+  return Math.round(months.reduce((sum, m) => sum + (byHead.get(head)?.get(m) ?? 0), 0) / months.length);
 }
 
-function sumMonth(actuals: Map<string, Map<string, number>>, monthKey: string, skip?: string): number {
-  let t = 0;
-  for (const [head, byMonth] of actuals) {
-    if (head === skip) continue;
-    t += byMonth.get(monthKey) ?? 0;
+/** The latest 12 of: complete year months, and earlier months with expense written. */
+function basisOf(input: ProjectionInput): string[] {
+  const earlier = new Set<string>();
+  for (const byMonth of input.actuals.expense.values()) {
+    for (const m of byMonth.keys()) {
+      if (m < input.yearMonths[0] && m < input.currentMonth && sumOfMonth(input.actuals.expense, m) !== 0) earlier.add(m);
+    }
   }
-  return t;
+  return [...earlier, ...input.yearMonths.filter((m) => input.completeMonths.has(m))].sort().slice(-12);
 }
 
-function estimateOf(
-  head: string,
-  month: string,
-  input: ProjectionInput,
-  basisMonths: string[]
-): { amount: number; source: EstimateSource } {
+function estimateOf(head: string, monthKey: string, input: ProjectionInput, basisMonths: string[]): EstimateLine {
   const budget = input.budgets.get(head);
-  if (budget) {
-    const estimated = Math.round(monthlyTarget(budget.annualAmount, budget.overrides, month));
-    return { amount: estimated, source: "BUDGET" };
+  if (budget) return { head, amount: Math.round(monthlyTarget(budget.annualAmount, budget.overrides, monthKey)), source: "BUDGET" };
+  if (head === "SALARY" && input.payrollTotal !== null) return { head, amount: Math.round(input.payrollTotal), source: "PAYROLL" };
+  return { head, amount: average(input.actuals.expense, head, basisMonths), source: "AVERAGE" };
+}
+
+const FEE_INCOME_HEADS: string[] = MONTHLY_FEE_HEADS.map((h) => FEE_HEAD_TO_INCOME_HEAD[h]);
+
+function monthOf(monthKey: string, input: ProjectionInput, heads: string[], basisMonths: string[]): ProjectionMonth {
+  const { income: received, expense: spent } = input.actuals;
+  const complete = input.completeMonths.has(monthKey);
+  const planned = input.planned.get(monthKey);
+
+  const expenseEntered = sumOfMonth(spent, monthKey);
+  const expense = complete
+    ? expenseEntered
+    : heads.reduce((sum, head) => sum + Math.max(estimateOf(head, monthKey, input, basisMonths).amount, spent.get(head)?.get(monthKey) ?? 0), 0);
+
+  let fees = 0;
+  let feesReceived = 0;
+  for (const head of MONTHLY_FEE_HEADS) {
+    const incomeHead = FEE_HEAD_TO_INCOME_HEAD[head];
+    const got = received.get(incomeHead)?.get(monthKey) ?? 0;
+    const plan = planned?.byHead[head] ?? 0;
+    feesReceived += got;
+    if (plan > 0) fees += plan;
+    else fees += complete ? got : Math.max(got, average(received, incomeHead, basisMonths));
   }
-  if (head === "SALARY" && input.payrollTotal !== null) {
-    return { amount: Math.round(input.payrollTotal), source: "PAYROLL" };
+
+  let otherIncome = 0;
+  for (const [head, byMonth] of received) {
+    if (head !== "SUBSIDY" && !FEE_INCOME_HEADS.includes(head)) otherIncome += byMonth.get(monthKey) ?? 0;
   }
-  let sum = 0;
-  for (const m of basisMonths) {
-    sum += input.actuals.expense.get(head)?.get(m) ?? 0;
-  }
-  const avg = basisMonths.length > 0 ? Math.round(sum / basisMonths.length) : 0;
-  return { amount: avg, source: "AVERAGE" };
+
+  const income = fees + otherIncome;
+  return {
+    monthKey,
+    complete,
+    fees: round2(fees),
+    feesFromFund: round2(planned?.fund ?? 0),
+    feesReceived: round2(feesReceived),
+    otherIncome: round2(otherIncome),
+    income: round2(income),
+    expense: round2(expense),
+    expenseEntered: round2(expenseEntered),
+    salaryEntered: round2(spent.get("SALARY")?.get(monthKey) ?? 0),
+    deficit: round2(expense - income),
+    studentsWithoutPlan: planned?.studentsWithoutPlan ?? 0,
+  };
 }
 
 export function buildProjection(input: ProjectionInput): Projection {
-  const yearStart = input.yearMonths[0];
+  const basisMonths = basisOf(input);
+  const heads = [...new Set([...input.actuals.expense.keys(), ...input.budgets.keys(), ...(input.payrollTotal !== null ? ["SALARY"] : [])])];
+  const months = input.yearMonths.map((m) => monthOf(m, input, heads, basisMonths));
 
-  const candidateMonths: string[] = [];
-
-  for (const month of input.yearMonths) {
-    if (input.completeMonths.has(month)) {
-      candidateMonths.push(month);
-    }
+  const open = months.filter((m) => !m.complete);
+  const shown = open.find((m) => m.monthKey >= input.currentMonth) ?? open[open.length - 1];
+  let estimate: Projection["estimate"] = null;
+  if (shown) {
+    const lines = heads
+      .map((head) => estimateOf(head, shown.monthKey, input, basisMonths))
+      .filter((line) => line.amount > 0)
+      .sort((a, b) => b.amount - a.amount);
+    estimate = { monthKey: shown.monthKey, lines, total: round2(lines.reduce((sum, l) => sum + l.amount, 0)) };
   }
 
-  const expenseMonthsBeforeYear = new Set<string>();
-  for (const head of input.actuals.expense.keys()) {
-    for (const month of input.actuals.expense.get(head)!.keys()) {
-      if (month < yearStart && month < input.currentMonth && sumMonth(input.actuals.expense, month) > 0) {
-        expenseMonthsBeforeYear.add(month);
-      }
-    }
-  }
-  for (const month of expenseMonthsBeforeYear) {
-    candidateMonths.push(month);
-  }
-
-  candidateMonths.sort();
-  const basisMonths = candidateMonths.slice(-12);
-
-  const allExpenseHeads = new Set<string>();
-  for (const head of input.actuals.expense.keys()) allExpenseHeads.add(head);
-  for (const head of input.budgets.keys()) allExpenseHeads.add(head);
-  if (input.payrollTotal !== null) allExpenseHeads.add("SALARY");
-
-  let estimateMonth: string | null = null;
-  for (const month of input.yearMonths) {
-    if (!input.completeMonths.has(month) && month >= input.currentMonth) {
-      estimateMonth = month;
-      break;
-    }
-  }
-  if (!estimateMonth) {
-    for (let i = input.yearMonths.length - 1; i >= 0; i--) {
-      if (!input.completeMonths.has(input.yearMonths[i])) {
-        estimateMonth = input.yearMonths[i];
-        break;
-      }
-    }
-  }
-
-  const months: ProjectionMonth[] = [];
-  let totalIncome = 0;
-  let totalExpense = 0;
-  let completeDeficit = 0;
-  let openDeficit = 0;
-  let completeCount = 0;
-
-  const estimateLines: EstimateLine[] = [];
-  let estimateTotal = 0;
-
-  for (const monthKey of input.yearMonths) {
-    const complete = input.completeMonths.has(monthKey);
-
-    let expense = 0;
-    let expenseEntered = 0;
-    let salaryEntered = 0;
-
-    for (const head of allExpenseHeads) {
-      const actual = input.actuals.expense.get(head)?.get(monthKey) ?? 0;
-      const { amount: estimated } = estimateOf(head, monthKey, input, basisMonths);
-
-      if (complete) {
-        expense += actual;
-      } else {
-        expense += Math.max(estimated, actual);
-      }
-
-      expenseEntered += actual;
-      if (head === "SALARY") {
-        salaryEntered = actual;
-      }
-    }
-
-    const plannedMonth = input.planned.get(monthKey);
-    let fees = 0;
-    let feesReceived = 0;
-    let feesFromFund = 0;
-
-    if (plannedMonth) {
-      feesFromFund = plannedMonth.fund;
-      for (const head of MONTHLY_FEE_HEADS) {
-        const planned = plannedMonth.byHead[head] ?? 0;
-        const incomeHead = FEE_HEAD_TO_INCOME_HEAD[head];
-        const received = input.actuals.income.get(incomeHead)?.get(monthKey) ?? 0;
-
-        if (planned > 0) {
-          fees += planned;
-        } else {
-          if (complete) {
-            fees += received;
-          } else {
-            let sum = 0;
-            for (const m of basisMonths) {
-              sum += input.actuals.income.get(incomeHead)?.get(m) ?? 0;
-            }
-            const avg = basisMonths.length > 0 ? Math.round(sum / basisMonths.length) : 0;
-            fees += Math.max(received, avg);
-          }
-        }
-        feesReceived += received;
-      }
-    }
-
-    let otherIncome = 0;
-    for (const [head, byMonth] of input.actuals.income) {
-      if (head !== "SUBSIDY" && !Object.values(FEE_HEAD_TO_INCOME_HEAD).includes(head)) {
-        otherIncome += byMonth.get(monthKey) ?? 0;
-      }
-    }
-
-    const income = fees + otherIncome;
-    const deficit = expense - income;
-
-    months.push({
-      monthKey,
-      complete,
-      fees: round2(fees),
-      feesFromFund: round2(feesFromFund),
-      feesReceived: round2(feesReceived),
-      otherIncome: round2(otherIncome),
-      income: round2(income),
-      expense: round2(expense),
-      expenseEntered: round2(expenseEntered),
-      salaryEntered: round2(salaryEntered),
-      deficit: round2(deficit),
-      studentsWithoutPlan: plannedMonth?.studentsWithoutPlan ?? 0,
-    });
-
-    totalIncome += income;
-    totalExpense += expense;
-
-    if (complete) {
-      completeDeficit += deficit;
-      completeCount++;
-    } else {
-      openDeficit += deficit;
-    }
-
-    if (monthKey === estimateMonth) {
-      for (const head of allExpenseHeads) {
-        const { amount, source } = estimateOf(head, monthKey, input, basisMonths);
-        if (amount > 0) {
-          estimateLines.push({ head, amount, source });
-        }
-      }
-      estimateLines.sort((a, b) => b.amount - a.amount);
-      estimateTotal = estimateLines.reduce((sum, line) => sum + line.amount, 0);
-    }
-  }
-
+  const total = (rows: ProjectionMonth[], key: "income" | "expense" | "deficit") => round2(rows.reduce((sum, m) => sum + m[key], 0));
+  const done = months.filter((m) => m.complete);
   return {
     months,
     totals: {
-      income: round2(totalIncome),
-      expense: round2(totalExpense),
-      deficit: round2(totalExpense - totalIncome),
-      completeDeficit: round2(completeDeficit),
-      openDeficit: round2(openDeficit),
-      completeCount,
+      income: total(months, "income"),
+      expense: total(months, "expense"),
+      deficit: total(months, "deficit"),
+      completeDeficit: total(done, "deficit"),
+      openDeficit: total(open, "deficit"),
+      completeCount: done.length,
     },
-    estimate: estimateMonth ? { monthKey: estimateMonth, lines: estimateLines, total: round2(estimateTotal) } : null,
+    estimate,
     basisMonths,
   };
 }
