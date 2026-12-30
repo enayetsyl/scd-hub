@@ -1,40 +1,85 @@
 /**
- * Fee projection API tests (owner 28 Dec 2026).
- * Real in-memory MongoDB and graphql({ schema, source, contextValue: { auth } }).
+ * Fee projection API (owner 28 Dec 2026). Real in-memory MongoDB; invented names and IDs only.
+ * The resolver reads the real clock, so the school year is last calendar year: every month of it is over.
  */
 import mongoose, { Types } from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { graphql, type ExecutionResult } from "graphql";
 
-const mockEmit = jest.fn().mockResolvedValue({ created: true });
-jest.mock("../modules/notifications/services/NotificationService", () => ({ emit: (input: unknown) => mockEmit(input) }));
-
 import { builder } from "../schema";
 import "../modules/finance/resolvers/feeProjection";
-import { AcademicYear } from "../modules/foundation/models/AcademicYear";
+import "../modules/finance/resolvers/budget";
+import { MONTH_KEY_BAD, YEAR_NOT_FOUND } from "../modules/finance/feeProjectionText";
+import { monthsBetween } from "../modules/finance/budgetMath";
+import { setStudentFeePlan } from "../modules/finance/services/StudentFeePlanService";
+import { createFeeProvider, setFeeSupportAllocation } from "../modules/finance/services/FeeSupportService";
+import { recordPosting } from "../modules/finance/services/FinanceSnapshotService";
 import { FinanceMonthClose } from "../modules/finance/models/FinanceMonthClose";
-import { Audit } from "../modules/platform/models/Audit";
+import { AcademicYear } from "../modules/foundation/models/AcademicYear";
+import { Student } from "../modules/foundation/models/Student";
+import { Enrolment } from "../modules/foundation/models/Enrolment";
 import { dhakaDayKey } from "../lib/dhakaDay";
+
+type Who = { userId: string; role: string; grantedPermissions?: string[] } | null;
 
 let mongo: MongoMemoryServer;
 const principal = { userId: String(new Types.ObjectId()), role: "PRINCIPAL" };
 const office = { userId: String(new Types.ObjectId()), role: "OFFICE" };
 const teacher = { userId: String(new Types.ObjectId()), role: "TEACHER" };
 const guardian = { userId: String(new Types.ObjectId()), role: "GUARDIAN" };
-const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
-builder.mutationField("_feeProjectionNoop", (t) => t.boolean({ resolve: () => true }));
+const year = Number(dhakaDayKey(new Date()).slice(0, 4)) - 1;
+const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+const MONTHS = monthsBetween(d(`${year}-01-01`), d(`${year}-12-31`));
+const JAN = MONTHS[0];
+
 const schema = builder.toSchema();
-const gql = (source: string, who: { userId: string; role: string }, variableValues?: Record<string, unknown>): Promise<ExecutionResult> =>
-  graphql({ schema, source, variableValues, contextValue: { auth: who } }) as Promise<ExecutionResult>;
+const gql = async (source: string, who: Who, variableValues?: Record<string, unknown>) =>
+  (await graphql({ schema, source, variableValues, contextValue: { auth: who } })) as ExecutionResult<any>;
+
+const PROJECTION_QUERY = `
+  query($academicYearId: String!) {
+    financeFeeProjection(academicYearId: $academicYearId) {
+      academicYearId
+      currentMonth
+      basisMonths
+      months {
+        monthKey complete completedAt canComplete fees feesFromFund feesReceived otherIncome
+        income expense expenseEntered salaryEntered deficit studentsWithoutPlan
+      }
+      totals { income expense deficit completeDeficit openDeficit completeCount }
+      estimate { monthKey total lines { head amount source } }
+    }
+  }
+`;
+const SET_COMPLETE = `
+  mutation($monthKey: String!, $complete: Boolean!) {
+    setFinanceMonthComplete(monthKey: $monthKey, complete: $complete)
+  }
+`;
 
 let yearId = "";
+
+/** A child enrolled for the whole year. */
+async function addChild() {
+  const _id = new Types.ObjectId();
+  await Student.collection.insertOne({ _id, schoolId: `SYN-${_id}`, name: "Syn Child", active: true });
+  await Enrolment.create({
+    studentId: _id,
+    academicYearId: yearId,
+    classId: new Types.ObjectId(),
+    classLevel: 1,
+    sectionId: new Types.ObjectId(),
+    status: "ACTIVE",
+    startKey: `${JAN}-01`,
+  });
+  return String(_id);
+}
 
 beforeAll(async () => {
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());
   await FinanceMonthClose.init();
-  await Audit.init();
 });
 afterAll(async () => {
   await mongoose.disconnect();
@@ -42,210 +87,129 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await Promise.all(Object.values(mongoose.connection.collections).map((c) => c.deleteMany({})));
-  const year = await AcademicYear.create({ name: "2031", startDate: d("2031-01-01"), endDate: d("2031-12-31") });
-  yearId = String(year._id);
+  const row = await AcademicYear.create({ label: String(year), startDate: d(`${year}-01-01`), endDate: d(`${year}-12-31`) });
+  yearId = String(row._id);
 });
 
-describe("financeFeeProjection query", () => {
-  const PROJECTION_QUERY = `
-    query($academicYearId: String!) {
-      financeFeeProjection(academicYearId: $academicYearId) {
-        academicYearId
-        currentMonth
-        basisMonths
-        months {
-          monthKey
-          complete
-          completedAt
-          canComplete
-          fees
-          feesFromFund
-          feesReceived
-          otherIncome
-          income
-          expense
-          expenseEntered
-          salaryEntered
-          deficit
-          studentsWithoutPlan
-        }
-        totals {
-          income
-          expense
-          deficit
-          completeDeficit
-          openDeficit
-          completeCount
-        }
-        estimate {
-          monthKey
-          total
-          lines {
-            head
-            amount
-            source
-          }
-        }
-      }
-    }
-  `;
+describe("financeFeeProjection and setFinanceMonthComplete", () => {
+  it("gives the Principal the exact figures, before and after January is completed and opened again", async () => {
+    const child = await addChild();
+    await addChild(); // no plan
+    await setStudentFeePlan(
+      { studentId: child, heads: [{ head: "TUITION", amount: 1000, active: true }], effectiveDate: `${JAN}-01` },
+      principal,
+    );
+    const providerId = String((await createFeeProvider({ name: "Syn Fund" }))._id);
+    await setFeeSupportAllocation(
+      { studentId: child, providerId, coverage: [{ head: "TUITION", type: "AMOUNT", amount: 400 }], effectiveDate: d(`${JAN}-01`) },
+      principal,
+    );
+    const date = d(`${JAN}-15`);
+    await recordPosting({ date, kind: "EXPENSE", mode: "CASH", amount: 900, expenseHead: "RENT" }, office);
+    await recordPosting({ date, kind: "EXPENSE", mode: "CASH", amount: 700, expenseHead: "SALARY" }, office);
+    await recordPosting({ date, kind: "OTHER_INCOME", mode: "CASH", amount: 250, incomeHead: "SADAKA" }, office);
+    await recordPosting(
+      { date, kind: "FEE_COLLECTION", mode: "CASH", studentId: child, payer: "GUARDIAN", feeLines: [{ head: "TUITION", amount: 600 }] },
+      office,
+    );
+    const read = async () => {
+      const res = await gql(PROJECTION_QUERY, principal, { academicYearId: yearId });
+      expect(res.errors).toBeUndefined();
+      return res.data!.financeFeeProjection;
+    };
 
-  it("Principal reads the projection (small invented data, year 2031)", async () => {
-    const res = await gql(PROJECTION_QUERY, principal, { academicYearId: yearId });
-    expect(res.errors).toBeUndefined();
-    const data = res.data?.financeFeeProjection;
-    expect(data).toBeDefined();
-    expect(data.academicYearId).toBe(yearId);
-    expect(data.currentMonth).toBe("2031-01");
-    expect(Array.isArray(data.basisMonths)).toBe(true);
-    expect(Array.isArray(data.months)).toBe(true);
-    expect(data.months.length).toBe(12);
-    expect(data.totals).toBeDefined();
-    expect(typeof data.totals.income).toBe("number");
-    expect(typeof data.totals.expense).toBe("number");
-    expect(typeof data.totals.deficit).toBe("number");
-    expect(typeof data.totals.completeDeficit).toBe("number");
-    expect(typeof data.totals.openDeficit).toBe("number");
-    expect(typeof data.totals.completeCount).toBe("number");
-    // estimate may be null or present
-    if (data.estimate) {
-      expect(typeof data.estimate.monthKey).toBe("string");
-      expect(typeof data.estimate.total).toBe("number");
-      expect(Array.isArray(data.estimate.lines)).toBe(true);
-    }
-  });
+    const before = await read();
+    expect(before.months[0]).toMatchObject({ complete: false, completedAt: null, canComplete: true });
 
-  it("Principal marks a month complete; next read shows it complete; reopening works", async () => {
-    // First read
-    let res = await gql(PROJECTION_QUERY, principal, { academicYearId: yearId });
-    expect(res.errors).toBeUndefined();
-    const firstMonth = res.data?.financeFeeProjection.months[0];
-    expect(firstMonth.complete).toBe(false);
-    expect(firstMonth.completedAt).toBeNull();
+    const done = await gql(SET_COMPLETE, principal, { monthKey: JAN, complete: true });
+    expect(done.errors).toBeUndefined();
+    expect(done.data!.setFinanceMonthComplete).toBe(true);
 
-    // Mark January complete
-    const SET_COMPLETE = `
-      mutation($monthKey: String!, $complete: Boolean!) {
-        setFinanceMonthComplete(monthKey: $monthKey, complete: $complete)
-      }
-    `;
-    const m1 = await gql(SET_COMPLETE, principal, { monthKey: "2031-01", complete: true });
-    expect(m1.errors).toBeUndefined();
-    expect(m1.data?.setFinanceMonthComplete).toBe(true);
+    const after = await read();
+    expect(after.academicYearId).toBe(yearId);
+    expect(after.currentMonth).toBe(dhakaDayKey(new Date()).slice(0, 7));
+    expect(after.basisMonths).toEqual([JAN]);
+    expect(after.months.map((m: { monthKey: string }) => m.monthKey)).toEqual(MONTHS);
+    expect(after.months[0]).toEqual({
+      monthKey: JAN,
+      complete: true,
+      completedAt: expect.any(String),
+      canComplete: false,
+      fees: 1000,
+      feesFromFund: 400,
+      feesReceived: 600,
+      otherIncome: 250,
+      income: 1250,
+      expense: 1600,
+      expenseEntered: 1600,
+      salaryEntered: 700,
+      deficit: 350,
+      studentsWithoutPlan: 1,
+    });
+    // January 350, then eleven open months of 1600 expense against 1000 fees.
+    expect(after.totals).toEqual({
+      income: 12250,
+      expense: 19200,
+      deficit: 6950,
+      completeDeficit: 350,
+      openDeficit: 6600,
+      completeCount: 1,
+    });
+    expect(after.estimate).toEqual({
+      monthKey: MONTHS[11],
+      total: 1600,
+      lines: [
+        { head: "RENT", amount: 900, source: "AVERAGE" },
+        { head: "SALARY", amount: 700, source: "AVERAGE" },
+      ],
+    });
 
-    // Read again — should show complete
-    res = await gql(PROJECTION_QUERY, principal, { academicYearId: yearId });
-    expect(res.errors).toBeUndefined();
-    const afterComplete = res.data?.financeFeeProjection.months[0];
-    expect(afterComplete.complete).toBe(true);
-    expect(afterComplete.completedAt).not.toBeNull();
-
-    // Reopen it
-    const m2 = await gql(SET_COMPLETE, principal, { monthKey: "2031-01", complete: false });
-    expect(m2.errors).toBeUndefined();
-    expect(m2.data?.setFinanceMonthComplete).toBe(false);
-
-    // Read again — should show not complete
-    res = await gql(PROJECTION_QUERY, principal, { academicYearId: yearId });
-    expect(res.errors).toBeUndefined();
-    const afterReopen = res.data?.financeFeeProjection.months[0];
-    expect(afterReopen.complete).toBe(false);
-    expect(afterReopen.completedAt).toBeNull();
+    const open = await gql(SET_COMPLETE, principal, { monthKey: JAN, complete: false });
+    expect(open.errors).toBeUndefined();
+    expect(open.data!.setFinanceMonthComplete).toBe(false);
+    expect((await read()).months[0]).toMatchObject({ complete: false, completedAt: null });
   });
 });
 
 describe("permission refusals", () => {
-  const PROJECTION_QUERY = `
-    query($academicYearId: String!) {
-      financeFeeProjection(academicYearId: $academicYearId) {
-        academicYearId
-      }
-    }
-  `;
-  const SET_COMPLETE = `
-    mutation($monthKey: String!, $complete: Boolean!) {
-      setFinanceMonthComplete(monthKey: $monthKey, complete: $complete)
-    }
-  `;
-
-  it("OFFICE is refused on BOTH fields", async () => {
-    const q = await gql(PROJECTION_QUERY, office, { academicYearId: yearId });
-    expect(q.errors).toBeDefined();
-    const m = await gql(SET_COMPLETE, office, { monthKey: "2031-01", complete: true });
-    expect(m.errors).toBeDefined();
+  /** A month that could be completed, so only the permission stands in the way. */
+  beforeEach(async () => {
+    await recordPosting({ date: d(`${JAN}-15`), kind: "EXPENSE", mode: "CASH", amount: 100, expenseHead: "RENT" }, office);
   });
 
-  it("TEACHER is refused on BOTH fields", async () => {
-    const q = await gql(PROJECTION_QUERY, teacher, { academicYearId: yearId });
+  async function expectRefused(who: Who) {
+    const q = await gql(PROJECTION_QUERY, who, { academicYearId: yearId });
     expect(q.errors).toBeDefined();
-    const m = await gql(SET_COMPLETE, teacher, { monthKey: "2031-01", complete: true });
+    expect(q.data).toEqual({ financeFeeProjection: null }); // the field is nullable: no figure comes back
+    const m = await gql(SET_COMPLETE, who, { monthKey: JAN, complete: true });
     expect(m.errors).toBeDefined();
+    expect(m.data).toEqual({ setFinanceMonthComplete: null });
+    expect(await FinanceMonthClose.countDocuments()).toBe(0);
+  }
+
+  it.each([office, teacher, guardian])("refuses $role on both fields", expectRefused);
+
+  it.each([office, teacher, guardian])("refuses $role even with both actions granted (LOCKED)", async (who) => {
+    const granted = { ...who, grantedPermissions: ["fee_projection:view", "fee_projection:complete_month", "budget:view"] };
+    // The control: the same grant list does work for a permission that is not locked.
+    const control = await gql(`query($id: String!) { budgetLines(academicYearId: $id) { head } }`, granted, { id: yearId });
+    expect(control.errors).toBeUndefined();
+    await expectRefused(granted);
   });
 
-  it("GUARDIAN is refused on BOTH fields", async () => {
-    const q = await gql(PROJECTION_QUERY, guardian, { academicYearId: yearId });
-    expect(q.errors).toBeDefined();
-    const m = await gql(SET_COMPLETE, guardian, { monthKey: "2031-01", complete: true });
-    expect(m.errors).toBeDefined();
-  });
-
-  it("OFFICE with extra grant of these permissions is still refused (LOCKED)", async () => {
-    const officeWithGrant = { ...office, grants: ["fee_projection:view", "fee_projection:complete_month"] };
-    const q = await gql(PROJECTION_QUERY, officeWithGrant, { academicYearId: yearId });
-    expect(q.errors).toBeDefined();
-    const m = await gql(SET_COMPLETE, officeWithGrant, { monthKey: "2031-01", complete: true });
-    expect(m.errors).toBeDefined();
-  });
-
-  it("TEACHER with extra grant of these permissions is still refused (LOCKED)", async () => {
-    const teacherWithGrant = { ...teacher, grants: ["fee_projection:view", "fee_projection:complete_month"] };
-    const q = await gql(PROJECTION_QUERY, teacherWithGrant, { academicYearId: yearId });
-    expect(q.errors).toBeDefined();
-    const m = await gql(SET_COMPLETE, teacherWithGrant, { monthKey: "2031-01", complete: true });
-    expect(m.errors).toBeDefined();
-  });
-
-  it("GUARDIAN with extra grant of these permissions is still refused (LOCKED)", async () => {
-    const guardianWithGrant = { ...guardian, grants: ["fee_projection:view", "fee_projection:complete_month"] };
-    const q = await gql(PROJECTION_QUERY, guardianWithGrant, { academicYearId: yearId });
-    expect(q.errors).toBeDefined();
-    const m = await gql(SET_COMPLETE, guardianWithGrant, { monthKey: "2031-01", complete: true });
-    expect(m.errors).toBeDefined();
-  });
-
-  it("No login is refused", async () => {
-    const q = await gql(PROJECTION_QUERY, { userId: "", role: "" }, { academicYearId: yearId });
-    expect(q.errors).toBeDefined();
-    const m = await gql(SET_COMPLETE, { userId: "", role: "" }, { monthKey: "2031-01", complete: true });
-    expect(m.errors).toBeDefined();
+  it("refuses a request with no login", async () => {
+    await expectRefused(null);
   });
 });
 
 describe("readable errors", () => {
-  const SET_COMPLETE = `
-    mutation($monthKey: String!, $complete: Boolean!) {
-      setFinanceMonthComplete(monthKey: $monthKey, complete: $complete)
-    }
-  `;
-  const PROJECTION_QUERY = `
-    query($academicYearId: String!) {
-      financeFeeProjection(academicYearId: $academicYearId) {
-        academicYearId
-      }
-    }
-  `;
-
-  it("Wrong month key gives a readable error, not a crash", async () => {
+  it("says so for a wrong month key", async () => {
     const res = await gql(SET_COMPLETE, principal, { monthKey: "not-a-month", complete: true });
-    expect(res.errors).toBeDefined();
-    const msg = res.errors?.[0]?.message ?? "";
-    expect(msg).toContain("মাস বৈধ নয়");
+    expect(res.errors?.[0]?.message).toBe(MONTH_KEY_BAD);
   });
 
-  it("Wrong year id gives a readable error, not a crash", async () => {
+  it("says so for a wrong year id", async () => {
     const res = await gql(PROJECTION_QUERY, principal, { academicYearId: "not-a-valid-id" });
-    expect(res.errors).toBeDefined();
-    const msg = res.errors?.[0]?.message ?? "";
-    expect(msg).toContain("শিক্ষাবর্ষ পাওয়া যায়নি");
+    expect(res.errors?.[0]?.message).toBe(YEAR_NOT_FOUND);
   });
 });

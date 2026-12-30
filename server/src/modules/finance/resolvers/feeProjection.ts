@@ -15,12 +15,11 @@ import {
   type FeeProjectionResult,
 } from "../services/FeeProjectionService";
 import {
-  MONTHLY_FEE_HEADS,
   type ProjectionMonth,
   type EstimateLine,
   type Projection,
 } from "../feeProjectionMath";
-import { FinanceError, type FinanceActor } from "../services/FinanceLedgerService";
+import type { FinanceActor } from "../services/FinanceLedgerService";
 
 function actorOf(ctx: AppContext): FinanceActor {
   if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
@@ -39,13 +38,13 @@ EstimateLineRef.implement({
   }),
 });
 
-const EstimateRef = builder.objectRef<Projection["estimate"]>("FinanceProjectionEstimate");
+const EstimateRef = builder.objectRef<NonNullable<Projection["estimate"]>>("FinanceProjectionEstimate");
 EstimateRef.implement({
   description: "Estimated expenses for the next open month (or the last open month if none ahead).",
   fields: (t) => ({
     monthKey: t.exposeString("monthKey"),
     total: t.exposeFloat("total"),
-    lines: t.field({ type: [EstimateLineRef], resolve: (e) => e?.lines ?? [] }),
+    lines: t.field({ type: [EstimateLineRef], resolve: (e) => e.lines }),
   }),
 });
 
