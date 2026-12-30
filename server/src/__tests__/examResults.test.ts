@@ -147,6 +147,36 @@ describe("publish checklist", () => {
     expect(lib.checklistOf({ ...base, papers: papers(3, 3), sent: true, published: true }).canApprove).toBe(false);
     expect(lib.checklistOf({ ...base, papers: [] }).canSend).toBe(false);
   });
+  test("a paper re-opened after sending: approve is off until it is locked again", () => {
+    expect(lib.checklistOf({ ...base, papers: papers(3, 2), sent: true }).canApprove).toBe(false);
+  });
+  describe("corrections: the buttons follow the server's own rights", () => {
+    const { callerHasPermission } = require("@scd/shared");
+    const canOf = (role: string, grantedPermissions: string[] = []) => (p: string) =>
+      callerHasPermission({ role, additionalTemplates: [], grantedPermissions, revokedPermissions: [] }, p);
+    const at = (can: any, sent: boolean, published: boolean, papersLocked = 3) => lib.correctionsOf({ can, sent, published, papersLocked });
+    test("Principal: send back once sent, unpublish only when published, re-open only when not published", () => {
+      const p = canOf("PRINCIPAL");
+      expect(at(p, false, false)).toEqual({ sendBack: false, unpublish: false, reopen: "yes", any: true });
+      expect(at(p, true, false)).toEqual({ sendBack: true, unpublish: false, reopen: "yes", any: true });
+      expect(at(p, false, true)).toEqual({ sendBack: true, unpublish: true, reopen: "blocked", any: true });
+      expect(at(p, false, false, 0).any).toBe(false);
+    });
+    test("Office: re-open only; teacher and supervisor: nothing", () => {
+      expect(at(canOf("OFFICE"), true, true)).toEqual({ sendBack: false, unpublish: false, reopen: "blocked", any: true });
+      for (const c of [canOf("TEACHER"), canOf("TEACHER", ["exam_results:supervise"])]) expect(at(c, true, true).any).toBe(false);
+    });
+    test("wiring: a reason is required, every action asks first, buttons are off while one runs, the exam row is re-read", () => {
+      const fs = require("fs"), path = require("path");
+      const read = (f: string) => fs.readFileSync(path.resolve(__dirname, "../../../app/src/screens/exams", f), "utf8");
+      const ui = read("checking/ResultCorrections.tsx");
+      expect(ui.match(/disabled=\{busy \|\|[^}]*!reason\.trim\(\)\}/g)).toHaveLength(2);
+      expect(ui.match(/onPress=\{(?:on\w+|\(\) => toggle[^}]*)\} (?:loading=\{busy\} )?disabled=\{busy/g)).toHaveLength(5);
+      expect(ui.indexOf("await confirmAction(")).toBeLessThan(ui.indexOf("await action()"));
+      expect(ui.match(/=> (?:sendBack|unpublish|reopen)\(\{/g)).toHaveLength(3); // only inside run()
+      expect(read("ExamCheckingScreen.tsx")).toContain('onExamChanged={() => refetchExams({ requestPolicy: "network-only" })}');
+    });
+  });
   test("lockPapers runs one at a time and reports each paper, refusals included", async () => {
     const order: string[] = [];
     const out = await lib.lockPapers(["a", "b", "c"], async (id: string) => {

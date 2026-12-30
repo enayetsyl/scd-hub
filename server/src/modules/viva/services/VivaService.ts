@@ -30,6 +30,7 @@ import { oralRows, type OralSyllabusRow } from "../../exams/examDefaults";
 import { VivaPaper, type IVivaPaper, type IVivaItem, type IVivaSet } from "../models/VivaPaper";
 import { VivaMark, type IVivaMark } from "../models/VivaMark";
 import { WorksheetPicture } from "../../worksheets/models/WorksheetPicture";
+import { correctionRosters, paperStudents, type RosterPaper } from "../../exams/services/examClass";
 import { syncExamAttendance } from "../../exams/services/ExamAttendanceService";
 
 export class VivaError extends Error {}
@@ -306,8 +307,20 @@ export async function syncVivaPapers(actorId: string, now: Date = new Date()): P
 
 // ── Read helpers ──────────────────────────────────────────────────────────────
 
+/** An oral paper for the shared "who sat this exam" rule: it has its own day. */
+const rosterPaper = (p: IVivaPaper): RosterPaper => ({ _id: p._id, examId: p.examId, classId: p.classId, examDateKey: p.dateKey });
+
+interface Kid {
+  _id: Types.ObjectId;
+  name: string;
+  rollNumber?: string;
+}
+
 interface Ctx {
-  studentsByClass: Map<string, { _id: Types.ObjectId; name: string; rollNumber?: string }[]>;
+  /** The children of one paper: of its class, or of the exam when it is corrected after publishing / the year change. */
+  kidsOf: (p: IVivaPaper) => Kid[];
+  /** The paper's exam belongs to a past year. */
+  isPast: (p: IVivaPaper) => boolean;
   names: Map<string, string>;
   classes: Map<string, { level: number; nameBn: string }>;
   exams: Map<string, string>;
@@ -315,22 +328,31 @@ interface Ctx {
 
 async function loadCtx(papers: IVivaPaper[]): Promise<Ctx> {
   const classIds = [...new Set(papers.map((p) => String(p.classId)))].map((x) => new Types.ObjectId(x));
+  const corrected = await correctionRosters(papers.map(rosterPaper));
   const [students, classes, exams] = await Promise.all([
     Student.find({ classId: { $in: classIds }, active: true }, { name: 1, rollNumber: 1, classId: 1 }).lean(),
     Class.find({ _id: { $in: classIds } }, { level: 1, nameBn: 1 }).lean(),
     Exam.find({ _id: { $in: [...new Set(papers.map((p) => String(p.examId)))].map((x) => new Types.ObjectId(x)) } }, { name: 1 }).lean(),
   ]);
-  const studentsByClass = new Map<string, { _id: Types.ObjectId; name: string; rollNumber?: string }[]>();
+  const byRoll = (a: Kid, b: Kid): number => rollOf(a.rollNumber) - rollOf(b.rollNumber) || a.name.localeCompare(b.name);
+  const studentsByClass = new Map<string, Kid[]>();
   for (const s of students) {
     const k = String(s.classId);
     if (!studentsByClass.has(k)) studentsByClass.set(k, []);
     studentsByClass.get(k)!.push({ _id: s._id as Types.ObjectId, name: s.name, rollNumber: s.rollNumber });
   }
-  for (const list of studentsByClass.values()) list.sort((a, b) => rollOf(a.rollNumber) - rollOf(b.rollNumber) || a.name.localeCompare(b.name));
+  for (const list of studentsByClass.values()) list.sort(byRoll);
+  const correctedKids = new Map(
+    [...corrected].map(([id, r]) => [
+      id,
+      r.all.map(({ student: s }): Kid => ({ _id: s._id, name: s.name, rollNumber: s.rollNumber })).sort(byRoll),
+    ]),
+  );
   const userIds = [...new Set(papers.flatMap((p) => p.examiners.map((e) => String(e.userId))))].map((x) => new Types.ObjectId(x));
   const users = await User.find({ _id: { $in: userIds } }, { name: 1 }).lean();
   return {
-    studentsByClass,
+    kidsOf: (p) => correctedKids.get(String(p._id)) ?? studentsByClass.get(String(p.classId)) ?? [],
+    isPast: (p) => !!corrected.get(String(p._id))?.past,
     names: new Map(users.map((u) => [String(u._id), u.name])),
     classes: new Map(classes.map((c) => [String(c._id), { level: c.level as number, nameBn: c.nameBn }])),
     exams: new Map(exams.map((e) => [String(e._id), e.name])),
@@ -395,7 +417,7 @@ async function syllabusMarksOf(p: IVivaPaper): Promise<number | null> {
 }
 
 function shapePaper(p: IVivaPaper, c: Ctx, marks: Map<string, IVivaMark> | undefined, syllabusMarks: number | null): VivaPaperShape {
-  const kids = c.studentsByClass.get(String(p.classId)) ?? [];
+  const kids = c.kidsOf(p);
   const ids = kids.map((k) => String(k._id));
   const exam = examinerMap(p, ids);
   const progress: VivaProgressShape = { children: ids.length, done: 0, absent: 0, started: 0 };
@@ -485,7 +507,8 @@ export async function myVivaPapers(ctx: AppContext): Promise<VivaPaperShape[]> {
   if (!papers.length) return [];
   const c = await loadCtx(papers);
   const mine = papers.filter((p) => {
-    const ids = (c.studentsByClass.get(String(p.classId)) ?? []).map((k) => String(k._id));
+    if (p.lockedAt && c.isPast(p)) return false; // a finished paper of a past year leaves the list for good
+    const ids = c.kidsOf(p).map((k) => String(k._id));
     return [...examinerMap(p, ids).values()].includes(me);
   });
   const marks = await marksOf(mine.map((p) => p._id));
@@ -499,7 +522,7 @@ export async function vivaSheet(ctx: AppContext, paperId: string): Promise<VivaS
   const marks = (await marksOf([p._id])).get(String(p._id));
   const all = seesAll(ctx);
   const me = ctx.auth!.userId;
-  const kids = c.studentsByClass.get(String(p.classId)) ?? [];
+  const kids = c.kidsOf(p);
   const exam = examinerMap(p, kids.map((k) => String(k._id)));
   const visible = all ? kids : kids.filter((k) => exam.get(String(k._id)) === me);
   if (!all && (!has(ctx, "viva:examine") || !visible.length)) throw new VivaError("এই মৌখিক পরীক্ষায় আপনার ভাগে কোনো শিশু নেই।");
@@ -715,7 +738,7 @@ export async function saveVivaExaminers(ctx: AppContext, paperId: string, input:
   if (new Set(userIds).size !== userIds.length) throw new VivaError("একই পরীক্ষক দুবার দেওয়া হয়েছে।");
   const users = await User.find({ _id: { $in: userIds.map(oid) }, active: true }, { _id: 1 }).lean();
   if (users.length !== userIds.length) throw new VivaError("একজন পরীক্ষককে পাওয়া যায়নি।");
-  const kids = new Set((await Student.find({ classId: p.classId, active: true }, { _id: 1 }).lean()).map((s) => String(s._id)));
+  const kids = new Set((await paperStudents(rosterPaper(p), "all")).map((s) => String(s._id)));
   const seen = new Set<string>();
   for (const e of input) {
     for (const s of e.studentIds) {
@@ -742,10 +765,10 @@ export async function saveVivaExaminers(ctx: AppContext, paperId: string, input:
 async function editableRow(ctx: AppContext, paperId: string, studentId: string): Promise<{ p: IVivaPaper; row: IVivaMark }> {
   const p = await mustPaper(paperId);
   if (p.lockedAt) throw new VivaError("নম্বর লক করা হয়েছে।");
-  const kid = await Student.findOne({ _id: oid(studentId), classId: p.classId, active: true }, { _id: 1 }).lean();
-  if (!kid) throw new VivaError("শিশুটি এই শ্রেণির নয়।");
+  studentId = String(oid(studentId));
+  const ids = (await paperStudents(rosterPaper(p), "all")).map((s) => String(s._id));
+  if (!ids.includes(studentId)) throw new VivaError("শিশুটি এই শ্রেণির নয়।");
   if (!has(ctx, "viva:edit_all")) {
-    const ids = (await Student.find({ classId: p.classId, active: true }, { _id: 1 }).lean()).map((s) => String(s._id));
     if (!has(ctx, "viva:examine") || examinerMap(p, ids).get(studentId) !== ctx.auth!.userId) {
       throw new VivaError("এই শিশুর মৌখিক নম্বর দেওয়ার দায়িত্ব আপনার নয়।");
     }

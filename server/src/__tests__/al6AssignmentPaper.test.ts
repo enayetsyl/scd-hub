@@ -44,6 +44,7 @@ import { MasteryAction } from "../modules/mastery/models/MasteryAction";
 import { MasteryEnablement } from "../modules/mastery/models/MasteryEnablement";
 import { MasteryEvidence } from "../modules/mastery/models/MasteryEvidence";
 import { MasteryPaper } from "../modules/mastery/models/MasteryPaper";
+import { MasteryResult } from "../modules/mastery/models/MasteryResult";
 import { importCatalogue, getPolicy, savePolicy, setEnablement, settleLoopRecompute } from "../modules/mastery/services/MasteryCatalogueService";
 import { classTestSheetLink, confirmPaper, createPaper, saveResults } from "../modules/mastery/services/MasteryWorkService";
 import { buildAssignment, assignmentFor, sendAssignment } from "../modules/mastery/services/MasteryAssignmentService";
@@ -714,6 +715,117 @@ describe("switch ON: a delivered item gets its AS paper (Part A only)", () => {
     spy.mockRestore();
     const rows = await QuestionUse.find({ sourceId: paper._id, kind: "AS", withdrawnAt: null }).lean();
     expect(rows.map((r) => r.qid).sort()).toEqual([MQ(15), MQ(16)]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("set-made AS paper keeps basket order", () => {
+  const STIM_ID = "STIM-MATH-C3-U07-P01";
+  const PART = (n: number) => `QP-MATH-C3-U07-Q97${String(n).padStart(3, "0")}`;
+  /** Basket order: question, passage part 2, passage part 1, question. */
+  const BASKET = [MQ(17), PART(2), PART(1), MQ(18)];
+
+  beforeAll(async () => {
+    await setLoop(true, { minutesPerMark: 1.8 });
+    const base = { docType: "question", subject: "MATH", classLevel: 3, address: { anchorWord: "অধ্যায়", number: 7 }, curationTag: "KEEP_AS_IS", current: true, importedBy: new Types.ObjectId(), reviewStatus: "gold" };
+    await ContentArtifact.create([{ ...base, docType: "stimulus", envelopeJson: { payload: { stimulus_id: STIM_ID, title: "passage", content: "a short passage" } } }]);
+    for (const [qid, text, stimulus_ref] of [[PART(1), "passage part 1", STIM_ID], [PART(2), "passage part 2", STIM_ID], [MQ(17), "question A"], [MQ(18), "question B"]]) {
+      const [a] = await ContentArtifact.create([{ ...base, envelopeJson: { tags: { topic_tag: A }, payload: { qid, topic_tag: A, marks: 2, question_text: text, ...(stimulus_ref ? { stimulus_ref } : {}) } } }]);
+      gold.set(qid!, String(a._id));
+    }
+  });
+
+  /** A delivered item of a BASKET set, with its paper made. */
+  async function delivered(due: string, qids = BASKET) {
+    const setId = await basketSet("MATH", qids);
+    const item = await trackerItem("MATH", due, { setId: new Types.ObjectId(setId) });
+    const { onAssignmentItemDelivered } = await import("../modules/mastery/services/AssignmentPaperService");
+    await onAssignmentItemDelivered(item, TEACHER_ID);
+    return { item, setId };
+  }
+  const paperOf = async (itemId: unknown) => (await MasteryPaper.findOne({ "links.asItemId": itemId }))!;
+  const resync = async (itemId: unknown) => {
+    const { resyncAssignmentPaper } = await import("../modules/mastery/services/AssignmentPaperService");
+    return resyncAssignmentPaper(String(itemId), TEACHER_ID);
+  };
+  const shape = (p: { items: { qid?: string; itemNo: number; partLabel?: string; stimulusRef?: string }[] }) =>
+    p.items.map((i) => [i.qid, i.itemNo, i.partLabel ?? null, i.stimulusRef ?? null]);
+  const PLAIN = BASKET.map((qid, i) => [qid, i + 1, null, null]);
+  /** The paper as it was made before the fix: parts in qid order, lettered ক/খ. */
+  const OLD = [[MQ(17), 1, null, null], [PART(1), 2, "ক", STIM_ID], [PART(2), 3, "খ", STIM_ID], [MQ(18), 4, null, null]];
+
+  /** Rewrite the stored items to `rows` ([qid, itemNo, partLabel, stimulusRef]). */
+  async function rewrite(itemId: unknown, rows: unknown[][], over: Record<string, unknown> = {}) {
+    const paper = await paperOf(itemId);
+    const byQid = new Map(paper.toObject().items.map((x) => [x.qid, x]));
+    paper.set({
+      ...over,
+      items: rows.map(([qid, itemNo, partLabel, stimulusRef]) => ({ ...byQid.get(qid as string)!, itemNo, partLabel: partLabel ?? undefined, stimulusRef: stimulusRef ?? undefined })),
+    });
+    await paper.save();
+  }
+
+  it("basket order is kept: itemNo 1..4, no partLabel, no stimulusRef, and the app grid prints 1, 2, 3, 4", async () => {
+    const { printedLabels } = require("../../../app/src/lib/homeworkGrid") as {
+      printedLabels: (items: readonly { stimulusRef?: string | null }[], num: (n: number | string) => string) => string[];
+    };
+    const { item } = await delivered("2027-06-20");
+    const paper = await paperOf(item._id);
+    expect(shape(paper)).toEqual(PLAIN);
+    expect(printedLabels(paper.items, String)).toEqual(["1", "2", "3", "4"]);
+  });
+
+  it("resync rebuilds an open old-style paper (regrouped, lettered) in basket order", async () => {
+    const { item } = await delivered("2027-06-27");
+    await rewrite(item._id, OLD);
+    await resync(item._id);
+    expect(shape(await paperOf(item._id))).toEqual(PLAIN);
+  });
+
+  it("resync removes left-over labels when the order is already right", async () => {
+    const { item } = await delivered("2027-07-04");
+    await rewrite(item._id, [[MQ(17), 1], [PART(2), 2, "ক", STIM_ID], [PART(1), 3, "খ", STIM_ID], [MQ(18), 4]]);
+    await resync(item._id);
+    expect(shape(await paperOf(item._id))).toEqual(PLAIN);
+  });
+
+  it("a locked old-style paper with the SAME questions is left exactly as it is, even if marks-only differs", async () => {
+    const { item } = await delivered("2027-07-11");
+    await rewrite(item._id, OLD, { lockedAt: new Date(), marksOnly: true });
+    expect((await resync(item._id)).changed).toBe(false);
+    const paper = await paperOf(item._id);
+    expect(shape(paper)).toEqual(OLD);
+    expect(paper.marksOnly).toBe(true);
+  });
+
+  it("a locked paper with a DIFFERENT question refuses", async () => {
+    const { item, setId } = await delivered("2027-07-18", [MQ(17), PART(1)]);
+    await MasteryPaper.updateOne({ "links.asItemId": item._id }, { $set: { lockedAt: new Date() } });
+    await AssessmentSet.updateOne({ _id: setId }, { $push: { basketItems: { artifactId: new Types.ObjectId(gold.get(MQ(18))!), qid: MQ(18), marks: 2 } } });
+    await expect(resync(item._id)).rejects.toThrow(PAPER_LOCKED_MESSAGE);
+  });
+
+  it("an unlocked paper with results and a different question refuses with the marks-entry message", async () => {
+    const { item, setId } = await delivered("2027-07-25", [MQ(17), PART(1)]);
+    await MasteryResult.collection.insertOne({ paperId: (await paperOf(item._id))._id });
+    await AssessmentSet.updateOne({ _id: setId }, { $push: { basketItems: { artifactId: new Types.ObjectId(gold.get(MQ(18))!), qid: MQ(18), marks: 2 } } });
+    await expect(resync(item._id)).rejects.toThrow("নম্বর তোলা শুরু হয়েছে — প্রশ্ন বদলানো যায় না।");
+  });
+
+  it("a tailored assignment's paper keeps its ক/খ labels, also after a resync of its item", async () => {
+    const due = "2027-08-01";
+    const item = await trackerItem("MATH", due);
+    const asg = await draftAssignment("MATH", due, 2, 4, { bankA: true });
+    const part = (n: number) => ({
+      origin: "BANK", artifactId: new Types.ObjectId(gold.get(PART(n))!), qid: PART(n), loCode: A, chapterNumber: 7,
+      questionTypeCode: "QT-SHORT", marks: 2, band: "SECTION", stimulusRef: STIM_ID,
+    });
+    await MasteryAssignment.updateOne({ _id: asg._id }, { $set: { asItemId: item._id, partA: [part(1), part(2)] } });
+    await send(asg._id);
+    const labels = async () => (await paperOf(item._id)).items.filter((i) => i.stimulusRef === STIM_ID).map((i) => i.partLabel);
+    expect(await labels()).toEqual(["ক", "খ"]);
+    await resync(item._id);
+    expect(await labels()).toEqual(["ক", "খ"]);
   });
 });
 
