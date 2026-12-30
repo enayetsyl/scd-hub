@@ -1987,8 +1987,7 @@ export interface BasketItemT {
   marks: number;
   /** Full question payload JSON — present on the single-set detail query only. */
   payloadJson?: string | null;
-  /** Single-set detail query only: items come in print order, with the printed number ("3", "2(ক)") and passage. */
-  printNo?: string | null;
+  /** The passage — single-set detail query only. */
   stimulusRef?: string | null;
   passageTitle?: string | null;
   passageText?: string | null;
@@ -2209,7 +2208,7 @@ export const ASSESSMENT_SET_QUERY = gql<{ assessmentSet: AssessmentSetT | null }
       classId
       subjectId
       status
-      basketItems { artifactId qid marks payloadJson printNo stimulusRef passageTitle passageText passageProblem }
+      basketItems { artifactId qid marks payloadJson stimulusRef passageTitle passageText passageProblem }
       totalMarks
       durationMinutes
       examMinutes

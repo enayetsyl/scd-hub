@@ -10,8 +10,8 @@
  * (options for MCQ, tf_answer for T/F, blanks, pairs, answer_key/rubric
  *  rendered as meta lines for the teacher's answer sheet).
  *
- * A passage question prints under its passage (title + text, once, above the first question that uses it); a passage
- * that cannot be found is said on the paper, like a question that no longer exists (SetPassages.ts).
+ * The questions print 1, 2, 3 … in the stored order, always. A passage (title + text) prints once, above the first
+ * question that uses it; a later question that stands apart gets a line back to it. A passage that cannot be found is said on the paper, like a question that no longer exists (SetPassages.ts).
  *
  * Requires set:read permission (JWT in Authorization header or query param).
  */
@@ -21,10 +21,10 @@ import type { Router, Request, Response } from "express";
 import { Router as createRouter } from "express";
 import { mixedText, mixedTextInBox, renderPdfTable, stripUnsupportedGlyphs, transliterateForPdf } from "../../../routes/pdfRenderer";
 import { AssessmentSet } from "../models/AssessmentSet";
-import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { buildContext, type AppContext } from "../../../context";
 import { PrintRequest } from "../../printing/models/PrintRequest";
 import { callerHasPermission, matchingLayout, splitPassageText, type MatchingPair } from "@scd/shared";
+import { isEnglishSubject } from "../../exams/examPaperQuestions";
 import { setLines, type SetLine } from "../services/SetPassages";
 import type { IAssessmentSet, BasketItem } from "../models/AssessmentSet";
 import type { FlattenMaps, Types } from "mongoose";
@@ -70,14 +70,7 @@ setPdfRouter.get("/:id", async (req: Request, res: Response) => {
 
   const items = (set.basketItems ?? []) as unknown as BasketItem[];
 
-  // Fetch all question artifacts, then the lines as printed (passage questions together, one passage lookup)
-  const artifactIds = items.map((item) => item.artifactId);
-  const payloadById = new Map<string, Record<string, unknown>>();
-  const artifacts = await ContentArtifact.find({ _id: { $in: artifactIds } }).lean();
-  for (const a of artifacts) {
-    payloadById.set(a._id.toString(), ((a.envelopeJson as Record<string, unknown>).payload ?? {}) as Record<string, unknown>);
-  }
-  const lines = await setLines(items, payloadById);
+  const lines = await setLines(items);
 
   // Answer-key vs student-copy toggles (J3.4, default OFF = student copy). The client
   // sends answers=1 / marks=1 from the Set-detail switches; absent params → student paper.
@@ -85,7 +78,7 @@ setPdfRouter.get("/:id", async (req: Request, res: Response) => {
   const opts: RenderOptions = {
     showAnswers: truthy(req.query.answers),
     showMarks: truthy(req.query.marks),
-    whenLine: await asWhenLine(set, lines.map((l) => ({ no: l.no, marks: l.item.marks }))),
+    whenLine: await asWhenLine(set, items),
   };
 
   // Isolate the render: a renderer/font failure returns 500 instead of rejecting
@@ -120,7 +113,7 @@ interface RenderOptions {
  * AL-6b (§4.4): the untailored weekly-assignment sheet printed from its set says when to do it, like the tailored one.
  * Only with the 2027 release switch on and only when the item that uses this set holds a split.
  */
-export async function asWhenLine(set: Pick<LeanSet, "_id" | "setType">, items: { marks: number; no?: number }[]): Promise<string | null> {
+export async function asWhenLine(set: Pick<LeanSet, "_id" | "setType">, items: Pick<BasketItem, "marks">[]): Promise<string | null> {
   if (set.setType !== "AS") return null;
   const { isLoop2027On } = await import("../services/QuestionUseService");
   if (!(await isLoop2027On())) return null;
@@ -128,7 +121,7 @@ export async function asWhenLine(set: Pick<LeanSet, "_id" | "setType">, items: {
   const it = await AssignmentItem.findOne({ setId: set._id, doOnDay: { $exists: true, $ne: null } }).sort({ dueDate: -1 }).select("doOnDay minutesByDay").lean();
   if (!it?.doOnDay) return null;
   const { budgetPolicy, childDayLabel } = await import("../../mastery/assignmentBudget");
-  const label = childDayLabel("bn", it.doOnDay, items.map((x, i) => ({ no: x.no ?? i + 1, marks: x.marks })), it.minutesByDay?.FRI ?? 0, (await budgetPolicy()).minutesPerMark);
+  const label = childDayLabel("bn", it.doOnDay, items.map((x, i) => ({ no: i + 1, marks: x.marks })), it.minutesByDay?.FRI ?? 0, (await budgetPolicy()).minutesPerMark);
   return label ? `কবে করবে: ${label}` : null;
 }
 
@@ -190,20 +183,20 @@ export async function renderSetToPdf(
     const heightOf = measurer(doc);
     for (const line of lines) {
       const draw = (d: PDFKit.PDFDocument) => {
-        if (line.startsPassage) renderPassage(d, line);
+        if (line.place) renderPassage(d, line);
         if (line.payload) {
-          renderQuestion(d, line.printNo, line.item.marks, line.payload, opts);
+          renderQuestion(d, line.no, line.item.marks, line.payload, opts);
           return;
         }
         // Q3.6 (D-#508): the question this set cites no longer exists. Render a VISIBLE gap
         // rather than skipping silently — a silent `continue` renumbers every later question
         // and hands out a paper that looks complete but isn't.
         d.fontSize(11);
-        mixedText(d, `${line.printNo}. [প্রশ্নটি আর নেই]`, { lineGap: 2 });
+        mixedText(d, `${line.no}. [প্রশ্নটি আর নেই]`, { lineGap: 2 });
         d.moveDown(0.6);
       };
-      // A passage stays on one page with its first question whenever the two fit on a page.
-      if (line.startsPassage) {
+      // A passage (or the line back to it) stays on one page with its question whenever the two fit on a page.
+      if (line.place) {
         const h = heightOf(draw);
         const bottom = doc.page.height - doc.page.margins.bottom;
         if (doc.y + h > bottom && h <= bottom - doc.page.margins.top) doc.addPage();
@@ -237,11 +230,20 @@ function measurer(doc: PDFKit.PDFDocument): (draw: (d: PDFKit.PDFDocument) => vo
 
 const PASSAGE_PROBLEM_BN = {
   MISSING: "[এই প্রশ্নের অনুচ্ছেদটি পাওয়া যায়নি]",
-  PICTURES: "[এই অংশের ছবি এখানে ছাপা হয়নি]",
+  PICTURES: "[এই অনুচ্ছেদে ছবি আছে, যা অ্যাপ ছাপতে পারে না]",
 } as const;
 
-/** The passage of a question: its title and text between two thin rules, line breaks and tables kept. */
+/**
+ * The passage of a question: its title and text between two thin rules, line breaks and tables kept. A question that
+ * stands apart from the first one gets a line back to it instead — or the warning again, when no text was printed there.
+ */
 function renderPassage(doc: PDFKit.PDFDocument, line: SetLine<unknown>): void {
+  const seeNo = line.place?.seeNo;
+  if (seeNo && line.passageText) {
+    doc.fontSize(10);
+    mixedText(doc, isEnglishSubject(line.subject) ? `See the passage above question ${seeNo}` : `উপরের অনুচ্ছেদ দেখো (প্রশ্ন ${seeNo})`, { lineGap: 2 });
+    return;
+  }
   const clean = (t: string) => transliterateForPdf(stripUnsupportedGlyphs(t.replace(/\t/g, "    ")));
   const left = doc.page.margins.left;
   const rule = () => {
@@ -250,7 +252,7 @@ function renderPassage(doc: PDFKit.PDFDocument, line: SetLine<unknown>): void {
   };
   rule();
   doc.moveDown(0.3);
-  if (line.passageText && line.passageTitle) {
+  if (line.passageProblem !== "MISSING" && line.passageTitle) {
     doc.fontSize(12);
     mixedText(doc, clean(line.passageTitle), { align: "center" });
     doc.moveDown(0.2);
@@ -278,7 +280,7 @@ function renderPassage(doc: PDFKit.PDFDocument, line: SetLine<unknown>): void {
 
 export function renderQuestion(
   doc: PDFKit.PDFDocument,
-  num: number | string,
+  num: number,
   marks: number,
   payload: Record<string, unknown>,
   opts: RenderOptions,

@@ -18,6 +18,8 @@ import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { heldRefusal } from "../../mastery/examHold";
 import { CorpusEvent } from "../../corpus/models/CorpusEvent";
 import { assertCtAddable, classTokenOfLevel } from "./QuestionUseService";
+import { groupByPassage, placeInPassage } from "./SetPassages";
+import { stimulusRefOf } from "../../mastery/parts";
 import { TrackerRecord } from "../../trackers/models/TrackerRecord";
 import type { SetType } from "@scd/shared";
 
@@ -162,7 +164,8 @@ export async function addQuestionToSet(
     (item) => item.artifactId.toString() === artifactId,
   );
   if (!alreadyAdded) {
-    set.basketItems.push({
+    // Beside the questions of its passage, if the draft has some; nothing already in the set changes its order.
+    set.basketItems.splice(await placeInPassage(set.basketItems, payload), 0, {
       artifactId: artifact._id as Types.ObjectId,
       qid,
       marks,
@@ -194,7 +197,8 @@ export interface CreateSetWithQuestionsInput {
   classId: string;
   subjectId?: string;
   name?: string;
-  /** Ordered — the resulting basketItems preserve this order (dedup keeps first occurrence). */
+  /** Ordered — basketItems keep this order (dedup keeps first occurrence), but the questions of one passage are
+   *  stored together where the first of them is. */
   artifactIds: string[];
   /** HW / AS only — ISO date string */
   dueDate?: string;
@@ -226,7 +230,8 @@ export async function createSetWithQuestions(
       await assertNotSiblingOfHeld(artifact);
     }
   }
-  const items = ids.map((artifactId) => {
+  const refOf = (id: string) => stimulusRefOf((byId.get(id)?.envelopeJson as { payload?: Record<string, unknown> } | undefined)?.payload);
+  const items = groupByPassage(ids, refOf).map((artifactId) => {
     const artifact = byId.get(artifactId);
     if (!artifact) throw new Error("Question artifact not found");
     if (artifact.docType !== "question") throw new Error("Artifact is not a question");

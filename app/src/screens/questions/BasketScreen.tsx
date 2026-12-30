@@ -10,7 +10,7 @@ import { View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useNavigation, type NavigationProp } from "@react-navigation/native";
 import { useMutation } from "urql";
-import { SET_TYPES } from "@scd/shared";
+import { SET_TYPES, passagePlace } from "@scd/shared";
 import { CREATE_SET, ADD_QUESTION_TO_SET } from "../../graphql/operations";
 import type { QuestionsStackParamList, TabParamList } from "../../navigation/types";
 import {
@@ -31,7 +31,6 @@ import {
 import { STR, setTypeLabel, bnNum, classLevelLabel } from "../../lib/labels";
 import { getActiveLang } from "../../lib/labels";
 import { PassageBlock } from "../../components/PassageBlock";
-import { startsPassage } from "../../lib/passageGroups";
 import { friendlyError } from "../../lib/errors";
 import { useBasket } from "../../state/BasketContext";
 import { useSectionContext } from "../../state/SectionContext";
@@ -104,9 +103,7 @@ export default function BasketScreen({ navigation }: Props): React.ReactElement 
         <>
           {basket.items.map((item, idx) => (
             <React.Fragment key={item.artifactId}>
-              {startsPassage(basket.items, idx) ? (
-                <PassageBlock title={item.passageTitle} text={item.passageText} problem={item.passageProblem} />
-              ) : null}
+              <PassageBlock title={item.passageTitle} text={item.passageText} problem={item.passageProblem} place={passagePlace(basket.items, idx)} />
               <Card>
                 <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space(2) }}>
                   <Body style={{ flex: 1 }}>{item.label}</Body>

@@ -14,11 +14,10 @@ import React, { useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useMutation } from "urql";
-import { SET_TYPES } from "@scd/shared";
+import { SET_TYPES, passagePlace } from "@scd/shared";
 import { CREATE_SET_WITH_QUESTIONS } from "../../graphql/operations";
 import { OutcomeSegment } from "../../components/OutcomeSegment";
 import { PassageBlock } from "../../components/PassageBlock";
-import { startsPassage } from "../../lib/passageGroups";
 import { DateField } from "../../components/DateField";
 import { Button, Field, H2, Muted, Notice } from "../../components/ui";
 import {
@@ -157,9 +156,7 @@ export function CreateSetSheet({
           <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
             {basket.items.map((item, idx) => (
               <React.Fragment key={item.artifactId}>
-                {startsPassage(basket.items, idx) ? (
-                  <PassageBlock title={item.passageTitle} text={item.passageText} problem={item.passageProblem} />
-                ) : null}
+                <PassageBlock title={item.passageTitle} text={item.passageText} problem={item.passageProblem} place={passagePlace(basket.items, idx)} />
                 <View style={styles.itemRow}>
                   <View style={styles.itemBody}>
                     <Text style={styles.itemHead} numberOfLines={1}>

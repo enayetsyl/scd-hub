@@ -1,8 +1,10 @@
 /**
  * Question sets show and print the passage of passage questions (stimulus_ref → stimulus artifact).
  *
- *   PDF     GET /pdf/set/:id — the passage once, above its first question; its questions together; the teacher's
- *           order otherwise; numbers and marks right on both copies; a missing / empty passage is said, never silent
+ *   PDF     GET /pdf/set/:id — the passage once, above its first question; numbers 1, 2, 3 in the STORED order on
+ *           both copies (a paper printed before still matches); a later question that stands apart gets a line back
+ *           to the passage; a missing / empty / picture passage is said, never silent
+ *   build   createSetWithQuestions / addQuestionToSet store a passage's questions together
  *   screen  the assessmentSet query — same order and numbers as the paper, the passage text, the problem code
  *   bank    question / questions — the passage of a question, ONE lookup per page and only when asked for
  *
@@ -29,6 +31,7 @@ jest.mock("../context", () => ({ ...jest.requireActual("../context"), buildConte
 
 import { AssessmentSet } from "../modules/assessment/models/AssessmentSet";
 import { ContentArtifact } from "../modules/content/models/ContentArtifact";
+import { addQuestionToSet, createSet, createSetWithQuestions } from "../modules/assessment/services/AssessmentService";
 import { setPdfRouter } from "../modules/assessment/routes/setPdf";
 import { builder } from "../schema";
 import "../modules/assessment/resolvers/assessment";
@@ -45,8 +48,8 @@ const artifact = (docType: "question" | "stimulus", payload: Record<string, unkn
   _id: new Types.ObjectId(), docType, subject: "ENG", classLevel: 2, current: true, reviewStatus: "gold", curationTag: "clean",
   importedAt: new Date(), envelopeJson: { tags: {}, payload }, ...over,
 });
-const q = (qid: string, text: string, ref: string | null, over: Record<string, unknown> = {}) =>
-  artifact("question", { qid, question_text: text, question_type: "short_answer", marks: 2, answer_key: { accepted: [`ans-${qid}`] }, ...(ref ? { stimulus_ref: ref } : {}), ...over });
+const q = (qid: string, text: string, ref: string | null, over: Record<string, unknown> = {}, subject = "ENG") =>
+  artifact("question", { qid, question_text: text, question_type: "short_answer", marks: 2, answer_key: { accepted: [`ans-${qid}`] }, ...(ref ? { stimulus_ref: ref } : {}), ...over }, { subject });
 
 const CROW = "The crow has a nest.\nThere are three eggs in the nest.";
 // Basket order: N1, P2 (nest), N2, P1 (nest), B1 (Bangla), M1 (missing), E1 (empty).
@@ -54,7 +57,7 @@ const N1 = q("Q-01", "Write your name.", null);
 const P2 = q("Q-03", "How many eggs are in the nest?", "STIM-ENG-C2-U2-01");
 const N2 = q("Q-04", "Name two birds.", null, { marks: 5 });
 const P1 = q("Q-02", "Who has a nest?", "STIM-ENG-C2-U2-01");
-const B1 = q("Q-05", "নদীটি কোথায়?", "STIM-BAN-C2-U1-01");
+const B1 = q("Q-05", "নদীটি কোথায়?", "STIM-BAN-C2-U1-01", {}, "BAN");
 const M1 = q("Q-06", "What did the fox say?", "STIM-ENG-C2-U9-99");
 const E1 = q("Q-07", "What did the hen say?", "STIM-ENG-C2-U9-98");
 
@@ -96,29 +99,51 @@ afterAll(async () => {
 });
 
 describe("the set PDF", () => {
-  test("the passage prints once, above its first question; its questions stand together; other questions keep their order", async () => {
+  test("an old set with a passage's questions apart: the stored order stays, the passage prints once, the later question points back", async () => {
     const lines = await printed(setId);
     expect(lines.filter((l) => l.includes("The Crow's Nest"))).toHaveLength(1);
     expect(lines.filter((l) => l.includes("There are three eggs in the nest."))).toHaveLength(1);
-    const order = ["Write your name.", "The Crow's Nest", "The crow has a nest.", "How many eggs", "Who has a nest?", "Name two birds.", "আমাদের নদী", "নদীটি গ্রামের পাশে।", "নদীটি কোথায়?"].map((t) => at(lines, t));
+    const order = ["Write your name.", "The Crow's Nest", "The crow has a nest.", "How many eggs", "Name two birds.", "See the passage above question 2", "Who has a nest?", "আমাদের নদী", "নদীটি গ্রামের পাশে।", "নদীটি কোথায়?"].map((t) => at(lines, t));
     expect(order.every((i) => i >= 0)).toBe(true);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect([...order].sort((x, y) => x - y)).toEqual(order);
   });
 
-  test("numbers and marks stay with their question, on the student copy and on the answer copy", async () => {
+  test("the same numbers and order as a paper printed before: 1, 2, 3 … by stored place, on both copies", async () => {
     for (const query of ["?marks=1", "?marks=1&answers=1"]) {
-      const lines = await printed(setId, query);
-      expect(lines).toEqual(expect.arrayContaining([
+      const numbered = (await printed(setId, query)).filter((l) => /^\d+\. /.test(l));
+      expect(numbered).toEqual([
         "1. Write your name.   [2 marks]",
-        "2(ক). How many eggs are in the nest?   [2 marks]",
-        "2(খ). Who has a nest?   [2 marks]",
+        "2. How many eggs are in the nest?   [2 marks]",
         "3. Name two birds.   [5 marks]",
-        "4. নদীটি কোথায়?   [2 marks]",
-      ]));
+        "4. Who has a nest?   [2 marks]",
+        "5. নদীটি কোথায়?   [2 marks]",
+        "6. What did the fox say?   [2 marks]",
+        "7. What did the hen say?   [2 marks]",
+      ]);
     }
     const answers = await printed(setId, "?answers=1");
     expect(at(answers, "ans-Q-03")).toBe(at(answers, "How many eggs") + 1);
     expect(at(answers, "ans-Q-02")).toBe(at(answers, "Who has a nest?") + 1);
+  });
+
+  test("questions that stand together get no line; on a Bangla paper the line is in Bangla", async () => {
+    const B2 = q("Q-08", "নদীর পাশে কী?", "STIM-BAN-C2-U1-01", {}, "BAN");
+    const B3 = q("Q-09", "গ্রামটি কেমন?", "STIM-BAN-C2-U1-01", {}, "BAN");
+    await insert([B2, B3]);
+    const together = await printed(await makeSet([N1, B1, B2]));
+    expect(together.some((l) => l.includes("উপরের অনুচ্ছেদ দেখো"))).toBe(false);
+    const apart = await printed(await makeSet([N1, B1, N2, B2, B3]));
+    expect(apart.filter((l) => l === "উপরের অনুচ্ছেদ দেখো (প্রশ্ন 2)")).toHaveLength(2);
+    expect(apart[at(apart, "নদীর পাশে কী?") - 1]).toBe("উপরের অনুচ্ছেদ দেখো (প্রশ্ন 2)");
+    expect(apart.some((l) => l.includes("See the passage"))).toBe(false);
+  });
+
+  test("a missing passage never gets a line that points to nothing: the warning is repeated", async () => {
+    const M2 = q("Q-10", "Where is the fox?", "STIM-ENG-C2-U9-99");
+    await insert([M2]);
+    const lines = await printed(await makeSet([M1, N1, M2]));
+    expect(lines[at(lines, "Where is the fox?") - 1]).toContain("অনুচ্ছেদটি পাওয়া যায়নি");
+    expect(lines.some((l) => l.includes("See the passage"))).toBe(false);
   });
 
   test("a passage that is missing or empty is said on the paper, above the question", async () => {
@@ -168,15 +193,15 @@ describe("the set PDF", () => {
 });
 
 describe("the set screen's query", () => {
-  test("print order, printed numbers, the passage and the problem code", async () => {
+  test("the stored order, the passage and the problem code", async () => {
     const find = spyFind();
-    const r = await run(`query { assessmentSet(id: "${setId}") { basketItems { qid marks printNo stimulusRef passageTitle passageText passageProblem } } }`);
+    const r = await run(`query { assessmentSet(id: "${setId}") { basketItems { qid marks stimulusRef passageTitle passageText passageProblem } } }`);
     expect(r.errors).toBeUndefined();
     expect(stimulusLookups(find)).toHaveLength(1);
     find.mockRestore();
     const rows = (r.data as { assessmentSet: { basketItems: Record<string, unknown>[] } }).assessmentSet.basketItems;
-    expect(rows.map((x) => [x.qid, x.printNo, x.passageProblem])).toEqual([
-      ["Q-01", "1", null], ["Q-03", "2(ক)", null], ["Q-02", "2(খ)", null], ["Q-04", "3", null], ["Q-05", "4", null], ["Q-06", "5", "MISSING"], ["Q-07", "6", "MISSING"],
+    expect(rows.map((x) => [x.qid, x.passageProblem])).toEqual([
+      ["Q-01", null], ["Q-03", null], ["Q-04", null], ["Q-02", null], ["Q-05", null], ["Q-06", "MISSING"], ["Q-07", "MISSING"],
     ]);
     expect(rows[1]).toMatchObject({ stimulusRef: "STIM-ENG-C2-U2-01", passageTitle: "The Crow's Nest", passageText: CROW });
     expect(rows[0]).toMatchObject({ stimulusRef: null, passageTitle: null, passageText: null });
@@ -189,6 +214,35 @@ describe("the set screen's query", () => {
     const r = await run(`query { assessmentSet(id: "${id}") { basketItems { passageText passageProblem } } }`);
     expect((r.data as { assessmentSet: { basketItems: unknown[] } }).assessmentSet.basketItems).toEqual([{ passageText: "Look at the shapes.", passageProblem: "PICTURES" }]);
     expect((await printed(id)).some((l) => l.includes("ছবি"))).toBe(true);
+  });
+
+  test("a picture passage with no text says it has a picture the app cannot print — not that it was not found", async () => {
+    const I = q("Q-31", "What do you see?", "STIM-ENG-C2-U1-02");
+    await insert([I, artifact("stimulus", { stimulus_id: "STIM-ENG-C2-U1-02", stimulus_type: "image_set", title: "At the fair", media: [{ media_type: "picture", ref: "x", alt_text: "a", curation_status: "clean" }] })]);
+    const id = await makeSet([I]);
+    const r = await run(`query { assessmentSet(id: "${id}") { basketItems { passageTitle passageText passageProblem } } }`);
+    expect((r.data as { assessmentSet: { basketItems: unknown[] } }).assessmentSet.basketItems).toEqual([{ passageTitle: "At the fair", passageText: null, passageProblem: "PICTURES" }]);
+    const lines = await printed(id);
+    expect(at(lines, "At the fair")).toBeGreaterThanOrEqual(0);
+    expect(lines[at(lines, "What do you see?") - 1]).toBe("[এই অনুচ্ছেদে ছবি আছে, যা অ্যাপ ছাপতে পারে না]");
+    expect(lines.some((l) => l.includes("পাওয়া যায়নি"))).toBe(false);
+  });
+});
+
+describe("building a set stores the questions of one passage together", () => {
+  const scope = () => ({ setType: "HW" as const, sectionId: String(new Types.ObjectId()), classId: String(new Types.ObjectId()), actorId: String(new Types.ObjectId()) });
+  const qidsOf = async (id: string) => (await AssessmentSet.findById(id).lean())!.basketItems.map((b) => b.qid);
+  const id = (d: { _id: Types.ObjectId }) => String(d._id);
+
+  test("create: the later question moves up beside the first; the teacher's order otherwise, also inside the passage", async () => {
+    const r = await createSetWithQuestions({ ...scope(), artifactIds: [N1, P2, N2, P1, B1].map(id) });
+    expect(await qidsOf(r.setId)).toEqual(["Q-01", "Q-03", "Q-02", "Q-04", "Q-05"]);
+  });
+
+  test("add to a draft: beside its passage, else at the end; questions already there keep their order", async () => {
+    const { setId: draft } = await createSet(scope());
+    for (const d of [N1, P2, N2, P1, B1]) await addQuestionToSet(draft, id(d), String(new Types.ObjectId()));
+    expect(await qidsOf(draft)).toEqual(["Q-01", "Q-03", "Q-02", "Q-04", "Q-05"]);
   });
 });
 

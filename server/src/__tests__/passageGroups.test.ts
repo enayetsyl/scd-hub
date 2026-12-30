@@ -1,14 +1,13 @@
 /** Passage questions: the basket keeps a passage's questions together; the passage text splitter; the set's order. Pure. */
-import { splitPassageText } from "@scd/shared";
+import { passagePlace, splitPassageText } from "@scd/shared";
 import { groupByPassage } from "../modules/assessment/services/SetPassages";
 
 type Item = { artifactId: string; stimulusRef?: string | null };
 // The app has no jest runner: pure modules are required.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { addToGroups, moveInGroups, startsPassage } = require("../../../app/src/lib/passageGroups") as {
+const { addToGroups, moveInGroups } = require("../../../app/src/lib/passageGroups") as {
   addToGroups: (items: Item[], e: Item) => Item[];
   moveInGroups: (items: Item[], id: string, dir: -1 | 1) => Item[];
-  startsPassage: (items: Item[], i: number) => boolean;
 };
 const n = (artifactId: string, stimulusRef: string | null = null): Item => ({ artifactId, stimulusRef });
 const ids = (xs: Item[]) => xs.map((x) => x.artifactId).join("");
@@ -32,15 +31,16 @@ describe("the basket", () => {
     expect(moveInGroups(g, "a", -1)).toBe(g);
     expect(moveInGroups(g, "y", 1)).toBe(g);
   });
-  test("the passage shows above its first question only", () => {
-    const g = [n("a"), n("p", "S"), n("q", "S"), n("x", "T")];
-    expect(g.map((_, i) => startsPassage(g, i))).toEqual([false, true, false, true]);
-  });
 });
 
-test("a saved set: a passage's questions gather at the first one, in the teacher's own order (not by qid)", () => {
+test("above a question of a stored set: the passage at its first question, a line back where others stand between", () => {
+  const g = [n("a"), n("p", "S"), n("q", "S"), n("x", "T"), n("r", "S"), n("s", "S")];
+  expect(g.map((_, i) => passagePlace(g, i))).toEqual([null, { seeNo: null }, null, { seeNo: null }, { seeNo: 2 }, { seeNo: 2 }]);
+});
+
+test("a set being created: a passage's questions gather at the first one, in the teacher's own order (not by qid)", () => {
   const saved = [n("1"), n("9", "S"), n("2"), n("3", "S")];
-  expect(ids(groupByPassage(saved, (i) => i.stimulusRef ?? null).map((g) => g.item))).toBe("1932");
+  expect(ids(groupByPassage(saved, (i) => i.stimulusRef ?? null))).toBe("1932");
 });
 
 describe("splitPassageText", () => {

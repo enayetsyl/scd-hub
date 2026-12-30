@@ -29,8 +29,7 @@ import { dateOnlyISO } from "../../trackers/assignmentCalendar";
 import { writeAudit } from "../../platform/services/AuditService";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { recordUsesSafe, usesOfPaper } from "../../assessment/services/QuestionUseService";
-import { printPlan } from "../parts";
-import { groupByPassage } from "../../assessment/services/SetPassages";
+import { groupStimulusParts, printPlan } from "../parts";
 import { isMasteryEnabled } from "./MasteryCatalogueService";
 import { MasteryWorkError, nextPaperId, sectionContext } from "./MasteryWorkService";
 import { PAPER_LOCKED_MESSAGE, bankItemsOf, lockPaper, removePaperById, removePaperOfAsItem } from "./HomeworkPaperService";
@@ -269,8 +268,7 @@ export async function syncAsPaperForItem(item: IAssignmentItem, actorId: string)
   const ctx = await sectionContext(String(item.sectionId));
   const enabled = await isMasteryEnabled(ctx.academicYearId, ctx.classToken, item.subject as MasterySubject);
   const { built } = await bankItemsOf(item, qids, enabled, ctx);
-  // The set's own order, also inside a passage: the set PDF prints it so, and the marks grid must carry the same numbers.
-  const grouped = groupByPassage(built, (b) => b.stimulusRef ?? null).map((g) => g.item);
+  const grouped = groupStimulusParts(built);
   const labels = printPlan(grouped).map((l) => l.partLabel);
   const items: IMasteryPaperItem[] = grouped.map((x, i) => ({ ...x, itemNo: i + 1, ...(labels[i] ? { partLabel: labels[i]! } : {}) }));
 

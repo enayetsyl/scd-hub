@@ -8,7 +8,7 @@ export interface QuestionPassage {
   hasPictures?: boolean;
 }
 
-/** Why a passage question cannot stand as it is: no passage text to be found, or pictures that are not shown. */
+/** Why a passage question cannot stand as it is: nothing to be found, or pictures (with or without text) that are not shown. */
 export type PassageProblem = "MISSING" | "PICTURES";
 
 function nonEmpty(v: unknown): string | null {
@@ -48,6 +48,6 @@ export function passageFor(payload: Record<string, unknown>, passages: Map<strin
 export function passageProblemOf(payload: Record<string, unknown>, passages: Map<string, QuestionPassage>): PassageProblem | null {
   if (!nonEmpty(payload.stimulus_ref)) return null;
   const p = passageFor(payload, passages);
-  if (!p.text) return "MISSING";
-  return p.hasPictures ? "PICTURES" : null;
+  if (p.hasPictures) return "PICTURES";
+  return p.text ? null : "MISSING";
 }

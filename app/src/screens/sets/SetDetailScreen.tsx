@@ -34,8 +34,8 @@ import { useConfirm } from "../../state/ConfirmContext";
 import { useToast } from "../../state/ToastContext";
 import { openPdf, PDF_SUPPORTED } from "../../lib/pdf";
 import { parsePayload, prettyCode, type QuestionPayload } from "../../lib/question";
+import { passagePlace } from "@scd/shared";
 import { PassageBlock } from "../../components/PassageBlock";
-import { startsPassage } from "../../lib/passageGroups";
 import { AnswerCarrier } from "../../components/QuestionAnswer";
 import { space, useColors } from "../../theme";
 
@@ -132,8 +132,7 @@ export default function SetDetailScreen({ route, navigation }: Props): React.Rea
   }
 
   const assembled = s.status === "assembled";
-  const printNo = (i: number): string => bnNum(s.basketItems[i].printNo ?? i + 1);
-  const noPassage = s.basketItems.flatMap((it, i) => (it.passageProblem === "MISSING" ? [printNo(i)] : []));
+  const noPassage = s.basketItems.flatMap((it, i) => (it.passageProblem === "MISSING" ? [bnNum(i + 1)] : []));
 
   return (
     <Screen scroll>
@@ -221,11 +220,9 @@ export default function SetDetailScreen({ route, navigation }: Props): React.Rea
       </Muted>
       {s.basketItems.map((item, i) => (
         <React.Fragment key={item.artifactId}>
-          {startsPassage(s.basketItems, i) ? (
-            <PassageBlock title={item.passageTitle} text={item.passageText} problem={item.passageProblem} />
-          ) : null}
+          <PassageBlock title={item.passageTitle} text={item.passageText} problem={item.passageProblem} place={passagePlace(s.basketItems, i)} />
           <QuestionCard
-            num={printNo(i)}
+            num={i + 1}
             marks={item.marks}
             qid={item.qid}
             payload={parsePayload(item.payloadJson)}
@@ -249,8 +246,7 @@ function QuestionCard({
   removing,
   onRemove,
 }: {
-  /** The number as printed, digits already in the app's language. */
-  num: string;
+  num: number;
   marks: number;
   qid: string;
   payload: QuestionPayload;
@@ -269,7 +265,7 @@ function QuestionCard({
         <Badge text={`${bnNum(marks)} ${STR.marks}`} tone="brand" />
       </View>
       <Body style={{ marginTop: 4 }}>
-        {num}. {text || "—"}
+        {bnNum(num)}. {text || "—"}
       </Body>
       {type ? <View style={{ marginTop: space(1) }}><Badge text={prettyCode(type)} tone="muted" /></View> : null}
 

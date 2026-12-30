@@ -1,49 +1,63 @@
 /**
- * The questions of a set as the paper shows them: the questions of one passage stand together where the first of them
- * was, everything else keeps the teacher's order, and each line has its printed number. Used by the set PDF and the
- * set screen, so both always agree. Numbering is the mastery sheets' own (`mastery/parts`): the questions of one
- * passage share a number, 2(ক) and 2(খ), so the marks grid of a set's weekly-assignment paper matches too.
+ * The questions of a set as the paper shows them. Used by the set PDF and the set screen, so both always agree.
+ *
+ * Reading a set NEVER reorders or renumbers it: the questions print 1, 2, 3 … in the stored order, so an answer copy
+ * opened today matches a paper printed long ago. The questions of one passage are put together only while a set is
+ * being BUILT (`groupByPassage`, `placeInPassage`). Where a stored set has them apart, the passage prints above the
+ * first and each later one points back to it (`passagePlace`, shared with the app).
  */
-import { groupStimulusParts, printLabel, printPlan, stimulusRefOf } from "../../mastery/parts";
+import { passagePlace } from "@scd/shared";
+import { ContentArtifact } from "../../content/models/ContentArtifact";
+import { groupStimulusParts, stimulusRefOf } from "../../mastery/parts";
 import { loadPassages, passageFor, passageProblemOf, type PassageProblem } from "../../content/services/StimulusLookup";
 
 export interface SetLine<T> {
   item: T;
   /** The question's payload; null when the question no longer exists. */
   payload: Record<string, unknown> | null;
-  /** The plain number (shared by the questions of one passage) and the number as printed, e.g. "2(ক)". */
+  subject: string | null;
+  /** The printed number: the place in the stored order. */
   no: number;
-  printNo: string;
   stimulusRef: string | null;
-  /** The passage prints above this question: it is the first one that uses it. */
-  startsPassage: boolean;
+  /** What stands above this question: its passage (`seeNo` null), a line back to question `seeNo`, or nothing. */
+  place: { seeNo: number | null } | null;
   passageTitle: string | null;
   passageText: string | null;
   passageProblem: PassageProblem | null;
 }
 
-/** Order that keeps the teacher's order inside a passage too (no `qid`, so parts are not re-sorted). */
-export function groupByPassage<T>(items: T[], refOf: (item: T) => string | null): { item: T; stimulusRef: string | null }[] {
-  return groupStimulusParts(items.map((item) => ({ item, stimulusRef: refOf(item) })));
+/** For a set being built: a passage's questions gather at the first one, the teacher's order kept otherwise. */
+export function groupByPassage<T>(items: T[], refOf: (item: T) => string | null): T[] {
+  return groupStimulusParts(items.map((item) => ({ item, stimulusRef: refOf(item) }))).map((g) => g.item);
 }
 
-/** One batched passage lookup for the whole set. */
-export async function setLines<T extends { artifactId: unknown }>(
-  items: T[],
-  payloadById: Map<string, Record<string, unknown>>,
-): Promise<SetLine<T>[]> {
-  const payloadOf = (item: T) => payloadById.get(String(item.artifactId)) ?? null;
-  const passages = await loadPassages([...payloadById.values()]);
-  return printPlan(groupByPassage(items, (i) => stimulusRefOf(payloadOf(i)))).map((l) => {
-    const payload = payloadOf(l.item.item);
+/** For a draft set: where a new question goes — after the last question of its passage, else at the end. */
+export async function placeInPassage(basket: { artifactId: unknown }[], payload: Record<string, unknown>): Promise<number> {
+  const ref = stimulusRefOf(payload);
+  if (!ref || basket.length === 0) return basket.length;
+  const docs = await ContentArtifact.find({ _id: { $in: basket.map((b) => b.artifactId) } }).select("envelopeJson.payload.stimulus_ref").lean();
+  const same = new Set(docs.filter((d) => stimulusRefOf((d.envelopeJson as { payload?: Record<string, unknown> } | undefined)?.payload) === ref).map((d) => String(d._id)));
+  const last = basket.map((b) => same.has(String(b.artifactId))).lastIndexOf(true);
+  return last < 0 ? basket.length : last + 1;
+}
+
+/** Two queries for the whole set: its questions, and their passages. */
+export async function setLines<T extends { artifactId: unknown }>(items: T[]): Promise<SetLine<T>[]> {
+  const docs = await ContentArtifact.find({ _id: { $in: items.map((i) => i.artifactId) } }).select("envelopeJson subject").lean();
+  const byId = new Map(docs.map((d) => [String(d._id), { payload: ((d.envelopeJson as Record<string, unknown>).payload ?? {}) as Record<string, unknown>, subject: d.subject as string }]));
+  const passages = await loadPassages([...byId.values()].map((q) => q.payload));
+  const refs = items.map((i) => ({ stimulusRef: stimulusRefOf(byId.get(String(i.artifactId))?.payload) }));
+  return items.map((item, i) => {
+    const q = byId.get(String(item.artifactId));
+    const payload = q?.payload ?? null;
     const passage = passageFor(payload ?? {}, passages);
     return {
-      item: l.item.item,
+      item,
       payload,
-      no: l.no,
-      printNo: printLabel(l.no, l.partLabel),
-      stimulusRef: l.stimulusRef,
-      startsPassage: l.stimulusRef !== null && l.startsGroup,
+      subject: q?.subject ?? null,
+      no: i + 1,
+      stimulusRef: refs[i].stimulusRef,
+      place: passagePlace(refs, i),
       passageTitle: passage.title,
       passageText: passage.text,
       passageProblem: passageProblemOf(payload ?? {}, passages),

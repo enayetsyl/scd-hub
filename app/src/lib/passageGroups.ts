@@ -1,5 +1,5 @@
 /**
- * The questions of one passage stay together in the basket, as they will on the printed set (server
+ * The questions of one passage stay together in the basket, as they will be stored in the set (server
  * assessment/services/SetPassages.ts): the group sits where its first question is, the teacher's order otherwise.
  * Pure: no React, so the server's jest can load it.
  */
@@ -31,10 +31,4 @@ export function moveInGroups<T extends PassageItem>(items: T[], artifactId: stri
   const start = Math.min(items.indexOf(group[0]), items.indexOf(neighbour[0]));
   next.splice(start, group.length + neighbour.length, ...(dir === 1 ? [...neighbour, ...group] : [...group, ...neighbour]));
   return next;
-}
-
-/** True when the passage is shown above item `i`: it is the first question of that passage. */
-export function startsPassage(items: readonly { stimulusRef?: string | null }[], i: number): boolean {
-  const ref = items[i]?.stimulusRef ?? null;
-  return ref !== null && ref !== (items[i - 1]?.stimulusRef ?? null);
 }

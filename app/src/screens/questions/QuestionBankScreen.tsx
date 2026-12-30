@@ -70,6 +70,7 @@ export default function QuestionBankScreen({ navigation, route }: Props): React.
   const sayPassage = (q: QuestionListItem): void => {
     if (!parsePayload(q.payloadJson).stimulus_ref) return;
     if (q.passageProblem === "MISSING") toast.show(STR.qPassageMissing, "danger");
+    else if (q.passageProblem === "PICTURES") toast.show(STR.qPassagePictures, "danger");
     else toast.show(STR.qPassageComes, "ok");
   };
   const qb = useQuestionBank();

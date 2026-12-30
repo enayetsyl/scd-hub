@@ -10,7 +10,7 @@ import { View } from "react-native";
 import { splitPassageText } from "@scd/shared";
 import { Body, Muted, Notice } from "./ui";
 import Markdown from "./Markdown";
-import { STR } from "../lib/labels";
+import { STR, bnNum } from "../lib/labels";
 import { useColors } from "../theme";
 import { radius, space } from "../theme/tokens";
 
@@ -20,9 +20,17 @@ function tableSource(rows: string[][]): string {
   return [line(rows[0] ?? []), line((rows[0] ?? []).map(() => "---")), ...rows.slice(1).map(line)].join("\n");
 }
 
-export function PassageBlock({ title, text, problem }: { title?: string | null; text?: string | null; problem?: string | null }) {
+export function PassageBlock({ title, text, problem, place }: {
+  title?: string | null;
+  text?: string | null;
+  problem?: string | null;
+  /** Question sets only (`passagePlace`): null = nothing here; `seeNo` = a line back to the passage above that question. */
+  place?: { seeNo: number | null } | null;
+}) {
   const colors = useColors();
-  if (!text) return problem ? <Notice tone="danger" message={STR.qPassageMissing} /> : null;
+  if (place === null) return null;
+  if (place?.seeNo && text) return <Muted>{STR.qPassageSee.replace("{n}", bnNum(place.seeNo))}</Muted>;
+  if (!text && problem !== "PICTURES") return problem ? <Notice tone="danger" message={STR.qPassageMissing} /> : null;
   return (
     <View
       style={{
@@ -36,7 +44,7 @@ export function PassageBlock({ title, text, problem }: { title?: string | null; 
     >
       <Muted>{STR.qPassageLabel}</Muted>
       {title ? <Body style={{ fontWeight: "700" }}>{title}</Body> : null}
-      {splitPassageText(text).map((seg, i) =>
+      {splitPassageText(text ?? "").map((seg, i) =>
         seg.kind === "table" ? <Markdown key={i} source={tableSource(seg.rows)} /> : <Body key={i}>{seg.text}</Body>,
       )}
       {problem ? <Notice tone="warn" message={STR.qPassagePictures} /> : null}
