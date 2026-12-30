@@ -5,6 +5,7 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 
 ## Unreleased
 
+- 2026-12-30 | Feature | Dated Quran/Arabic group memberships (YC-8, smallest version; server only): a group change keeps the closed period, and attendance history, ranking, rosters, reports, class-test marks, Saturday revision, guardian and exam views read the group of the date; `moveGroupMembers` / `undoGroupMoves`; retiring a group no longer copies days for children with a recorded period in it, and still does for those who left earlier. A dated move is refused when attendance is already marked on or after its date, and saves its whole before-state in the audit log first, so a crashed move can be rerun and undone. A late class note tells that day's members.
 - 2026-12-29 | Docs | Help guides for the pop-up comment box: a new guide (turn it on, what the person sees, where the office reads it) and updated report, "আমার বার্তা", guardian-answer and per-child guides.
 - 2026-12-28 | Feature | Pop-up messages: a "choice" button can open a text box for a comment (switch in the composer); the comment shows in the per-person report and when the person reads the message again. App part.
 - 2026-12-29 | Fix | Class notes: one note per period and school day; publishing again updates it even when it was saved at another time of that day.

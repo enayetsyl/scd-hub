@@ -75,6 +75,14 @@ export async function buildIssueRoster(
     classId: s.classId.toString(),
   }));
   const units = await resolveUnits(lites, dateKey);
+  // YC-8: a child who had no group that day and joined one since reads their section, which
+  // nobody marks when everyone else sits in groups. They go by today's group, or one late
+  // first group would hold back the whole section's homework.
+  const unmarkedSection = lites.filter((s) => {
+    const unit = units.get(s.id);
+    return unit?.unitType === "section" && !markedUnits.has(unitKey(unit));
+  });
+  for (const [id, unit] of await resolveUnits(unmarkedSection)) units.set(id, unit);
 
   const roster: IssueRosterEntry[] = [];
   for (const s of students) {

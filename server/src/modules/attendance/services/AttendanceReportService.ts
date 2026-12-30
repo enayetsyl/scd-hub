@@ -31,9 +31,9 @@ import { Student } from "../../foundation/models/Student";
 import { User } from "../../foundation/models/User";
 import { applicationCovers } from "./LeaveApplicationService";
 import { markerForUnit, AttendanceError } from "./StudentAttendanceService";
-import { resolveUnits, studentLitesOn, unitKey, type AttendanceUnit, type StudentLite } from "../attendanceUnit";
+import { resolveUnits, studentLitesOn, unitKey, unitTimeline, type AttendanceUnit, type StudentLite, type UnitTimeline } from "../attendanceUnit";
 import { examUnitStatusFn } from "../examDayStatus";
-import { enrolmentsInUse, placementSpans, spanOn, spansByStudent, type PlacementSpan } from "../../foundation/services/EnrolmentService";
+import { enrolmentsInUse, placementSpans, spanOn, spansByStudent } from "../../foundation/services/EnrolmentService";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
 import { currentYearSectionFilter } from "../../foundation/services/currentYear";
 
@@ -502,7 +502,8 @@ export function buildStudentHistory(
 /**
  * Per-day present/absent + % over a date range, read through the student's attendance
  * unit. Both the unit's records AND the student's section records are considered, then
- * de-duplicated per day preferring the CURRENT unit — so a range spanning the D-#278
+ * de-duplicated per day preferring the unit OF THAT DAY — so a range spanning a group move
+ * (YC-8) or the D-#278
  * cutover (Class 1–5 was section-captured before, Quran-group-captured after) reads
  * continuously with no backfill.
  */
@@ -518,30 +519,14 @@ export async function studentAttendanceHistory(
   if (!student) throw new AttendanceError("Student not found");
 
   // YC-2 (D-#1461): each day reads the unit of the section the child sat in THAT day
-  // (their enrolment; today's pointer only when they have no enrolment at all). A
-  // range across a split or the year change is read span by span.
-  const spans = await spanUnits(
-    await placementSpans({ studentIds: [studentId], includeInactive: true }, { from: fromKey, to: toKey }),
-  );
-  const lookup = [...new Map(spans.flatMap((sp) => [sp.unit, sp.sectionUnit]).map((u) => [unitKey(u), u])).values()];
-
-  const days = lookup.length
-    ? ((await StudentAttendanceDay.find({
-        $or: unitsQuery(lookup),
-        dateKey: { $gte: fromKey, $lte: toKey },
-      }).lean()) as unknown as DayLike[])
-    : [];
-
-  // Prefer the span's own unit's record when both eras have a row for the same day.
-  const byDate = new Map<string, DayLike>();
-  for (const d of days) {
-    const sp = spanOn(spans, d.dateKey);
-    if (!sp) continue;
-    const k = unitKeyOfDay(d);
-    if (k !== sp.unitKey && k !== unitKey(sp.sectionUnit)) continue;
-    const existing = byDate.get(d.dateKey);
-    if (!existing || k === sp.unitKey) byDate.set(d.dateKey, d);
-  }
+  // (their enrolment; today's pointer only when they have no enrolment at all), and YC-8:
+  // the Quran group of THAT day.
+  const spans = await placementSpans({ studentIds: [studentId], includeInactive: true }, { from: fromKey, to: toKey });
+  const days = await daysOfChild(spans, fromKey, toKey);
+  const byDate = preferOwnUnit(days.records, (dateKey) => {
+    const sp = spanOn(spans, dateKey);
+    return sp ? days.timeline.unitOn({ id: studentId, sectionId: sp.sectionId, classId: sp.classId }, dateKey) : null;
+  }, (dateKey) => spanOn(spans, dateKey)!.sectionId);
 
   const apps = await StudentLeaveApplication.find({
     studentId,
@@ -563,23 +548,9 @@ async function studentAttendanceHistoryLive(
   const student = await Student.findById(studentId).lean();
   if (!student) throw new AttendanceError("Student not found");
 
-  const units = await resolveUnits([toLite(student)]);
-  const unit = units.get(studentId) ?? { unitType: "section" as const, unitId: student.sectionId.toString() };
-  const sectionUnitRef: AttendanceUnit = { unitType: "section", unitId: student.sectionId.toString() };
-  const lookup = unitKey(unit) === unitKey(sectionUnitRef) ? [unit] : [unit, sectionUnitRef];
-
-  const days = (await StudentAttendanceDay.find({
-    $or: unitsQuery(lookup),
-    dateKey: { $gte: fromKey, $lte: toKey },
-  }).lean()) as unknown as DayLike[];
-
-  // Prefer the current unit's record when both eras have a row for the same day.
-  const currentKey = unitKey(unit);
-  const byDate = new Map<string, DayLike>();
-  for (const d of days) {
-    const existing = byDate.get(d.dateKey);
-    if (!existing || unitKeyOfDay(d) === currentKey) byDate.set(d.dateKey, d);
-  }
+  const lite = toLite(student);
+  const days = await daysOfChild([{ studentId, sectionId: lite.sectionId, classId: lite.classId }], fromKey, toKey);
+  const byDate = preferOwnUnit(days.records, (dateKey) => days.timeline.unitOn(lite, dateKey), () => lite.sectionId);
 
   const apps = await StudentLeaveApplication.find({
     studentId,
@@ -589,19 +560,41 @@ async function studentAttendanceHistoryLive(
   return buildStudentHistory(studentId, student.sectionId.toString(), [...byDate.values()], apps);
 }
 
-type UnitSpan = PlacementSpan & { unit: AttendanceUnit; unitKey: string; sectionUnit: AttendanceUnit };
+/** The records of every unit one child could have been captured in over the range. */
+async function daysOfChild(
+  places: Array<{ studentId: string; sectionId: string; classId: string }>,
+  fromKey: string,
+  toKey: string,
+): Promise<{ records: DayLike[]; timeline: UnitTimeline }> {
+  const lites = places.map((p) => ({ id: p.studentId, sectionId: p.sectionId, classId: p.classId }));
+  const timeline = await unitTimeline(lites);
+  const lookup = [...new Map(lites.flatMap((l) => timeline.unitsOf(l)).map((u) => [unitKey(u), u])).values()];
+  const records = lookup.length
+    ? ((await StudentAttendanceDay.find({
+        $or: unitsQuery(lookup),
+        dateKey: { $gte: fromKey, $lte: toKey },
+      }).lean()) as unknown as DayLike[])
+    : [];
+  return { records, timeline };
+}
 
-/** Each span with its (date-independent) unit + its section unit — the history read's
- *  two candidates per day. One child per call site, so resolving per span is cheap. */
-async function spanUnits(spans: PlacementSpan[]): Promise<UnitSpan[]> {
-  const out: UnitSpan[] = [];
-  for (const sp of spans) {
-    const sectionUnit: AttendanceUnit = { unitType: "section", unitId: sp.sectionId };
-    const units = await resolveUnits([{ id: sp.studentId, sectionId: sp.sectionId, classId: sp.classId }]);
-    const unit = units.get(sp.studentId) ?? sectionUnit;
-    out.push({ ...sp, unit, unitKey: unitKey(unit), sectionUnit });
+/** One record per date: the child's own unit of that date, else their section's (the D-#278
+ *  cutover). `unitOn` null = not placed that day. */
+function preferOwnUnit(
+  records: DayLike[],
+  unitOn: (dateKey: string) => AttendanceUnit | null,
+  sectionOn: (dateKey: string) => string,
+): Map<string, DayLike> {
+  const byDate = new Map<string, DayLike>();
+  for (const d of records) {
+    const own = unitOn(d.dateKey);
+    if (!own) continue;
+    const k = unitKeyOfDay(d);
+    const isOwn = k === unitKey(own);
+    if (!isOwn && k !== unitKey({ unitType: "section", unitId: sectionOn(d.dateKey) })) continue;
+    if (!byDate.has(d.dateKey) || isOwn) byDate.set(d.dateKey, d);
   }
-  return out;
+  return byDate;
 }
 
 // ---------------------------------------------------------------------------
@@ -640,17 +633,9 @@ export async function absentNoApplication(
     .lean()) as unknown as Array<Omit<PlacedStudent, "sectionId" | "classId">>;
   if (students.length === 0) return [];
 
-  // One unit per (student, class, section) - batched by span shape.
-  const unitOfSpan = new Map<PlacementSpan, AttendanceUnit>();
-  const shapes = new Map<string, PlacementSpan[]>();
-  for (const sp of spans) {
-    const k = `${sp.classId}:${sp.sectionId}`;
-    shapes.set(k, [...(shapes.get(k) ?? []), sp]);
-  }
-  for (const group of shapes.values()) {
-    const units = await resolveUnits(group.map((sp) => ({ id: sp.studentId, sectionId: sp.sectionId, classId: sp.classId })));
-    for (const sp of group) unitOfSpan.set(sp, units.get(sp.studentId) ?? { unitType: "section", unitId: sp.sectionId });
-  }
+  // Each child's unit per DATE (class / section from the span, Quran group of that day, YC-8).
+  const spanLites = spans.map((sp) => ({ id: sp.studentId, sectionId: sp.sectionId, classId: sp.classId }));
+  const timeline = await unitTimeline(spanLites);
   const inScope = new Set(students.map((s) => s._id.toString()));
   // Query BOTH shapes (the history approach): a range straddling the D-#292 cutover
   // has pre-cutover days stored under the students' SECTIONS, not their Quran groups.
@@ -659,7 +644,7 @@ export async function absentNoApplication(
     unitId: id,
   }));
   const distinctUnits = [
-    ...new Map([...unitOfSpan.values(), ...legacySectionUnits].map((u) => [unitKey(u), u])).values(),
+    ...new Map([...spanLites.flatMap((l) => timeline.unitsOf(l)), ...legacySectionUnits].map((u) => [unitKey(u), u])).values(),
   ];
 
   const days = (await StudentAttendanceDay.find({
@@ -689,7 +674,7 @@ export async function absentNoApplication(
       if (!inScope.has(sid)) continue;
       // Only count a student in the record of their OWN unit - of the span that day.
       const sp = spanOn(spansOf.get(sid) ?? [], day.dateKey);
-      const own = sp ? unitOfSpan.get(sp) : undefined;
+      const own = sp ? timeline.unitOn({ id: sid, sectionId: sp.sectionId, classId: sp.classId }, day.dateKey) : undefined;
       if (!own || unitKey(own) !== dayUnit) continue;
       if (applicationCovers(apps, sid, day.dateKey)) continue;
       const list = datesByStudent.get(sid);
@@ -730,7 +715,9 @@ async function absentNoApplicationLive(
     .lean();
   if (students.length === 0) return [];
 
-  const units = await resolveUnits(students.map(toLite));
+  const lites = students.map(toLite);
+  const timeline = await unitTimeline(lites);
+  const liteById = new Map(lites.map((l) => [l.id, l]));
   const inScope = new Set(students.map((s) => s._id.toString()));
   // Query BOTH shapes (the history approach): a range straddling the D-#292 cutover
   // has pre-cutover days stored under the students' SECTIONS, not their Quran groups.
@@ -738,7 +725,7 @@ async function absentNoApplicationLive(
     ...new Set(students.map((s) => s.sectionId.toString())),
   ].map((id) => ({ unitType: "section", unitId: id }));
   const distinctUnits = [
-    ...new Map([...units.values(), ...legacySectionUnits].map((u) => [unitKey(u), u])).values(),
+    ...new Map([...lites.flatMap((l) => timeline.unitsOf(l)), ...legacySectionUnits].map((u) => [unitKey(u), u])).values(),
   ];
 
   const days = (await StudentAttendanceDay.find({
@@ -766,8 +753,8 @@ async function absentNoApplicationLive(
     for (const id of day.absentStudentIds) {
       const sid = id.toString();
       if (!inScope.has(sid)) continue;
-      // Only count a student in the record of their OWN unit.
-      const own = units.get(sid);
+      // Only count a student in the record of their OWN unit of that day.
+      const own = timeline.unitOn(liteById.get(sid)!, day.dateKey);
       if (!own || unitKey(own) !== dayUnit) continue;
       if (applicationCovers(apps, sid, day.dateKey)) continue;
       const list = datesByStudent.get(sid);

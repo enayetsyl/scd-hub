@@ -32,6 +32,7 @@ import { myTeachingNoteScope } from "../../teaching-notes/services/TeachingNoteS
 import { RoutineSlot } from "../../routine/models/RoutineSlot";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
 import { SubjectGroupMembership } from "../../routine/models/SubjectGroupMembership";
+import { membershipTimeline } from "../../routine/services/GroupMembershipService";
 import { ExamSyllabus, type ISyllabusMarkRow } from "../models/ExamSyllabus";
 import { ExamClassNote } from "../models/ExamClassNote";
 import { currentYearFilter } from "../../foundation/services/currentYear";
@@ -607,9 +608,9 @@ async function publishedLevelRowsForStudent(
   examId: string,
   studentId: string,
 ): Promise<SyllabusShape[]> {
-  const memberships = (await SubjectGroupMembership.find({ studentId })
-    .select("groupId")
-    .lean()) as unknown as Array<{ groupId: Types.ObjectId }>;
+  // YC-8: the child's groups on the exam's first day (a coming exam = today's).
+  const exam = await Exam.findById(examId).select("startDateKey").lean();
+  const memberships = (await membershipTimeline([studentId])).allOn(studentId, exam?.startDateKey ?? undefined);
   if (memberships.length === 0) return [];
 
   const groups = (await SubjectGroup.find({

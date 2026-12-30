@@ -35,6 +35,8 @@ import type { AyahRange, RevisionCategory, RevisionPortionStatus } from "@scd/sh
 import { RevisionEntry, type IRevisionEntry, type IRevisionPortion } from "../models/RevisionEntry";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
 import { SubjectGroupMembership } from "../../routine/models/SubjectGroupMembership";
+import { groupMemberIdsOn, membershipOn } from "../../routine/services/GroupMembershipService";
+import { dateKeyOf } from "../../attendance/dates";
 import { RoutineSlot } from "../../routine/models/RoutineSlot";
 import { liveWindow } from "../../routine/liveWindow";
 import { Student } from "../../foundation/models/Student";
@@ -257,11 +259,8 @@ export async function resolveRevisionContext(
     throw new RevisionError("Revision is recorded only on a QURAN_ONLY Saturday");
   }
 
-  const membership = await SubjectGroupMembership.findOne({
-    groupId: new Types.ObjectId(groupId),
-    studentId: new Types.ObjectId(studentId),
-  }).lean();
-  if (!membership) throw new RevisionError("Student is not a member of this group");
+  // YC-8: membership of THAT Saturday, so a past entry can still be corrected after a move.
+  if ((await membershipOn([studentId], "quran", dateKeyOf(date))).get(studentId) !== groupId) throw new RevisionError("Student is not a member of this group");
 
   const student = (await Student.findById(studentId).select("active").lean()) as { active?: boolean } | null;
   if (!student) throw new RevisionError("Student not found");
@@ -395,10 +394,7 @@ type StudentLite = { _id: Types.ObjectId; name?: string; nameBn?: string };
 /** The group's active roster × that Saturday's entries — the entry grid (J-SR1-1). */
 export async function groupSaturday(groupId: string, date: Date): Promise<RevisionGridRow[]> {
   if (!Types.ObjectId.isValid(groupId)) throw new RevisionError("Invalid group id");
-  const memberships = (await SubjectGroupMembership.find({ groupId: new Types.ObjectId(groupId) })
-    .select("studentId")
-    .lean()) as unknown as Array<{ studentId: Types.ObjectId }>;
-  const studentIds = memberships.map((m) => m.studentId);
+  const studentIds = (await groupMemberIdsOn(groupId, dateKeyOf(date))).map((id) => new Types.ObjectId(id));
   if (studentIds.length === 0) return [];
 
   const students = (await Student.find({ _id: { $in: studentIds }, active: { $ne: false } })

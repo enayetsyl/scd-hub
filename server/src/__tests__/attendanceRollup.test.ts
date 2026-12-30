@@ -71,6 +71,12 @@ jest.mock("../modules/routine/calendar", () => ({
 jest.mock("../modules/attendance/attendanceUnit", () => ({
   resolveUnits: (...a: unknown[]) => mockResolveUnits(...a),
   unitKey: (u: { unitType: string; unitId: string }) => `${u.unitType}:${u.unitId}`,
+  // YC-8: history asks per day; these children never move, so every day reads the same map.
+  unitTimeline: async (students: Array<{ id: string; sectionId: string }>) => {
+    const units = await mockResolveUnits(students);
+    const unitOn = (s: { id: string; sectionId: string }) => units.get(s.id) ?? { unitType: "section", unitId: s.sectionId };
+    return { unitOn, unitsOf: (s: { id: string; sectionId: string }) => [{ unitType: "section", unitId: s.sectionId }, unitOn(s)] };
+  },
 }));
 // The chase list names the QURAN GROUP, not just the class (live-testing find).
 jest.mock("../modules/routine/models/SubjectGroup", () => ({
