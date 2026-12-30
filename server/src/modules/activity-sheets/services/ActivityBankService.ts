@@ -60,6 +60,11 @@ export const ACTIVITY_ERRORS_BN = {
   onePage: "একটি শিট বদলাতে এক পৃষ্ঠার PDF দিন",
   noPdf: "এই ব্যাংকের শিটের PDF এখনো নেই",
   forbidden: "অনুমতি নেই",
+  csvNeeded: "সূচি (CSV) ফাইল দিন",
+  dupRow: "সূচিতে একই শিট বা একই পৃষ্ঠা দুবার আছে:",
+  rowNoPage: "সূচিতে এই শিটের পৃষ্ঠা নম্বর নেই:",
+  firstPage: "১ নম্বর পৃষ্ঠা নির্দেশনার, শিট শুরু হয় ২ নম্বর থেকে",
+  editionMissing: "নতুন সূচিতে এই শিটগুলো নেই:",
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -242,6 +247,8 @@ export interface ImportResult {
   warnings: string[];
 }
 
+const missingAnswersWarning = (n: number): string => `${n}টি শিটের উত্তর উত্তরপত্রে পাওয়া যায়নি`;
+
 function assertSkill(s: string): ActivitySkillArea {
   if (!(ACTIVITY_SKILL_AREAS as readonly string[]).includes(s)) throw new ActivityError(ACTIVITY_ERRORS_BN.badSkill);
   return s as ActivitySkillArea;
@@ -312,7 +319,7 @@ export async function importBank(input: ImportBankInput): Promise<ImportResult> 
   );
   if (sheetFileId) await renderSamples(bank, input.actorId);
   const missingAnswers = input.answerPdf ? rows.filter((r) => !answerMap.has(r.itemId)).length : 0;
-  if (missingAnswers > 0) warnings.push(`${missingAnswers}টি শিটের উত্তর উত্তরপত্রে পাওয়া যায়নি`);
+  if (missingAnswers > 0) warnings.push(missingAnswersWarning(missingAnswers));
   await writeAudit({ eventKind: "LIBRARY_CATALOG_CHANGED", actorId: input.actorId, targetId: bank._id, targetKind: "ActivityBank", meta: { op: "importActivityBank", code, sheets: rows.length, pageCount } });
   return { bank: (await ActivityBank.findById(bank._id).lean()) as unknown as IActivityBank, sheets: rows.length, answersFound: answerMap.size, warnings };
 }
@@ -342,6 +349,107 @@ export async function attachBankPdfs(bankId: string, sheetPdf: Buffer | null, an
   if (sheetPdf) await renderSamples(bank, actorId);
   await writeAudit({ eventKind: "LIBRARY_CATALOG_CHANGED", actorId, targetId: bank._id, targetKind: "ActivityBank", meta: { op: "attachActivityPdfs", sheets: !!sheetPdf, answers: !!answerPdf } });
   return (await ActivityBank.findById(bank._id).lean()) as unknown as IActivityBank;
+}
+
+export interface ReplaceEditionInput {
+  bankId: string;
+  csvText: string | null;
+  sheetPdf: Buffer | null;
+  answerPdf?: Buffer | null;
+  actorId: string;
+  dryRun?: boolean;
+}
+
+export interface EditionResult {
+  bank: IActivityBank;
+  updated: number;
+  added: number;
+  answersFound: number;
+  warnings: string[];
+}
+
+/**
+ * A corrected edition of an existing bank: new sheet PDF, index CSV and (optionally) answer PDF.
+ * Every sheet keeps its `_id`, item id, level, `active` flag and history; ids new in the CSV are
+ * added with the bank's own classes. Everything is checked before anything is stored.
+ */
+export async function replaceBankEdition(input: ReplaceEditionInput): Promise<EditionResult> {
+  const bank = await ActivityBank.findById(oid(input.bankId, ACTIVITY_ERRORS_BN.bankNotFound));
+  if (!bank) throw new ActivityError(ACTIVITY_ERRORS_BN.bankNotFound);
+  const { sheetPdf, answerPdf } = input;
+  if (!sheetPdf) throw new ActivityError(ACTIVITY_ERRORS_BN.pdfNeeded);
+  if (!input.csvText) throw new ActivityError(ACTIVITY_ERRORS_BN.csvNeeded);
+  const all = parseIndexCsv(input.csvText);
+  if (all.length === 0) throw new ActivityError(ACTIVITY_ERRORS_BN.noRows);
+  const rows = all.filter((r) => r.itemId.startsWith(`${bank.code}-`));
+  if (rows.length === 0) throw new ActivityError(ACTIVITY_ERRORS_BN.codeMissing);
+
+  const noPage = rows.filter((r) => r.page === null).map((r) => r.itemId);
+  if (noPage.length > 0) throw new ActivityError(`${ACTIVITY_ERRORS_BN.rowNoPage} ${noPage.slice(0, 5).join(", ")}`);
+  const ids = new Set<string>();
+  const pages = new Set<number>();
+  for (const r of rows) {
+    if (ids.has(r.itemId) || pages.has(r.page!)) throw new ActivityError(`${ACTIVITY_ERRORS_BN.dupRow} ${r.itemId}`);
+    ids.add(r.itemId);
+    pages.add(r.page!);
+  }
+  if (rows.some((r) => r.page! < 2)) throw new ActivityError(ACTIVITY_ERRORS_BN.firstPage);
+  const pageCount = await pdfPageCount(sheetPdf);
+  if (rows.some((r) => r.page! > pageCount)) throw new ActivityError(ACTIVITY_ERRORS_BN.badPage);
+
+  const have = await ActivitySheet.find({ bankId: bank._id }).select("itemId").lean();
+  const missing = have.filter((s) => !ids.has(s.itemId)).map((s) => s.itemId);
+  if (missing.length > 0) throw new ActivityError(`${ACTIVITY_ERRORS_BN.editionMissing} ${missing.sort().slice(0, 5).join(", ")}`);
+
+  const answerMap = answerPdf ? answerPagesOf(await pdfPageTexts(answerPdf)) : new Map<string, number>();
+  const haveIds = new Set(have.map((s) => s.itemId));
+  const fresh = rows.filter((r) => !haveIds.has(r.itemId));
+  const answersFound = rows.filter((r) => answerMap.has(r.itemId)).length;
+  const counts = { updated: have.length, added: fresh.length, answersFound };
+  const warnings = answerPdf && answersFound < rows.length ? [missingAnswersWarning(rows.length - answersFound)] : [];
+  if (input.dryRun) return { bank: bank.toObject() as IActivityBank, ...counts, warnings };
+
+  const sheetFileId = await storeFile(sheetPdf, "activity_bank_pdf", `${bank.code}-sheets.pdf`, "application/pdf", input.actorId);
+  const answerFileId = answerPdf ? await storeFile(answerPdf, "activity_answer_pdf", `${bank.code}-answers.pdf`, "application/pdf", input.actorId) : null;
+
+  await ActivitySheet.bulkWrite(
+    rows.filter((r) => haveIds.has(r.itemId)).map((r) => {
+      const set: Record<string, unknown> = { sourceFileId: sheetFileId, page: r.page };
+      const unset: Record<string, 1> = {};
+      if (r.details) set.details = r.details;
+      else unset.details = 1;
+      if (answerPdf) {
+        const answerPage = answerMap.get(r.itemId);
+        if (answerPage) set.answerPage = answerPage;
+        else unset.answerPage = 1;
+        // The answer page rendered from the old PDF is stale.
+        unset.answerImageId = 1;
+      }
+      return { updateOne: { filter: { bankId: bank._id, itemId: r.itemId }, update: { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) } } };
+    }),
+  );
+  if (fresh.length > 0) {
+    await ActivitySheet.insertMany(
+      fresh.map((r) => ({
+        itemId: r.itemId,
+        bankId: bank._id,
+        level: r.level,
+        seq: Number(r.itemId.split("-")[2]),
+        classLevels: bank.levelClasses?.[r.level] ?? [],
+        details: r.details || undefined,
+        sourceFileId: sheetFileId,
+        page: r.page,
+        answerPage: answerMap.get(r.itemId),
+        active: true,
+      })),
+    );
+  }
+  bank.sheetFileId = sheetFileId;
+  if (answerFileId) bank.answerFileId = answerFileId;
+  await bank.save();
+  await renderSamples(bank, input.actorId);
+  await writeAudit({ eventKind: "LIBRARY_CATALOG_CHANGED", actorId: input.actorId, targetId: bank._id, targetKind: "ActivityBank", meta: { op: "replaceActivityEdition", code: bank.code, ...counts, pageCount } });
+  return { bank: (await ActivityBank.findById(bank._id).lean()) as unknown as IActivityBank, ...counts, warnings };
 }
 
 /** A PDF of new pages → new sheets with the next ids. `levels` = one level for all, or one per page. */
