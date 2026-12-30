@@ -12,6 +12,8 @@ import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useQuery } from "urql";
 import { HW_SUBJECTS, subjectsForClassLevel } from "@scd/shared";
 import { MASTERY_LOOP_POLICY_QUERY, MASTERY_PAPERS_PAGE_QUERY, type MasteryPaperRow } from "../../graphql/mastery";
+import { MY_ROUTINE_QUERY } from "../../graphql/operations";
+import { firstTaughtSection, taughtSubject } from "../../lib/taughtPair";
 import { Screen, Card, Body, Muted, Badge, Button, Chip, ChipRow, Loader, EmptyState, Notice } from "../../components/ui";
 import { useAccessibleClasses } from "../../components/ClassSectionDashboard";
 import { useMasteryLevelLabels } from "../../lib/useMasteryLevelLabels";
@@ -40,19 +42,23 @@ export default function MasteryWorkHomeScreen({ navigation }: Props): React.Reac
     [myClasses],
   );
   const [sectionId, setSectionId] = useState<string | null>(null);
-  const [subject, setSubject] = useState<string>("MATH");
+  const [pickedSubject, setSubject] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   // AL-6b: the in-class work sheet ("ক্লাসের কাজ") exists only with the 2027 release switch on (§3.6).
   const [loopQ] = useQuery({ query: MASTERY_LOOP_POLICY_QUERY });
   const loopOn = loopQ.data?.masteryPolicy?.resolved?.academicLoop2027On === true;
   const [printMsg, setPrintMsg] = useState<string | null>(null);
-  const active = sectionId ?? sections[0]?.id ?? null;
+  // Until the caller picks, start on a section × subject their own routine gives them.
+  const [routineQ] = useQuery({ query: MY_ROUTINE_QUERY });
+  const slots = routineQ.data?.myRoutineSlots ?? [];
+  const active = sectionId ?? firstTaughtSection(sections, (s) => subjectsForClassLevel(HW_SUBJECTS, s.level), slots) ?? sections[0]?.id ?? null;
   const activeLevel = sections.find((s) => s.id === active)?.level ?? null;
+  const subject: string = pickedSubject ?? (active ? taughtSubject(active, subjectsForClassLevel(HW_SUBJECTS, activeLevel), slots) : null) ?? "MATH";
 
   const [{ data, fetching, error }, refetch] = useQuery({
     query: MASTERY_PAPERS_PAGE_QUERY,
     variables: { sectionId: active ?? "", subject, page, pageSize: 20 },
-    pause: !active,
+    pause: !active || routineQ.fetching,
     requestPolicy: "cache-and-network",
   });
   const pg = data?.masteryPapersPage as { rows: MasteryPaperRow[]; total: number; page: number; pageSize: number } | undefined;
@@ -65,7 +71,7 @@ export default function MasteryWorkHomeScreen({ navigation }: Props): React.Reac
   const rows = pg?.rows ?? [];
   const pages = pg ? Math.max(1, Math.ceil(pg.total / pg.pageSize)) : 1;
 
-  if (classesFetching) {
+  if (classesFetching || routineQ.fetching) {
     return (
       <Screen>
         <Loader />
