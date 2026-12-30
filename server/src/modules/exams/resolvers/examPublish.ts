@@ -93,7 +93,7 @@ builder.mutationField("approveExamResults", (t) =>
 builder.mutationField("sendBackExamResults", (t) =>
   t.field({
     type: PublishStateRef,
-    description: "Return the card set to marking with a REQUIRED reason. Audited.",
+    description: "Return the card set to marking with a REQUIRED reason. A published set leaves guardian view until it is published again. Audited.",
     authScopes: { hasPermission: "exam_results:publish" },
     args: {
       examId: t.arg.string({ required: true }),
