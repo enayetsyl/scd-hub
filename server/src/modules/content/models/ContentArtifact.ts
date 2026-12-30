@@ -135,6 +135,8 @@ ContentArtifactSchema.index({ reviewStatus: 1, current: 1 });
 ContentArtifactSchema.index({ docType: 1, current: 1, importedAt: -1, _id: -1 });
 // Hint loader + guardian hints (GH-1): bank question by qid, current version.
 ContentArtifactSchema.index({ "envelopeJson.payload.qid": 1, current: 1 });
+// StimulusLookup: the passages of a page of questions, by stimulus_id (only stimuli carry it).
+ContentArtifactSchema.index({ "envelopeJson.payload.stimulus_id": 1, current: 1 }, { partialFilterExpression: { docType: "stimulus" } });
 // Batch traceability: "what did this upload bring in?" (contract v1.1)
 ContentArtifactSchema.index({ importBatchId: 1 }, { sparse: true });
 

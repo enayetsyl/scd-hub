@@ -15,6 +15,7 @@ import {
   QUESTION_USAGE,
 } from "../../graphql/operations";
 import { MatchingColumns, matchingKeyLines } from "../../components/MatchingColumns";
+import { PassageBlock } from "../../components/PassageBlock";
 import { QuestionEditSheet } from "../../components/QuestionEditSheet";
 import { useAuth } from "../../auth/AuthContext";
 import type { QuestionsStackParamList } from "../../navigation/types";
@@ -179,6 +180,7 @@ export default function QuestionPreviewScreen({ route }: Props): React.ReactElem
         ) : null}
       </View>
 
+      <PassageBlock title={q.passageTitle} text={q.passageText} problem={q.passageProblem} />
       <H2>{text || "—"}</H2>
 
       <ChipRow>
@@ -213,6 +215,7 @@ export default function QuestionPreviewScreen({ route }: Props): React.ReactElem
           assertPublished checks `retiredAt` as well — but a button that exists only to fail
           is worse than no button: it says the question is still usable, directly under a
           notice saying it is not. */}
+      {!q.retired && p.stimulus_ref && !q.passageProblem ? <Muted>{STR.qPassageComes}</Muted> : null}
       {q.retired ? null : (
         <Button
           title={inBasket ? STR.inBasket : STR.addToBasket}
@@ -228,6 +231,10 @@ export default function QuestionPreviewScreen({ route }: Props): React.ReactElem
                   subject: q.subject,
                   questionType: q.questionType,
                   classLevel: q.classLevel,
+                  stimulusRef: p.stimulus_ref ?? null,
+                  passageTitle: q.passageTitle,
+                  passageText: q.passageText,
+                  passageProblem: q.passageProblem,
                 })
           }
         />

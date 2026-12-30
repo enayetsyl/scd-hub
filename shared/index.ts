@@ -13,3 +13,4 @@ export * from "./bookLifecycle";
 export * from "./bookDiff";
 export * from "./questionPrint";
 export * from "./financeImport";
+export * from "./passageText";

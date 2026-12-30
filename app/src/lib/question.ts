@@ -31,6 +31,8 @@ export interface QuestionPayload {
   blanks?: QuestionBlank[];
   pairs?: QuestionPair[];
   answer_key?: { accepted?: string[]; model_note?: string };
+  /** The passage (stimulus) the question is built on. */
+  stimulus_ref?: string;
   model_answer?: { text?: string; key_points?: string[] };
   [k: string]: unknown;
 }

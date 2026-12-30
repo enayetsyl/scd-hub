@@ -17,6 +17,8 @@ import { AssessmentSet } from "../models/AssessmentSet";
 import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { heldRefusal } from "../../mastery/examHold";
 import { CorpusEvent } from "../../corpus/models/CorpusEvent";
+import { groupByPassage, placeInPassage } from "./SetPassages";
+import { stimulusRefOf } from "../../mastery/parts";
 import { TrackerRecord } from "../../trackers/models/TrackerRecord";
 import type { SetType } from "@scd/shared";
 
@@ -134,9 +136,13 @@ export async function addQuestionToSet(
   artifactId: string,
   actorId: string,
 ): Promise<AddQuestionResult> {
-  const set = await AssessmentSet.findById(setId);
-  if (!set) throw new Error("AssessmentSet not found");
-  if (set.status !== "draft") throw new Error("Cannot add questions to an assembled set");
+  const loadDraft = async () => {
+    const doc = await AssessmentSet.findById(setId);
+    if (!doc) throw new Error("AssessmentSet not found");
+    if (doc.status !== "draft") throw new Error("Cannot add questions to an assembled set");
+    return doc;
+  };
+  let set = await loadDraft();
 
   // Fetch the artifact to extract qid + marks from the payload
   const artifact = await ContentArtifact.findById(artifactId).lean();
@@ -150,17 +156,35 @@ export async function addQuestionToSet(
   const qid = (payload.qid as string | undefined) ?? artifactId;
   const marks = typeof payload.marks === "number" ? payload.marks : 1;
 
-  // Avoid duplicates
-  const alreadyAdded = set.basketItems.some(
-    (item) => item.artifactId.toString() === artifactId,
-  );
-  if (!alreadyAdded) {
-    set.basketItems.push({
-      artifactId: artifact._id as Types.ObjectId,
-      qid,
-      marks,
-    });
-    await set.save();
+  const item = { artifactId: artifact._id as Types.ObjectId, qid, marks };
+  // Quick taps overlap. Each round reads the draft as it is now; a question already there is not added again.
+  for (let tries = 1; !set.basketItems.some((i) => i.artifactId.toString() === artifactId); tries++) {
+    // Beside the questions of its passage, if the draft has some; nothing already in the set changes its order.
+    const at = await placeInPassage(set.basketItems, payload);
+    if (at < set.basketItems.length && tries <= 3) {
+      // In the middle the whole list is rewritten, which fails if the draft changed since it was read.
+      set.basketItems.splice(at, 0, item);
+      try {
+        await set.save();
+      } catch (err) {
+        if ((err as Error).name !== "VersionError") throw err;
+        set = await loadDraft();
+        continue;
+      }
+    } else {
+      // At the end (or after three clashes, so that the question is not lost): one atomic append.
+      const appended = await AssessmentSet.findOneAndUpdate(
+        { _id: set._id, status: "draft", "basketItems.artifactId": { $ne: item.artifactId } },
+        { $push: { basketItems: item }, $inc: { __v: 1 } },
+        { new: true },
+      );
+      if (!appended) {
+        set = await loadDraft();
+        continue;
+      }
+      set = appended;
+    }
+    break;
   }
 
   // De-identified corpus event — NO identity fields (ADR-005)
@@ -186,7 +210,8 @@ export interface CreateSetWithQuestionsInput {
   classId: string;
   subjectId?: string;
   name?: string;
-  /** Ordered — the resulting basketItems preserve this order (dedup keeps first occurrence). */
+  /** Ordered — basketItems keep this order (dedup keeps first occurrence), but the questions of one passage are
+   *  stored together where the first of them is. */
   artifactIds: string[];
   /** HW / AS only — ISO date string */
   dueDate?: string;
@@ -218,7 +243,8 @@ export async function createSetWithQuestions(
       await assertNotSiblingOfHeld(artifact);
     }
   }
-  const items = ids.map((artifactId) => {
+  const refOf = (id: string) => stimulusRefOf((byId.get(id)?.envelopeJson as { payload?: Record<string, unknown> } | undefined)?.payload);
+  const items = groupByPassage(ids, refOf).map((artifactId) => {
     const artifact = byId.get(artifactId);
     if (!artifact) throw new Error("Question artifact not found");
     if (artifact.docType !== "question") throw new Error("Artifact is not a question");
