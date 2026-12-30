@@ -13,9 +13,9 @@ import { Types } from "mongoose";
 import { ExamMark, type IExamMark } from "../models/ExamMark";
 import { ExamPaper, type IExamPaper } from "../models/ExamPaper";
 import { ExamScriptBatch, SCRIPT_BATCH_OPEN, type IExamScriptBatch } from "../models/ExamScriptBatch";
-import { Student } from "../../foundation/models/Student";
 import { writeAudit } from "../../platform/services/AuditService";
 import { ExamError } from "./ExamService";
+import { paperStudents } from "./examClass";
 import { questionListsFor, questionsForStudent } from "./ExamPaperQuestionService";
 import {
   ABSENT_KEY,
@@ -396,9 +396,7 @@ export async function scriptCheckBlockers(paperId: string): Promise<string[]> {
   const paper = await ExamPaper.findById(paperId);
   if (!paper) return [];
   // Only the paper's active roster counts (same filter as createScriptBatch) — a left student must not block forever.
-  const rosterFilter: Record<string, unknown> = { classId: paper.classId, active: true };
-  if (paper.sectionId) rosterFilter.sectionId = paper.sectionId;
-  const roster = new Set((await Student.find(rosterFilter)).map((st) => idStr(st._id)));
+  const roster = new Set((await paperStudents(paper, "required", { bySection: true })).map((st) => idStr(st._id)));
   const marks = await ExamMark.find({ paperId: pid, component: "FINAL" });
   return scriptCheckBlockersOf(batches, marks, roster);
 }
