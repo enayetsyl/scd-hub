@@ -1,0 +1,70 @@
+{
+  "id": "fin-fee-projection-month",
+  "category": "payroll_finance",
+  "order": 92,
+  "draft": true,
+  "title": "মাসের খরচ সম্পূর্ণ বলে চিহ্নিত করা",
+  "intro": "মাসের সব খরচ লেখা হয়ে গেলে মাসটি সম্পূর্ণ করার নিয়ম। তখন ঘাটতির হিসাব আসল খরচ দিয়ে নতুন করে হয়।",
+  "keywords": [
+    "মাস সম্পূর্ণ",
+    "খরচ",
+    "ঘাটতি"
+  ],
+  "perms": [
+    "fee_projection:complete_month"
+  ],
+  "screens": [
+    "FinanceTab/FeeProjection"
+  ],
+  "goTo": {
+    "route": "FinanceTab",
+    "screen": "FeeProjection"
+  },
+  "rows": [
+    {
+      "heading": "পাতাটি খোলা",
+      "shot": null,
+      "size": null,
+      "steps": [
+        {
+          "text": "ওপরে বাম কোণের <b>☰</b> চেপে মেনু খুলুন, তারপর অফিস ও প্রশাসন → অর্থ চাপুন।",
+          "box": null
+        },
+        {
+          "text": "<b>ফি ও ঘাটতির হিসাব</b> চাপুন।",
+          "box": null
+        },
+        {
+          "text": "<b>শিক্ষাবর্ষ</b> ঘরে বছর বেছে নিন।",
+          "box": null
+        }
+      ]
+    },
+    {
+      "heading": "মাস সম্পূর্ণ করা",
+      "shot": null,
+      "size": null,
+      "steps": [
+        {
+          "text": "মাসের ঘরে <b>এই মাসের সব খরচ লেখা হয়েছে</b> চাপুন। মাসের শেষ দিন থেকে বোতামটি দেখা যায়।",
+          "box": null
+        },
+        {
+          "text": "বেতনসহ সব খরচ লেখা আছে কি না দেখে <b>হ্যাঁ, সম্পূর্ণ</b> চাপুন।",
+          "box": null
+        }
+      ]
+    },
+    {
+      "heading": "ভুল হলে",
+      "shot": null,
+      "size": null,
+      "steps": [
+        {
+          "text": "মাসের ঘরে <b>মাসটি আবার খুলুন</b> চাপুন। কোনো এন্ট্রি মুছবে না।",
+          "box": null
+        }
+      ]
+    }
+  ]
+}

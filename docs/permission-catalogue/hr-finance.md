@@ -1,6 +1,6 @@
 # HR, finance, work board & printing — build checklist
 
-Features: `staff_records`, `hr_policy`, `leave`, `cover` (leave-cover half), `payroll`, `salary_advance`, `appraisal`, `conduct`, `grievance`, `staff_letters`, `offboarding`, `finance_ledger`, `finance_reports`, `budget`, `fee_support`, `qard`, `reconciliation`, `work_board`, `printing` (owner rows: see README). Source: inventory C, origin/dev 2026-10-20.
+Features: `staff_records`, `hr_policy`, `leave`, `cover` (leave-cover half), `payroll`, `salary_advance`, `appraisal`, `conduct`, `grievance`, `staff_letters`, `offboarding`, `finance_ledger`, `finance_reports`, `fee_projection`, `budget`, `fee_support`, `qard`, `reconciliation`, `work_board`, `printing` (owner rows: see README). Source: inventory C, origin/dev 2026-10-20.
 Counts: 63 mutations, 89 queries, 5 REST/SSE. (Inventory C's 61 + 87 + 4, plus the deduped `foundation/resolvers/staff.ts` rows (2 mutations, 2 queries) and the SSE `print_queue` topic.)
 
 Today's holders (from `shared/vocab.ts` ROLE_PERMISSIONS): `staff:manage`, `leave:manage`, `payroll:manage`, `performance:manage`, `attendance:manage`, `finance:manage`, `tasks:assign`, `roster:manage` = P + O. `payroll:approve`, `performance:signoff` = P only (RESERVED, `shared/vocab.ts:4221`). `tracker:write` = P + T (not O). `user:manage` = P. No resolver in this area uses `role === "PRINCIPAL"`, `isPrincipalStaff`, `isAdminStaff` or `actsAs` as a Principal gate. Every Principal-only power rides a RESERVED permission and maps to a LOCKED action. The hidden role gates are about the office desk and who gets notified.
@@ -88,6 +88,7 @@ The only gate is `finance:manage`. `actor.role` reaches the services only as the
 | server/src/modules/finance/resolvers/financeChange.ts:154 | requestFinanceChange | new (27 Dec 2026) | the direct change's own permission (`qard:create`, `finance_ledger:settings`, `finance_ledger:create`, `reconciliation:create` incl. bank hand settle, line ignore and match change, `budget:edit`, `fee_support:edit`, `finance_ledger:fee_plan`) |
 | server/src/modules/finance/resolvers/studentFeePlan.ts | setStudentFeePlan | new (27 Dec 2026) | `finance_ledger:fee_plan`; PRINCIPAL only in the service (others ask: FEE_PLAN_CHANGE) |
 | server/src/modules/finance/resolvers/studentFeePlan.ts | setStudentFeesNotStarted | new (29 Dec 2026) | `finance_ledger:fee_plan`; PRINCIPAL only in the service (others ask: FEES_NOT_STARTED_CHANGE) |
+| server/src/modules/finance/resolvers/feeProjection.ts | setFinanceMonthComplete | new (30 Dec 2026) | `fee_projection:complete_month` |
 | server/src/modules/finance/resolvers/studentFeePlan.ts | financeFeesNotStartedPage, studentFeesNotStartedPending | new (29 Dec 2026) | `finance_ledger:create` |
 | server/src/modules/finance/resolvers/financeChange.ts:134 | requestFinanceUndo | new (27 Dec 2026) | `finance_ledger:request_undo` |
 | server/src/modules/finance/resolvers/financeChange.ts:144 | requestQardIouUndo | new (27 Dec 2026) | `finance_ledger:request_undo` |
@@ -214,6 +215,7 @@ All are `authenticated` today. The real gate sits in the services under `server/
 | server/src/modules/finance/resolvers/financeDashboard.ts:132 | financeYearOverview | finance:manage | `finance_reports:view` |
 | server/src/modules/finance/resolvers/financeDashboard.ts:142 | financeYtdIncomeStatement | finance:manage | `finance_reports:view` |
 | server/src/modules/finance/resolvers/financeDashboard.ts:152 | financeTrends | finance:manage | `finance_reports:view` |
+| server/src/modules/finance/resolvers/feeProjection.ts | financeFeeProjection | new (30 Dec 2026) | `fee_projection:view` |
 | server/src/modules/finance/resolvers/financeLedger.ts:99 | ledgerOpeningBalances | finance:manage | `finance_ledger:view` |
 | server/src/modules/finance/resolvers/financeLedger.ts:111 | ledgerBalanceAsOf | finance:manage | `finance_ledger:view` |
 | server/src/modules/finance/resolvers/financePosting.ts:201 | financeDailySnapshot | finance:manage | `finance_ledger:view` |

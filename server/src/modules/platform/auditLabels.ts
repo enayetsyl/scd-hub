@@ -466,6 +466,8 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   BANK_STATEMENT_IMPORTED: { bn: "ব্যাংক স্টেটমেন্ট আপলোড করেছেন", en: "Uploaded a bank statement", group: "FINANCE" },
   BANK_STATEMENT_MATCHED: { bn: "ব্যাংক স্টেটমেন্টের লাইন মিলিয়েছেন", en: "Matched a bank statement line", group: "FINANCE" },
   RECONCILIATION_RECORDED: { bn: "ব্যাংক মিলকরণ লিখেছেন", en: "Recorded a reconciliation", group: "FINANCE" },
+  FINANCE_MONTH_COMPLETED: { bn: "মাসের খরচ সম্পূর্ণ বলে চিহ্নিত করেছেন", en: "Marked a month's expenses complete", group: "FINANCE" },
+  FINANCE_MONTH_REOPENED: { bn: "সম্পূর্ণ মাসের খরচ আবার খুলেছেন", en: "Opened a completed month again", group: "FINANCE" },
   BUDGET_LINE_SET: { bn: "বাজেটের খাত নির্ধারণ করেছেন", en: "Set a budget line", group: "FINANCE" },
 
   // --- Guardian work claim --------------------------------------------------
