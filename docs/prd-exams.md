@@ -238,6 +238,7 @@ Mirrors the ratified CT-8 / CO-8 pattern rather than inventing a third shape: TA
 - `GET /pdf/report-card/:examId/:studentId` — single card, and `GET /pdf/report-card/:examId?classId=` — the **class bundle**, which is exactly what `Report_Cards_*.pdf` is today.
 - Layout reproduces the current card: header, student block, grade reference, subject table with the band's component columns, `Total/GPA` row, `Comment from School`, `Principal's Signature` rule.
 - Guardian sees the published card in the portal under the existing `guardian:read_child` gate; **an unpublished or sent-back card is invisible to the guardian** and the PDF route refuses it.
+- **Corrections (owner 30 Dec 2026, D-#TBD):** a re-publish (`publishedVersion` > 1) sends each family whose child has marks in the exam ONE "corrected results" notice (`exam.resultCorrected.*` message templates), never the first text again. The Results tab has send back (reason required), unpublish and re-open a locked paper, by the existing rights. While `publishedAt` is set the server refuses `reopenExamPaper` and any `setExamStatus` except ARCHIVED ("send back first"); approve refuses while any paper is un-tabulated.
 **Acceptance:** [ ] a class bundle renders in `schoolId` order and is byte-for-byte comparable in content to the 2026 bundles; [ ] guardian cannot reach an unapproved card by any route; [ ] approve/send-back/re-publish all audited; [ ] a re-publish after a correction bumps a version so the guardian is re-notified.
 
 ### EX-10 — Backfill: 2026 Half-Yearly (KG · One · Two · Three · Four · Five)

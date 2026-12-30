@@ -17,6 +17,7 @@ import { ExamPaper } from "../models/ExamPaper";
 import { ExamMark } from "../models/ExamMark";
 import { writeAudit } from "../../platform/services/AuditService";
 import { emit } from "../../notifications/services/NotificationService";
+import { renderTemplate } from "../../templates/services/MessageTemplateService";
 import { holdersOf } from "../../access-control/services/holders";
 import { ExamError } from "./ExamService";
 import { Student } from "../../foundation/models/Student";
@@ -34,7 +35,7 @@ async function notifyQuietly(fn: () => Promise<unknown>): Promise<void> {
 /** Every publish-state change goes through here: ONE atomic update with the state the caller read in
  *  the filter. If someone else changed the state in between, nothing is written and the caller is told. */
 async function moveExamState(seen: IExam, update: UpdateQuery<IExam>): Promise<IExam> {
-  const filter = { _id: seen._id, submittedAt: seen.submittedAt ?? null, publishedAt: seen.publishedAt ?? null };
+  const filter = { _id: seen._id, submittedAt: seen.submittedAt ?? null, publishedAt: seen.publishedAt ?? null, paperReopenSeq: seen.paperReopenSeq ?? null };
   const moved = await Exam.findOneAndUpdate(filter as FilterQuery<IExam>, update, { new: true });
   if (!moved) throw new ExamError("এর মধ্যে অন্য কেউ এই ফলাফলের অবস্থা বদলেছেন। পাতাটি নতুন করে খুলে দেখে আবার চেষ্টা করুন");
   return moved;
@@ -43,6 +44,11 @@ async function moveExamState(seen: IExam, update: UpdateQuery<IExam>): Promise<I
 /** Submitted and still waiting for an answer (send-back clears `submittedAt`; approval stamps `approvedAt`). */
 function isAwaitingApproval(exam: IExam): boolean {
   return !!exam.submittedAt && !exam.publishedAt && (!exam.approvedAt || exam.approvedAt < exam.submittedAt);
+}
+
+function assertAllTabulated(papers: ReadonlyArray<{ tabulatedAt?: Date | null }>): void {
+  const pending = papers.filter((p) => !p.tabulatedAt);
+  if (pending.length) throw new ExamError(`${pending.length}টি বিষয়পত্র এখনও সংকলিত হয়নি`);
 }
 
 /** Every paper must be tabulated before the card set can go for approval. */
@@ -54,10 +60,7 @@ export async function submitExamResults(examId: string, actorId: string): Promis
 
   const papers = await ExamPaper.find({ examId: seen._id });
   if (!papers.length) throw new ExamError("এই পরীক্ষার কোনো বিষয়পত্র নেই");
-  const pending = papers.filter((p) => !p.tabulatedAt);
-  if (pending.length) {
-    throw new ExamError(`${pending.length}টি বিষয়পত্র এখনও সংকলিত হয়নি`);
-  }
+  assertAllTabulated(papers);
 
   const submittedAt = new Date();
   const exam = await moveExamState(seen, {
@@ -98,6 +101,9 @@ export async function approveExamResults(examId: string, actorId: string): Promi
   if (!seen.submittedAt) throw new ExamError("ফলাফল এখনও জমা পড়েনি");
   if (seen.publishedAt) throw new ExamError("এই পরীক্ষার ফল আগেই প্রকাশিত");
 
+  // A paper re-opened after the submission: its marks could still change while families look at them.
+  assertAllTabulated(await ExamPaper.find({ examId: seen._id }));
+
   const now = new Date();
   const exam = await moveExamState(seen, {
     $set: { approvedAt: now, approvedBy: new Types.ObjectId(actorId), publishedAt: now, status: "PUBLISHED" },
@@ -112,22 +118,55 @@ export async function approveExamResults(examId: string, actorId: string): Promi
     meta: { publishedVersion: exam.publishedVersion },
   });
   // Never let a failed send fail the publish (the exam is already saved and visible).
-  await notifyQuietly(() => notifyGuardiansOfResults(exam));
+  await notifyQuietly(() => (exam.publishedVersion > 1 ? notifyGuardiansOfCorrection(exam) : notifyGuardiansOfResults(exam)));
   return exam;
 }
 
-/** Dedupe per exam + child + guardian: a re-publish (corrected card) does not send again. */
+/** Dedupe per exam + child + guardian: the FIRST publish only (a later one sends the corrected notice). */
 export const examResultDedupeKey = (examId: string, studentId: string, guardianId: string) =>
   `exam-result-published:${examId}:${studentId}:${guardianId}`;
+
+/** Dedupe of the corrected notice: also per published version, so each re-publish tells a family once. */
+export const examResultCorrectedDedupeKey = (examId: string, version: number, studentId: string, guardianId: string) =>
+  `exam-result-corrected:${examId}:v${version}:${studentId}:${guardianId}`;
 
 /** ONE app notification to every active guardian of each student who has a card in this exam
  *  (a student of a class with papers, or with marks on them: the class changes with the year). The tap opens that child's result screen. */
 export async function notifyGuardiansOfResults(exam: IExam): Promise<number> {
+  const examId = exam._id.toString();
+  return sendResultNotice(exam, false, async (studentName) => ({
+    titleBn: "ফলাফল প্রকাশিত হয়েছে",
+    bodyBn: `${exam.name} — ${studentName}-এর ফলাফল দেখুন।`,
+  }), (studentId, guardianId) => examResultDedupeKey(examId, studentId, guardianId));
+}
+
+/** A re-publish (sent back or unpublished, then published again): ONE "corrected results" notice, same kind and
+ *  channels as the first one, text from the message templates (owner 30 Dec 2026, Q1 C). Only the approve that
+ *  won the atomic publish calls this, and `publishedVersion` says it is not the first, so nothing here depends on
+ *  old notifications still existing (they are deleted after 90 days). */
+export async function notifyGuardiansOfCorrection(exam: IExam): Promise<number> {
+  const examId = exam._id.toString();
+  const version = exam.publishedVersion;
+  const titleBn = await renderTemplate("exam.resultCorrected.title");
+  return sendResultNotice(exam, true, async (studentName) => ({
+    titleBn,
+    bodyBn: await renderTemplate("exam.resultCorrected.body", { examName: exam.name, studentName }),
+  }), (studentId, guardianId) => examResultCorrectedDedupeKey(examId, version, studentId, guardianId));
+}
+
+/** `markedOnly`: leave out a child with no mark in this exam (joined the class later): the app shows them no result. */
+async function sendResultNotice(
+  exam: IExam,
+  markedOnly: boolean,
+  textFor: (studentName: string) => Promise<{ titleBn: string; bodyBn: string }>,
+  keyFor: (studentId: string, guardianId: string) => string,
+): Promise<number> {
   const classIds = await ExamPaper.distinct("classId", { examId: exam._id });
   if (!classIds.length) return 0;
   const paperIds = await ExamPaper.distinct("_id", { examId: exam._id });
   const markedIds = await ExamMark.distinct("studentId", { paperId: { $in: paperIds } });
-  const students = await Student.find({ active: true, $or: [{ classId: { $in: classIds } }, { _id: { $in: markedIds } }] }).select("_id name nameBn");
+  const inExam = markedOnly ? { _id: { $in: markedIds } } : { $or: [{ classId: { $in: classIds } }, { _id: { $in: markedIds } }] };
+  const students = await Student.find({ active: true, ...inExam }).select("_id name nameBn");
   if (!students.length) return 0;
   const links = await GuardianLink.find({ studentId: { $in: students.map((s) => s._id) }, active: { $ne: false } }).select(
     "guardianId studentId",
@@ -146,10 +185,9 @@ export async function notifyGuardiansOfResults(exam: IExam): Promise<number> {
       const r = await emit({
         recipientGuardianId: guardianId,
         kind: "EXAM_RESULT_PUBLISHED",
-        titleBn: "ফলাফল প্রকাশিত হয়েছে",
-        bodyBn: `${exam.name} — ${nameOf.get(studentId) ?? ""}-এর ফলাফল দেখুন।`,
+        ...(await textFor(nameOf.get(studentId) ?? "")),
         refs: { examId: exam._id.toString(), studentId },
-        dedupeKey: examResultDedupeKey(exam._id.toString(), studentId, guardianId),
+        dedupeKey: keyFor(studentId, guardianId),
       });
       if (r.created) sent++;
     } catch (err) {

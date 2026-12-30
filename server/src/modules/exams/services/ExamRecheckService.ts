@@ -23,7 +23,7 @@ import { Exam } from "../models/Exam";
 import { examRecheckMode } from "../examDefaults";
 import { Student } from "../../foundation/models/Student";
 import { writeAudit } from "../../platform/services/AuditService";
-import { ExamError } from "./ExamService";
+import { ExamError, RESULTS_PUBLISHED_REFUSAL } from "./ExamService";
 import { entryScaleFor } from "./ExamMarkService";
 import { custodyBalance } from "./ExamCustodyService";
 import { isHalfStep, HALF_RULE_BN } from "../examPaperQuestions";
@@ -391,16 +391,34 @@ export async function tabulatePaper(paperId: string, actorId: string): Promise<I
   return paper;
 }
 
-/** Re-open a tabulated paper — an audited manager action, never a side effect. */
+/** Re-open a tabulated paper — an audited manager action, never a side effect. Refused while the results are
+ *  published (owner 30 Dec 2026, Q3 A). The paper and the exam are two documents, so the order matters: unlock
+ *  first, then register the re-open on the exam ONLY IF it is still unpublished. A publish that won the race
+ *  makes the second step miss: the lock goes back as it was and the caller is refused. A publish still on its
+ *  way misses instead, because `paperReopenSeq` is in its filter. */
 export async function reopenPaper(paperId: string, reason: string, actorId: string): Promise<IExamPaper> {
   const paper = await ExamPaper.findById(paperId);
   if (!paper) throw new ExamError("বিষয়পত্র পাওয়া যায়নি");
   if (!paper.tabulatedAt) throw new ExamError("এই বিষয়পত্র সংকলিতই নয়");
   if (!reason.trim()) throw new ExamError("পুনরায় খোলার কারণ দিতে হবে");
 
-  paper.tabulatedAt = undefined;
-  paper.tabulatedBy = undefined;
-  await paper.save();
+  const exam = await Exam.findById(paper.examId);
+  if (!exam) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
+  if (exam.publishedAt) throw new ExamError(RESULTS_PUBLISHED_REFUSAL);
+
+  const { tabulatedAt, tabulatedBy } = paper;
+  const opened = await ExamPaper.findOneAndUpdate(
+    { _id: paper._id, tabulatedAt },
+    { $unset: { tabulatedAt: 1, tabulatedBy: 1 } },
+    { new: true },
+  );
+  if (!opened) throw new ExamError("এই বিষয়পত্র এর মধ্যে অন্য কেউ খুলেছেন। পাতাটি নতুন করে খুলে দেখুন");
+
+  const held = await Exam.findOneAndUpdate({ _id: exam._id, publishedAt: null }, { $inc: { paperReopenSeq: 1 } });
+  if (!held) {
+    await ExamPaper.findOneAndUpdate({ _id: paper._id, tabulatedAt: null }, { $set: { tabulatedAt, tabulatedBy } });
+    throw new ExamError(RESULTS_PUBLISHED_REFUSAL);
+  }
 
   await writeAudit({
     eventKind: "EXAM_PAPER_TABULATION_REOPENED",
@@ -409,5 +427,5 @@ export async function reopenPaper(paperId: string, reason: string, actorId: stri
     targetKind: "ExamPaper",
     meta: { examId: paper.examId.toString(), subject: paper.subject, reason: reason.trim() },
   });
-  return paper;
+  return opened;
 }
