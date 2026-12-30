@@ -42,7 +42,7 @@ duplicate.
 
 ## As built (AS-1..AS-6, 2026-11-05)
 - **Files:** banks import from the school's own index CSV + sheet PDF + answer PDF; a combined CSV needs the bank code. Page 1 of a bank PDF is its guide; sheets start at page 2. Answer pages are found from the sheet ids printed on the answer PDF.
-- **Copy QR:** 42 pt, bottom-right above the footer line (free on every bank page), code text beside it; a child's own sheet also carries `Name · Class Section · 05 Nov` in Latin (pdf-lib cannot shape Bangla, so names use the roster's English spelling).
+- **Copy QR:** 42 pt, in the top band between the Bismillah and the id badge (left edge 357 pt, top edge 42 pt below the page top), code text centred under it (baseline 93 pt below the top). Moved from the bottom right on 2026-12-30: there it covered Crossword clue endings and Secret Code writing lines. A child's own sheet also carries `Name · Class Section · 05 Nov` in Latin in the bottom margin (pdf-lib cannot shape Bangla, so names use the roster's English spelling).
 - **Limits:** weekly requests = a rolling 7 days; open sheets counted across tray, guardian and desk paths (REQUESTED / PRINTED / HANDED).
 - **Not returned:** worked out when read (trays, the child's list, reports, Today) — no scheduled job.
 - **Answers:** visible to the guardian only after return; one answer page holds 4–6 sheets' answers.

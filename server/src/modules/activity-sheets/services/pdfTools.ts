@@ -6,8 +6,8 @@
  *    which answer page carries which sheet id ("SD-E-001"), and to sanity-check the index.
  *  - `renderPage`: one page as a JPEG (the bank's sample pages, an answer page for a family).
  *  - `buildSheetsPdf`: copy chosen pages out of the bank PDFs and stamp each with its QR +
- *    copy code (and, for a child's own sheet, the child's name / class / date) in the bottom
- *    margin. Latin text only — pdf-lib cannot shape Bangla, so names use the roster's English
+ *    copy code in the top band (and, for a child's own sheet, the child's name / class / date
+ *    in the bottom margin). Latin text only — pdf-lib cannot shape Bangla, so names use the roster's English
  *    spelling.
  *  - `twoUpA5`: an A4 portrait run re-laid as two A5 pages a side on A4 landscape.
  */
@@ -72,6 +72,18 @@ export interface CoverPage {
   lines: string[];
 }
 
+// Copy QR in the top band, between the Bismillah and the id badge: the box x 354–406, 40–96 pt
+// below the page top was checked empty on every page of the banks in use (the bottom right was
+// not: it covered Crossword clues and Secret Code writing lines). "TOP" values count down from
+// the page top; the child's line stays at the bottom.
+const QR_SIZE = 42;
+const QR_X = 357;
+const QR_TOP = 42;
+const QR_MARGIN = 3;
+const CODE_SIZE = 8;
+const CODE_BASELINE_TOP = 93;
+const LINE_Y = 42;
+
 /** A print run: optional cover slips, then the stamped pages, in order. */
 export async function buildSheetsPdf(sources: Buffer[], items: Array<StampedPage | { cover: CoverPage }>): Promise<Buffer> {
   const out = await PDFDocument.create();
@@ -92,23 +104,20 @@ export async function buildSheetsPdf(sources: Buffer[], items: Array<StampedPage
     }
     const [copied] = await out.copyPages(loaded[item.source], [item.page - 1]);
     const page = out.addPage(copied);
-    const { width } = page.getSize();
+    const { height } = page.getSize();
     const qr = QRCode.create(item.code, { errorCorrectionLevel: "M" });
     const n = qr.modules.size;
-    // Every bank page has its footer line ~34 pt from the bottom and free space above it on
-    // the right (checked across the banks), so the QR sits there, clear of the footer text.
-    const size = 42;
-    const cell = size / n;
-    const x0 = width - size - 50;
-    const y0 = 40;
-    page.drawRectangle({ x: x0 - 3, y: y0 - 3, width: size + 6, height: size + 6, color: rgb(1, 1, 1) });
+    const cell = QR_SIZE / n;
+    const y0 = height - QR_TOP - QR_SIZE;
+    page.drawRectangle({ x: QR_X - QR_MARGIN, y: y0 - QR_MARGIN, width: QR_SIZE + 2 * QR_MARGIN, height: QR_SIZE + 2 * QR_MARGIN, color: rgb(1, 1, 1) });
     for (let r = 0; r < n; r++) {
       for (let c = 0; c < n; c++) {
-        if (qr.modules.get(r, c)) page.drawRectangle({ x: x0 + c * cell, y: y0 + (n - 1 - r) * cell, width: cell + 0.05, height: cell + 0.05, color: rgb(0, 0, 0) });
+        if (qr.modules.get(r, c)) page.drawRectangle({ x: QR_X + c * cell, y: y0 + (n - 1 - r) * cell, width: cell + 0.05, height: cell + 0.05, color: rgb(0, 0, 0) });
       }
     }
-    page.drawText(item.code, { x: x0 - 52, y: y0 + 2, size: 8, font: bold });
-    if (item.line) page.drawText(item.line.slice(0, 70), { x: 50, y: y0 + 2, size: 10, font: bold });
+    const codeX = QR_X + (QR_SIZE - bold.widthOfTextAtSize(item.code, CODE_SIZE)) / 2;
+    page.drawText(item.code, { x: codeX, y: height - CODE_BASELINE_TOP, size: CODE_SIZE, font: bold });
+    if (item.line) page.drawText(item.line.slice(0, 70), { x: 50, y: LINE_Y, size: 10, font: bold });
   }
   return Buffer.from(await out.save());
 }
