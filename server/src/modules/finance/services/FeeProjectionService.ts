@@ -1,7 +1,6 @@
 /**
- * FeeProjectionService — school fee projection (D-#1667, prd-academic-loop-2027.md).
+ * FeeProjectionService — school fee projection.
  * Combines actuals, budgets, payroll, and student fee plans into a monthly projection.
- * Identity/operational plane; no corpus path (ADR-005).
  */
 import { Types } from "mongoose";
 import {
@@ -10,10 +9,10 @@ import {
   type Projection,
   buildProjection,
 } from "../feeProjectionMath";
-import { BudgetService, loadActualPostings, overridesToObject } from "./BudgetService";
+import { budgetLines, loadActualPostings, overridesToObject } from "./BudgetService";
 import { hrPayrollNetPayableTotal } from "./HrPayrollBridge";
-import { StudentFeePlanService, feePlanOn } from "./StudentFeePlanService";
-import { activeAllocationFor } from "../feeSplit";
+import { StudentFeePlan, type IStudentFeePlan } from "../models/StudentFeePlan";
+import { activeAllocationFor, providerShare } from "../feeSplit";
 import { Enrolment, EnrolmentStatus } from "../../foundation/models/Enrolment";
 import { Student } from "../../foundation/models/Student";
 import { AcademicYear } from "../../foundation/models/AcademicYear";
@@ -24,7 +23,7 @@ import { monthsBetween, monthKeyOf, aggregateActuals } from "../budgetMath";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { writeAudit } from "../../platform/services/AuditService";
 import { assertPrincipal, MONTH_PRINCIPAL_ONLY, MONTH_KEY_BAD, MONTH_NOT_OVER, MONTH_NO_EXPENSE } from "./undoGuard";
-import { YEAR_NOT_FOUND } from "./FinanceLedgerService";
+import { YEAR_NOT_FOUND } from "./feeProjectionText";
 import { PayrollRun } from "../../hr/models/PayrollRun";
 
 function isValidObjectId(id: string): boolean {
@@ -34,7 +33,6 @@ function isValidObjectId(id: string): boolean {
 export interface FeeProjectionResult {
   academicYearId: string;
   currentMonth: string;
-  projection: Projection;
   months: Array<{
     monthKey: string;
     complete: boolean;
@@ -51,6 +49,9 @@ export interface FeeProjectionResult {
     completedAt: string | null;
     canComplete: boolean;
   }>;
+  totals: { income: number; expense: number; deficit: number; completeDeficit: number; openDeficit: number; completeCount: number };
+  estimate: { monthKey: string; lines: Array<{ head: string; amount: number; source: string }>; total: number } | null;
+  basisMonths: string[];
 }
 
 export async function feeProjection(
@@ -61,49 +62,44 @@ export async function feeProjection(
   const year = await AcademicYear.findById(academicYearId).lean<{ startDate: Date; endDate: Date }>();
   if (!year) throw new FinanceError(YEAR_NOT_FOUND);
 
-  const { start, end } = await loadYearBounds(academicYearId);
+  const start = new Date(year.startDate);
+  const end = new Date(year.endDate);
   const yearMonths = monthsBetween(start, end);
   const currentMonth = dhakaDayKey(now).slice(0, 7);
 
-  // Load completed months
   const completedDocs = await FinanceMonthClose.find({ monthKey: { $in: yearMonths } }).lean();
   const completeMonths = new Set(completedDocs.map((d) => d.monthKey));
 
-  // Load postings from 12 months before first year month up to last year month
   const preStart = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() - 12, 1));
   const endOfRange = new Date(`${end.toISOString().slice(0, 10)}T23:59:59.999Z`);
   const postings = await loadActualPostings(preStart, endOfRange);
   const actuals = aggregateActuals(postings);
 
-  // Payroll total: approved_locked PayrollRun with greatest monthKey <= currentMonth and >= currentMonth - 3
   let payrollTotal: number | null = null;
   const [currYear, currMonth] = currentMonth.split("-").map(Number);
-  const threeMonthsAgoDate = new Date(Date.UTC(currYear, currMonth - 3, 1));
+  const threeMonthsAgoDate = new Date(Date.UTC(currYear, currMonth - 4, 1));
   const threeMonthsAgoKey = `${threeMonthsAgoDate.getUTCFullYear()}-${String(threeMonthsAgoDate.getUTCMonth() + 1).padStart(2, "0")}`;
-  
+
   const payrollRun = await PayrollRun.findOne({
     monthKey: { $lte: currentMonth, $gte: threeMonthsAgoKey },
-    status: "approved_locked"
-  }).sort({ monthKey: -1 }).lean<{ _id: Types.ObjectId }>();
-  
+    status: "approved_locked",
+  }).sort({ monthKey: -1 }).lean<{ _id: Types.ObjectId; monthKey: string }>();
+
   if (payrollRun) {
     const hrResult = await hrPayrollNetPayableTotal(payrollRun.monthKey);
     if (hrResult.found) payrollTotal = hrResult.total;
   }
 
-  // Planned per year month
-  // Students = distinct studentId of Enrolment rows of this academicYearId with startKey <= month's last day and (status PLANNED or ACTIVE, or status CLOSED with endKey >= month's first day)
   const enrolments = await Enrolment.find({ academicYearId: new Types.ObjectId(academicYearId) }).lean<
     Array<{ studentId: Types.ObjectId; status: EnrolmentStatus; startKey: string; endKey?: string }>
   >();
 
-  // Load fee plans for all enrolled students (latest per student)
   const studentIds = [...new Set(enrolments.map((e) => String(e.studentId)))];
-  const plans = await StudentFeePlan.find({ studentId: { $in: studentIds } }).lean<
+
+  const plans = await StudentFeePlan.find({ studentId: { $in: studentIds.map((id) => new Types.ObjectId(id)) } }).lean<
     Array<{ _id: Types.ObjectId; studentId: Types.ObjectId; heads: Array<{ head: string; active: boolean; amount: number }>; effectiveDate: Date; createdAt: Date }>
   >();
-  
-  // Group plans by student, find latest effective per student
+
   const plansByStudent = new Map<string, typeof plans>();
   for (const plan of plans) {
     const key = String(plan.studentId);
@@ -111,15 +107,19 @@ export async function feeProjection(
     plansByStudent.get(key)!.push(plan);
   }
 
-  // Load all support allocations for these students
-  const allocations = await FeeSupportAllocation.find({ 
+  const allocations = await FeeSupportAllocation.find({
     studentId: { $in: studentIds.map((id) => new Types.ObjectId(id)) },
-    status: "ACTIVE"
   }).lean<
-    Array<{ studentId: Types.ObjectId; providerId: Types.ObjectId; coverage: Array<{ head: string; type: string; amount?: number | null }>; effectiveDate: Date; endDate?: Date | null; createdAt: Date }>
+    Array<{ studentId: Types.ObjectId; providerId: Types.ObjectId; coverage: Array<{ head: string; type: string; amount?: number | null }>; effectiveDate: Date; endDate?: Date | null; createdAt: Date; status: string }>
   >();
 
-  // Load feesNotStarted flags
+  const allocationsByStudent = new Map<string, typeof allocations>();
+  for (const alloc of allocations) {
+    const key = String(alloc.studentId);
+    if (!allocationsByStudent.has(key)) allocationsByStudent.set(key, []);
+    allocationsByStudent.get(key)!.push(alloc);
+  }
+
   const students = await Student.find({ _id: { $in: studentIds.map((id) => new Types.ObjectId(id)) } }).lean<
     Array<{ _id: Types.ObjectId; feesNotStarted?: boolean }>
   >();
@@ -130,16 +130,15 @@ export async function feeProjection(
   for (const monthKey of yearMonths) {
     const [yearNum, monthNum] = monthKey.split("-").map(Number);
     const monthFirst = new Date(Date.UTC(yearNum, monthNum - 1, 1));
-    const monthLast = new Date(Date.UTC(yearNum, monthNum, 0, 23, 59, 59));
-    
-    // Filter enrolments active in this month
+    const monthLast = new Date(Date.UTC(yearNum, monthNum, 0));
+
     const activeStudentIds = new Set<string>();
     for (const e of enrolments) {
       const startKey = e.startKey;
       const endKey = e.endKey;
       const startDate = new Date(`${startKey}T00:00:00Z`);
       const endDate = endKey ? new Date(`${endKey}T23:59:59Z`) : null;
-      
+
       if (startDate <= monthLast && (e.status === "PLANNED" || e.status === "ACTIVE" || (e.status === "CLOSED" && endDate && endDate >= monthFirst))) {
         activeStudentIds.add(String(e.studentId));
       }
@@ -153,12 +152,11 @@ export async function feeProjection(
       if (feesNotStarted.has(studentId)) continue;
 
       const studentPlans = plansByStudent.get(studentId) ?? [];
-      // Find plan version in force on monthLast (latest effectiveDate <= monthLast, ties: latest createdAt, then _id)
       let planInForce: typeof studentPlans[0] | null = null;
       for (const p of studentPlans) {
         if (p.effectiveDate <= monthLast) {
-          if (!planInForce || 
-              p.effectiveDate > planInForce.effectiveDate || 
+          if (!planInForce ||
+              p.effectiveDate > planInForce.effectiveDate ||
               (p.effectiveDate.getTime() === planInForce.effectiveDate.getTime() && p.createdAt > planInForce.createdAt) ||
               (p.effectiveDate.getTime() === planInForce.effectiveDate.getTime() && p.createdAt.getTime() === planInForce.createdAt.getTime() && String(p._id) > String(planInForce._id))) {
             planInForce = p;
@@ -172,25 +170,18 @@ export async function feeProjection(
       }
 
       let hasActiveMonthlyHead = false;
-      const studentAllocations = allocations.filter((a) => String(a.studentId) === studentId);
+      const studentAllocations = allocationsByStudent.get(studentId) ?? [];
       const allocation = activeAllocationFor(studentAllocations, studentId, monthLast);
 
       for (const head of planInForce.heads) {
         if (!head.active) continue;
         if (!MONTHLY_FEE_HEADS.includes(head.head as any)) continue;
-        
+
         hasActiveMonthlyHead = true;
         byHead[head.head] = (byHead[head.head] ?? 0) + head.amount;
-        
-        // Fund part
+
         const coverage = allocation?.coverage.find((c) => c.head === head.head);
         if (coverage) {
-          const providerShare = (amount: number, cov: typeof coverage) => {
-            if (cov.type === "FULL") return amount;
-            if (cov.type === "HALF") return Math.floor(amount / 2);
-            if (cov.type === "AMOUNT") return Math.max(0, Math.min(cov.amount ?? 0, amount));
-            return 0;
-          };
           fund += providerShare(head.amount, coverage);
         }
       }
@@ -203,16 +194,14 @@ export async function feeProjection(
     planned.set(monthKey, { byHead, fund, studentsWithoutPlan });
   }
 
-  // Budgets: expense heads only
-  const budgetLines = await BudgetService.budgetLines(academicYearId);
+  const budgetLinesResult = await budgetLines(academicYearId);
   const budgets = new Map<string, { annualAmount: number; overrides: Record<string, number> | null }>();
-  for (const line of budgetLines) {
+  for (const line of budgetLinesResult) {
     if (line.kind === "EXPENSE") {
       budgets.set(line.head, { annualAmount: line.annualAmount, overrides: overridesToObject(line.monthlyOverrides) });
     }
   }
 
-  // Build projection
   const projectionInput: ProjectionInput = {
     yearMonths,
     currentMonth,
@@ -220,19 +209,20 @@ export async function feeProjection(
     actuals,
     planned,
     budgets,
-    payrollTotal
+    payrollTotal,
   };
 
   const projection = buildProjection(projectionInput);
 
-  // Add completedAt and canComplete to months
   const completedMap = new Map(completedDocs.map((d) => [d.monthKey, d.completedAt.toISOString()]));
   const monthsWithMeta = projection.months.map((m) => {
     const completedAt = completedMap.get(m.monthKey) ?? null;
     const [mYear, mMonth] = m.monthKey.split("-").map(Number);
     const monthLastDay = new Date(Date.UTC(mYear, mMonth, 0));
-    const canComplete = !m.complete && 
-      dhakaDayKey(now) >= dhakaDayKey(monthLastDay) &&
+    const lastDayNumber = new Date(Date.UTC(mYear, mMonth, 0)).getUTCDate();
+    const lastDayKey = `${m.monthKey}-${String(lastDayNumber).padStart(2, "0")}`;
+    const canComplete = !m.complete &&
+      dhakaDayKey(now) >= lastDayKey &&
       m.expenseEntered > 0;
     return { ...m, completedAt, canComplete };
   });
@@ -240,15 +230,11 @@ export async function feeProjection(
   return {
     academicYearId,
     currentMonth,
-    projection,
-    months: monthsWithMeta
+    months: monthsWithMeta,
+    totals: projection.totals,
+    estimate: projection.estimate,
+    basisMonths: projection.basisMonths,
   };
-}
-
-async function loadYearBounds(academicYearId: string): Promise<{ start: Date; end: Date }> {
-  const year = await AcademicYear.findById(academicYearId).lean<{ startDate: Date; endDate: Date }>();
-  if (!year) throw new FinanceError(YEAR_NOT_FOUND);
-  return { start: new Date(year.startDate), end: new Date(year.endDate) };
 }
 
 export async function setMonthComplete(
@@ -257,50 +243,44 @@ export async function setMonthComplete(
   actor: FinanceActor,
   now: Date = new Date()
 ): Promise<boolean> {
-  // Validate monthKey format
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) throw new FinanceError(MONTH_KEY_BAD);
-
-  // Only Principal
   assertPrincipal(actor, MONTH_PRINCIPAL_ONLY);
 
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) throw new FinanceError(MONTH_KEY_BAD);
+
+  const existing = await FinanceMonthClose.findOne({ monthKey }).lean<{ _id: Types.ObjectId }>();
+  if (existing) {
+    if (complete) return true;
+  }
+
   if (complete) {
-    // Check month is over
     const [year, month] = monthKey.split("-").map(Number);
-    const monthLastDay = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
-    if (dhakaDayKey(now) < dhakaDayKey(monthLastDay)) {
+    const monthFirst = new Date(Date.UTC(year, month - 1, 1));
+    const monthLast = new Date(Date.UTC(year, month, 0));
+    const lastDayKey = `${monthKey}-${String(month).padStart(2, "0")}`;
+
+    if (dhakaDayKey(now) < lastDayKey) {
       throw new FinanceError(MONTH_NOT_OVER);
     }
 
-    // Check expense > 0 (net expense of that month, pass-through left out)
-    // Load postings from year start to month end
-    const yearDoc = await AcademicYear.findOne({ 
-      startDate: { $lte: new Date(`${year}-${String(month).padStart(2, "0")}-01`) },
-      endDate: { $gte: new Date(`${year}-${String(month).padStart(2, "0")}-01`) }
-    }).lean<{ _id: Types.ObjectId; startDate: Date }>();
-    
-    if (!yearDoc) throw new FinanceError(YEAR_NOT_FOUND);
-    
-    const { start: yearStart } = await loadYearBounds(String(yearDoc._id));
-    const postings = await loadActualPostings(yearStart, monthLastDay);
+    const postings = await loadActualPostings(monthFirst, monthLast);
     const actuals = aggregateActuals(postings);
-    
+
     let expenseSum = 0;
     for (const byMonth of actuals.expense.values()) {
       expenseSum += byMonth.get(monthKey) ?? 0;
     }
-    
+
     if (expenseSum <= 0) {
       throw new FinanceError(MONTH_NO_EXPENSE);
     }
 
-    // Try to insert
     try {
       const doc = await FinanceMonthClose.create({
         monthKey,
         completedByUserId: new Types.ObjectId(actor.userId),
         completedAt: now,
       });
-      
+
       await writeAudit({
         eventKind: "FINANCE_MONTH_COMPLETED",
         actorId: actor.userId,
@@ -309,31 +289,29 @@ export async function setMonthComplete(
         targetKind: "FinanceMonthClose",
         meta: { monthKey },
       });
-      
+
       return true;
-    } catch (err: any) {
-      if (err.code === 11000) {
-        // Already complete - return true, no second audit
+    } catch (err) {
+      if (err instanceof Error && "code" in err && (err as { code: number }).code === 11000) {
         return true;
       }
       throw err;
     }
   } else {
-    // Reopen: delete the row
-    const result = await FinanceMonthClose.deleteOne({ monthKey });
-    if (result.deletedCount === 0) {
+    const deleted = await FinanceMonthClose.findOneAndDelete({ monthKey }).lean<{ _id: Types.ObjectId }>();
+    if (!deleted) {
       return false;
     }
-    
+
     await writeAudit({
       eventKind: "FINANCE_MONTH_REOPENED",
       actorId: actor.userId,
       actorRole: actor.role,
-      targetId: monthKey, // targetId is the monthKey since row is deleted
+      targetId: deleted._id,
       targetKind: "FinanceMonthClose",
       meta: { monthKey },
     });
-    
-    return false; // Returns whether the month is complete afterwards (false)
+
+    return false;
   }
 }
