@@ -246,6 +246,48 @@ describe("building a set stores the questions of one passage together", () => {
   });
 });
 
+describe("overlapping adds (quick taps)", () => {
+  const actor = String(new Types.ObjectId());
+  const draftOf = async (docs: ReturnType<typeof artifact>[]) => {
+    const { setId: draft } = await createSet({ setType: "HW", sectionId: String(new Types.ObjectId()), classId: String(new Types.ObjectId()), actorId: actor });
+    for (const d of docs) await addQuestionToSet(draft, String(d._id), actor);
+    return draft;
+  };
+  const tap = (draft: string, docs: ReturnType<typeof artifact>[]) => Promise.all(docs.map((d) => addQuestionToSet(draft, String(d._id), actor)));
+  const qidsOf = async (id: string) => (await AssessmentSet.findById(id).lean())!.basketItems.map((b) => b.qid);
+  const plain = Array.from({ length: 5 }, (_, i) => q(`Q-T${i}`, `Tap ${i}`, null));
+  const parts = Array.from({ length: 5 }, (_, i) => q(`Q-S${i}`, `Part ${i}`, "STIM-ENG-C2-U2-01"));
+  const names = (docs: ReturnType<typeof artifact>[]) => docs.map((d) => (d.envelopeJson.payload as { qid: string }).qid);
+  beforeAll(() => insert([...plain, ...parts]));
+
+  test.each([2, 5])("%i at the end: every question is in the set once", async (n) => {
+    const draft = await draftOf([N1]);
+    await tap(draft, plain.slice(0, n));
+    const got = await qidsOf(draft);
+    expect(got[0]).toBe("Q-01");
+    expect(got.slice(1).sort()).toEqual(names(plain.slice(0, n)));
+  });
+
+  test.each([2, 5])("%i in the middle, into a passage group: every question is in the set once", async (n) => {
+    const draft = await draftOf([P1, N2]);
+    await tap(draft, parts.slice(0, n));
+    const got = await qidsOf(draft);
+    expect([...got].sort()).toEqual(["Q-02", "Q-04", ...names(parts.slice(0, n))].sort());
+    expect(got[0]).toBe("Q-02");
+    // With at most three clashes in a row the group stays whole; past that a question goes to the end.
+    if (n <= 3) expect(got[got.length - 1]).toBe("Q-04");
+  });
+
+  test("the same question tapped twice is added once, at the end and in the middle", async () => {
+    const end = await draftOf([N1]);
+    await tap(end, [plain[0], plain[0]]);
+    expect(await qidsOf(end)).toEqual(["Q-01", "Q-T0"]);
+    const middle = await draftOf([P1, N2]);
+    await tap(middle, [parts[0], parts[0]]);
+    expect(await qidsOf(middle)).toEqual(["Q-02", "Q-S0", "Q-04"]);
+  });
+});
+
 describe("the question bank", () => {
   test("a page of questions carries its passages with one lookup — and none when they are not asked for", async () => {
     const find = spyFind();

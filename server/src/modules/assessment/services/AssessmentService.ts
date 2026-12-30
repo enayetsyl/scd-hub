@@ -137,9 +137,13 @@ export async function addQuestionToSet(
   artifactId: string,
   actorId: string,
 ): Promise<AddQuestionResult> {
-  const set = await AssessmentSet.findById(setId);
-  if (!set) throw new Error("AssessmentSet not found");
-  if (set.status !== "draft") throw new Error("Cannot add questions to an assembled set");
+  const loadDraft = async () => {
+    const doc = await AssessmentSet.findById(setId);
+    if (!doc) throw new Error("AssessmentSet not found");
+    if (doc.status !== "draft") throw new Error("Cannot add questions to an assembled set");
+    return doc;
+  };
+  let set = await loadDraft();
 
   // Fetch the artifact to extract qid + marks from the payload
   const artifact = await ContentArtifact.findById(artifactId).lean();
@@ -159,19 +163,36 @@ export async function addQuestionToSet(
     await assertCtAddable({ sectionId: set.sectionId, qids: [qid], classToken: classTokenOfLevel(artifact.classLevel), subject: artifact.subject });
   }
 
-  // Avoid duplicates
-  const alreadyAdded = set.basketItems.some(
-    (item) => item.artifactId.toString() === artifactId,
-  );
-  if (!alreadyAdded) {
+  const item = { artifactId: artifact._id as Types.ObjectId, qid, marks };
+  // Quick taps overlap. Each round reads the draft as it is now; a question already there is not added again.
+  for (let tries = 1; !set.basketItems.some((i) => i.artifactId.toString() === artifactId); tries++) {
     // Beside the questions of its passage, if the draft has some; nothing already in the set changes its order.
-    set.basketItems.splice(await placeInPassage(set.basketItems, payload), 0, {
-      artifactId: artifact._id as Types.ObjectId,
-      qid,
-      marks,
-    });
-    await set.save();
+    const at = await placeInPassage(set.basketItems, payload);
+    if (at < set.basketItems.length && tries <= 3) {
+      // In the middle the whole list is rewritten, which fails if the draft changed since it was read.
+      set.basketItems.splice(at, 0, item);
+      try {
+        await set.save();
+      } catch (err) {
+        if ((err as Error).name !== "VersionError") throw err;
+        set = await loadDraft();
+        continue;
+      }
+    } else {
+      // At the end (or after three clashes, so that the question is not lost): one atomic append.
+      const appended = await AssessmentSet.findOneAndUpdate(
+        { _id: set._id, status: "draft", "basketItems.artifactId": { $ne: item.artifactId } },
+        { $push: { basketItems: item }, $inc: { __v: 1 } },
+        { new: true },
+      );
+      if (!appended) {
+        set = await loadDraft();
+        continue;
+      }
+      set = appended;
+    }
     await resyncAssignmentsOfSet(set, actorId);
+    break;
   }
 
   // De-identified corpus event — NO identity fields (ADR-005)
