@@ -11,13 +11,14 @@ import { AcademicYear } from "../modules/foundation/models/AcademicYear";
 import { Class } from "../modules/foundation/models/Class";
 import { Guardian } from "../modules/foundation/models/Guardian";
 import { GuardianLink } from "../modules/foundation/models/GuardianLink";
+import { User } from "../modules/foundation/models/User";
 import { Student } from "../modules/foundation/models/Student";
 import { Exam } from "../modules/exams/models/Exam";
 import { ExamMark } from "../modules/exams/models/ExamMark";
 import { ExamPaper } from "../modules/exams/models/ExamPaper";
 import { ExamReportComment } from "../modules/exams/models/ExamReportComment";
 import { reportCardPdfRouter } from "../modules/exams/routes/reportCardPdf";
-import { approveExamResults, assertPublished, sendBackExamResults, submitExamResults } from "../modules/exams/services/ExamPublishService";
+import { approveExamResults, assertPublished, sendBackExamResults, submitExamResults, unpublishExamResults } from "../modules/exams/services/ExamPublishService";
 import { enterMarks } from "../modules/exams/services/ExamMarkService";
 import { reopenPaper } from "../modules/exams/services/ExamRecheckService";
 import { guardianChildResults, guardianResultsAvailable } from "../modules/exams/services/GuardianResultsService";
@@ -139,4 +140,110 @@ test("correct, submit, publish again: the guardian sees the corrected card once,
   expect(await guardianTotals()).toEqual([85]);
   expect(await guardianResultsAvailable(GUARDIAN, SID)).toBe(true);
   expect(await guardianNotices()).toBe(1);
+});
+
+// ---- Approver notices: one per submission ----
+
+const approverId = new Types.ObjectId();
+const addApprover = () => User.collection.insertOne({ _id: approverId, name: "Test Head", role: "PRINCIPAL", active: true } as never);
+const approverNotices = () => Notification.countDocuments({ recipientUserId: approverId, kind: "EXAM_RESULT_SUBMITTED" });
+
+test("corrected results submitted again: every submission tells the approver, once", async () => {
+  await addApprover();
+  await sendBackExamResults(examId, "one total is wrong", ACTOR);
+  await submitExamResults(examId, ACTOR);
+  expect(await approverNotices()).toBe(1);
+  await expect(submitExamResults(examId, ACTOR)).rejects.toThrow(/অনুমোদনের অপেক্ষায়/); // a second press
+  expect(await approverNotices()).toBe(1);
+
+  await sendBackExamResults(examId, "still wrong", ACTOR);
+  await submitExamResults(examId, ACTOR);
+  expect(await approverNotices()).toBe(2);
+});
+
+// ---- Overlapping actions: the rival finishes between this action's read and its write ----
+
+const CHANGED = /অন্য কেউ/;
+const stateOf = async () => {
+  const e = (await Exam.findById(examId).lean())!;
+  return { status: e.status, submitted: !!e.submittedAt, published: !!e.publishedAt, version: e.publishedVersion };
+};
+const auditCount = (eventKind: string) => Audit.countDocuments({ eventKind });
+/** Run `action`, with `rival` completing right after the action has read the exam. */
+async function overlapped(action: () => Promise<unknown>, rival: () => Promise<unknown>): Promise<unknown> {
+  const real = Exam.findById.bind(Exam);
+  const spy = jest.spyOn(Exam, "findById").mockImplementationOnce(((id: string) =>
+    (async () => {
+      const seen = await real(id);
+      await rival();
+      return seen;
+    })()) as never);
+  try {
+    return await action();
+  } finally {
+    spy.mockRestore();
+  }
+}
+const sendBack = () => sendBackExamResults(examId, "one total is wrong", ACTOR);
+const submit = () => submitExamResults(examId, ACTOR);
+const approve = () => approveExamResults(examId, ACTOR);
+const unpublish = () => unpublishExamResults(examId, ACTOR);
+/** From the published start to "submitted, waiting for approval". */
+const toPending = async () => {
+  await sendBack();
+  await submit();
+};
+
+test("send-back lands during an approve: the approve is refused and the results stay hidden", async () => {
+  await toPending();
+  await expect(overlapped(approve, sendBack)).rejects.toThrow(CHANGED);
+  expect(await stateOf()).toEqual({ status: "MARKING", submitted: false, published: false, version: 1 });
+  expect(await guardianTotals()).toEqual([]);
+  expect(await auditCount("EXAM_RESULTS_PUBLISHED")).toBe(1); // only the first publish
+  await submit(); // not stuck
+});
+
+test("approve lands during a send-back: the send-back is refused, and can be done again", async () => {
+  await toPending();
+  await expect(overlapped(sendBack, approve)).rejects.toThrow(CHANGED);
+  expect(await stateOf()).toEqual({ status: "PUBLISHED", submitted: true, published: true, version: 2 });
+  expect(await auditCount("EXAM_RESULTS_SENT_BACK")).toBe(1); // only the one in toPending
+  await sendBack(); // not stuck
+  expect(await guardianTotals()).toEqual([]);
+});
+
+test("sent back AND submitted again during an approve: the old approve does not publish the new submission", async () => {
+  await toPending();
+  await expect(
+    overlapped(approve, async () => {
+      await new Promise((r) => setTimeout(r, 5)); // a later submit time
+      await toPending();
+    }),
+  ).rejects.toThrow(CHANGED);
+  expect(await stateOf()).toEqual({ status: "TABULATED", submitted: true, published: false, version: 1 });
+});
+
+test("two approves at once: published once, one version", async () => {
+  await toPending();
+  await expect(overlapped(approve, approve)).rejects.toThrow(CHANGED);
+  expect(await stateOf()).toMatchObject({ published: true, version: 2 });
+  await expect(approve()).rejects.toThrow(/আগেই প্রকাশিত/);
+});
+
+test("two submits at once: one submission, one notice", async () => {
+  await addApprover();
+  await sendBack();
+  await expect(overlapped(submit, submit)).rejects.toThrow(CHANGED);
+  expect(await approverNotices()).toBe(1);
+  expect(await auditCount("EXAM_RESULTS_SUBMITTED")).toBe(2); // the first one and this one
+});
+
+test("unpublish and send-back overlap, both orders: the later write is refused, the results stay hidden", async () => {
+  await expect(overlapped(unpublish, sendBack)).rejects.toThrow(CHANGED);
+  expect(await stateOf()).toEqual({ status: "MARKING", submitted: false, published: false, version: 1 });
+
+  await submit();
+  await approve();
+  await expect(overlapped(sendBack, unpublish)).rejects.toThrow(CHANGED);
+  expect(await stateOf()).toEqual({ status: "APPROVED", submitted: true, published: false, version: 2 });
 });
