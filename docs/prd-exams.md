@@ -267,6 +267,8 @@ Scanning (EF-3) shows nothing by itself. `exam_results:publish` presses **খা
 
 **Acceptance:** [ ] another family's child is refused on list and file; [ ] nothing is visible before publish, or while results are not published; [ ] two presses at once send one message per child and guardian; [ ] a late or changed paper waits for the next publish; [ ] a child moved to a new class still opens last year's paper. (`server/src/__tests__/examScriptPublish.test.ts`)
 
+**After the year change** (`examScriptYearChange.test.ts`): the scan sheet lists the children who sat the exam (D-#1747), so a late upload and a hold still work for a promoted child. A child who has left is not on the sheet, gets no message and is not in the guardian app's child list, but an active guardian link still opens a released paper; closing the link takes it away.
+
 ## §7 — Given/When/Then journeys
 
 1. **Prepare & issue.** *Given* an exam with papers, *when* Office records `QUESTION_ISSUE` of 14 papers to the invigilator, *then* the invigilator gets a pending acknowledgement and nothing is "issued" until they confirm the count.
