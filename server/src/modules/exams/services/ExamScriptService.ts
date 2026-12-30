@@ -5,7 +5,8 @@
  * until every rostered student is resolved ({@link assertExamScriptsComplete}).
  *
  * Roster = the ACTIVE students of the paper's class (the same query ExamMarkService uses).
- * Guardians never see exam scripts. The resolver gates permissions; this service trusts the actor.
+ * A guardian sees a script only after it is published (ExamScriptPublishService, D-#TBD); adding or removing
+ * a page takes that release away. The resolver gates permissions; this service trusts the actor.
  */
 import { Types } from "mongoose";
 import { isOralOnly } from "../examDefaults";
@@ -18,6 +19,7 @@ import { StoredFile } from "../../platform/models/StoredFile";
 import { ScriptBundle } from "../../archive/models/ScriptBundle";
 import { writeAudit } from "../../platform/services/AuditService";
 import { bnNum } from "../../../lib/bnNum";
+import { releaseCounts } from "./ExamScriptPublishService";
 
 export class ExamScriptError extends Error {}
 
@@ -38,6 +40,10 @@ export interface ExamScriptStudent {
   pages: ExamScriptPage[];
   missing: boolean;
   missingNote: string | null;
+  /** Released to the guardian by a publish (seen only while the exam's papers are shown). */
+  released: boolean;
+  /** Kept back from the guardian; staff only. */
+  hold: { note: string; at: string } | null;
 }
 
 export interface ExamScriptCounts {
@@ -63,6 +69,10 @@ export interface ExamScriptPaperRow extends ExamScriptCounts {
   examDateKey: string | null;
   /** The paper's scripts are already filed in the archive. */
   archived: boolean;
+  releasedCount: number;
+  /** Scanned, not held, not yet released. */
+  waitingCount: number;
+  heldCount: number;
 }
 
 export interface ExamScriptSheet {
@@ -161,6 +171,7 @@ function rowFor(
     examDateKey: paper.examDateKey ?? null,
     archived,
     ...countsFrom(rosterIds, scripts),
+    ...releaseCounts(scripts),
   };
 }
 
@@ -242,6 +253,8 @@ export async function examScriptSheet(paperId: string): Promise<ExamScriptSheet>
       }),
       missing: !!s?.missing,
       missingNote: s?.missingNote ?? null,
+      released: !!s?.releasedAt,
+      hold: s?.hold ? { note: s.hold.note, at: s.hold.at.toISOString() } : null,
     };
   });
   students.sort(idOrder);
@@ -307,6 +320,8 @@ export async function attachExamScriptPages(
       $setOnInsert: { examId: paper.examId },
       $push: { fileIds: { $each: oids } },
       $set: { missing: false, missingNote: null, scannedBy: new Types.ObjectId(actorId), scannedAt: now },
+      // A changed paper must be published again.
+      $unset: { releasedAt: 1, releasedSeq: 1 },
     },
     { upsert: true },
   );
@@ -329,7 +344,11 @@ export async function removeExamScriptPage(
   if (!row || !has) throw new ExamScriptError("এই পৃষ্ঠাটি এই শিক্ষার্থীর খাতায় নেই");
   await ExamScript.updateOne(
     { _id: row._id },
-    { $pull: { fileIds: new Types.ObjectId(fileId) }, $set: { scannedBy: new Types.ObjectId(actorId), scannedAt: now } },
+    {
+      $pull: { fileIds: new Types.ObjectId(fileId) },
+      $set: { scannedBy: new Types.ObjectId(actorId), scannedAt: now },
+      $unset: { releasedAt: 1, releasedSeq: 1 },
+    },
   );
   const before = row.fileIds.length;
   await audit(actorId, paper, { studentId, action: "remove", fileId, pagesBefore: before, pagesAfter: before - 1 });

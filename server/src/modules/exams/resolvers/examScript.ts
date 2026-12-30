@@ -55,6 +55,11 @@ PageRef.implement({
   }),
 });
 
+const HoldRef = builder.objectRef<NonNullable<ExamScriptStudent["hold"]>>("ExamScriptHold");
+HoldRef.implement({
+  fields: (t) => ({ note: t.exposeString("note"), at: t.exposeString("at") }),
+});
+
 const StudentRef = builder.objectRef<ExamScriptStudent>("ExamScriptStudent");
 StudentRef.implement({
   fields: (t) => ({
@@ -65,6 +70,8 @@ StudentRef.implement({
     pages: t.field({ type: [PageRef], resolve: (x) => x.pages }),
     missing: t.exposeBoolean("missing"),
     missingNote: t.exposeString("missingNote", { nullable: true }),
+    released: t.exposeBoolean("released"),
+    hold: t.field({ type: HoldRef, nullable: true, resolve: (x) => x.hold }),
   }),
 });
 
@@ -86,10 +93,13 @@ PaperRowRef.implement({
     pendingCount: t.exposeInt("pendingCount"),
     pageCount: t.exposeInt("pageCount"),
     complete: t.exposeBoolean("complete"),
+    releasedCount: t.exposeInt("releasedCount"),
+    waitingCount: t.exposeInt("waitingCount"),
+    heldCount: t.exposeInt("heldCount"),
   }),
 });
 
-const SheetRef = builder.objectRef<ExamScriptSheet>("ExamScriptSheet");
+export const SheetRef = builder.objectRef<ExamScriptSheet>("ExamScriptSheet");
 SheetRef.implement({
   fields: (t) => ({
     paper: t.field({ type: PaperRowRef, resolve: (x) => x.paper }),

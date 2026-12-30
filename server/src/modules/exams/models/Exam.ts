@@ -79,6 +79,11 @@ export interface IExam extends Document {
   publishedAt?: Date;
   /** Bumped on each (re)publish so a corrected card re-notifies the guardian. */
   publishedVersion: number;
+  /** Scanned papers are shown to guardians only while this is set (ExamScriptPublishService). */
+  scriptsPublishedAt?: Date;
+  scriptsPublishedBy?: Types.ObjectId;
+  /** The number of the last paper publish; missing on an old row = 0. */
+  scriptPublishSeq?: number;
   /** Set by a backfill import (EX-10, NOT built); unused by EX-1..EX-9. */
   source?: string;
   createdBy: Types.ObjectId;
@@ -126,6 +131,9 @@ const ExamSchema = new Schema<IExam>(
     sendBackBy: { type: Schema.Types.ObjectId },
     publishedAt: { type: Date },
     publishedVersion: { type: Number, required: true, default: 0, min: 0 },
+    scriptsPublishedAt: { type: Date },
+    scriptsPublishedBy: { type: Schema.Types.ObjectId },
+    scriptPublishSeq: { type: Number, default: 0, min: 0 },
     source: { type: String, trim: true },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },

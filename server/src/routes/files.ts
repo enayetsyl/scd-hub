@@ -46,6 +46,7 @@ import {
   assertClassTestFileReadAccess,
   assertClassTestScriptReadAccess,
 } from "../modules/trackers/services/ClassTestFileService";
+import { assertExamScriptReadAccess } from "../modules/exams/services/ExamScriptPublishService";
 import { assertReviewVoiceFileReadAccess } from "../modules/content/services/ReviewVoiceNoteService";
 import { assertPhonicsFileReadAccess } from "../modules/phonics/services/PhonicsService";
 import { assertAssignmentFileReadAccess } from "../modules/trackers/services/AssignmentFileService";
@@ -1692,13 +1693,9 @@ filesRouter.get("/:id", async (req: Request, res: Response) => {
       // the child's guardian once results + scripts are published; staff by scope.
       await assertClassTestScriptReadAccess(ctx, file);
     } else if (file.kind === "exam_script") {
-      // A scanned page of a term-exam script (EF-3, D-#1692): the scan desk and exam readers only.
-      if (
-        !callerHasPermission(ctx.auth, "class_test_script:scan") &&
-        !callerHasPermission(ctx.auth, "exam_results:view")
-      ) {
-        throw new ForbiddenError(FILE_ERRORS_BN.forbidden);
-      }
+      // A scanned page of a term-exam script (EF-3, D-#1692): the scan desk and exam readers; the
+      // child's own guardian while the paper is shown (D-#TBD).
+      await assertExamScriptReadAccess(ctx, file);
     } else if (file.kind === "archive_photo") {
       // A bundle photo is operational staff metadata (AR-3): the class-test
       // screens' read audience — `archive:view` (P, T, O by default).
@@ -1761,6 +1758,8 @@ filesRouter.get("/:id", async (req: Request, res: Response) => {
       disposition = bookLcServeHeaders(file).disposition;
       res.setHeader("X-Content-Type-Options", "nosniff");
     }
+    // A child's paper can be hidden again, so no browser or proxy may keep a copy.
+    if (file.kind === "exam_script") res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Content-Type", file.mime);
     res.setHeader(
       "Content-Disposition",
