@@ -48,3 +48,5 @@ duplicate.
 - **Answers:** visible to the guardian only after return; one answer page holds 4–6 sheets' answers.
 - **Reports:** too hard = 5+ back and under 40% all correct at a level.
 - **All-rounder:** activity area counts once the child has had any sheet (like reading after a first storybook).
+- **Corrected edition (2026-12-30):** a bank that exists takes a new sheet PDF + index CSV (+ answer PDF) in one go. Sheets keep their id, active flag and history; new ids get the bank's own classes; a missing id, a repeated id or page, or a page past the PDF refuses the whole edition. Script: `--edition` (`--dry-run` asks the server to check and count only).
+- **A5 printing (2026-12-30):** the corner and the morning batch offer A5 (two sheets side by side on A4 landscape, the default) or full A4.

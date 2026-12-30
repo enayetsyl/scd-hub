@@ -27,6 +27,7 @@ import {
 } from "../modules/activity-sheets/services/ActivityBankService";
 import { printRunPdf } from "../modules/activity-sheets/services/ActivityCornerService";
 import { batchPdf } from "../modules/activity-sheets/services/ActivityGuardianService";
+import { twoUpA5 } from "../modules/activity-sheets/services/pdfTools";
 
 /** A stock run prints plain; a morning batch (AS-3) adds names + cover slips. */
 async function printRunPdfFor(runId: string): Promise<Buffer> {
@@ -101,14 +102,17 @@ const num = (v: unknown): number | null => {
 export function registerActivityFileRoutes(router: Router): void {
   // GET /files/activity-print?runId=… — one print run as a PDF (tray stock: AS-2; a morning
   // batch with names: AS-3). activity_sheets:manage. Built on demand from the run's copies.
+  // size=a5 → two sheets side by side on A4 landscape; anything else → A4.
   router.get("/activity-print", async (req: Request, res: Response) => {
     const actorId = canManage(req, res);
     if (!actorId) return;
     const runId = typeof req.query.runId === "string" ? req.query.runId : "";
     try {
-      const pdf = await printRunPdfFor(runId);
+      const a5 = req.query.size === "a5";
+      const full = await printRunPdfFor(runId);
+      const pdf = a5 ? await twoUpA5(full) : full;
       res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Content-Disposition", `inline; filename="activity-${runId.slice(0, 20)}.pdf"`);
+      res.setHeader("Content-Disposition", `inline; filename="activity-${runId.slice(0, 20)}${a5 ? "-A5" : ""}.pdf"`);
       res.send(pdf);
     } catch (e) {
       if (e instanceof ActivityError) {

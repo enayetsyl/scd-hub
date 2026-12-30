@@ -9,6 +9,7 @@
  *    copy code (and, for a child's own sheet, the child's name / class / date) in the bottom
  *    margin. Latin text only — pdf-lib cannot shape Bangla, so names use the roster's English
  *    spelling.
+ *  - `twoUpA5`: an A4 portrait run re-laid as two A5 pages a side on A4 landscape.
  */
 import { execFile } from "child_process";
 import { promises as fs } from "fs";
@@ -108,6 +109,32 @@ export async function buildSheetsPdf(sources: Buffer[], items: Array<StampedPage
     }
     page.drawText(item.code, { x: x0 - 52, y: y0 + 2, size: 8, font: bold });
     if (item.line) page.drawText(item.line.slice(0, 70), { x: 50, y: y0 + 2, size: 10, font: bold });
+  }
+  return Buffer.from(await out.save());
+}
+
+/** Pages of an A4 portrait PDF, two side by side on A4 landscape, in order (vector). */
+export async function twoUpA5(pdf: Buffer): Promise<Buffer> {
+  const A4_LONG = 841.89;
+  const A4_SHORT = 595.28;
+  const src = await PDFDocument.load(pdf, { ignoreEncryption: true, updateMetadata: false });
+  const out = await PDFDocument.create();
+  const pages = src.getPages();
+  // A page with nothing on it cannot be embedded; its half stays empty.
+  const filled = pages.filter((p) => p.node.Contents());
+  const embedded = await out.embedPages(filled);
+  const byPage = new Map(filled.map((p, i) => [p, embedded[i]]));
+  const half = A4_LONG / 2;
+  for (let i = 0; i < pages.length; i += 2) {
+    const sheet = out.addPage([A4_LONG, A4_SHORT]);
+    pages.slice(i, i + 2).forEach((p, side) => {
+      const e = byPage.get(p);
+      if (!e) return;
+      const scale = Math.min(half / e.width, A4_SHORT / e.height);
+      const width = e.width * scale;
+      const height = e.height * scale;
+      sheet.drawPage(e, { x: side * half + (half - width) / 2, y: (A4_SHORT - height) / 2, width, height });
+    });
   }
   return Buffer.from(await out.save());
 }
