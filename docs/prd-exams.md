@@ -254,6 +254,17 @@ A one-off, **re-runnable, idempotent** script under `server/scripts/`, not a UI 
 
 ---
 
+### EF-6 — Guardians open the scanned paper (D-#TBD)
+Scanning (EF-3) shows nothing by itself. `exam_results:publish` presses **খাতা প্রকাশ করুন** on the scan screen.
+
+**Data (all additive; absent = off).** `Exam.scriptsPublishedAt/By`, `Exam.scriptPublishSeq`; `ExamScript.releasedAt`, `releasedSeq`, `hold {at, by, note}`.
+
+**The one rule** (`isScriptGuardianVisible`, used by the list and by `GET /files/:id`): exam results published AND papers published AND released AND not held AND not missing AND has pages AND the exam's year is the current or previous one. The child is checked by the guardian link, never by `student.classId`. A refused guardian always gets the same 403; a held paper is simply absent. Exam paper responses are `Cache-Control: private, no-store`.
+
+**Publish** releases every paper with pages that is not held, missing or already released, under the next sequence number, and sends one `EXAM_SCRIPT_PUBLISHED` message per child and active guardian (dedupe: exam + sequence + student + guardian). Pressing again adds only new papers. **Stop** hides everything and keeps the releases, so publishing again sends nothing. **Hold** (`class_test_script:scan` or `exam_results:publish`, reason required, archived papers too) hides at once and clears the release. Adding or removing a page clears the release.
+
+**Acceptance:** [ ] another family's child is refused on list and file; [ ] nothing is visible before publish, or while results are not published; [ ] two presses at once send one message per child and guardian; [ ] a late or changed paper waits for the next publish; [ ] a child moved to a new class still opens last year's paper. (`server/src/__tests__/examScriptPublish.test.ts`)
+
 ## §7 — Given/When/Then journeys
 
 1. **Prepare & issue.** *Given* an exam with papers, *when* Office records `QUESTION_ISSUE` of 14 papers to the invigilator, *then* the invigilator gets a pending acknowledgement and nothing is "issued" until they confirm the count.
