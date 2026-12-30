@@ -20,6 +20,7 @@ import {
   UPDATE_HOMEWORK_ITEM,
   ATTACH_HW_QUESTION_FILE,
   HOMEWORK_TOPICS_QUERY,
+  HOMEWORK_DAY_TALLY,
   HW_NIL_DECLARATIONS,
   DECLARE_NO_HOMEWORK,
   REMOVE_NO_HOMEWORK,
@@ -37,7 +38,9 @@ import {
 } from "../../lib/files";
 import { MASTERY_LOOP_POLICY_QUERY, MASTERY_PAPER_QUERY, type MasteryPaperRow } from "../../graphql/mastery";
 import { HomeworkQuestionPicker, SendHomeworkToPrint } from "../../components/HomeworkQuestionPicker";
-import { emptyPicker, estMinutes, pickerReducer, saveArgs } from "../../lib/homeworkPicker";
+import { emptyPicker, estMinutes, ownTextLine, pickerReducer, saveArgs } from "../../lib/homeworkPicker";
+import { dayHomeworkFor, editItemParam, mayEditDayHomework } from "../../lib/homeworkDayItem";
+import { useAuth } from "../../auth/AuthContext";
 import type { HomeworkStackParamList } from "../../navigation/types";
 import { Screen, breakAnywhere, Body, Muted, Card, Field, Button, Chip, ChipRow, EmptyState, Loader } from "../../components/ui";
 import { UploadDropZone } from "../../components/UploadDropZone";
@@ -87,7 +90,14 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
   const loopOn = loopQ.data?.masteryPolicy?.resolved?.academicLoop2027On === true;
   const policyRate = Number(loopQ.data?.masteryPolicy?.resolved?.minutesPerMark);
   const minutesPerMark = policyRate > 0 ? policyRate : MASTERY_POLICY_DEFAULTS.minutesPerMark;
-  const [picker, dispatchPicker] = useReducer(pickerReducer, undefined, emptyPicker);
+  // A homework with no sheet and no free lines: its own text and minutes go on the sheet with the first question.
+  const [picker, dispatchPicker] = useReducer(pickerReducer, undefined, () =>
+    emptyPicker(
+      editItem && !issued && !editItem.paperId && !editItem.paperCode && !editItem.freeLines?.length
+        ? ownTextLine(editItem.description, editItem.timeDecl)
+        : null,
+    ),
+  );
   // The paper CODE ("MP-…") is what every mastery read takes; the Mongo id is only for the print request.
   const editPaperId = editItem?.paperCode ?? null;
   const editPaperMongoId = editItem?.paperId ?? null;
@@ -187,6 +197,23 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
   }, [lessonPicked, fromLesson, classesQ.data, classesQ.error, setSection, clearSection]);
   const classLevel = classesQ.data?.classes?.find((c) => c.id === selection.classId)?.level ?? null;
 
+  // Switch on, new form: does this শাখা × subject already have homework that day (a published class note makes one)?
+  // Then there is nothing to fill in here — the server would refuse the second one at the end.
+  const { user, can } = useAuth();
+  const lookUpDay = loopOn && !isEdit && !!subject && !!selection.sectionId && !!selection.classId;
+  const [dayQ, refetchDay] = useQuery({
+    query: HOMEWORK_DAY_TALLY,
+    variables: { sectionId: selection.sectionId ?? "", classId: selection.classId ?? "", date },
+    pause: !lookUpDay,
+    requestPolicy: "cache-and-network",
+  });
+  // urql keeps the previous answer while the next one loads: only an answer for THIS section and day counts.
+  const dayVars = dayQ.operation?.variables as { sectionId?: string; date?: string } | undefined;
+  const dayAnswered = dayVars?.sectionId === selection.sectionId && dayVars?.date === date;
+  const tally = dayAnswered ? dayQ.data?.homeworkDayTally : undefined;
+  const checkingDay = lookUpDay && !tally && !(dayAnswered && dayQ.error);
+  const existing = lookUpDay ? dayHomeworkFor(tally?.items, subject) : null;
+
   // Topic picker — load the catalog for the chosen (subject, class); a topic code is
   // subject-specific, so clear the selection whenever the subject changes.
   const [topicsQ, refetchTopics] = useQuery({
@@ -214,6 +241,18 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
   function toggleTopic(code: string): void {
     setSelectedTopics((cur) => (cur.includes(code) ? cur.filter((c) => c !== code) : [...cur, code]));
   }
+
+  const openExisting =
+    existing &&
+    existing.status === "declared" &&
+    mayEditDayHomework(existing, tally?.state, {
+      userId: user?.id,
+      declare: can("homework:declare"),
+      editAll: can("homework:edit_all"),
+      supervisor: !!user?.homeworkSupervisor,
+    })
+      ? () => navigation.replace("DeclareHomework", { date, editItem: editItemParam(existing), loadQuestions: true })
+      : null;
 
   async function onSubmit(): Promise<void> {
     setFieldErrors({});
@@ -307,6 +346,7 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
     setFiles([]);
     dispatchPicker({ type: "load", items: [], freeLines: [] });
     refetchNil({ requestPolicy: "network-only" }); // a real declaration auto-clears a nil
+    if (loopOn) refetchDay({ requestPolicy: "network-only" });
   }
 
   /** Multi-pick question attachments (≤5) — each uploads immediately; partial
@@ -429,6 +469,16 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
             <DateField label={STR.hwDate} value={date} onChange={setDate} />
           </>
         )}
+        {existing && existing.hwId !== lastItem?.hwId ? (
+          <Card>
+            <Body>{(existing.status === "declared" ? STR.hwDayExists : STR.hwDayIssued).replace("{hwId}", existing.hwId)}</Body>
+            {openExisting ? <Button title={STR.hwDayOpen} onPress={openExisting} style={{ marginTop: space(2) }} /> : null}
+          </Card>
+        ) : null}
+        {checkingDay ? <Loader /> : null}
+        {/* Nothing below can be saved while the day's homework exists, or before we know. */}
+        {existing || checkingDay ? null : (
+        <>
         {subject && !isEdit ? (
           <Card>
             <Body style={{ fontWeight: "700", marginBottom: 4 }}>{STR.hwNilTitle}</Body>
@@ -510,6 +560,8 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
               classLevel={classLevel}
               date={isEdit ? (route.params?.date ?? today()) : date}
               loadDraft={!isEdit}
+              offerDraft={isEdit && !issued && !editPaperId && !editPaperMongoId}
+              autoDraft={route.params?.loadQuestions === true}
               editPaperId={editPaperId}
               editFreeLines={editItem?.freeLines}
               readOnly={isEdit && (issued || paperLocked)}
@@ -588,6 +640,8 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
         <View style={{ marginTop: space(3) }}>
           <Button title={isEdit ? STR.save : STR.hwDeclare} onPress={onSubmit} loading={busy} disabled={busy} />
         </View>
+        </>
+        )}
       </ScrollView>
     </Screen>
   );

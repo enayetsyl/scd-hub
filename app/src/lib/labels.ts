@@ -11711,6 +11711,10 @@ const STR_BN = {
   bpdDeleteAsk: "এই বইয়ের পিডিএফ ও পৃষ্ঠাগুলো মুছবেন?",
   bpdBadRange: "পৃষ্ঠার সীমা ঠিক নেই — শুরু শেষের চেয়ে বড় হতে পারবে না",
   // --- AL-5: 2027 homework screens (question picker, marks grid) ---
+  hwDayExists: "এই বিষয়ে এই দিনের বাড়ির কাজ আগেই আছে ({hwId})। নতুন কাজ লাগবে না, সেটিতেই প্রশ্ন যোগ করুন।",
+  hwDayOpen: "সেই কাজটি খুলুন",
+  hwDayIssued: "এই বিষয়ে এই দিনের বাড়ির কাজ আগেই দেওয়া হয়েছে ({hwId})।",
+  hwQuestionsFromLesson: "আজকের পাঠ থেকে প্রশ্ন আনুন",
   al5PickTitle: "প্রশ্ন বাছাই",
   al5PickHint: "আজ পড়ানো সেশন থেকে প্রস্তাবিত প্রশ্ন। বদলান, বাদ দিন, নিজের প্রশ্ন বা অন্য কাজ যোগ করুন, তারপর সংরক্ষণ করুন।",
   al5Again: "আবার",
@@ -22815,6 +22819,10 @@ const STR_EN: StrTable = {
   bpdDeleteAsk: "Delete this book's PDF and its pages?",
   bpdBadRange: "The page range is wrong — first page cannot be after the last",
   // --- AL-5: 2027 homework screens (question picker, marks grid) ---
+  hwDayExists: "This subject already has homework for this day ({hwId}). No new one is needed; add the questions to it.",
+  hwDayOpen: "Open that homework",
+  hwDayIssued: "This subject's homework for this day has already been given ({hwId}).",
+  hwQuestionsFromLesson: "Get questions from today's lesson",
   al5PickTitle: "Pick the questions",
   al5PickHint: "Questions drafted from the sessions taught. Swap, remove, add your own question or another task, then save.",
   al5Again: "Again",

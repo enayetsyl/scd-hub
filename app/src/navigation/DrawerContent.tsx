@@ -83,6 +83,8 @@ type NavLeaf = {
   labelKey: LabelKey;
   icon: string;
   screen?: string;
+  /** The stack's list screen, for an entry that must show it again even when a form is open on top. */
+  home?: string;
   perms?: string[];
   allOf?: string[];
   /** Hidden for anyone who holds ANY of these (the plain-teacher entry of an area the coordinators have a tab version of). */
@@ -139,7 +141,7 @@ const STAFF_NAV: NavSection[] = [
     icon: "📒",
     items: [
       { route: "TrackersTab", labelKey: "drawerItemDailyTracker", icon: "✅" },
-      { route: "HomeworkTab", labelKey: "tabHomework", icon: "📒" },
+      { route: "HomeworkTab", labelKey: "tabHomework", icon: "📒", home: "HomeworkHome" },
       { route: "AssignmentTab", labelKey: "tabAssignment", icon: "📋" },
       { route: "RevisionTab", labelKey: "tabRevision", icon: "🕌" },
       // D-#1620: winter-holiday booklet review (a named reviewer + the Principal).
@@ -948,6 +950,10 @@ export default function DrawerContent(props: DrawerContentComponentProps): React
     void recordNavUse({ key: leafKey(leaf) });
     if (leaf.screen) navigate(leaf.route, { screen: leaf.screen, initial: false });
     else navigate(leaf.route);
+    // `home`: the entry means that list, not whatever form the tab was left on. Asked on the next tick, once the
+    // tab's stack is mounted (a saved state would otherwise win — D-#871).
+    const home = leaf.home;
+    if (home) setTimeout(() => navigate(leaf.route, { screen: home }), 0);
   };
 
   /** The leaf of the screen on show: same route, and the same deep-linked screen (or, for a

@@ -21,6 +21,8 @@ export interface PrintRequestT {
   fileIds: string[];
   files: PrintFileT[];
   linkUrl: string | null;
+  /** AL-4: the homework paper of a MASTERY_PAPER job — opens /pdf/mastery-homework/:id. */
+  masteryPaperId: string | null;
   /** EF-5: the FINAL exam paper for an EXAM_PAPER job — opens /pdf/exam-paper/:id. */
   examPaperDraftId: string | null;
   /** EF-5: the paper was reopened after this job printed — the printed copies are stale. */
@@ -62,7 +64,7 @@ export interface PrintRequestT {
 }
 
 const PRINT_REQUEST_FIELDS = `
-  id title purpose sourceType setId contentArtifactId fileIds linkUrl
+  id title purpose sourceType setId contentArtifactId fileIds linkUrl masteryPaperId
   examPaperDraftId examPaperStale envelopeName storageLocation
   copiesChanges { from to reason at }
   files { id name mime }
