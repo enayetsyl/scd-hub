@@ -306,7 +306,7 @@ builder.mutationField("reopenExamPaper", (t) =>
     type: PaperRef,
     description:
       "Re-open a tabulated paper with a REQUIRED reason. Office/Principal (exam_results:reopen) " +
-      "only — never a side effect of another action. Audited.",
+      "only — never a side effect of another action. REFUSED while the exam's results are published. Audited.",
     authScopes: { hasPermission: "exam_results:reopen" },
     args: {
       paperId: t.arg.string({ required: true }),

@@ -25,10 +25,10 @@ import { ExamPaper, type IExamPaper } from "../models/ExamPaper";
 import { Exam } from "../models/Exam";
 import { ExamMark } from "../models/ExamMark";
 import { ExamCustodyEvent, type IExamCustodyEvent } from "../models/ExamCustodyEvent";
-import { Student } from "../../foundation/models/Student";
 import { User } from "../../foundation/models/User";
 import { writeAudit } from "../../platform/services/AuditService";
 import { ExamError } from "./ExamService";
+import { paperStudents } from "./examClass";
 import { assignExamDuty } from "./ExamAssignmentService";
 import { recordHandover, acknowledgeHandover, cancelHandover } from "./ExamCustodyService";
 import { questionListsFor, type QuestionKeys } from "./ExamPaperQuestionService";
@@ -122,9 +122,7 @@ async function validateBatch(input: CreateBatchInput, actorId: string): Promise<
   if (!teacher) throw new ExamError("শিক্ষক পাওয়া যায়নি");
 
   // Every student must be on the paper's own roster.
-  const rosterFilter: Record<string, unknown> = { classId: paper.classId, active: true };
-  if (paper.sectionId) rosterFilter.sectionId = paper.sectionId;
-  const roster = new Set((await Student.find(rosterFilter)).map((s) => idStr(s._id)));
+  const roster = new Set((await paperStudents(paper, "required", { bySection: true })).map((s) => idStr(s._id)));
   if (studentIds.some((s) => !roster.has(s))) throw new ExamError("শিক্ষার্থী এই শ্রেণির তালিকায় নেই");
 
   // One open batch per student per paper per round.

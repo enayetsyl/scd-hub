@@ -270,7 +270,7 @@ describe("B2. guardians are told when results are published (owner 23 Dec 2026)"
     expect(two.bodyBn).toBe("Half Yearly-Sylhet — Kid Two-এর ফলাফল দেখুন।"); // no nameBn: falls back to name
   });
 
-  test("a re-publish does not send again (dedupe per exam + child + guardian)", async () => {
+  test("a re-publish never sends the first notice again; a child with no mark gets no corrected one", async () => {
     seedExam({ submittedAt: new Date() });
     seedClass();
     await PS.approveExamResults(EXAM, ACTOR);
