@@ -10,7 +10,7 @@
  * Lives in a service rather than inline in the resolver so the rules can be tested
  * without standing up a database — the repo's tests are DB-free. No corpus path (ADR-005).
  */
-import { Types } from "mongoose";
+import { Types, type FilterQuery } from "mongoose";
 import {
   callerHasPermission,
   EXAM_TERMS,
@@ -337,8 +337,14 @@ export async function upsertExamPaper(input: UpsertPaperInput, actorId: string):
   return paper;
 }
 
+/** Families can see the results now, so nothing may re-open them underneath (owner 30 Dec 2026, Q3 A). */
+export const RESULTS_PUBLISHED_REFUSAL =
+  "এই পরীক্ষার ফলাফল এখন প্রকাশিত, অভিভাবকেরা দেখছেন। আগে ফলাফল সংশোধনের জন্য ফেরত পাঠান, তারপর আবার চেষ্টা করুন";
+
 /** Move an exam along its lifecycle. Only the transitions EX-1 owns; the TABULATED and
- *  PUBLISHED gates belong to EX-4 / EX-9 and refuse here. */
+ *  PUBLISHED gates belong to EX-4 / EX-9 and refuse here. While the results are published the stage cannot be
+ *  set back: the check is in the update's own filter, so a publish landing in between wins. ARCHIVED is not a
+ *  step back (the marks stay locked), so it stays allowed. */
 export async function setExamStatus(
   examId: string,
   status: "PLANNED" | "IN_PROGRESS" | "MARKING" | "ARCHIVED",
@@ -347,8 +353,9 @@ export async function setExamStatus(
   const exam = await Exam.findById(examId);
   if (!exam) throw new ExamError("পরীক্ষা পাওয়া যায়নি");
   const from = examStatus(exam);
-  exam.status = status;
-  await exam.save();
+  const filter: FilterQuery<IExam> = status === "ARCHIVED" ? { _id: exam._id } : { _id: exam._id, publishedAt: null };
+  const moved = await Exam.findOneAndUpdate(filter, { $set: { status } }, { new: true });
+  if (!moved) throw new ExamError(RESULTS_PUBLISHED_REFUSAL);
   await writeAudit({
     eventKind: "EXAM_STATUS_CHANGED",
     actorId,
@@ -356,7 +363,7 @@ export async function setExamStatus(
     targetKind: "Exam",
     meta: { from, to: status },
   });
-  return exam;
+  return moved;
 }
 
 /** The oral marks a subject carries (the syllabus oral rows' total, else the viva paper's full marks, else null)
