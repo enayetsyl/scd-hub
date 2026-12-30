@@ -5,7 +5,8 @@
  *
  * Every number is derived server-side (the same card the staff and the PDF use); this screen
  * never recomputes. Quran and Arabic are not in the GPA and the screen says so. The result
- * notice opens this screen for its own child and exam (route params).
+ * notice opens this screen for its own child and exam (route params). The scanned papers the
+ * school has shown for that exam are listed under the table (D-#TBD).
  */
 import React from "react";
 import { ScrollView, View } from "react-native";
@@ -13,6 +14,7 @@ import { useQuery } from "urql";
 import { GUARDIAN_CHILD_RESULTS_QUERY, type ExamReportRowT } from "../../graphql/operations";
 import { Screen, Body, Muted, Card, Badge, Button, Chip, ChipRow, Loader, EmptyState, Notice, Divider } from "../../components/ui";
 import { ChildSwitcher } from "../../components/ChildSwitcher";
+import GuardianExamScripts from "../../components/GuardianExamScripts";
 import { useGuardianChild } from "../../state/GuardianChildContext";
 import { STR, bnNum, routineSubjectLabel, gradeLetterLabel } from "../../lib/labels";
 import { qxLevelLabel } from "../../lib/quranExam";
@@ -127,6 +129,8 @@ export default function ChildResultsScreen({ route }: { route?: { params?: { stu
                 );
               })}
             </Card>
+
+            <GuardianExamScripts key={`${card.studentId}|${card.examId}`} studentId={card.studentId} examId={card.examId} />
 
             <Button title={STR.gpResPdf} variant="secondary" onPress={() => void openLetterPdf(`/pdf/report-card/${card.examId}/${card.studentId}`).catch(() => toast.show(STR.errGeneric, "danger"))} />
           </>

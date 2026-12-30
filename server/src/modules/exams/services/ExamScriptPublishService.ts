@@ -130,6 +130,8 @@ export interface ExamScriptPublishState {
   publishedAt: string | null;
   /** Papers families can open right now. */
   showingCount: number;
+  /** Papers families would have after publishing now (released + new). */
+  readyCount: number;
   /** Scanned papers the next publish would add. */
   newCount: number;
   heldCount: number;
@@ -196,6 +198,7 @@ export async function examScriptPublishState(examId: string): Promise<ExamScript
     published: !!exam.scriptsPublishedAt,
     publishedAt: exam.scriptsPublishedAt?.toISOString() ?? null,
     showingCount: showing.length,
+    readyCount: after.length,
     newCount: fresh.length,
     heldCount: releaseCounts(scripts).heldCount,
     showingChildren: await childrenWithFamily(showing),

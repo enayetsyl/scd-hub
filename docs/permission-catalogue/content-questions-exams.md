@@ -452,6 +452,10 @@ App gates: stack `ExamPapersTab` on any of the five; drawer leaf প্রশ্
 | examReportCard, examClassReportCards, examCommentSuggestions | `exam_results:view` |
 | setExamReportComment | `exam_results:comment` |
 | submitExamResults | `exam_results:submit` |
+| publishExamScripts, unpublishExamScripts | `exam_results:publish` |
+| setExamScriptHold | hasAnyPermission(`class_test_script:scan`, `exam_results:publish`) |
+| examScriptPublishState | hasAnyPermission(`exam_results:view`, `class_test_script:scan`, `exam_results:publish`) |
+| guardianExamScripts, GET /files/:id (`exam_script`) | guardian: `guardian:read_child` + linked child + paper shown; staff (file): `class_test_script:scan` or `exam_results:view` |
 | approveExamResults, sendBackExamResults, unpublishExamResults | `exam_results:publish` — Principal-only by default (D-#1435); the Office submits and works on any paper (`edit_all`) but does not approve or publish |
 | GET /pdf/report-card/:examId/:studentId, GET /pdf/report-card/:examId?classId= (class bundle, staff only) | `exam_results:view` (callerHasPermission); guardian: `guardian:read_child` + linked child + exam published |
 | examCustodyEvents, examCustodyEventsPage, examCustodyBalance, examCustodyExceptions | `exam_custody:view` |

@@ -64,6 +64,7 @@ StateRef.implement({
     published: t.exposeBoolean("published"),
     publishedAt: t.exposeString("publishedAt", { nullable: true }),
     showingCount: t.exposeInt("showingCount"),
+    readyCount: t.exposeInt("readyCount"),
     newCount: t.exposeInt("newCount"),
     heldCount: t.exposeInt("heldCount"),
     showingChildren: t.exposeInt("showingChildren"),
