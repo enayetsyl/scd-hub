@@ -17,6 +17,7 @@
  */
 import type { MasteryClassToken, MasterySubject } from "@scd/shared";
 import { routeTargetCode } from "./catalogue";
+import { schoolWeekKey } from "./diagnosis";
 
 export interface PaperLike {
   source: string;
@@ -79,6 +80,15 @@ export function isoWeekKey(d: Date): string {
   const yearStart = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
   const week = Math.ceil(((t.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
   return `${t.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+}
+
+/**
+ * The `MasteryAssignment.week` of a hand-in day (2027): the ISO week of the Sunday that starts its SCHOOL week
+ * (Sun–Sat). A holiday rolls a Sunday hand-in to Monday or later, which is in the same ISO week as the NEXT Sunday —
+ * two weekly assignments would share one week. For a Sunday this is exactly `isoWeekKey`, so stored rows stay found.
+ */
+export function assignmentWeekKey(due: Date): string {
+  return isoWeekKey(new Date(`${schoolWeekKey(due)}T00:00:00.000Z`));
 }
 
 const inScope = (t: TagLike, p: PaperLike) =>

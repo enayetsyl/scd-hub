@@ -15,6 +15,7 @@
 import mongoose, { Types } from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { PDFDocument } from "pdf-lib";
+import { twoUpA5 } from "../modules/activity-sheets/services/pdfTools";
 
 const driveStore = new Map<string, Buffer>();
 let driveSeq = 0;
@@ -109,6 +110,15 @@ async function kid(schoolId: string, name: string) {
   const r = await Student.collection.insertOne({ schoolId, name, nameBn: `${name} (বাংলা)`, classId: c.insertedId, sectionId: s.insertedId, active: true });
   return r.insertedId.toString();
 }
+
+describe("A5 printing", () => {
+  it("puts 5 A4 pages on 3 landscape pages, two a side", async () => {
+    const d = await PDFDocument.create();
+    for (let i = 0; i < 5; i++) d.addPage([595.28, 841.89]).drawRectangle({ x: 10, y: 10, width: 50, height: 50 });
+    const out = await PDFDocument.load(await twoUpA5(Buffer.from(await d.save())));
+    expect(out.getPages().map((p) => [Math.round(p.getWidth()), Math.round(p.getHeight())])).toEqual([[842, 595], [842, 595], [842, 595]]);
+  });
+});
 
 describe("trays + restock", () => {
   it("counts trays, prints the low ones by rotation, and wraps", async () => {

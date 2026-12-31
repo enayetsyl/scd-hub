@@ -16,6 +16,8 @@ import { PDF_SUPPORTED, openPdf } from "../../lib/pdf";
 import { STR, bnNum, classLevelLabel } from "../../lib/labels";
 import { space, typeScale, useColors } from "../../theme";
 
+import { ActivitySizeChips, activityPrintPath, type ActivityPrintSize } from "./activityPrint";
+
 type Msg = { tone: "ok" | "danger"; text: string } | null;
 
 export default function ActivityBatchScreen(): React.ReactElement {
@@ -23,12 +25,13 @@ export default function ActivityBatchScreen(): React.ReactElement {
   const [q, refetch] = useQuery({ query: ACTIVITY_REQUESTS_QUERY, requestPolicy: "cache-and-network" });
   const [{ fetching }, print] = useMutation(PRINT_ACTIVITY_BATCH);
   const [msg, setMsg] = useState<Msg>(null);
+  const [size, setSize] = useState<ActivityPrintSize>("a5");
   const [lastRun, setLastRun] = useState<string | null>(null);
   const rows = q.data?.activityRequests ?? [];
   const reload = (): void => refetch({ requestPolicy: "network-only" });
   const open = (runId: string): void => {
     if (!PDF_SUPPORTED) return;
-    void openPdf(`/files/activity-print?runId=${encodeURIComponent(runId)}`).catch((e) => setMsg({ tone: "danger", text: String((e as Error).message ?? e) }));
+    void openPdf(activityPrintPath(runId, size)).catch((e) => setMsg({ tone: "danger", text: String((e as Error).message ?? e) }));
   };
   const run = async (): Promise<void> => {
     const res = await print({ issueIds: null });
@@ -43,6 +46,7 @@ export default function ActivityBatchScreen(): React.ReactElement {
   return (
     <Screen scroll>
       {msg ? <Notice tone={msg.tone} message={msg.text} /> : null}
+      {rows.length > 0 || lastRun ? <ActivitySizeChips size={size} onChange={setSize} /> : null}
       {rows.length > 0 ? <Button title={STR.actBatchPrint.replace("{n}", bnNum(rows.length))} loading={fetching} onPress={() => void run()} style={{ marginBottom: space(3) }} /> : null}
       {lastRun && PDF_SUPPORTED ? <Button title={STR.actPrintOpen} variant="ghost" onPress={() => open(lastRun)} style={{ marginBottom: space(3) }} /> : null}
       <QueryGate results={[q]} onRetry={reload} loaderLabel={STR.loading}>

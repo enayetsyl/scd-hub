@@ -4,7 +4,9 @@
  *
  *  POST /files/activity-bank   — activity_sheets:manage. multipart: csv (index CSV, required for a
  *      new bank), sheets (the bank PDF), answers (the answer PDF), nameBn, nameEn, skillArea,
- *      bankNo, code (which bank of a combined CSV). With bankId → attach PDFs to that bank.
+ *      bankNo, code (which bank of a combined CSV). With bankId and no csv → attach PDFs to that bank;
+ *      with bankId and csv → corrected edition of that bank (sheets + csv, answers optional;
+ *      dryRun=1 only counts).
  *  POST /files/activity-sheets — activity_sheets:manage. multipart: file (PDF) + bankId + levels
  *      ("E" for all pages, or "E,E,M" one per page) + details ("a|b|c") → new sheets; or
  *      file + sheetId → replace that sheet's page.
@@ -20,10 +22,12 @@ import {
   addSheets,
   attachBankPdfs,
   importBank,
+  replaceBankEdition,
   replaceSheet,
 } from "../modules/activity-sheets/services/ActivityBankService";
 import { printRunPdf } from "../modules/activity-sheets/services/ActivityCornerService";
 import { batchPdf } from "../modules/activity-sheets/services/ActivityGuardianService";
+import { twoUpA5 } from "../modules/activity-sheets/services/pdfTools";
 
 /** A stock run prints plain; a morning batch (AS-3) adds names + cover slips. */
 async function printRunPdfFor(runId: string): Promise<Buffer> {
@@ -98,14 +102,17 @@ const num = (v: unknown): number | null => {
 export function registerActivityFileRoutes(router: Router): void {
   // GET /files/activity-print?runId=… — one print run as a PDF (tray stock: AS-2; a morning
   // batch with names: AS-3). activity_sheets:manage. Built on demand from the run's copies.
+  // size=a5 → two sheets side by side on A4 landscape; anything else → A4.
   router.get("/activity-print", async (req: Request, res: Response) => {
     const actorId = canManage(req, res);
     if (!actorId) return;
     const runId = typeof req.query.runId === "string" ? req.query.runId : "";
     try {
-      const pdf = await printRunPdfFor(runId);
+      const a5 = req.query.size === "a5";
+      const full = await printRunPdfFor(runId);
+      const pdf = a5 ? await twoUpA5(full) : full;
       res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Content-Disposition", `inline; filename="activity-${runId.slice(0, 20)}.pdf"`);
+      res.setHeader("Content-Disposition", `inline; filename="activity-${runId.slice(0, 20)}${a5 ? "-A5" : ""}.pdf"`);
       res.send(pdf);
     } catch (e) {
       if (e instanceof ActivityError) {
@@ -123,11 +130,22 @@ export function registerActivityFileRoutes(router: Router): void {
     await answer(res, async () => {
       const sheets = pdfOf(files.sheets?.[0]);
       const answers = pdfOf(files.answers?.[0]);
+      const csv = files.csv?.[0];
+      if (req.body?.bankId && csv) {
+        const r = await replaceBankEdition({
+          bankId: String(req.body.bankId),
+          csvText: csv.buffer.toString("utf8"),
+          sheetPdf: sheets,
+          answerPdf: answers,
+          actorId,
+          dryRun: req.body?.dryRun === "1",
+        });
+        return { bankId: r.bank._id.toString(), code: r.bank.code, updated: r.updated, added: r.added, answersFound: r.answersFound, warnings: r.warnings };
+      }
       if (req.body?.bankId) {
         const bank = await attachBankPdfs(String(req.body.bankId), sheets, answers, actorId);
         return { bankId: bank._id.toString(), code: bank.code };
       }
-      const csv = files.csv?.[0];
       if (!csv) throw new ActivityError(ACTIVITY_ERRORS_BN.noRows);
       const r = await importBank({
         actorId,

@@ -50,6 +50,8 @@ export function HomeworkQuestionPicker({
   classLevel,
   date,
   loadDraft,
+  offerDraft,
+  autoDraft,
   editPaperId,
   editFreeLines,
   readOnly,
@@ -65,6 +67,10 @@ export function HomeworkQuestionPicker({
   date: string;
   /** Create mode: fetch the server draft for (section, subject, date) and load it. */
   loadDraft: boolean;
+  /** Edit mode, no question sheet yet: offer the same draft behind a button (never by itself on a plain edit). */
+  offerDraft?: boolean;
+  /** …and fetch it on arrival (opened from the "already exists" notice). */
+  autoDraft?: boolean;
   /** Edit mode: the saved HW paper to load the picked questions from, and the item's free lines. */
   editPaperId?: string | null;
   editFreeLines?: PickerFreeLine[];
@@ -79,6 +85,33 @@ export function HomeworkQuestionPicker({
   const [swapNote, setSwapNote] = useState<string | null>(null);
   const loadedKey = useRef<string | null>(null);
 
+  /** Edit mode: the draft was fetched, so the button is done with. */
+  const [drafted, setDrafted] = useState(false);
+  /** `replace` = the new form (the sheet IS the draft); `merge` = onto a saved homework, keeping what is there. */
+  const fetchDraft = (how: "replace" | "merge", live: () => boolean): void => {
+    if (!subject || !sectionId) return;
+    setDrafting(true);
+    setDraftNote(null);
+    void client
+      .query(MASTERY_HOMEWORK_DRAFT_QUERY, { sectionId, subject, dateKey: date }, { requestPolicy: "network-only" })
+      .toPromise()
+      .then((res) => {
+        if (!live()) return;
+        setDrafting(false);
+        const d = (res.data?.masteryHomeworkDraft ?? null) as MasteryHomeworkDraft | null;
+        if (res.error || !d) {
+          if (how === "replace") dispatch({ type: "load", items: [], freeLines: [] });
+          setDraftNote(res.error ? friendlyError(res.error) : STR.al5NoDraft);
+          return;
+        }
+        const loaded = draftToPicker(d.items, minutesPerMark);
+        dispatch({ type: how === "replace" ? "load" : "merge", items: loaded.items, freeLines: loaded.freeLines });
+        if (how === "merge") setDrafted(true);
+        if (d.reason) setDraftNote(d.reason === "NO_LESSON_MARKED" ? STR.msDraftNoLesson : STR.al5NoDraft);
+        else if (d.items.length === 0) setDraftNote(STR.al5NoDraft);
+      });
+  };
+
   // --- create mode: the server draft, once per (section, subject, date) ---
   useEffect(() => {
     if (!loadDraft || !subject || !sectionId) return;
@@ -86,25 +119,7 @@ export function HomeworkQuestionPicker({
     if (loadedKey.current === key) return;
     loadedKey.current = key;
     let live = true;
-    setDrafting(true);
-    setDraftNote(null);
-    void client
-      .query(MASTERY_HOMEWORK_DRAFT_QUERY, { sectionId, subject, dateKey: date }, { requestPolicy: "network-only" })
-      .toPromise()
-      .then((res) => {
-        if (!live) return;
-        setDrafting(false);
-        const d = (res.data?.masteryHomeworkDraft ?? null) as MasteryHomeworkDraft | null;
-        if (res.error || !d) {
-          dispatch({ type: "load", items: [], freeLines: [] });
-          setDraftNote(res.error ? friendlyError(res.error) : STR.al5NoDraft);
-          return;
-        }
-        const loaded = draftToPicker(d.items, minutesPerMark);
-        dispatch({ type: "load", items: loaded.items, freeLines: loaded.freeLines });
-        if (d.reason) setDraftNote(d.reason === "NO_LESSON_MARKED" ? STR.msDraftNoLesson : STR.al5NoDraft);
-        else if (d.items.length === 0) setDraftNote(STR.al5NoDraft);
-      });
+    fetchDraft("replace", () => live);
     return () => {
       live = false;
     };
@@ -138,6 +153,15 @@ export function HomeworkQuestionPicker({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadDraft, editPaperId, paperQ.data]);
+
+  // --- edit mode, opened from the "already exists" notice: fetch the draft once ---
+  const autoDrafted = useRef(false);
+  useEffect(() => {
+    if (!autoDraft || !offerDraft || autoDrafted.current || !subject || !sectionId) return;
+    autoDrafted.current = true;
+    fetchDraft("merge", () => true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoDraft, offerDraft, subject, sectionId]);
 
   // --- the bank pool the swap / add draw from: gold questions on the objectives now on the sheet ---
   const loCodes = useMemo(() => [...new Set(state.items.map((i) => i.loCode).filter(Boolean))].sort(), [state.items]);
@@ -215,6 +239,9 @@ export function HomeworkQuestionPicker({
       )}
       {drafting ? <Muted>{STR.loading}</Muted> : null}
       {draftNote ? <Notice message={draftNote} tone="info" /> : null}
+      {offerDraft && !drafted && !readOnly && !drafting ? (
+        <Button title={STR.hwQuestionsFromLesson} variant="secondary" onPress={() => fetchDraft("merge", () => true)} />
+      ) : null}
 
       {state.items.map((it, idx) => (
         <View key={it.key} style={{ marginTop: space(2), gap: space(1) }}>

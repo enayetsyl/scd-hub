@@ -16,7 +16,10 @@
  * In-memory MongoDB, real services, real pdf-lib; Drive, pdftotext and the renderer stubbed.
  */
 import { GuardianFeatureAccess } from "../modules/guardian-access/models/GuardianFeatureAccess";
+import express, { Router } from "express";
+import jwt from "jsonwebtoken";
 import mongoose, { Types } from "mongoose";
+import request from "supertest";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { PDFDocument } from "pdf-lib";
 import type { AppContext } from "../context";
@@ -56,6 +59,7 @@ import { Student } from "../modules/foundation/models/Student";
 import { Guardian } from "../modules/foundation/models/Guardian";
 import { GuardianLink } from "../modules/foundation/models/GuardianLink";
 import { StoredFile } from "../modules/platform/models/StoredFile";
+import { registerActivityFileRoutes } from "../routes/activityFiles";
 import { ActivityBank } from "../modules/activity-sheets/models/ActivityBank";
 import { ActivitySheet } from "../modules/activity-sheets/models/ActivitySheet";
 import { ActivitySettings } from "../modules/activity-sheets/models/ActivitySettings";
@@ -73,6 +77,7 @@ import {
   listBanks,
   parseCsv,
   parseIndexCsv,
+  replaceBankEdition,
   replaceSheet,
   setSheetActive,
   updateBank,
@@ -218,6 +223,112 @@ describe("import", () => {
       ["SU-M-001", 3, 1],
     ]);
     expect((await listBanks())[0]).toMatchObject({ withoutPages: 0, answers: 3 });
+  });
+});
+
+describe("new edition", () => {
+  const HEAD = "Item ID,Bank,Level,Classes,Details,Page in bank PDF";
+  /** The corrected index: pages reversed, E-003 new, and a Classes text that must be ignored. */
+  const EDITION: [string, number][] = [["SD-E-001", 8], ["SD-E-002", 7], ["SD-E-003", 6], ["SD-M-001", 5], ["SD-M-002", 4], ["SD-H-001", 3], ["SD-H-002", 2]];
+  const editionCsv = (rows: [string, number | ""][] = EDITION) => [HEAD, ...rows.map(([id, page]) => `${id},Spot the Difference,${id.split("-")[1]},Class 6,fixed,${page}`)].join("\n");
+  const snapshot = async () => ({
+    sheets: await ActivitySheet.find().sort({ itemId: 1 }).lean(),
+    bank: await ActivityBank.findOne().lean(),
+    files: await StoredFile.countDocuments(),
+    drive: driveStore.size,
+  });
+  async function edition(over: Partial<Parameters<typeof replaceBankEdition>[0]> = {}) {
+    const bankId = (await ActivityBank.findOne().lean())!._id.toString();
+    return replaceBankEdition({ bankId, csvText: editionCsv(), sheetPdf: await pdf(8), answerPdf: await pdf(2), actorId: officeId, ...over });
+  }
+
+  it("keeps ids, moves pages and answer pages, adds new ids with the bank's classes", async () => {
+    const { bank } = await importSD();
+    await updateBank(bank._id.toString(), { status: "PUBLISHED", levelClasses: { E: [1] } }, officeId);
+    await ActivityBank.updateOne({ _id: bank._id }, { $set: { rotation: { E: 1, M: 0, H: 0 } } });
+    const before = await bankSheets(bank._id.toString());
+    await setSheetActive(before[0]._id.toString(), false, officeId);
+    await ActivitySheet.updateOne({ itemId: "SD-E-001" }, { $set: { answerImageId: new Types.ObjectId() } });
+    mockTexts.mockResolvedValue(["SD-H-001 SD-H-002", "SD-E-001 SD-E-003 SD-M-001 SD-M-002"]);
+
+    const r = await edition();
+    expect(r).toMatchObject({ updated: 6, added: 1, answersFound: 6, warnings: ["1টি শিটের উত্তর উত্তরপত্রে পাওয়া যায়নি"] });
+    const after = await bankSheets(bank._id.toString());
+    expect(after.map((s) => [s.itemId, s.page, s.answerPage ?? null])).toEqual([
+      ["SD-E-001", 8, 2],
+      ["SD-E-002", 7, null],
+      ["SD-E-003", 6, 2],
+      ["SD-H-001", 3, 1],
+      ["SD-H-002", 2, 1],
+      ["SD-M-001", 5, 2],
+      ["SD-M-002", 4, 2],
+    ]);
+    for (const old of before) expect(after.find((s) => s.itemId === old.itemId)!._id.toString()).toBe(old._id.toString());
+    expect(after.every((s) => s.sourceFileId!.toString() === r.bank.sheetFileId!.toString() && s.details === "fixed")).toBe(true);
+    expect(after.find((s) => s.itemId === "SD-E-001")).toMatchObject({ active: false });
+    expect(after.find((s) => s.itemId === "SD-E-001")!.answerImageId).toBeUndefined();
+    expect(after.find((s) => s.itemId === "SD-E-003")).toMatchObject({ classLevels: [1], active: true, seq: 3 });
+    expect(r.bank).toMatchObject({ status: "PUBLISHED", nameBn: "পার্থক্য খোঁজো", rotation: { E: 1, M: 0, H: 0 }, levelClasses: { E: [1], M: [0, 1], H: [3, 4, 5, 6] } });
+    expect(r.bank.sheetFileId!.toString()).not.toBe(bank.sheetFileId!.toString());
+    expect(r.bank.answerFileId!.toString()).not.toBe(bank.answerFileId!.toString());
+  });
+
+  it("leaves the answers alone when no answer PDF is sent", async () => {
+    const { bank } = await importSD();
+    const r = await edition({ answerPdf: null });
+    expect(r).toMatchObject({ answersFound: 0, warnings: [] });
+    expect(r.bank.answerFileId!.toString()).toBe(bank.answerFileId!.toString());
+    expect((await ActivitySheet.findOne({ itemId: "SD-E-001" }).lean())!.answerPage).toBe(1);
+  });
+
+  it("refuses a bad edition with nothing stored", async () => {
+    await importSD();
+    const before = await snapshot();
+    const E = ACTIVITY_ERRORS_BN;
+    await expect(edition({ bankId: "nope" })).rejects.toThrow(E.bankNotFound);
+    await expect(edition({ sheetPdf: null })).rejects.toThrow(E.pdfNeeded);
+    await expect(edition({ csvText: null })).rejects.toThrow(E.csvNeeded);
+    await expect(edition({ csvText: `${HEAD}\nSU-E-001,Sudoku,E,Class 2,x,2` })).rejects.toThrow(E.codeMissing);
+    await expect(edition({ csvText: editionCsv([...EDITION.slice(0, 6), ["SD-H-002", ""]]) })).rejects.toThrow(`${E.rowNoPage} SD-H-002`);
+    await expect(edition({ csvText: editionCsv([...EDITION, ["SD-E-001", 9]]) })).rejects.toThrow(E.dupRow);
+    await expect(edition({ csvText: editionCsv([...EDITION.slice(0, 6), ["SD-H-002", 3]]) })).rejects.toThrow(E.dupRow);
+    await expect(edition({ csvText: editionCsv([...EDITION.slice(0, 6), ["SD-H-002", 1]]) })).rejects.toThrow(E.firstPage);
+    await expect(edition({ sheetPdf: await pdf(7) })).rejects.toThrow(E.badPage);
+    await expect(edition({ csvText: editionCsv(EDITION.slice(0, 5)) })).rejects.toThrow(`${E.editionMissing} SD-H-001, SD-H-002`);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("counts on a dry run and writes nothing", async () => {
+    await importSD();
+    const before = await snapshot();
+    expect(await edition({ dryRun: true })).toMatchObject({ updated: 6, added: 1, answersFound: 5, warnings: ["2টি শিটের উত্তর উত্তরপত্রে পাওয়া যায়নি"] });
+    expect(await snapshot()).toEqual(before);
+  });
+});
+
+describe("POST /files/activity-bank with a bankId", () => {
+  const app = express();
+  const router = Router();
+  registerActivityFileRoutes(router);
+  app.use("/files", router);
+  const token = () => jwt.sign({ userId: officeId, role: "OFFICE" }, process.env.JWT_SECRET ?? "dev-secret");
+  const post = (bankId: string) => request(app).post("/files/activity-bank").set("Authorization", `Bearer ${token()}`).field("bankId", bankId);
+
+  it("attaches without a csv; with one it is an edition, and dryRun=1 writes nothing", async () => {
+    const { bank } = await importSD();
+    const id = bank._id.toString();
+    const attached = await post(id).attach("answers", await pdf(1), "a.pdf");
+    expect([attached.status, attached.body]).toEqual([200, { bankId: id, code: "SD" }]);
+
+    const files = await StoredFile.countDocuments();
+    const rows = ["SD-E-001", "SD-E-002", "SD-M-001", "SD-M-002", "SD-H-001", "SD-H-002"].map((x, i) => `${x},SD,${x.split("-")[1]},Class 2,x,${i + 2}`);
+    const csvFile = Buffer.from(["Item ID,Bank,Level,Classes,Details,Page in bank PDF", ...rows].join("\n"));
+    const dry = await post(id).field("dryRun", "1").attach("csv", csvFile, "i.csv").attach("sheets", await pdf(7), "s.pdf");
+    expect([dry.status, dry.body]).toEqual([200, { bankId: id, code: "SD", updated: 6, added: 0, answersFound: 0, warnings: [] }]);
+    expect(await StoredFile.countDocuments()).toBe(files);
+
+    const noSheets = await post(id).attach("csv", csvFile, "i.csv");
+    expect([noSheets.status, noSheets.body]).toEqual([422, { error: ACTIVITY_ERRORS_BN.pdfNeeded }]);
   });
 });
 

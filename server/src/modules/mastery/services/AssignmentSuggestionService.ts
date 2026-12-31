@@ -48,7 +48,7 @@ import { computeSection, lockedOutcomes, sectionLabel } from "./MasteryDiagnosis
 import { assignmentView, goldBank, liveRowsWithMerges, marksTable, openExtraSeenWithMerges, startingLayout, type AssignmentView } from "./MasteryAssignmentService";
 import { isTodaySubstituteFor } from "./HomeworkPaperService";
 import { VERDICT_STATES } from "../diagnosis";
-import { isoWeekKey } from "../evidence";
+import { assignmentWeekKey } from "../evidence";
 import { isTaggedRow } from "../rollup";
 import { MasteryQuestionType } from "../models/MasteryQuestionType";
 import {
@@ -155,7 +155,7 @@ export type DraftState = "CREATED" | "REBUILT" | "EXISTS" | "FINALISED" | "MANUA
 export interface BuildDraftInput {
   sectionId: string;
   subject: MasterySubject;
-  /** The due day (YYYY-MM-DD) whose ISO week is the assignment's week. */
+  /** The due day (YYYY-MM-DD) whose school week (Sun–Sat) is the assignment's week. */
   dueYmd: string;
   /** Subjects in this শাখা's week (rotation cells that are not "no assignment"): the budget share = week ÷ this. */
   nSubjects: number;
@@ -190,7 +190,7 @@ export async function buildSuggestedDraft(input: BuildDraftInput): Promise<Build
   if (!hasAssignmentBudget(ctx.classToken)) throw new MasteryWorkError(NO_ASSIGNMENT_FOR_SMALL);
   if (!(await isMasteryEnabled(ctx.academicYearId, ctx.classToken, input.subject))) return { state: "MANUAL", assignment: null, needsReview: [], noLessonMarks: false };
   const due = dayOf(input.dueYmd);
-  const week = isoWeekKey(due);
+  const week = assignmentWeekKey(due);
   const existing = await MasteryAssignment.findOne({ sectionId: ctx.sectionId, subject: input.subject, week });
   if (existing && existing.status !== "DRAFT") return { state: "FINALISED", assignment: existing, needsReview: [], noLessonMarks: false };
   if (existing && !input.rebuild) return { state: "EXISTS", assignment: existing, needsReview: [], noLessonMarks: Boolean(existing.suggestion?.inputs?.noLessonMarks) };
@@ -528,7 +528,7 @@ export async function assignmentSuggestionWeek(sectionId: string, askedYmd: stri
   const ctx = await sectionContext(sectionId);
   let dueYmd = askedYmd;
   const empty = (suspended: boolean, bp: BudgetPolicy): SuggestionWeekView => ({
-    week: isoWeekKey(dayOf(dueYmd)), dueDate: dueYmd, deliveryDate: null, weekNumber: null, hasWeek: false, suspended, subjects: [], swapCard: null, canAcceptSwap: false,
+    week: assignmentWeekKey(dayOf(dueYmd)), dueDate: dueYmd, deliveryDate: null, weekNumber: null, hasWeek: false, suspended, subjects: [], swapCard: null, canAcceptSwap: false,
     dayPlan: { FRI: 0, SAT: 0, overBy: 0, dayCap: dayCapMinutes(bp) },
   });
   const bp = await budgetPolicy();
@@ -540,8 +540,8 @@ export async function assignmentSuggestionWeek(sectionId: string, askedYmd: stri
   if (!week) return empty(false, bp);
   const cells = cellsOf(week, String(ctx.sectionId));
   await assertWeekReader(auth, ctx.sectionId, cells);
-  const isoWeek = isoWeekKey(dayOf(dueYmd));
-  const drafts = await MasteryAssignment.find({ sectionId: ctx.sectionId, week: isoWeek });
+  const weekKey = assignmentWeekKey(dayOf(dueYmd));
+  const drafts = await MasteryAssignment.find({ sectionId: ctx.sectionId, week: weekKey });
   const bySubject = new Map(drafts.map((d) => [d.subject as string, d]));
   const sheets = await MasteryAssignmentSheet.find({ assignmentId: { $in: drafts.map((d) => d._id) } }).select("assignmentId status edited items.marks").lean();
   const teachers = await teacherNames(cells.map((c) => c.teacherId));
@@ -596,7 +596,7 @@ export async function assignmentSuggestionWeek(sectionId: string, askedYmd: stri
   const today = dhakaDayKey(appNow());
   const card = await swapCardFor(ctx, week, bySubject, today);
   return {
-    week: isoWeek, dueDate: dueYmd, deliveryDate: week.deliveryDate ? week.deliveryDate.slice(0, 10) : null, weekNumber: week.weekNumber, hasWeek: true, suspended: false,
+    week: weekKey, dueDate: dueYmd, deliveryDate: week.deliveryDate ? week.deliveryDate.slice(0, 10) : null, weekNumber: week.weekNumber, hasWeek: true, suspended: false,
     subjects,
     swapCard: card ? { ...card, dropSubjectBn: subjectBn(card.dropSubject), addSubjectBn: subjectBn(card.addSubject) } : null,
     canAcceptSwap: card ? await mayAcceptSwap(auth, ctx.sectionId) : false,
@@ -639,7 +639,7 @@ export async function suggestAssignment(input: { sectionId: string; dueYmd: stri
   // AC-C13: a holiday / paused week has no assignment — a named subject is refused, the whole-week ask returns nothing.
   if (!week && input.subject) throw new MasteryWorkError("এই সপ্তাহে অ্যাসাইনমেন্ট নেই (ছুটি বা বিরতির সপ্তাহ) — প্রস্তাব দেওয়া যায় না।");
   const cells = cellsOf(week, String(ctx.sectionId)).filter((c) => !c.nilDeclared);
-  const iso = isoWeekKey(dayOf(input.dueYmd));
+  const iso = assignmentWeekKey(dayOf(input.dueYmd));
   const swappedIn = await swappedInSubjects(ctx.sectionId, iso, cells.map((c) => c.subject as string));
   const wanted = input.subject ? [input.subject] : cells.map((c) => c.subject as string);
   const out: SuggestResult = { items: [], manualSubjects: [] };
@@ -686,7 +686,7 @@ export async function acceptAssignmentSwap(
   if (!(await mayAcceptSwap(auth, ctx.sectionId))) throw new MasteryWorkError("বিষয় বদলের প্রস্তাব শুধু শাখার ক্লাস শিক্ষক বা অফিস গ্রহণ করতে পারেন।");
   const week = await weekForDue(ctx.academicYearId, input.dueYmd);
   if (!week || !week.deliveryDate) throw new MasteryWorkError("এই সপ্তাহের রোটেশন পাওয়া যায়নি।");
-  const iso = isoWeekKey(dayOf(input.dueYmd));
+  const iso = assignmentWeekKey(dayOf(input.dueYmd));
   const today = dhakaDayKey(appNow());
   if (today > week.deliveryDate.slice(0, 10)) throw new MasteryWorkError("বিষয় বদলের প্রস্তাবের সময় শেষ — অ্যাসাইনমেন্ট দেওয়ার দিন পেরিয়ে গেছে।");
   const cells = cellsOf(week, String(ctx.sectionId));
@@ -772,7 +772,7 @@ export async function assignmentLoad(sectionId: string, dueYmd: string, auth: Au
   const ctx = await sectionContext(sectionId);
   const bp = await budgetPolicy();
   const dayCap = dayCapMinutes(bp);
-  const iso = isoWeekKey(dayOf(dueYmd));
+  const iso = assignmentWeekKey(dayOf(dueYmd));
   const base: AssignmentLoadView = { week: iso, dayCap, children: [], thursdayHomework: [] };
   if (!hasAssignmentBudget(ctx.classToken) || !(await isLoop2027On())) return base; // OFF: the plain / empty shape
   const week = await weekForDue(ctx.academicYearId, dueYmd);
@@ -1035,7 +1035,7 @@ async function draftWeek(week: ExpectedWeek, sum: AsDraftSummary, now: Date): Pr
       continue; // an inactive / retired শাখা
     }
     const where = await whereOf(ctx.sectionId);
-    const iso = isoWeekKey(dayOf(dueYmd));
+    const iso = assignmentWeekKey(dayOf(dueYmd));
     const drafts = new Map<string, IMasteryAssignment | null>((await MasteryAssignment.find({ sectionId: ctx.sectionId, week: iso })).map((d) => [d.subject as string, d]));
     const nSubjects = cells.length + (await swappedInSubjects(ctx.sectionId, iso, cells.map((c) => c.subject as string))).length;
     for (const cell of cells) {
@@ -1080,7 +1080,7 @@ async function emitSwapCard(ctx: SectionCtx, week: ExpectedWeek, drafts: Map<str
   const accepters = await holderIdsOf("assignment:accept_swap");
   const viewers = new Set(await holderIdsOf("assignment:view_all"));
   const recipients = new Set<string>([...(sec?.classTeacherId ? [String(sec.classTeacherId)] : []), ...accepters.filter((id) => viewers.has(id))]);
-  const iso = isoWeekKey(dayOf((week.dueDate as string).slice(0, 10)));
+  const iso = assignmentWeekKey(dayOf((week.dueDate as string).slice(0, 10)));
   for (const r of recipients) {
     await emit({
       recipientUserId: r, kind: "AS_SWAP_SUGGESTED", titleBn: "অ্যাসাইনমেন্টে বিষয় বদলের প্রস্তাব",
