@@ -6,6 +6,7 @@
  */
 import React, { createContext, useContext, useState, useCallback, useMemo } from "react";
 import { setExamMinutes } from "@scd/shared";
+import { addToGroups, moveInGroups } from "../lib/passageGroups";
 
 export interface BasketEntry {
   artifactId: string;
@@ -18,6 +19,11 @@ export interface BasketEntry {
   questionType: string | null;
   /** Content class level (1..5) — used to guard against assigning to a mismatched section. */
   classLevel: number;
+  /** The passage the question is built on, if any — it goes into the set and onto the paper with the question. */
+  stimulusRef: string | null;
+  passageTitle: string | null;
+  passageText: string | null;
+  passageProblem: string | null;
 }
 
 interface BasketContextValue {
@@ -35,7 +41,7 @@ interface BasketContextValue {
   has: (artifactId: string) => boolean;
   add: (entry: BasketEntry) => void;
   remove: (artifactId: string) => void;
-  /** Swap an item with its neighbour (dir -1 = up, +1 = down). No-op at the ends. */
+  /** One step up (-1) or down (+1); the questions of one passage stay together (lib/passageGroups). No-op at the ends. */
   move: (artifactId: string, dir: -1 | 1) => void;
   clear: () => void;
 }
@@ -46,9 +52,7 @@ export function BasketProvider({ children }: { children: React.ReactNode }): Rea
   const [items, setItems] = useState<BasketEntry[]>([]);
 
   const add = useCallback((entry: BasketEntry) => {
-    setItems((prev) =>
-      prev.some((i) => i.artifactId === entry.artifactId) ? prev : [...prev, entry],
-    );
+    setItems((prev) => addToGroups(prev, entry));
   }, []);
 
   const remove = useCallback((artifactId: string) => {
@@ -56,14 +60,7 @@ export function BasketProvider({ children }: { children: React.ReactNode }): Rea
   }, []);
 
   const move = useCallback((artifactId: string, dir: -1 | 1) => {
-    setItems((prev) => {
-      const from = prev.findIndex((i) => i.artifactId === artifactId);
-      const to = from + dir;
-      if (from < 0 || to < 0 || to >= prev.length) return prev;
-      const next = [...prev];
-      [next[from], next[to]] = [next[to], next[from]];
-      return next;
-    });
+    setItems((prev) => moveInGroups(prev, artifactId, dir));
   }, []);
 
   const clear = useCallback(() => setItems([]), []);

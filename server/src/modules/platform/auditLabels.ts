@@ -465,6 +465,8 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   BANK_STATEMENT_IMPORTED: { bn: "ব্যাংক স্টেটমেন্ট আপলোড করেছেন", en: "Uploaded a bank statement", group: "FINANCE" },
   BANK_STATEMENT_MATCHED: { bn: "ব্যাংক স্টেটমেন্টের লাইন মিলিয়েছেন", en: "Matched a bank statement line", group: "FINANCE" },
   RECONCILIATION_RECORDED: { bn: "ব্যাংক মিলকরণ লিখেছেন", en: "Recorded a reconciliation", group: "FINANCE" },
+  FINANCE_MONTH_COMPLETED: { bn: "মাসের খরচ সম্পূর্ণ বলে চিহ্নিত করেছেন", en: "Marked a month's expenses complete", group: "FINANCE" },
+  FINANCE_MONTH_REOPENED: { bn: "সম্পূর্ণ মাসের খরচ আবার খুলেছেন", en: "Opened a completed month again", group: "FINANCE" },
   BUDGET_LINE_SET: { bn: "বাজেটের খাত নির্ধারণ করেছেন", en: "Set a budget line", group: "FINANCE" },
 
   // --- Guardian work claim --------------------------------------------------
@@ -631,6 +633,10 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   EXAM_PAPER_SCALE_REFRESHED: { bn: "খাতার পূর্ণমান প্রশ্নপত্র থেকে ঠিক করেছেন", en: "Refreshed a paper scale from its question paper", group: "EXAM" },
   EXAM_RESULTS_SUBMITTED: { bn: "ফলাফল অনুমোদনে পাঠিয়েছেন", en: "Sent exam results for approval", group: "EXAM" },
   EXAM_RESULTS_PUBLISHED: { bn: "ফলাফল অনুমোদন ও প্রকাশ করেছেন", en: "Approved and published exam results", group: "EXAM" },
+  EXAM_SCRIPTS_PUBLISHED: { bn: "অভিভাবকদের পরীক্ষার খাতা দেখিয়েছেন", en: "Showed exam papers to guardians", group: "EXAM" },
+  EXAM_SCRIPTS_UNPUBLISHED: { bn: "পরীক্ষার খাতা দেখানো বন্ধ করেছেন", en: "Stopped showing exam papers", group: "EXAM" },
+  EXAM_SCRIPT_HELD: { bn: "একটি পরীক্ষার খাতা আটকে রেখেছেন", en: "Held back an exam paper", group: "EXAM" },
+  EXAM_SCRIPT_HOLD_LIFTED: { bn: "পরীক্ষার খাতার আটক তুলে নিয়েছেন", en: "Lifted a hold on an exam paper", group: "EXAM" },
   EXAM_RESULTS_SENT_BACK: { bn: "ফলাফল ফেরত পাঠিয়েছেন", en: "Sent exam results back", group: "EXAM" },
   EXAM_RESULTS_UNPUBLISHED: { bn: "ফলাফলের প্রকাশ প্রত্যাহার করেছেন", en: "Unpublished exam results", group: "EXAM" },
   GUARDIAN_FEATURE_SET: { bn: "অভিভাবকদের জন্য সুবিধা চালু/বন্ধ করেছেন", en: "Switched a feature on/off for guardians", group: "ACCESS" },

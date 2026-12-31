@@ -263,6 +263,8 @@ export type AuditEventKind =
   | "BANK_STATEMENT_IMPORTED"     // bank statement lines uploaded (finance adoption S2) — meta: filename, inserted, duplicates, autoMatched
   | "BANK_STATEMENT_MATCHED"      // a statement line matched / unmatched / ignored / its claimed-by or receipt no set (finance adoption S2)
   | "RECONCILIATION_RECORDED"     // a dated bank + Eximus reconciliation check recorded (append-only — Finance FIN-4, §3/J-FIN4-1, D-#235)
+  | "FINANCE_MONTH_COMPLETED"     // the Principal marked a month's expenses complete (fee projection, 30 Dec 2026)
+  | "FINANCE_MONTH_REOPENED"      // the Principal opened a completed month again
   | "BUDGET_LINE_SET"             // a per-(year × head) budget/target line set or edited — prior + new retained (Finance FIN-5, §3/J-FIN5-1, D-#237)
   | "SR_REVISION_RECORDED"        // a Saturday Hifz revision entry recorded/edited — surah:ayah portions (Saturday-Revision SR-1/SR-5, §3/J-SR1-1, D-#241/#242/#833)
   | "SR_REVISION_RESET"           // every revision entry deleted once, at the move to surah:ayah ranges; meta carries the counts (Saturday-Revision SR-5, D-#838)
@@ -514,6 +516,10 @@ export type AuditEventKind =
   | "EXAM_PAPER_SCALE_REFRESHED"  // a paper's script scale re-read from its question paper (MK-2)
   | "EXAM_RESULTS_SUBMITTED"       // the card set sent for approval; every paper tabulated (EX-9)
   | "EXAM_RESULTS_PUBLISHED"       // approve+publish — the guardian-visible flip (EX-9)
+  | "EXAM_SCRIPTS_PUBLISHED"       // scanned papers shown to guardians (D-#1750) — meta.seq/released
+  | "EXAM_SCRIPTS_UNPUBLISHED"     // scanned papers hidden from guardians again
+  | "EXAM_SCRIPT_HELD"             // one child's paper kept back — paperId/studentId (the reason stays on the row)
+  | "EXAM_SCRIPT_HOLD_LIFTED"
   | "EXAM_RESULTS_SENT_BACK"       // returned to marking with a reason (EX-9)
   | "EXAM_RESULTS_UNPUBLISHED"     // pulled back out of guardian view (EX-9)
   | "PERMISSION_DENIED"

@@ -426,6 +426,7 @@ import SalaryLinkScreen from "../screens/finance/SalaryLinkScreen";
 import BankStatementScreen from "../screens/finance/BankStatementScreen";
 import OnlinePaymentsScreen from "../screens/finance/OnlinePaymentsScreen";
 import BudgetScreen from "../screens/finance/BudgetScreen";
+import FeeProjectionScreen from "../screens/finance/FeeProjectionScreen";
 import FinanceDashboardScreen from "../screens/finance/FinanceDashboardScreen";
 import UndoRequestsScreen from "../screens/finance/UndoRequestsScreen";
 import MyRequestsScreen from "../screens/finance/MyRequestsScreen";
@@ -1713,6 +1714,7 @@ function FinanceNavigator(): React.ReactElement {
       <FinanceStack.Screen name="FinanceSalary" component={SalaryLinkScreen} options={{ title: STR.finSalTitle }} />
       <FinanceStack.Screen name="BankStatement" component={BankStatementScreen} options={{ title: STR.finBankStmtTitle }} />
       <FinanceStack.Screen name="OnlinePayments" component={OnlinePaymentsScreen} options={{ title: STR.finOnlTitle }} />
+      <FinanceStack.Screen name="FeeProjection" component={FeeProjectionScreen} options={{ title: STR.finProjTitle }} />
       <FinanceStack.Screen name="Budget" component={BudgetScreen} options={{ title: STR.finBudgetTitle }} />
       <FinanceStack.Screen name="FinanceDashboard" component={FinanceDashboardScreen} options={{ title: STR.finDashboardTitle }} />
       <FinanceStack.Screen name="UndoRequests" component={UndoRequestsScreen} options={{ title: STR.finUndoRequestsTitle }} />
@@ -2432,6 +2434,7 @@ export function AppTabs(): React.ReactElement {
   const canFinance = any(
     ...featureActions("finance_ledger"), ...featureActions("finance_reports"), ...featureActions("budget"),
     ...featureActions("fee_support"), ...featureActions("qard"), ...featureActions("reconciliation"),
+    ...featureActions("fee_projection"),
   );
   // HR/staff tab: every logged-in staff member (Principal/Teacher/Office) — leave
   // + self-service is universal; GUARDIAN never sees it. Admin entries inside are

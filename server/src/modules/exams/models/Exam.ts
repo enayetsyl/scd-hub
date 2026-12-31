@@ -79,6 +79,19 @@ export interface IExam extends Document {
   publishedAt?: Date;
   /** Bumped on each (re)publish so a corrected card re-notifies the guardian. */
   publishedVersion: number;
+  /** Scanned papers are shown to guardians only while this is set (ExamScriptPublishService). */
+  scriptsPublishedAt?: Date;
+  scriptsPublishedBy?: Types.ObjectId;
+  /** The number of the last paper publish; missing on an old row = 0. */
+  scriptPublishSeq?: number;
+  /** Raised by every paper re-open. The publish actions carry it in their filter, so a re-open that lands
+   *  during a submit or an approve makes that action lose instead of publishing an unlocked paper. */
+  paperReopenSeq?: number;
+  /** A paper re-open is in progress (services/paperReopenGuard.ts); submit and approve refuse meanwhile. */
+  paperReopen?: { paperId: Types.ObjectId; at: Date };
+  /** The result message of this published version is not finished: written with the publish itself, removed when
+   *  every family has it. The scheduler finishes it from `retryAt` on (the sender died, or one send failed). */
+  resultNotice?: { version: number; retryAt: Date };
   /** Set by a backfill import (EX-10, NOT built); unused by EX-1..EX-9. */
   source?: string;
   createdBy: Types.ObjectId;
@@ -126,6 +139,12 @@ const ExamSchema = new Schema<IExam>(
     sendBackBy: { type: Schema.Types.ObjectId },
     publishedAt: { type: Date },
     publishedVersion: { type: Number, required: true, default: 0, min: 0 },
+    scriptsPublishedAt: { type: Date },
+    scriptsPublishedBy: { type: Schema.Types.ObjectId },
+    scriptPublishSeq: { type: Number, default: 0, min: 0 },
+    paperReopenSeq: { type: Number }, // no default: a missing one reads as "never re-opened"
+    paperReopen: { type: new Schema({ paperId: { type: Schema.Types.ObjectId, required: true }, at: { type: Date, required: true } }, { _id: false }) },
+    resultNotice: { type: new Schema({ version: { type: Number, required: true }, retryAt: { type: Date, required: true } }, { _id: false }) },
     source: { type: String, trim: true },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },

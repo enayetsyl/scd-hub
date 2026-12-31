@@ -40,9 +40,10 @@ import {
   bnNum,
   questionCategoryLabel,
 } from "../../lib/labels";
+import { useToast } from "../../state/ToastContext";
 import { useBasket } from "../../state/BasketContext";
 import { useQuestionBank, type QbFilters } from "../../state/QuestionBankContext";
-import { questionText, prettyCode } from "../../lib/question";
+import { parsePayload, questionText, prettyCode } from "../../lib/question";
 import { space } from "../../theme/tokens";
 
 type Props = NativeStackScreenProps<QuestionsStackParamList, "QuestionBank">;
@@ -63,6 +64,14 @@ function reviewTone(status: string): "gold" | "ok" | "muted" {
 
 export default function QuestionBankScreen({ navigation, route }: Props): React.ReactElement {
   const basket = useBasket();
+  const toast = useToast();
+  /** Say that the passage comes too (or that it is missing) the moment a passage question is taken. */
+  const sayPassage = (q: QuestionListItem): void => {
+    if (!parsePayload(q.payloadJson).stimulus_ref) return;
+    if (q.passageProblem === "MISSING") toast.show(STR.qPassageMissing, "danger");
+    else if (q.passageProblem === "PICTURES") toast.show(STR.qPassagePictures, "danger");
+    else toast.show(STR.qPassageComes, "ok");
+  };
   const qb = useQuestionBank();
   const tabNav = useNavigation<NavigationProp<TabParamList>>();
 
@@ -90,10 +99,14 @@ export default function QuestionBankScreen({ navigation, route }: Props): React.
     return unsub;
   }, [navigation, route.params?.addToSetId]);
 
-  async function onAddToSet(artifactId: string): Promise<void> {
+  async function onAddToSet(q: QuestionListItem): Promise<void> {
+    const artifactId = q.id;
     if (!addToSetId || addedIds.has(artifactId)) return;
     const res = await addToSetMut({ setId: addToSetId, artifactId });
-    if (!res.error) setAddedIds((prev) => new Set(prev).add(artifactId));
+    if (!res.error) {
+      setAddedIds((prev) => new Set(prev).add(artifactId));
+      sayPassage(q);
+    }
   }
 
   // One query per (filters, search, cursor) triple. `pause` until the persisted
@@ -240,6 +253,12 @@ export default function QuestionBankScreen({ navigation, route }: Props): React.
           {text || "—"}
         </Body>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
+          {/* A passage question: its passage goes into the set and onto the paper with it. */}
+          {q.passageProblem === "MISSING" ? (
+            <Badge text={STR.qPassageMissingShort} tone="danger" />
+          ) : parsePayload(q.payloadJson).stimulus_ref ? (
+            <Badge text={STR.qPassageWith} tone="info" />
+          ) : null}
           {q.topicTag ? <Badge text={q.topicTag} tone="muted" /> : null}
           {/* PR-G: the school question type beside the objective code. */}
           {q.qtCode ? <Badge text={q.qtCode} tone="gold" /> : null}
@@ -261,7 +280,7 @@ export default function QuestionBankScreen({ navigation, route }: Props): React.
             title={addedIds.has(q.id) ? STR.addedToSet : STR.addToSet}
             variant={addedIds.has(q.id) ? "secondary" : "primary"}
             disabled={addedIds.has(q.id)}
-            onPress={() => void onAddToSet(q.id)}
+            onPress={() => void onAddToSet(q)}
             style={{ marginTop: space(2) }}
           />
         </Card>
@@ -271,19 +290,26 @@ export default function QuestionBankScreen({ navigation, route }: Props): React.
     return (
       <SelectableCard
         selected={basket.has(q.id)}
-        onToggle={() =>
-          basket.has(q.id)
-            ? basket.remove(q.id)
-            : basket.add({
-                artifactId: q.id,
-                qid: q.qid ?? q.id,
-                marks: q.marks ?? 0,
-                label: text || q.qid || q.id,
-                subject: q.subject,
-                questionType: q.questionType,
-                classLevel: q.classLevel,
-              })
-        }
+        onToggle={() => {
+          if (basket.has(q.id)) {
+            basket.remove(q.id);
+            return;
+          }
+          basket.add({
+            artifactId: q.id,
+            qid: q.qid ?? q.id,
+            marks: q.marks ?? 0,
+            label: text || q.qid || q.id,
+            subject: q.subject,
+            questionType: q.questionType,
+            classLevel: q.classLevel,
+            stimulusRef: parsePayload(q.payloadJson).stimulus_ref ?? null,
+            passageTitle: q.passageTitle,
+            passageText: q.passageText,
+            passageProblem: q.passageProblem,
+          });
+          sayPassage(q);
+        }}
         onPress={() => navigation.navigate("QuestionPreview", { id: q.id })}
       >
         {renderCardBody(q)}

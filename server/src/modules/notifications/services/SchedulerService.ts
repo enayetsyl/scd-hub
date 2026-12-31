@@ -54,6 +54,7 @@ import { Section } from "../../foundation/models/Section";
 import { User } from "../../foundation/models/User";
 import { emitExamSeatDayNotices } from "../../exams/services/ExamSeatPlanService";
 import { syncExamAttendance } from "../../exams/services/ExamAttendanceService";
+import { resumeResultNotices } from "../../exams/services/ExamPublishService";
 import { dateKeyOf } from "../../attendance/dates";
 import { dispatchAttendanceReminders } from "../../attendance/services/AttendanceReminderService";
 import { dispatchLibraryReminders } from "../../library/services/LibraryReminderService";
@@ -448,6 +449,12 @@ export async function runSchedulerTick(now = new Date()): Promise<TickSummary> {
     await runOnce(dateKey, "SMDAILY", async () => {
       summary.staffMistakeDailySent = await dispatchStaffMistakeDaily(now);
     });
+  });
+
+  // Exam results: finish a result message that was cut off in the middle (the server stopped while it was
+  // going out). Every tick, any calendar day; one cheap query when nothing is waiting.
+  await family("exam result notice", async () => {
+    await resumeResultNotices(now);
   });
 
   // Owner 29 Nov 2026: exam-day MORNING seat notice — the invigilator / support teacher get the day's

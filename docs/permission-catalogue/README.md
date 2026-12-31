@@ -165,6 +165,7 @@ Several of today's bypasses are template-aware (`isAdminStaff`, `actsAsRole`), w
 | Finance | `salary_advance` | Salary advances | অগ্রিম বেতন | 3 | hr-finance |
 | Finance | `finance_ledger` | Daily books | হিসাবের খাতা | 5 | hr-finance |
 | Finance | `finance_reports` | Finance reports | আর্থিক রিপোর্ট | 1 | hr-finance |
+| Finance | `fee_projection` | Fees and deficit projection | ফি ও ঘাটতির হিসাব | 2 | hr-finance |
 | Finance | `budget` | Budget | বাজেট | 2 | hr-finance |
 | Finance | `fee_support` | Zakat & fee support | যাকাত ও ফি সহায়তা | 3 | hr-finance |
 | Finance | `qard` | Qard-hasan / IOU | কর্জে হাসানা | 3 | hr-finance |
@@ -356,7 +357,7 @@ Several of today's bypasses are template-aware (`isAdminStaff`, `actsAsRole`), w
 | permission | EN | BN | what it allows | T | O | flags | replaces |
 |---|---|---|---|---|---|---|---|
 | `class_test_script:view` | See script stage | খাতার অবস্থা দেখা | One test's script stage; open a tagged scan | on | on | F-16 | tracker:read OR roster:manage |
-| `class_test_script:scan` | Receive, scan & tag | খাতা গ্রহণ, স্ক্যান ও শিক্ষার্থী অনুযায়ী যুক্ত করা | Desk: receive/undo, pages, missing, waive; acts on any test's scripts | — | on | | roster:manage |
+| `class_test_script:scan` | Receive, scan & tag | খাতা গ্রহণ, স্ক্যান ও শিক্ষার্থী অনুযায়ী যুক্ত করা | Desk: receive/undo, pages, missing, waive; acts on any test's scripts; exam papers: scan and hold back | — | on | | roster:manage |
 | `class_test_script:publish` | Publish scans to guardians | খাতার ছবি অভিভাবকদের কাছে প্রকাশ | Release or withdraw scans | — | on | | roster:manage |
 | `class_test_script:hand_back` | Hand scripts back | খাতা শিক্ষকের হাতে ফেরত দেওয়া | Office gives papers back for return in class | — | on | | roster:manage |
 | `class_test_script:return` | Mark returned to students | শিক্ষার্থীদের খাতা ফেরত দেওয়া হয়েছে | Own script tasks; mark returned (own test; `scan` holders any) | on | — | | tracker:write + accountable teacher |
@@ -455,7 +456,7 @@ Creating the exam row itself stays `exam_syllabus:settings` (one exam record, SY
 | `exam_results:reopen` | Re-open a tabulated paper | সংকলিত বিষয়পত্র আবার খোলা | Unlock a tabulated paper with a reason | — | on | | exam:manage (July branch) |
 | `exam_results:comment` | Write the school comment | রিপোর্ট কার্ডে স্কুলের মন্তব্য লেখা | The Comment from School line on a student's card | — | on | | exam:manage (July branch) |
 | `exam_results:submit` | Send results for approval | ফলাফল অনুমোদনে পাঠানো | Submit the card set once every paper is tabulated | on | on | | exam:manage ∪ exam:mark (July branch) |
-| `exam_results:publish` | Approve & publish results | ফলাফল অনুমোদন ও প্রকাশ | Approve and publish, send back with a reason, unpublish | — | — | | exam:manage (July branch) |
+| `exam_results:publish` | Approve & publish results | ফলাফল অনুমোদন ও প্রকাশ | Approve and publish, send back with a reason, unpublish; show scanned papers to guardians, stop showing, hold one | — | — | | exam:manage (July branch) |
 
 #### `exam_custody` — খাতা ও প্রশ্নের হস্তান্তর (EX-6..EX-8, D-#382)
 | permission | EN | BN | what it allows | T | O | flags | replaces |
@@ -740,10 +741,12 @@ Caught mistakes per person with their reason and the reviewer's decision (`docs/
 | `finance_ledger:settings` | Opening balance | শুরুর ব্যালান্স ঠিক করা | Effective-dated opening per ledger; a change needs the Principal | — | on | | finance:manage |
 | `finance_ledger:remind` | Fee-due reminder | বকেয়া ফির রিমাইন্ডার | wa.me + push to the guardian | — | on | | finance:manage |
 
-#### `finance_reports`, `budget`, `fee_support`, `qard`, `reconciliation`
+#### `finance_reports`, `fee_projection`, `budget`, `fee_support`, `qard`, `reconciliation`
 | permission | EN | BN | what it allows | T | O | flags | replaces |
 |---|---|---|---|---|---|---|---|
 | `finance_reports:view` | Finance reports | আয়-ব্যয়ের রিপোর্ট দেখা | Monthly report, year KPIs, YTD statement, trends | — | on | | finance:manage |
+| `fee_projection:view` | See the fee and deficit projection | ফি ও ঘাটতির হিসাব দেখা | Fees, expenses and deficit per month and for the year | — | — | LOCKED | new (30 Dec 2026) |
+| `fee_projection:complete_month` | Mark a month's expenses complete | মাসের খরচ সম্পূর্ণ বলা | Mark a month's expenses complete, or open it again | — | — | LOCKED | new (30 Dec 2026) |
 | `budget:view` | View budget | বাজেট দেখা | Lines, budget vs actual, surplus/deficit | — | on | | finance:manage |
 | `budget:edit` | Set budget | বাজেট ঠিক করা | Upsert a year × head line; changing a line needs the Principal | — | on | | finance:manage |
 | `fee_support:view` | View fee support | সহায়তার হিসাব দেখা | Providers; provider statement | — | on | | finance:manage |

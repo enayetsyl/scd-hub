@@ -238,6 +238,8 @@ Mirrors the ratified CT-8 / CO-8 pattern rather than inventing a third shape: TA
 - `GET /pdf/report-card/:examId/:studentId` — single card, and `GET /pdf/report-card/:examId?classId=` — the **class bundle**, which is exactly what `Report_Cards_*.pdf` is today.
 - Layout reproduces the current card: header, student block, grade reference, subject table with the band's component columns, `Total/GPA` row, `Comment from School`, `Principal's Signature` rule.
 - Guardian sees the published card in the portal under the existing `guardian:read_child` gate; **an unpublished or sent-back card is invisible to the guardian** and the PDF route refuses it.
+- **Corrections (owner 30 Dec 2026, D-#1747):** a re-publish (`publishedVersion` > 1) sends each family whose child has marks in the exam ONE "corrected results" notice (`exam.resultCorrected.*` message templates), never the first text again. The Results tab has send back (reason required), unpublish and re-open a locked paper, by the existing rights. While `publishedAt` is set the server refuses `reopenExamPaper` and any `setExamStatus` except ARCHIVED ("send back first"); approve refuses while any paper is un-tabulated.
+- **Corrections, later (30 Dec 2026, D-#1747):** who is on a paper of a past year, or of an exam published once, is read from the marks and the enrolment on the exam day (`services/examClass.ts` `paperStudents`), never from today's `Student.classId`. An unfinished result message is kept on the exam (`resultNotice`) and finished by the scheduler. A paper re-open marks the exam first (`paperReopen`, `services/paperReopenGuard.ts`); submit and approve refuse meanwhile.
 **Acceptance:** [ ] a class bundle renders in `schoolId` order and is byte-for-byte comparable in content to the 2026 bundles; [ ] guardian cannot reach an unapproved card by any route; [ ] approve/send-back/re-publish all audited; [ ] a re-publish after a correction bumps a version so the guardian is re-notified.
 
 ### EX-10 — Backfill: 2026 Half-Yearly (KG · One · Two · Three · Four · Five)
@@ -253,6 +255,19 @@ A one-off, **re-runnable, idempotent** script under `server/scripts/`, not a UI 
 **Acceptance:** [ ] re-running changes nothing; [ ] every printed `Obtained/Highest/GPA/Letter` reproduces exactly, or the run fails loudly; [ ] the roster mismatch halt fires on a deliberately corrupted fixture; [ ] backfilled rows are read-only in the app.
 
 ---
+
+### EF-6 — Guardians open the scanned paper (D-#1750)
+Scanning (EF-3) shows nothing by itself. `exam_results:publish` presses **খাতা প্রকাশ করুন** on the scan screen.
+
+**Data (all additive; absent = off).** `Exam.scriptsPublishedAt/By`, `Exam.scriptPublishSeq`; `ExamScript.releasedAt`, `releasedSeq`, `hold {at, by, note}`.
+
+**The one rule** (`isScriptGuardianVisible`, used by the list and by `GET /files/:id`): exam results published AND papers published AND released AND not held AND not missing AND has pages AND the exam's year is the current or previous one. The child is checked by the guardian link, never by `student.classId`. A refused guardian always gets the same 403; a held paper is simply absent. Exam paper responses are `Cache-Control: private, no-store`.
+
+**Publish** releases every paper with pages that is not held, missing or already released, under the next sequence number, and sends one `EXAM_SCRIPT_PUBLISHED` message per child and active guardian (dedupe: exam + sequence + student + guardian). Pressing again adds only new papers. **Stop** hides everything and keeps the releases, so publishing again sends nothing. **Hold** (`class_test_script:scan` or `exam_results:publish`, reason required, archived papers too) hides at once and clears the release. Adding or removing a page clears the release.
+
+**Acceptance:** [ ] another family's child is refused on list and file; [ ] nothing is visible before publish, or while results are not published; [ ] two presses at once send one message per child and guardian; [ ] a late or changed paper waits for the next publish; [ ] a child moved to a new class still opens last year's paper. (`server/src/__tests__/examScriptPublish.test.ts`)
+
+**After the year change** (`examScriptYearChange.test.ts`): the scan sheet lists the children who sat the exam (D-#1747), so a late upload and a hold still work for a promoted child. A child who has left is not on the sheet, gets no message and is not in the guardian app's child list, but an active guardian link still opens a released paper; closing the link takes it away.
 
 ## §7 — Given/When/Then journeys
 

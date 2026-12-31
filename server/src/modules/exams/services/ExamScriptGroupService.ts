@@ -22,11 +22,11 @@ import { ExamScriptBatch, SCRIPT_BATCH_OPEN, type IExamScriptBatch } from "../mo
 import { ExamPaper, type IExamPaper } from "../models/ExamPaper";
 import { Exam } from "../models/Exam";
 import { ExamCustodyEvent } from "../models/ExamCustodyEvent";
-import { Student } from "../../foundation/models/Student";
 import { Class } from "../../foundation/models/Class";
 import { User } from "../../foundation/models/User";
 import { AcademicYear } from "../../foundation/models/AcademicYear";
 import { ExamError } from "./ExamService";
+import { paperStudents } from "./examClass";
 import { emit } from "../../notifications/services/NotificationService";
 import { bnNum } from "../../../lib/bnNum";
 import { personName } from "../../../lib/personName";
@@ -83,9 +83,7 @@ export async function examSubjectRoster(examId: string, subject: string): Promis
 
   const rows: Array<{ paper: IExamPaper; student: { _id: unknown; schoolId?: string; name?: string; nameBn?: string } }> = [];
   for (const paper of papers) {
-    const filter: Record<string, unknown> = { classId: paper.classId, active: true };
-    if (paper.sectionId) filter.sectionId = paper.sectionId;
-    for (const s of await Student.find(filter)) rows.push({ paper, student: s as never });
+    for (const s of await paperStudents(paper, "required", { bySection: true })) rows.push({ paper, student: s as never });
   }
   const studentIds = rows.map((r) => idStr(r.student._id));
 

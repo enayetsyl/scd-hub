@@ -4,8 +4,10 @@
  * rostered student, or mark "খাতা নেই". The archive (ArchiveService, source EXAM) refuses a paper
  * until every rostered student is resolved ({@link assertExamScriptsComplete}).
  *
- * Roster = the ACTIVE students of the paper's class (the same query ExamMarkService uses).
- * Guardians never see exam scripts. The resolver gates permissions; this service trusts the actor.
+ * Roster = the ACTIVE students of the paper's class; for a paper corrected after publishing or after the
+ * year change, the ones who sat the exam (./examClass.ts).
+ * A guardian sees a script only after it is published (ExamScriptPublishService, D-#1750); adding or removing
+ * a page takes that release away. The resolver gates permissions; this service trusts the actor.
  */
 import { Types } from "mongoose";
 import { isOralOnly } from "../examDefaults";
@@ -18,6 +20,8 @@ import { StoredFile } from "../../platform/models/StoredFile";
 import { ScriptBundle } from "../../archive/models/ScriptBundle";
 import { writeAudit } from "../../platform/services/AuditService";
 import { bnNum } from "../../../lib/bnNum";
+import { correctionRosters } from "./examClass";
+import { releaseCounts } from "./ExamScriptPublishService";
 
 export class ExamScriptError extends Error {}
 
@@ -38,6 +42,10 @@ export interface ExamScriptStudent {
   pages: ExamScriptPage[];
   missing: boolean;
   missingNote: string | null;
+  /** Released to the guardian by a publish (seen only while the exam's papers are shown). */
+  released: boolean;
+  /** Kept back from the guardian; staff only. */
+  hold: { note: string; at: string } | null;
 }
 
 export interface ExamScriptCounts {
@@ -63,6 +71,10 @@ export interface ExamScriptPaperRow extends ExamScriptCounts {
   examDateKey: string | null;
   /** The paper's scripts are already filed in the archive. */
   archived: boolean;
+  releasedCount: number;
+  /** Scanned, not held, not yet released. */
+  waitingCount: number;
+  heldCount: number;
 }
 
 export interface ExamScriptSheet {
@@ -80,6 +92,8 @@ async function loadPaper(paperId: string): Promise<IExamPaper> {
 }
 
 async function rosterOf(paper: IExamPaper): Promise<RosterStudent[]> {
+  const corrected = (await correctionRosters([paper])).get(paper._id.toString());
+  if (corrected) return corrected.required.map((c) => c.student as unknown as RosterStudent);
   return (await Student.find({ classId: paper.classId, active: true })
     .select("name nameBn schoolId")
     .lean()) as unknown as RosterStudent[];
@@ -161,6 +175,7 @@ function rowFor(
     examDateKey: paper.examDateKey ?? null,
     archived,
     ...countsFrom(rosterIds, scripts),
+    ...releaseCounts(scripts),
   };
 }
 
@@ -182,6 +197,7 @@ export async function scanQueue(examId: string): Promise<ExamScriptPaperRow[]> {
   const papers = (await ExamPaper.find({ examId: examOid })).filter((p) => !isOralOnly(p));
   if (papers.length === 0) return [];
   const classOids = [...new Set(papers.map((p) => p.classId.toString()))].map((id) => new Types.ObjectId(id));
+  const corrected = await correctionRosters(papers);
   const [info, students, scripts, archived] = await Promise.all([
     classInfo(classOids),
     Student.find({ classId: { $in: classOids }, active: true }).select("classId").lean() as unknown as Promise<
@@ -203,7 +219,7 @@ export async function scanQueue(examId: string): Promise<ExamScriptPaperRow[]> {
   const rows = papers.map((p) =>
     rowFor(
       p,
-      rosterByClass.get(p.classId.toString()) ?? [],
+      corrected.get(p._id.toString())?.required.map((c) => c.student._id.toString()) ?? rosterByClass.get(p.classId.toString()) ?? [],
       scriptsByPaper.get(p._id.toString()) ?? [],
       info.get(p.classId.toString()),
       archived.has(p._id.toString()),
@@ -242,6 +258,8 @@ export async function examScriptSheet(paperId: string): Promise<ExamScriptSheet>
       }),
       missing: !!s?.missing,
       missingNote: s?.missingNote ?? null,
+      released: !!s?.releasedAt,
+      hold: s?.hold ? { note: s.hold.note, at: s.hold.at.toISOString() } : null,
     };
   });
   students.sort(idOrder);
@@ -253,7 +271,10 @@ export async function examScriptSheet(paperId: string): Promise<ExamScriptSheet>
 
 async function assertRostered(paper: IExamPaper, studentId: string): Promise<void> {
   if (!Types.ObjectId.isValid(studentId)) throw new ExamScriptError("শিক্ষার্থী পাওয়া যায়নি");
-  const ok = await Student.exists({ _id: studentId, classId: paper.classId, active: true });
+  const corrected = (await correctionRosters([paper])).get(paper._id.toString());
+  const ok = corrected
+    ? corrected.required.some((c) => c.student._id.toString() === studentId)
+    : await Student.exists({ _id: studentId, classId: paper.classId, active: true });
   if (!ok) throw new ExamScriptError("এই শিক্ষার্থী এই বিষয়পত্রের শ্রেণিতে নেই");
 }
 
@@ -307,6 +328,8 @@ export async function attachExamScriptPages(
       $setOnInsert: { examId: paper.examId },
       $push: { fileIds: { $each: oids } },
       $set: { missing: false, missingNote: null, scannedBy: new Types.ObjectId(actorId), scannedAt: now },
+      // A changed paper must be published again.
+      $unset: { releasedAt: 1, releasedSeq: 1 },
     },
     { upsert: true },
   );
@@ -329,7 +352,11 @@ export async function removeExamScriptPage(
   if (!row || !has) throw new ExamScriptError("এই পৃষ্ঠাটি এই শিক্ষার্থীর খাতায় নেই");
   await ExamScript.updateOne(
     { _id: row._id },
-    { $pull: { fileIds: new Types.ObjectId(fileId) }, $set: { scannedBy: new Types.ObjectId(actorId), scannedAt: now } },
+    {
+      $pull: { fileIds: new Types.ObjectId(fileId) },
+      $set: { scannedBy: new Types.ObjectId(actorId), scannedAt: now },
+      $unset: { releasedAt: 1, releasedSeq: 1 },
+    },
   );
   const before = row.fileIds.length;
   await audit(actorId, paper, { studentId, action: "remove", fileId, pagesBefore: before, pagesAfter: before - 1 });

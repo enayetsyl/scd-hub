@@ -162,6 +162,7 @@ import "./modules/finance/resolvers/reconciliation";
 import "./modules/finance/resolvers/bankStatement";
 import "./modules/finance/resolvers/onlineSettlement";
 import "./modules/finance/resolvers/budget";
+import "./modules/finance/resolvers/feeProjection";
 import "./modules/finance/resolvers/financeDashboard";
 import "./modules/finance/resolvers/eximusImport";
 import "./modules/finance/resolvers/eximusCheck";
@@ -180,6 +181,7 @@ import "./modules/exams/resolvers/examRoutine";
 import "./modules/exams/resolvers/examDuty";
 import "./modules/exams/resolvers/examSeatPlan";
 import "./modules/exams/resolvers/examScript";
+import "./modules/exams/resolvers/examScriptPublish";
 // Exam cycle EX-1..EX-9 (docs/prd-exams.md, D-#375–#382): papers, duties, marks, recheck,
 // report card, custody chain, publish. Extends the one Exam record above.
 import "./modules/exams/resolvers/exam";
