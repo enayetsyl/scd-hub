@@ -257,7 +257,7 @@ export const FEATURE_CATALOGUE = {
     bn: "খাতা স্ক্যান ও ফেরত",
     actions: {
       view: { en: "See script stage", bn: "খাতার অবস্থা দেখা", desc: "One test's script stage; open a tagged scan", teacher: true, office: true, flags: [] },
-      scan: { en: "Receive, scan & tag", bn: "খাতা গ্রহণ, স্ক্যান ও শিক্ষার্থী অনুযায়ী যুক্ত করা", desc: "Desk: receive/undo, pages, missing, waive; acts on any test's scripts", teacher: false, office: true, flags: [] },
+      scan: { en: "Receive, scan & tag", bn: "খাতা গ্রহণ, স্ক্যান ও শিক্ষার্থী অনুযায়ী যুক্ত করা", desc: "Desk: receive/undo, pages, missing, waive; acts on any test's scripts; exam papers: scan and hold back", teacher: false, office: true, flags: [] },
       publish: { en: "Publish scans to guardians", bn: "খাতার ছবি অভিভাবকদের কাছে প্রকাশ", desc: "Release or withdraw scans", teacher: false, office: true, flags: [] },
       hand_back: { en: "Hand scripts back", bn: "খাতা শিক্ষকের হাতে ফেরত দেওয়া", desc: "Office gives papers back for return in class", teacher: false, office: true, flags: [] },
       return: { en: "Mark returned to students", bn: "শিক্ষার্থীদের খাতা ফেরত দেওয়া হয়েছে", desc: "Own script tasks; mark returned (own test; `scan` holders any)", teacher: true, office: false, flags: [] },
@@ -332,7 +332,7 @@ export const FEATURE_CATALOGUE = {
       reopen: { en: "Re-open a tabulated paper", bn: "সংকলিত বিষয়পত্র আবার খোলা", desc: "Unlock a tabulated paper with a reason", teacher: false, office: true, flags: [] },
       comment: { en: "Write the school comment", bn: "রিপোর্ট কার্ডে স্কুলের মন্তব্য লেখা", desc: "The Comment from School line on a student's card", teacher: false, office: true, flags: [] },
       submit: { en: "Send results for approval", bn: "ফলাফল অনুমোদনে পাঠানো", desc: "Submit the card set once every paper is tabulated", teacher: true, office: true, flags: [] },
-      publish: { en: "Approve & publish results", bn: "ফলাফল অনুমোদন ও প্রকাশ", desc: "Approve and publish, send back with a reason, unpublish", teacher: false, office: false, flags: [] },
+      publish: { en: "Approve & publish results", bn: "ফলাফল অনুমোদন ও প্রকাশ", desc: "Approve and publish, send back with a reason, unpublish; show scanned papers to guardians, stop showing, hold one", teacher: false, office: false, flags: [] },
     },
   },
   // The two-signature script custody chain (EX-6..EX-8, D-#382).

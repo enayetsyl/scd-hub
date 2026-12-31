@@ -10,6 +10,9 @@
  * `archive:approve` (the permission the fileBundle mutation needs for an exam) sees "আর্কাইভে রাখুন":
  * pick an active box, confirm, and the paper's scripts are filed (source EXAM, refId = paper id).
  * A paper already filed shows "আর্কাইভ করা হয়েছে" and no button.
+ *
+ * Showing papers to guardians (D-#1750): step 1 has the exam's publish card (`exam_results:publish`); step 2 holds
+ * one child's paper back (`class_test_script:scan` or `exam_results:publish`), archived papers included.
  */
 import React, { useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -21,10 +24,12 @@ import {
   EXAM_SCRIPT_SHEET,
   REMOVE_EXAM_SCRIPT_PAGE,
   SET_EXAM_SCRIPT_MISSING,
+  SET_EXAM_SCRIPT_HOLD,
   type ExamScriptStudentT,
 } from "../../graphql/examScripts";
 import { FILE_SCRIPT_BUNDLE, STORAGE_BOXES_QUERY } from "../../graphql/archive";
-import { Badge, Body, Button, Card, EmptyState, Muted, Notice, Screen, Select } from "../../components/ui";
+import { Badge, Body, Button, Card, EmptyState, Field, Muted, Notice, Screen, Select } from "../../components/ui";
+import ExamScriptPublishCard from "../../components/ExamScriptPublishCard";
 import { QueryGate } from "../../components/QueryGate";
 import { useAuth } from "../../auth/AuthContext";
 import { useConfirm } from "../../state/ConfirmContext";
@@ -43,6 +48,8 @@ export default function ExamScriptScanScreen({ route }: Props): React.ReactEleme
   const { can } = useAuth();
   const canScan = can("class_test_script:scan");
   const canArchive = can("archive:approve");
+  const canPublish = can("exam_results:publish");
+  const canHold = canScan || canPublish;
   const { confirmAction } = useConfirm();
 
   const [paperId, setPaperId] = useState<string | null>(null);
@@ -61,6 +68,10 @@ export default function ExamScriptScanScreen({ route }: Props): React.ReactEleme
   const [, removePage] = useMutation(REMOVE_EXAM_SCRIPT_PAGE);
   const [, setMissing] = useMutation(SET_EXAM_SCRIPT_MISSING);
   const [, fileBundle] = useMutation(FILE_SCRIPT_BUNDLE);
+  const [, setHold] = useMutation(SET_EXAM_SCRIPT_HOLD);
+  // The student whose hold reason is being written.
+  const [holding, setHolding] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
   const [boxId, setBoxId] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -186,6 +197,11 @@ export default function ExamScriptScanScreen({ route }: Props): React.ReactEleme
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Body numberOfLines={2}>{personName(s)}</Body>
                       </View>
+                      {s.hold ? (
+                        <Badge text={STR.xspHeldBadge} tone="danger" />
+                      ) : s.released ? (
+                        <Badge text={STR.xspReleasedBadge} tone="ok" />
+                      ) : null}
                       {s.missing ? (
                         <Badge text={STR.escMissingBadge} tone="muted" />
                       ) : s.pages.length === 0 ? (
@@ -239,6 +255,46 @@ export default function ExamScriptScanScreen({ route }: Props): React.ReactEleme
                         ) : null}
                       </View>
                     ) : null}
+                    {s.hold ? (
+                      <View style={{ marginTop: space(2) }}>
+                        <Muted>
+                          {STR.xspHoldWhy}: {s.hold.note}
+                        </Muted>
+                      </View>
+                    ) : null}
+                    {canHold && (s.hold || s.pages.length > 0) ? (
+                      holding === s.studentId && !s.hold ? (
+                        <View style={{ gap: space(2), marginTop: space(2) }}>
+                          <Field label={STR.xspHoldReason} value={reason} onChangeText={setReason} maxLength={300} autoCapitalize="sentences" />
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
+                            <Button
+                              title={STR.xspHoldSave}
+                              disabled={busy || !reason.trim()}
+                              onPress={() => {
+                                setHolding(null);
+                                void run(setHold({ paperId, studentId: s.studentId, hold: true, note: reason.trim() }));
+                              }}
+                            />
+                            <Button title={STR.cancel} variant="ghost" onPress={() => setHolding(null)} />
+                          </View>
+                        </View>
+                      ) : (
+                        <View style={{ flexDirection: "row", marginTop: space(2) }}>
+                          <Button
+                            title={s.hold ? STR.xspUnhold : STR.xspHold}
+                            variant="ghost"
+                            disabled={busy}
+                            onPress={() => {
+                              if (s.hold) void run(setHold({ paperId, studentId: s.studentId, hold: false }));
+                              else {
+                                setReason("");
+                                setHolding(s.studentId);
+                              }
+                            }}
+                          />
+                        </View>
+                      )
+                    ) : null}
                   </Card>
                 );
               })}
@@ -253,6 +309,7 @@ export default function ExamScriptScanScreen({ route }: Props): React.ReactEleme
   return (
     <Screen scroll>
       <Muted>{STR.escIntro}</Muted>
+      {canPublish && rows.length > 0 ? <ExamScriptPublishCard examId={examId} onChanged={refetchAll} /> : null}
       <QueryGate result={queueQ} onRetry={refetchAll}>
         {rows.length === 0 ? (
           <EmptyState message={STR.escNoPapers} />
