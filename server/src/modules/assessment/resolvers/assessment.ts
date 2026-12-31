@@ -33,7 +33,7 @@ import {
   questionUsageByKind as usageByKind,
   type QuestionUseDTO,
 } from "../services/QuestionUsageService";
-import { ContentArtifact } from "../../content/models/ContentArtifact";
+import { setLines } from "../services/SetPassages";
 import { assertCanWrite, assertCanRead, ForbiddenError, type Reach } from "../../../middleware/authz";
 import type { Types, FlattenMaps } from "mongoose";
 import type { IAssessmentSet, BasketItem } from "../models/AssessmentSet";
@@ -57,6 +57,12 @@ interface BasketItemShape {
    *  single-set query so the detail screen can render the question + answer. Null on
    *  list/mutation responses (they don't fetch artifacts). */
   payloadJson?: string | null;
+  /** The passage the question is built on. Single-set query only, like the payload. */
+  stimulusRef?: string | null;
+  passageTitle?: string | null;
+  passageText?: string | null;
+  /** MISSING | PICTURES (content/services/StimulusLookup). */
+  passageProblem?: string | null;
 }
 
 const BasketItemRef = builder.objectRef<BasketItemShape>("BasketItem");
@@ -66,6 +72,10 @@ BasketItemRef.implement({
     qid: t.exposeString("qid"),
     marks: t.exposeFloat("marks"),
     payloadJson: t.string({ nullable: true, resolve: (b) => b.payloadJson ?? null }),
+    stimulusRef: t.string({ nullable: true, resolve: (b) => b.stimulusRef ?? null }),
+    passageTitle: t.string({ nullable: true, resolve: (b) => b.passageTitle ?? null }),
+    passageText: t.string({ nullable: true, resolve: (b) => b.passageText ?? null }),
+    passageProblem: t.string({ nullable: true, resolve: (b) => b.passageProblem ?? null }),
   }),
 });
 
@@ -144,7 +154,7 @@ AssembleResultRef.implement({
 // Helper: lean doc → shape
 // ---------------------------------------------------------------------------
 
-function setToShape(doc: LeanSet, payloadById?: Map<string, string>): AssessmentSetShape {
+function setToShape(doc: LeanSet): AssessmentSetShape {
   const items = (doc.basketItems ?? []) as unknown as BasketItem[];
   return {
     _id: doc._id,
@@ -159,7 +169,6 @@ function setToShape(doc: LeanSet, payloadById?: Map<string, string>): Assessment
       artifactId: item.artifactId.toString(),
       qid: item.qid,
       marks: item.marks,
-      payloadJson: payloadById?.get(item.artifactId.toString()) ?? null,
     })),
     totalMarks: typeof doc.totalMarks === "number" ? doc.totalMarks : null,
     durationMinutes: typeof doc.durationMinutes === "number" ? doc.durationMinutes : null,
@@ -402,18 +411,23 @@ builder.queryField("assessmentSet", (t) =>
       await assertCanRead(ctx, doc.sectionId.toString(), doc.classId.toString(), undefined, SET_READ_REACH);
 
       // Enrich each basket item with its question payload so the detail screen can
-      // render the full question + answer (J3 view). Batched in one query.
+      // render the full question + answer (J3 view). Batched.
       const items = (doc.basketItems ?? []) as unknown as BasketItem[];
-      const artifactIds = items.map((i) => i.artifactId.toString());
-      const artifacts = await ContentArtifact.find({ _id: { $in: artifactIds } })
-        .select("envelopeJson")
-        .lean();
-      const payloadById = new Map<string, string>();
-      for (const a of artifacts) {
-        const env = a.envelopeJson as Record<string, unknown>;
-        payloadById.set(a._id.toString(), JSON.stringify(env.payload ?? {}));
-      }
-      return setToShape(doc, payloadById);
+      // Order, numbers and passages exactly as the PDF prints them.
+      const lines = await setLines(items);
+      return {
+        ...setToShape(doc),
+        basketItems: lines.map((l) => ({
+          artifactId: l.item.artifactId.toString(),
+          qid: l.item.qid,
+          marks: l.item.marks,
+          payloadJson: l.payload ? JSON.stringify(l.payload) : null,
+          stimulusRef: l.stimulusRef,
+          passageTitle: l.passageTitle,
+          passageText: l.passageText,
+          passageProblem: l.passageProblem,
+        })),
+      };
     },
   }),
 );
