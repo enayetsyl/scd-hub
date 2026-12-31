@@ -10,6 +10,8 @@
  * This test does NOT need a DB connection.
  */
 
+import * as path from "path";
+import * as zlib from "zlib";
 import {
   BENGALI_FONT,
   LATIN_FONT,
@@ -94,6 +96,71 @@ describe("PDF — Bengali reph / GPOS mark positioning (fontkit null-anchor regr
     const buf = await markdownToPdf(REPH_MARKDOWN, { title: "পদার্থের গঠন" });
     expect(buf.slice(0, 4).toString("ascii")).toBe("%PDF");
     expect(buf.byteLength).toBeGreaterThan(5_000);
+  }, 30_000);
+});
+
+describe("PDF — the ref (র্) and other marks sit where the font puts them", () => {
+  // The font keeps some mark anchors in one GPOS subtable and leaves them null in another. A null
+  // anchor means "not here". Reading it as (0,0) drew the ref of ব ম য ঘ ধ… 622 units too low, inside
+  // the letter below (বর্ষা, কর্ম, সূর্য). Fixed in patches/fontkit+2.0.4.patch.
+  // If only this block fails on your machine, node_modules has the old patch: run `npx patch-package`.
+  interface LaidOut {
+    glyphs: { name: string }[];
+    positions: { xOffset: number; yOffset: number }[];
+  }
+  // The copy of fontkit that pdfkit itself loads.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const fontkit = require(require.resolve("fontkit", { paths: [require.resolve("pdfkit")] })) as {
+    openSync(p: string): { layout(text: string): LaidOut };
+  };
+  const font = fontkit.openSync(path.resolve(__dirname, "../../assets/fonts/NotoSansBengali-Regular.ttf"));
+
+  /** [x, y] offset of every glyph of this name in the word, in 1/1000 em. */
+  const offsets = (word: string, glyph: string): number[][] => {
+    const run = font.layout(word);
+    return run.glyphs.flatMap((g, i) => (g.name === glyph ? [[run.positions[i].xOffset, run.positions[i].yOffset]] : []));
+  };
+
+  // Expected values are HarfBuzz's (the browsers' shaper) for this font file.
+  test.each([
+    ["বর্ষা", 0],
+    ["বর্ষাকাল", 0],
+    ["কর্ম", 0],
+    ["ধর্ম", 0],
+    ["সূর্য", 0],
+    ["পর্যন্ত", 0],
+    ["সর্বমোট", 0],
+    ["আশ্চর্য", 0],
+    ["নির্দেশ", -124],
+    ["অর্থ", -61],
+    ["পূর্ণ", -61],
+    ["কার্ড", -174],
+    ["মার্ক", -220],
+    ["প্রার্থনা", -61],
+  ])("the ref of %s is on the headline", (word, x) => {
+    expect(offsets(word, "rephbeng")).toEqual([[x, 0]]);
+  });
+
+  test("no mark in the sample words is pushed below the line", () => {
+    for (const w of ["রি", "কে", "কো", "কৌ", "ন্ত্র", "ক্ষ", "ঙ্গ", "হ্ন", "য়", "ড়", "ঢ়", "ৎ", "চাঁদ", "হ্যাঁ", "বাঁশ"]) {
+      expect({ w, y: font.layout(w).positions.map((p) => p.yOffset) }).toEqual({ w, y: font.layout(w).positions.map(() => 0) });
+    }
+  });
+
+  test("in the PDF itself every glyph of a ref word is drawn on one baseline", async () => {
+    const pdf = (await markdownToPdf("বর্ষা কর্ম সূর্য সর্বমোট")).toString("latin1");
+    const pages = [...pdf.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)]
+      .map((m) => {
+        try {
+          return zlib.inflateSync(Buffer.from(m[1], "latin1")).toString("latin1");
+        } catch {
+          return "";
+        }
+      })
+      .filter((s) => / Tm\b/.test(s) && /\bBT\b/.test(s));
+    expect(pages).toHaveLength(1);
+    const baselines = new Set([...pages[0].matchAll(/^1 0 0 1 \S+ (\S+) Tm$/gm)].map((m) => m[1]));
+    expect([...baselines]).toHaveLength(1);
   }, 30_000);
 });
 
