@@ -47,7 +47,7 @@ export interface SetBudgetLineInput {
   note?: string | null;
 }
 
-function overridesToObject(o: IBudgetLine["monthlyOverrides"]): Record<string, number> | null {
+export function overridesToObject(o: IBudgetLine["monthlyOverrides"]): Record<string, number> | null {
   if (!o) return null;
   if (o instanceof Map) return Object.fromEntries(o);
   return o as Record<string, number>;
@@ -133,7 +133,7 @@ async function loadYearBounds(academicYearId: string): Promise<{ start: Date; en
   return { start: new Date(year.startDate), end: new Date(year.endDate) };
 }
 
-async function loadActualPostings(start: Date, end: Date): Promise<ActualPostingLike[]> {
+export async function loadActualPostings(start: Date, end: Date): Promise<ActualPostingLike[]> {
   const endOfRange = new Date(`${end.toISOString().slice(0, 10)}T23:59:59.999Z`);
   const rows = await FinancePosting.find({ date: { $gte: start, $lte: endOfRange } }).lean<
     Array<{ kind: string; date: Date; amount: number; feeLines?: Array<{ head: string; amount: number }>; incomeHead?: string | null; expenseHead?: string | null; reversesPostingId?: unknown }>
