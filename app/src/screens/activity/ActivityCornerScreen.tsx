@@ -17,6 +17,8 @@ import { PDF_SUPPORTED, openPdf } from "../../lib/pdf";
 import { STR, activityLevelLabel, activitySkillLabel, bnNum } from "../../lib/labels";
 import { radius, space, typeScale, useColors } from "../../theme";
 
+import { ActivitySizeChips, activityPrintPath, type ActivityPrintSize } from "./activityPrint";
+
 type Msg = { tone: "ok" | "danger" | "info"; text: string } | null;
 
 export default function ActivityCornerScreen(): React.ReactElement {
@@ -30,12 +32,13 @@ export default function ActivityCornerScreen(): React.ReactElement {
   const [copies, setCopies] = useState("");
   const [lastRun, setLastRun] = useState<string | null>(null);
   const [msg, setMsg] = useState<Msg>(null);
+  const [size, setSize] = useState<ActivityPrintSize>("a5");
   const data = q.data?.activityTrays;
   const reload = (): void => refetch({ requestPolicy: "network-only" });
 
   const open = (runId: string): void => {
     if (!PDF_SUPPORTED) return;
-    void openPdf(`/files/activity-print?runId=${encodeURIComponent(runId)}`).catch((e) => setMsg({ tone: "danger", text: String((e as Error).message ?? e) }));
+    void openPdf(activityPrintPath(runId, size)).catch((e) => setMsg({ tone: "danger", text: String((e as Error).message ?? e) }));
   };
 
   const run = async (picks: string[]): Promise<void> => {
@@ -65,6 +68,7 @@ export default function ActivityCornerScreen(): React.ReactElement {
               <Field label={STR.actPrintCopies} value={copies} onChangeText={(t) => setCopies(t.replace(/\D/g, ""))} keyboardType="number-pad" />
             </View>
           </View>
+          <ActivitySizeChips size={size} onChange={setSize} />
           <Button title={STR.actPrintLow} loading={fetching} onPress={() => void run([])} />
           {picked.length > 0 ? (
             <Button title={STR.actPrintPicked.replace("{n}", bnNum(picked.length))} variant="secondary" loading={fetching} onPress={() => void run(picked)} style={{ marginTop: space(2) }} />
