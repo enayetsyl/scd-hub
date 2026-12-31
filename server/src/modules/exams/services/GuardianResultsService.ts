@@ -9,19 +9,11 @@ import { Types } from "mongoose";
 import type { AppContext } from "../../../context";
 import { assertGuardianOfStudent } from "../../../middleware/authz";
 import { Exam } from "../models/Exam";
-import { AcademicYear } from "../../foundation/models/AcademicYear";
 import { ExamError } from "./ExamService";
 import { isGuardianVisible } from "./ExamPublishService";
 import { examClassOf } from "./examClass";
+import { recentYearIds } from "./recentYears";
 import { buildReportCard, type ReportCard } from "./ReportCardService";
-
-/** Current and previous academic year ids (newest first). Classes are per year, so a child
- *  promoted in January is in a new class while last year's result is still theirs to read. */
-async function recentYearIds(): Promise<Types.ObjectId[]> {
-  const years = await AcademicYear.find({}).select("_id current startDate").sort({ startDate: -1 });
-  const i = Math.max(0, years.findIndex((y) => y.current));
-  return years.slice(i, i + 2).map((y) => y._id);
-}
 
 /** Published exams of the current and previous academic year in which this child has marks,
  *  newest published first, each as the card of the class the child had in that exam. An exam

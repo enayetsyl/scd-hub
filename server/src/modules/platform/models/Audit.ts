@@ -518,6 +518,10 @@ export type AuditEventKind =
   | "EXAM_PAPER_SCALE_REFRESHED"  // a paper's script scale re-read from its question paper (MK-2)
   | "EXAM_RESULTS_SUBMITTED"       // the card set sent for approval; every paper tabulated (EX-9)
   | "EXAM_RESULTS_PUBLISHED"       // approve+publish — the guardian-visible flip (EX-9)
+  | "EXAM_SCRIPTS_PUBLISHED"       // scanned papers shown to guardians (D-#1750) — meta.seq/released
+  | "EXAM_SCRIPTS_UNPUBLISHED"     // scanned papers hidden from guardians again
+  | "EXAM_SCRIPT_HELD"             // one child's paper kept back — paperId/studentId (the reason stays on the row)
+  | "EXAM_SCRIPT_HOLD_LIFTED"
   | "EXAM_RESULTS_SENT_BACK"       // returned to marking with a reason (EX-9)
   | "EXAM_RESULTS_UNPUBLISHED"     // pulled back out of guardian view (EX-9)
   | "PERMISSION_DENIED"

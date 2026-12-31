@@ -65,6 +65,18 @@ describe("notification deep-links cover every kind the server emits", () => {
     expect(body).not.toContain('screen: "MyRoutine"');
   });
 
+  test("shown exam papers open the child's result screen for a guardian, the exam hub for staff", () => {
+    const { notificationTarget } = require("../../../app/src/lib/notificationNav") as {
+      notificationTarget: (kind: string, refs: Record<string, string>, role: string) => unknown;
+    };
+    expect(notificationTarget("EXAM_SCRIPT_PUBLISHED", { studentId: "s", examId: "e" }, "GUARDIAN")).toEqual({
+      tab: "GuardianHomeTab",
+      screen: "ChildResults",
+      params: { studentId: "s", examId: "e" },
+    });
+    expect(notificationTarget("EXAM_SCRIPT_PUBLISHED", { studentId: "s", examId: "e" }, "OFFICE")).toEqual({ tab: "ExamsTab", screen: "ExamHome" });
+  });
+
   test("the exception list stays honest — nothing on it is actually mapped", () => {
     const stale = Object.keys(KNOWN_UNMAPPED).filter(isMapped);
     expect(stale).toEqual([]);

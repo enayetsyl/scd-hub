@@ -448,6 +448,16 @@ export function notificationTarget(
           }
         : { tab: "ExamsTab", screen: "ExamHome" };
 
+    // The school showed a child's scanned exam papers: the same result screen, which lists them.
+    case "EXAM_SCRIPT_PUBLISHED":
+      return guardian
+        ? {
+            tab: "GuardianHomeTab",
+            screen: "ChildResults",
+            params: refs?.studentId ? { studentId: refs.studentId, ...(refs.examId ? { examId: refs.examId } : {}) } : undefined,
+          }
+        : { tab: "ExamsTab", screen: "ExamHome" };
+
     case "STAFF_LEAVE_SUBMITTED":
       // The notification exists to get someone to DECIDE. Without this case it fell to
       // `default: null`, so the row was a dead end — the Principal read "X applied for
