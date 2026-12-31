@@ -356,7 +356,7 @@ Several of today's bypasses are template-aware (`isAdminStaff`, `actsAsRole`), w
 | permission | EN | BN | what it allows | T | O | flags | replaces |
 |---|---|---|---|---|---|---|---|
 | `class_test_script:view` | See script stage | খাতার অবস্থা দেখা | One test's script stage; open a tagged scan | on | on | F-16 | tracker:read OR roster:manage |
-| `class_test_script:scan` | Receive, scan & tag | খাতা গ্রহণ, স্ক্যান ও শিক্ষার্থী অনুযায়ী যুক্ত করা | Desk: receive/undo, pages, missing, waive; acts on any test's scripts | — | on | | roster:manage |
+| `class_test_script:scan` | Receive, scan & tag | খাতা গ্রহণ, স্ক্যান ও শিক্ষার্থী অনুযায়ী যুক্ত করা | Desk: receive/undo, pages, missing, waive; acts on any test's scripts; exam papers: scan and hold back | — | on | | roster:manage |
 | `class_test_script:publish` | Publish scans to guardians | খাতার ছবি অভিভাবকদের কাছে প্রকাশ | Release or withdraw scans | — | on | | roster:manage |
 | `class_test_script:hand_back` | Hand scripts back | খাতা শিক্ষকের হাতে ফেরত দেওয়া | Office gives papers back for return in class | — | on | | roster:manage |
 | `class_test_script:return` | Mark returned to students | শিক্ষার্থীদের খাতা ফেরত দেওয়া হয়েছে | Own script tasks; mark returned (own test; `scan` holders any) | on | — | | tracker:write + accountable teacher |
@@ -455,7 +455,7 @@ Creating the exam row itself stays `exam_syllabus:settings` (one exam record, SY
 | `exam_results:reopen` | Re-open a tabulated paper | সংকলিত বিষয়পত্র আবার খোলা | Unlock a tabulated paper with a reason | — | on | | exam:manage (July branch) |
 | `exam_results:comment` | Write the school comment | রিপোর্ট কার্ডে স্কুলের মন্তব্য লেখা | The Comment from School line on a student's card | — | on | | exam:manage (July branch) |
 | `exam_results:submit` | Send results for approval | ফলাফল অনুমোদনে পাঠানো | Submit the card set once every paper is tabulated | on | on | | exam:manage ∪ exam:mark (July branch) |
-| `exam_results:publish` | Approve & publish results | ফলাফল অনুমোদন ও প্রকাশ | Approve and publish, send back with a reason, unpublish | — | — | | exam:manage (July branch) |
+| `exam_results:publish` | Approve & publish results | ফলাফল অনুমোদন ও প্রকাশ | Approve and publish, send back with a reason, unpublish; show scanned papers to guardians, stop showing, hold one | — | — | | exam:manage (July branch) |
 
 #### `exam_custody` — খাতা ও প্রশ্নের হস্তান্তর (EX-6..EX-8, D-#382)
 | permission | EN | BN | what it allows | T | O | flags | replaces |

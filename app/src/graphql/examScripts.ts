@@ -20,6 +20,9 @@ export interface ExamScriptPaperRowT {
   pendingCount: number;
   pageCount: number;
   complete: boolean;
+  releasedCount: number;
+  waitingCount: number;
+  heldCount: number;
 }
 
 export interface ExamScriptPageT {
@@ -36,6 +39,8 @@ export interface ExamScriptStudentT {
   pages: ExamScriptPageT[];
   missing: boolean;
   missingNote: string | null;
+  released: boolean;
+  hold: { note: string; at: string } | null;
 }
 
 export interface ExamScriptSheetT {
@@ -46,11 +51,12 @@ export interface ExamScriptSheetT {
 const ROW_FIELDS = `
   paperId examId classId classLabelBn classLevel subject subjectLabelBn examDateKey archived
   rosterCount scannedCount missingCount pendingCount pageCount complete
+  releasedCount waitingCount heldCount
 `;
 
 const SHEET_FIELDS = `
   paper { ${ROW_FIELDS} }
-  students { studentId name nameBn schoolId missing missingNote pages { fileId mime originalName } }
+  students { studentId name nameBn schoolId missing missingNote released hold { note at } pages { fileId mime originalName } }
 `;
 
 export const EXAM_SCRIPT_QUEUE = gql<{ examScriptQueue: ExamScriptPaperRowT[] }, { examId: string }>`
@@ -89,5 +95,68 @@ export const SET_EXAM_SCRIPT_MISSING = gql<
 >`
   mutation SetExamScriptMissing($paperId: String!, $studentId: String!, $missing: Boolean!, $note: String) {
     setExamScriptMissing(paperId: $paperId, studentId: $studentId, missing: $missing, note: $note) { ${SHEET_FIELDS} }
+  }
+`;
+
+// ---- showing papers to guardians (server resolvers/examScriptPublish.ts) ----
+
+export interface ExamScriptPublishStateT {
+  examId: string;
+  resultsPublished: boolean;
+  published: boolean;
+  publishedAt: string | null;
+  showingCount: number;
+  readyCount: number;
+  newCount: number;
+  heldCount: number;
+  showingChildren: number;
+  publishChildren: number;
+  messageChildren: number;
+}
+
+export interface GuardianExamScriptT {
+  subject: string;
+  subjectLabelBn: string;
+  pages: Array<{ fileId: string; mime: string }>;
+}
+
+const STATE_FIELDS = `
+  examId resultsPublished published publishedAt showingCount readyCount newCount heldCount
+  showingChildren publishChildren messageChildren
+`;
+
+export const EXAM_SCRIPT_PUBLISH_STATE = gql<{ examScriptPublishState: ExamScriptPublishStateT }, { examId: string }>`
+  query ExamScriptPublishState($examId: String!) {
+    examScriptPublishState(examId: $examId) { ${STATE_FIELDS} }
+  }
+`;
+
+export const PUBLISH_EXAM_SCRIPTS = gql<{ publishExamScripts: ExamScriptPublishStateT }, { examId: string }>`
+  mutation PublishExamScripts($examId: String!) {
+    publishExamScripts(examId: $examId) { ${STATE_FIELDS} }
+  }
+`;
+
+export const UNPUBLISH_EXAM_SCRIPTS = gql<{ unpublishExamScripts: ExamScriptPublishStateT }, { examId: string }>`
+  mutation UnpublishExamScripts($examId: String!) {
+    unpublishExamScripts(examId: $examId) { ${STATE_FIELDS} }
+  }
+`;
+
+export const SET_EXAM_SCRIPT_HOLD = gql<
+  { setExamScriptHold: ExamScriptSheetT },
+  { paperId: string; studentId: string; hold: boolean; note?: string | null }
+>`
+  mutation SetExamScriptHold($paperId: String!, $studentId: String!, $hold: Boolean!, $note: String) {
+    setExamScriptHold(paperId: $paperId, studentId: $studentId, hold: $hold, note: $note) { ${SHEET_FIELDS} }
+  }
+`;
+
+export const GUARDIAN_EXAM_SCRIPTS = gql<
+  { guardianExamScripts: GuardianExamScriptT[] },
+  { studentId: string; examId: string }
+>`
+  query GuardianExamScripts($studentId: String!, $examId: String!) {
+    guardianExamScripts(studentId: $studentId, examId: $examId) { subject subjectLabelBn pages { fileId mime } }
   }
 `;

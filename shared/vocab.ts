@@ -1680,6 +1680,8 @@ export const NOTIFICATION_KINDS = [
   // PUBLISHED → the exam's guardians via the guardian portal path.
   "EXAM_RESULT_SUBMITTED",
   "EXAM_RESULT_PUBLISHED",
+  // The school showed a child's scanned exam papers to the family (guardian, D-#1750).
+  "EXAM_SCRIPT_PUBLISHED",
   "LESSON_MISSED",
   // Student support profile (docs/prd-child-support-profile.md §9.7, D-#1546–#1566). App-native.
   // SUPPORT_PROFILE: every notice of the feature; SAFEGUARDING: a referral to the receiver
@@ -1809,6 +1811,7 @@ export const NOTIFICATION_KIND_LABELS_BN: Record<NotificationKind, string> = {
   EXAM_CUSTODY_DISPUTED: "হস্তান্তরে সংখ্যার গরমিল",
   EXAM_RESULT_SUBMITTED: "ফলাফল অনুমোদনের অপেক্ষায়",
   EXAM_RESULT_PUBLISHED: "পরীক্ষার ফলাফল প্রকাশিত",
+  EXAM_SCRIPT_PUBLISHED: "পরীক্ষার খাতা প্রকাশিত",
   LESSON_MISSED: "ক্লাসের পাঠ মিস হয়েছে",
   SUPPORT_PROFILE: "শিক্ষার্থী সহায়তা",
   SAFEGUARDING: "শিশু সুরক্ষা",
@@ -1917,6 +1920,7 @@ export const NOTIFICATION_KIND_LABELS_EN: Record<NotificationKind, string> = {
   EXAM_CUSTODY_DISPUTED: "Custody count disputed",
   EXAM_RESULT_SUBMITTED: "Report cards await approval",
   EXAM_RESULT_PUBLISHED: "Exam results published",
+  EXAM_SCRIPT_PUBLISHED: "Exam papers shown",
   LESSON_MISSED: "Missed a lesson",
   SUPPORT_PROFILE: "Student support",
   SAFEGUARDING: "Safeguarding",
