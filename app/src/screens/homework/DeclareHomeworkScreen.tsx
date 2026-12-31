@@ -9,7 +9,7 @@
  * them). Issued items additionally lock TIME_DECL / Q_COUNT / pool / revision
  * (server re-gates): only description, topics and attachments stay editable.
  */
-import React, { useEffect, useReducer, useState } from "react";
+import React, { useEffect, useReducer, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useQuery, useMutation } from "urql";
@@ -38,8 +38,9 @@ import {
 } from "../../lib/files";
 import { MASTERY_LOOP_POLICY_QUERY, MASTERY_PAPER_QUERY, type MasteryPaperRow } from "../../graphql/mastery";
 import { HomeworkQuestionPicker, SendHomeworkToPrint } from "../../components/HomeworkQuestionPicker";
-import { emptyPicker, estMinutes, ownTextLine, pickerReducer, saveArgs } from "../../lib/homeworkPicker";
-import { dayHomeworkFor, editItemParam, mayEditDayHomework } from "../../lib/homeworkDayItem";
+import { emptyPicker, estMinutes, ownTextLine, pickerReducer, saveArgs, type PickerAction } from "../../lib/homeworkPicker";
+import { dayHomeworkFor, dayNoticeKey, editItemParam, mayEditDayHomework } from "../../lib/homeworkDayItem";
+import { homeworkFormDirty, registerUnsavedForm, type HomeworkFormInput } from "../../lib/unsavedForm";
 import { useAuth } from "../../auth/AuthContext";
 import type { HomeworkStackParamList } from "../../navigation/types";
 import { Screen, breakAnywhere, Body, Muted, Card, Field, Button, Chip, ChipRow, EmptyState, Loader } from "../../components/ui";
@@ -90,14 +91,23 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
   const loopOn = loopQ.data?.masteryPolicy?.resolved?.academicLoop2027On === true;
   const policyRate = Number(loopQ.data?.masteryPolicy?.resolved?.minutesPerMark);
   const minutesPerMark = policyRate > 0 ? policyRate : MASTERY_POLICY_DEFAULTS.minutesPerMark;
-  // A homework with no sheet and no free lines: its own text and minutes go on the sheet with the first question.
-  const [picker, dispatchPicker] = useReducer(pickerReducer, undefined, () =>
-    emptyPicker(
-      editItem && !issued && !editItem.paperId && !editItem.paperCode && !editItem.freeLines?.length
-        ? ownTextLine(editItem.description, editItem.timeDecl)
-        : null,
-    ),
-  );
+  // A homework with no sheet and no free lines: its own text and minutes go on the sheet with the first question,
+  // as the fields read now (an emptied time field = the saved time).
+  const ownLine =
+    editItem && !issued && !editItem.paperId && !editItem.paperCode && !editItem.freeLines?.length
+      ? ownTextLine(description, timeDecl.trim() === "" ? editItem.timeDecl : parseInt(timeDecl, 10))
+      : null;
+  const [picker, dispatchPicker] = useReducer(pickerReducer, undefined, () => emptyPicker(ownLine));
+  useEffect(() => {
+    dispatchPicker({ type: "ownText", line: ownLine });
+  }, [ownLine?.textBn, ownLine?.estMinutes]);
+  // For the leave warning: what the teacher changed on the sheet, or typed there and did not add yet.
+  const [sheetTouched, setSheetTouched] = useState(false);
+  const [pendingText, setPendingText] = useState(false);
+  const dispatchSheet = (a: PickerAction): void => {
+    if (a.type !== "load" && a.type !== "merge") setSheetTouched(true);
+    dispatchPicker(a);
+  };
   // The paper CODE ("MP-…") is what every mastery read takes; the Mongo id is only for the print request.
   const editPaperId = editItem?.paperCode ?? null;
   const editPaperMongoId = editItem?.paperId ?? null;
@@ -234,6 +244,22 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
       setSelectedTopics([only.code]);
     }
   }, [topics, subject, classLevel, selectedTopics.length]);
+  const formNow: HomeworkFormInput = {
+    description,
+    timeDecl,
+    qCount,
+    poolRef,
+    revItem,
+    fileIds: files.map((f) => f.fileId),
+    topics: [...selectedTopics].sort(),
+    sheetTouched,
+    pendingText,
+  };
+  const [formStart, setFormStart] = useState(formNow);
+  const formDirty = useRef(false);
+  // With one topic or none to choose from, the form picked it, not the teacher.
+  formDirty.current = homeworkFormDirty(formStart, topics.length > 1 ? formNow : { ...formNow, topics: formStart.topics });
+  useEffect(() => registerUnsavedForm(() => formDirty.current), []);
   function chooseSubject(s: string): void {
     setSubject(s);
     setSelectedTopics([]);
@@ -345,6 +371,8 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
     setDescription("");
     setFiles([]);
     dispatchPicker({ type: "load", items: [], freeLines: [] });
+    setSheetTouched(false);
+    setFormStart({ ...formNow, description: "", qCount: "", poolRef: "", revItem: false, fileIds: [], topics: [], sheetTouched: false, pendingText: false });
     refetchNil({ requestPolicy: "network-only" }); // a real declaration auto-clears a nil
     if (loopOn) refetchDay({ requestPolicy: "network-only" });
   }
@@ -471,7 +499,7 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
         )}
         {existing && existing.hwId !== lastItem?.hwId ? (
           <Card>
-            <Body>{(existing.status === "declared" ? STR.hwDayExists : STR.hwDayIssued).replace("{hwId}", existing.hwId)}</Body>
+            <Body>{STR[dayNoticeKey(existing, !!openExisting)].replace("{hwId}", existing.hwId)}</Body>
             {openExisting ? <Button title={STR.hwDayOpen} onPress={openExisting} style={{ marginTop: space(2) }} /> : null}
           </Card>
         ) : null}
@@ -553,7 +581,8 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
           <>
             <HomeworkQuestionPicker
               state={picker}
-              dispatch={dispatchPicker}
+              dispatch={dispatchSheet}
+              onPendingText={setPendingText}
               minutesPerMark={minutesPerMark}
               sectionId={selection.sectionId ?? ""}
               subject={isEdit ? (editItem?.subject ?? null) : subject}

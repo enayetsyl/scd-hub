@@ -55,6 +55,8 @@ import {
 import { friendlyError } from "../lib/errors";
 import { Button } from "../components/ui";
 import { useLessonProgressOn } from "../lib/guardianFeatures";
+import { leaveUnlessKept } from "../lib/unsavedForm";
+import { useConfirm } from "../state/ConfirmContext";
 
 type RouteName = keyof TabParamList;
 type LabelKey = keyof typeof STR;
@@ -633,6 +635,7 @@ export default function DrawerContent(props: DrawerContentComponentProps): React
   const insets = useSafeAreaInsets();
   const basket = useBasket();
   const { role, can, viewAs } = useAuth();
+  const { confirmAction } = useConfirm();
   const lessonProgressOn = useLessonProgressOn();
   // The mastery catalogue row names the objective level, which পলিসি can rename (D-#923).
   const msLevels = useMasteryLevelLabels(!can("mastery:view"));
@@ -961,7 +964,11 @@ export default function DrawerContent(props: DrawerContentComponentProps): React
     // `home`: the entry means that list, not whatever form the tab was left on. Asked on the next tick, once the
     // tab's stack is mounted (a saved state would otherwise win — D-#871).
     const home = leaf.home;
-    if (home) setTimeout(() => navigate(leaf.route, { screen: home }), 0);
+    // A half-filled form there is dropped only after the teacher says so.
+    if (home) {
+      const ask = () => confirmAction({ title: STR.formLeaveTitle, message: STR.formLeaveBody, confirmLabel: STR.formLeave });
+      setTimeout(() => void leaveUnlessKept(ask, () => navigate(leaf.route, { screen: home })), 0);
+    }
   };
 
   /** The leaf of the screen on show: same route, and the same deep-linked screen (or, for a

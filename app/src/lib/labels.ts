@@ -11766,6 +11766,10 @@ const STR_BN = {
   // --- AL-5: 2027 homework screens (question picker, marks grid) ---
   hwDayExists: "এই বিষয়ে এই দিনের বাড়ির কাজ আগেই আছে ({hwId})। নতুন কাজ লাগবে না, সেটিতেই প্রশ্ন যোগ করুন।",
   hwDayOpen: "সেই কাজটি খুলুন",
+  hwDayExistsLocked: "এই বিষয়ে এই দিনের বাড়ির কাজ আগেই আছে ({hwId})। নতুন কাজ লাগবে না। এই কাজটি আপনি বদলাতে পারবেন না।",
+  formLeaveTitle: "ফর্ম ছেড়ে যাবেন?",
+  formLeaveBody: "যা লিখেছেন তা সংরক্ষণ হয়নি। ছেড়ে গেলে মুছে যাবে।",
+  formLeave: "ছেড়ে যান",
   hwDayIssued: "এই বিষয়ে এই দিনের বাড়ির কাজ আগেই দেওয়া হয়েছে ({hwId})।",
   hwQuestionsFromLesson: "আজকের পাঠ থেকে প্রশ্ন আনুন",
   al5PickTitle: "প্রশ্ন বাছাই",
@@ -22971,6 +22975,10 @@ const STR_EN: StrTable = {
   // --- AL-5: 2027 homework screens (question picker, marks grid) ---
   hwDayExists: "This subject already has homework for this day ({hwId}). No new one is needed; add the questions to it.",
   hwDayOpen: "Open that homework",
+  hwDayExistsLocked: "This subject already has homework for this day ({hwId}). No new one is needed. You cannot change that homework.",
+  formLeaveTitle: "Leave the form?",
+  formLeaveBody: "What you entered is not saved. It will be lost if you leave.",
+  formLeave: "Leave",
   hwDayIssued: "This subject's homework for this day has already been given ({hwId}).",
   hwQuestionsFromLesson: "Get questions from today's lesson",
   al5PickTitle: "Pick the questions",
