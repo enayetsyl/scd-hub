@@ -632,6 +632,11 @@ function renderTable(doc: PDFKit.PDFDocument, rows: TableRow[], cfg: LayoutCfg, 
   doc.moveDown(0.5 * ls);
 }
 
+/** The same table grid for a caller that has its cells already (a passage's table). */
+export function renderPdfTable(doc: PDFKit.PDFDocument, rows: string[][], hasHeader: boolean, fontScale = 1): void {
+  renderTable(doc, rows.map((cells, i) => ({ cells, isHeader: hasHeader && i === 0 })), resolveLayout({ fontScale }), 1);
+}
+
 function collectInlineText(children: Token[]): string {
   return children.map((t) => {
     if (t.type === "softbreak" || t.type === "hardbreak") return "\n";

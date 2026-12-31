@@ -25,6 +25,7 @@ import {
   applyMultiFilter,
   chapterMatchValues,
 } from "../search";
+import { loadPassages, passageFor, passageProblemOf } from "../../content/services/StimulusLookup";
 import { reviewerMayReadArtifact } from "../../content/services/ReviewService";
 import { applyQuestionOnlyGate, seesPublishedOnly } from "../publishGate";
 import { QUESTION_CATEGORIES, callerHasPermission } from "@scd/shared";
@@ -73,6 +74,8 @@ interface QuestionArtifactShape {
   retired: boolean;
   current: boolean;
   importedAt: Date;
+  /** The passage the question is built on. A function: looked up (once per page) only when a caller asks for it. */
+  passage?: () => Promise<{ title: string | null; text: string | null; problem: string | null }>;
 }
 
 const QuestionArtifactRef = builder.objectRef<QuestionArtifactShape>("QuestionArtifact");
@@ -95,6 +98,10 @@ QuestionArtifactRef.implement({
     bloomLevel: t.string({ nullable: true, resolve: (q) => q.bloomLevel ?? null }),
     difficulty: t.string({ nullable: true, resolve: (q) => q.difficulty ?? null }),
     marks: t.float({ nullable: true, resolve: (q) => q.marks ?? null }),
+    passageTitle: t.string({ nullable: true, resolve: async (q) => (await q.passage?.())?.title ?? null }),
+    passageText: t.string({ nullable: true, resolve: async (q) => (await q.passage?.())?.text ?? null }),
+    /** MISSING = the passage cannot be found or is empty; PICTURES = it has pictures the app cannot show. */
+    passageProblem: t.string({ nullable: true, resolve: async (q) => (await q.passage?.())?.problem ?? null }),
     curationTag: t.exposeString("curationTag"),
     reviewStatus: t.exposeString("reviewStatus"),
     /** Marked important by a reviewer or the desk (QR-9, D-#550). Everyone sees it. */
@@ -145,6 +152,21 @@ function docToShape(doc: LeanArtifact): QuestionArtifactShape {
     current: doc.current,
     importedAt: doc.importedAt,
   };
+}
+
+/** Question docs with their passages: ONE batched lookup for all of them, run on first use. */
+function questionsToShapes(docs: LeanArtifact[]): QuestionArtifactShape[] {
+  const payloadOf = (d: LeanArtifact) => ((d.envelopeJson as Record<string, unknown>).payload ?? {}) as Record<string, unknown>;
+  let loading: ReturnType<typeof loadPassages> | null = null;
+  const load = () => (loading ??= loadPassages(docs.map(payloadOf)));
+  return docs.map((d) => ({
+    ...docToShape(d),
+    passage: async () => {
+      const passages = await load();
+      const { title, text } = passageFor(payloadOf(d), passages);
+      return { title, text, problem: passageProblemOf(payloadOf(d), passages) };
+    },
+  }));
 }
 
 /** Apply TEACHER row-scope filter to a list of lean artifacts.
@@ -377,7 +399,7 @@ builder.queryField("questions", (t) =>
         .skip(offset)
         .limit(limit)
         .lean()) as LeanArtifact[];
-      return docs.map(docToShape);
+      return questionsToShapes(docs);
     },
   }),
 );
@@ -461,7 +483,7 @@ builder.queryField("question", (t) =>
           (await reviewerMayReadArtifact(ctx.auth.userId, doc._id));
         if (!isReviewer) return null;
       }
-      return docToShape(doc);
+      return questionsToShapes([doc])[0];
     },
   }),
 );

@@ -49,6 +49,16 @@ afterAll(async () => {
   await mongo.stop();
 });
 
+// The engine reads today from new Date(); these tests sit before the old year's last day. Only Date is faked
+// (and it keeps running), so the in-memory Mongo driver's timers are untouched.
+const FAKE_ALL_BUT_DATE = ["hrtime", "nextTick", "performance", "queueMicrotask", "requestAnimationFrame", "cancelAnimationFrame", "requestIdleCallback", "cancelIdleCallback", "setImmediate", "clearImmediate", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] as const;
+beforeEach(() => {
+  jest.useFakeTimers({ now: new Date("2026-12-01T10:00:00+06:00"), advanceTimers: true, doNotFake: [...FAKE_ALL_BUT_DATE] });
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
+
 let w: EngineWorld;
 beforeEach(async () => {
   await clearYearChangeFixtures();
@@ -219,7 +229,7 @@ describe("YC-5: prepare -> cut-over plan -> undo, on in-memory Mongo", () => {
     const cp = (cut.data as { yearChangeCutoverPlan: any }).yearChangeCutoverPlan;
     // while the plan is refused (too early) the engine counts nobody as promoted or repeating
     expect(cp).toMatchObject({ runId, status: "PREPARED", promoted: 0, repeated: 0, left: 2, admitted: 2 });
-    // today is long before 31 Dec 2026: the dry run says so in red
+    // the test clock (1 Dec 2026) is before 31 Dec 2026: the dry run says so in red
     expect(cp.refusals.join(" ")).toContain("উত্তরণ");
     expect(cp.printText).toContain(runId);
 

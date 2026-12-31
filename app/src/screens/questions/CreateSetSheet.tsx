@@ -14,9 +14,10 @@ import React, { useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useMutation } from "urql";
-import { SET_TYPES } from "@scd/shared";
+import { SET_TYPES, passagePlace } from "@scd/shared";
 import { CREATE_SET_WITH_QUESTIONS } from "../../graphql/operations";
 import { OutcomeSegment } from "../../components/OutcomeSegment";
+import { PassageBlock } from "../../components/PassageBlock";
 import { DateField } from "../../components/DateField";
 import { Button, Field, H2, Muted, Notice } from "../../components/ui";
 import {
@@ -154,44 +155,47 @@ export function CreateSetSheet({
 
           <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
             {basket.items.map((item, idx) => (
-              <View key={item.artifactId} style={styles.itemRow}>
-                <View style={styles.itemBody}>
-                  <Text style={styles.itemHead} numberOfLines={1}>
-                    {item.qid} · {bnNum(item.marks)} {STR.marks}
-                  </Text>
-                  <Text style={styles.itemLabel} numberOfLines={1}>
-                    {item.label}
-                  </Text>
+              <React.Fragment key={item.artifactId}>
+                <PassageBlock title={item.passageTitle} text={item.passageText} problem={item.passageProblem} place={passagePlace(basket.items, idx)} />
+                <View style={styles.itemRow}>
+                  <View style={styles.itemBody}>
+                    <Text style={styles.itemHead} numberOfLines={1}>
+                      {item.qid} · {bnNum(item.marks)} {STR.marks}
+                    </Text>
+                    <Text style={styles.itemLabel} numberOfLines={1}>
+                      {item.label}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => basket.move(item.artifactId, -1)}
+                    disabled={idx === 0}
+                    style={[styles.iconBtn, idx === 0 && styles.iconBtnDisabled]}
+                    accessibilityRole="button"
+                    accessibilityLabel={STR.qbMoveUp}
+                    accessibilityState={{ disabled: idx === 0 }}
+                  >
+                    <Text style={styles.iconGlyph}>▲</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => basket.move(item.artifactId, 1)}
+                    disabled={idx === basket.items.length - 1}
+                    style={[styles.iconBtn, idx === basket.items.length - 1 && styles.iconBtnDisabled]}
+                    accessibilityRole="button"
+                    accessibilityLabel={STR.qbMoveDown}
+                    accessibilityState={{ disabled: idx === basket.items.length - 1 }}
+                  >
+                    <Text style={styles.iconGlyph}>▼</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => basket.remove(item.artifactId)}
+                    style={styles.iconBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel={STR.remove}
+                  >
+                    <Text style={styles.iconGlyph}>✕</Text>
+                  </Pressable>
                 </View>
-                <Pressable
-                  onPress={() => basket.move(item.artifactId, -1)}
-                  disabled={idx === 0}
-                  style={[styles.iconBtn, idx === 0 && styles.iconBtnDisabled]}
-                  accessibilityRole="button"
-                  accessibilityLabel={STR.qbMoveUp}
-                  accessibilityState={{ disabled: idx === 0 }}
-                >
-                  <Text style={styles.iconGlyph}>▲</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => basket.move(item.artifactId, 1)}
-                  disabled={idx === basket.items.length - 1}
-                  style={[styles.iconBtn, idx === basket.items.length - 1 && styles.iconBtnDisabled]}
-                  accessibilityRole="button"
-                  accessibilityLabel={STR.qbMoveDown}
-                  accessibilityState={{ disabled: idx === basket.items.length - 1 }}
-                >
-                  <Text style={styles.iconGlyph}>▼</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => basket.remove(item.artifactId)}
-                  style={styles.iconBtn}
-                  accessibilityRole="button"
-                  accessibilityLabel={STR.remove}
-                >
-                  <Text style={styles.iconGlyph}>✕</Text>
-                </Pressable>
-              </View>
+              </React.Fragment>
             ))}
 
             <View style={styles.groupGap}>

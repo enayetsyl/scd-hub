@@ -39,6 +39,19 @@ function makeModel(store: Row[], prefix: string) {
     },
     findOne: (q: Record<string, unknown> = {}) => Promise.resolve(store.find((r) => matches(r, q)) ?? null),
     findById: (id: unknown) => Promise.resolve(store.find((r) => r._id.toString() === idOf(id)) ?? null),
+    findOneAndUpdate: (q: Record<string, unknown>, u: Record<string, Record<string, unknown>>) => {
+      // As in MongoDB, a null in the filter also matches a missing field. `$or` = the re-open fence (examRepublish.test.ts).
+      const row = store.find((r) => Object.entries(q).every(([k, v]) => (k === "$or" ? true : v === null ? r[k] == null : idOf(r[k]) === idOf(v))));
+      if (!row) return Promise.resolve(null);
+      Object.assign(row, u.$set);
+      for (const k of Object.keys(u.$unset ?? {})) delete row[k];
+      return Promise.resolve(row);
+    },
+    updateOne: (q: Record<string, unknown>, u: Record<string, Record<string, unknown>>) => {
+      const row = store.find((r) => matches(r, q));
+      for (const k of Object.keys(u.$unset ?? {})) if (row) delete row[k];
+      return Promise.resolve({ matchedCount: row ? 1 : 0 });
+    },
     findByIdAndUpdate: (id: unknown, upd: { $set: Record<string, unknown> }) => {
       const row = store.find((r) => r._id.toString() === idOf(id));
       if (row) Object.assign(row, upd.$set);
@@ -347,6 +360,7 @@ describe("E2. custody blocks tabulation", () => {
 
 describe("F. reopenPaper", () => {
   test("re-opening requires a reason and is audited with it", async () => {
+    mockExams.push({ _id: { toString: () => EXAM } });
     seedMark({ rawMark: 70, recheckStatus: "PRESENT", recheckRawMark: 70 });
     await RS.tabulatePaper(PAPER, ACTOR);
     await RS.reopenPaper(PAPER, "wrong scale used", ACTOR);
