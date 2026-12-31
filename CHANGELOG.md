@@ -5,6 +5,7 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 
 ## Unreleased
 
+- 2026-12-31 | Feature | Finance: fee and deficit projection, Principal only: the school year's fees against the expenses, month by month, with an estimate for months not marked complete, and marking a month complete or opening it again (server and app screen; one new collection, FinanceMonthClose; D-#1751).
 - 2026-12-30 | Fix | Bangla PDFs: the ref (র্) of words such as বর্ষা, কর্ম, সূর্য, পর্যন্ত, সর্বমোট (and the chandrabindu of হ্যাঁ, বাঁশ) was drawn inside the letter instead of above it, in every PDF the server makes. Our fontkit patch read a missing mark anchor as (0,0); it now means "not here", as in browsers. Text positions, line breaks and page counts do not change. D-#TBD
 - 2026-12-30 | Fix | Correcting an exam of last year after the year change: the mark grid, mark entry, oral marks, checking, scan desk, board and lock use the children who sat the exam (promoted, repeating or left), not today's class; a child who left can be corrected but never blocks the lock; Adab stays with the teacher who taught the subject then. Rights unchanged. Server only. D-#TBD.
 - 2026-12-30 | Fix | Exam result messages: a send cut off by a server stop is finished by the scheduler for that published version (first and corrected message), once per family; it stops after 7 days, or when the results are sent back or unpublished. Server only. D-#TBD.

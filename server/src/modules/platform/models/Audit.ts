@@ -263,6 +263,8 @@ export type AuditEventKind =
   | "BANK_STATEMENT_IMPORTED"     // bank statement lines uploaded (finance adoption S2) — meta: filename, inserted, duplicates, autoMatched
   | "BANK_STATEMENT_MATCHED"      // a statement line matched / unmatched / ignored / its claimed-by or receipt no set (finance adoption S2)
   | "RECONCILIATION_RECORDED"     // a dated bank + Eximus reconciliation check recorded (append-only — Finance FIN-4, §3/J-FIN4-1, D-#235)
+  | "FINANCE_MONTH_COMPLETED"     // the Principal marked a month's expenses complete (fee projection, 30 Dec 2026)
+  | "FINANCE_MONTH_REOPENED"      // the Principal opened a completed month again
   | "BUDGET_LINE_SET"             // a per-(year × head) budget/target line set or edited — prior + new retained (Finance FIN-5, §3/J-FIN5-1, D-#237)
   | "SR_REVISION_RECORDED"        // a Saturday Hifz revision entry recorded/edited — surah:ayah portions (Saturday-Revision SR-1/SR-5, §3/J-SR1-1, D-#241/#242/#833)
   | "SR_REVISION_RESET"           // every revision entry deleted once, at the move to surah:ayah ranges; meta carries the counts (Saturday-Revision SR-5, D-#838)

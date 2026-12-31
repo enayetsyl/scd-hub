@@ -165,6 +165,7 @@ Several of today's bypasses are template-aware (`isAdminStaff`, `actsAsRole`), w
 | Finance | `salary_advance` | Salary advances | অগ্রিম বেতন | 3 | hr-finance |
 | Finance | `finance_ledger` | Daily books | হিসাবের খাতা | 5 | hr-finance |
 | Finance | `finance_reports` | Finance reports | আর্থিক রিপোর্ট | 1 | hr-finance |
+| Finance | `fee_projection` | Fees and deficit projection | ফি ও ঘাটতির হিসাব | 2 | hr-finance |
 | Finance | `budget` | Budget | বাজেট | 2 | hr-finance |
 | Finance | `fee_support` | Zakat & fee support | যাকাত ও ফি সহায়তা | 3 | hr-finance |
 | Finance | `qard` | Qard-hasan / IOU | কর্জে হাসানা | 3 | hr-finance |
@@ -740,10 +741,12 @@ Caught mistakes per person with their reason and the reviewer's decision (`docs/
 | `finance_ledger:settings` | Opening balance | শুরুর ব্যালান্স ঠিক করা | Effective-dated opening per ledger; a change needs the Principal | — | on | | finance:manage |
 | `finance_ledger:remind` | Fee-due reminder | বকেয়া ফির রিমাইন্ডার | wa.me + push to the guardian | — | on | | finance:manage |
 
-#### `finance_reports`, `budget`, `fee_support`, `qard`, `reconciliation`
+#### `finance_reports`, `fee_projection`, `budget`, `fee_support`, `qard`, `reconciliation`
 | permission | EN | BN | what it allows | T | O | flags | replaces |
 |---|---|---|---|---|---|---|---|
 | `finance_reports:view` | Finance reports | আয়-ব্যয়ের রিপোর্ট দেখা | Monthly report, year KPIs, YTD statement, trends | — | on | | finance:manage |
+| `fee_projection:view` | See the fee and deficit projection | ফি ও ঘাটতির হিসাব দেখা | Fees, expenses and deficit per month and for the year | — | — | LOCKED | new (30 Dec 2026) |
+| `fee_projection:complete_month` | Mark a month's expenses complete | মাসের খরচ সম্পূর্ণ বলা | Mark a month's expenses complete, or open it again | — | — | LOCKED | new (30 Dec 2026) |
 | `budget:view` | View budget | বাজেট দেখা | Lines, budget vs actual, surplus/deficit | — | on | | finance:manage |
 | `budget:edit` | Set budget | বাজেট ঠিক করা | Upsert a year × head line; changing a line needs the Principal | — | on | | finance:manage |
 | `fee_support:view` | View fee support | সহায়তার হিসাব দেখা | Providers; provider statement | — | on | | finance:manage |

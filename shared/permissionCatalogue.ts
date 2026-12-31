@@ -781,6 +781,16 @@ export const FEATURE_CATALOGUE = {
       view: { en: "Finance reports", bn: "আয়-ব্যয়ের রিপোর্ট দেখা", desc: "Monthly report, year KPIs, YTD statement, trends", teacher: false, office: true, flags: [] },
     },
   },
+  // Owner 28 Dec 2026: the year's fees against the expenses. Staff pay is part of it, so both are LOCKED.
+  fee_projection: {
+    group: "finance",
+    en: "Fees and deficit projection",
+    bn: "ফি ও ঘাটতির হিসাব",
+    actions: {
+      view: { en: "See the fee and deficit projection", bn: "ফি ও ঘাটতির হিসাব দেখা", desc: "Fees, expenses and deficit per month and for the year (Principal only)", teacher: false, office: false, flags: ["LOCKED"] },
+      complete_month: { en: "Mark a month's expenses complete", bn: "মাসের খরচ সম্পূর্ণ বলা", desc: "Mark a month's expenses complete, or open the month again (Principal only)", teacher: false, office: false, flags: ["LOCKED"] },
+    },
+  },
   budget: {
     group: "finance",
     en: "Budget",

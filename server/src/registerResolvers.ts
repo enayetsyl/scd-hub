@@ -162,6 +162,7 @@ import "./modules/finance/resolvers/reconciliation";
 import "./modules/finance/resolvers/bankStatement";
 import "./modules/finance/resolvers/onlineSettlement";
 import "./modules/finance/resolvers/budget";
+import "./modules/finance/resolvers/feeProjection";
 import "./modules/finance/resolvers/financeDashboard";
 import "./modules/finance/resolvers/eximusImport";
 import "./modules/finance/resolvers/eximusCheck";
