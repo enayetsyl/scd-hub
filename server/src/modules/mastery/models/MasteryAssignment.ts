@@ -74,7 +74,8 @@ export interface IMasteryAssignment extends Document {
   academicYearId: Types.ObjectId;
   classToken: MasteryClassToken;
   subject: MasterySubject;
-  /** The due date (Dhaka day at 00:00 UTC) and its ISO week — one assignment per section × subject × week. */
+  /** The due date (Dhaka day at 00:00 UTC) and its week key (2027: `assignmentWeekKey`, the school week; 2026: the ISO week)
+   *  — one assignment per section × subject × week. */
   dueDate: Date;
   week: string;
   layout: MasteryAssignmentLayout;
