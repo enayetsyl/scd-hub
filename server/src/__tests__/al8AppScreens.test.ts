@@ -4,12 +4,22 @@
  */
 import { readFileSync } from "fs";
 import path from "path";
+import { FEATURE_CATALOGUE } from "@scd/shared";
 
 const APP = path.resolve(__dirname, "../../../app/src");
 const read = (p: string) => readFileSync(path.join(APP, p), "utf8");
 const { reviewWeekDueDay } = require("../../../app/src/lib/asWeek") as { reviewWeekDueDay: (d?: Date) => string };
 const { notificationTarget } = require("../../../app/src/lib/notificationNav") as {
   notificationTarget: (kind: string, refs: Record<string, string | null>, role: string | null) => { tab: string; screen: string; params?: Record<string, unknown> } | null;
+};
+
+const { firstTaughtSection, taughtSubject } = require("../../../app/src/lib/taughtPair") as {
+  taughtSubject: (sectionId: string, subjects: string[], slots: unknown[]) => string | null;
+  firstTaughtSection: (sections: { id: string }[], subjectsOf: () => string[], slots: unknown[]) => string | null;
+};
+const defaultFor = (action: string): { office: boolean } => {
+  const [f, a] = action.split(":");
+  return (FEATURE_CATALOGUE as unknown as Record<string, { actions: Record<string, { office: boolean }> }>)[f].actions[a];
 };
 
 describe("the week the screen opens on", () => {
@@ -83,6 +93,33 @@ describe("the screens are wired and gated", () => {
   it("the entry buttons show only with the release switch on (§3.6)", () => {
     const home = read("screens/mastery/MasteryWorkHomeScreen.tsx");
     expect(home).toMatch(/loopOn && active && \(can\("assignment:suggest"\) \|\| can\("assignment:view_all"\)\)/);
+  });
+  it("the Office has its own menu entry, after অ্যাসাইনমেন্ট, only with the release switch on", () => {
+    const drawer = read("navigation/DrawerContent.tsx");
+    expect(drawer).toMatch(
+      /route: "AssignmentTab", labelKey: "tabAssignment"[^\n]*\n(\s*\/\/[^\n]*\n)*\s*\{ route: "MasteryTab", labelKey: "al8OfficeButton", icon: "📑", screen: "AssignmentOfficeWeeks", perms: \["assignment:view_all"\], needsLoop2027: true \}/,
+    );
+    expect(drawer).toContain("(!leaf.needsLoop2027 || loopOn) &&");
+    expect(drawer).toContain("academicLoop2027On === true");
+  });
+  it("the Office's default actions open the menu entry, the list and a draft — without mastery:enter_results", () => {
+    for (const a of ["assignment:view_all", "mastery:view"]) expect(defaultFor(a).office).toBe(true);
+    expect(defaultFor("mastery:enter_results").office).toBe(false);
+  });
+  it("the work page starts on a section × subject the caller teaches", () => {
+    const sections = [{ id: "A" }, { id: "B" }];
+    const subjects = () => ["BAN", "MATH"];
+    const slots = [
+      { groupType: "subjectgroup", groupId: "A", subject: "BAN" },
+      { groupType: "section", groupId: "B", subject: "MATH" },
+    ];
+    expect(firstTaughtSection(sections, subjects, slots)).toBe("B");
+    expect(taughtSubject("B", subjects(), slots)).toBe("MATH");
+    expect(taughtSubject("A", subjects(), slots)).toBeNull();
+    expect(firstTaughtSection(sections, subjects, [])).toBeNull();
+    const home = read("screens/mastery/MasteryWorkHomeScreen.tsx");
+    expect(home).toContain("firstTaughtSection(");
+    expect(home).toContain("pause: !active || routineQ.fetching");
   });
   it("the comment box needs assignment:comment; the rebuild asks first", () => {
     expect(read("screens/mastery/AssignmentDraftReviewScreen.tsx")).toContain('can("assignment:comment")');

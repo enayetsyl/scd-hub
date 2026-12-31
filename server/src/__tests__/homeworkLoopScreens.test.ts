@@ -11,7 +11,7 @@ import path from "path";
 
 interface PickerItem { key: string; origin: "BANK" | "TEACHER"; qid: string | null; textBn: string; loCode: string; marks: number; repeat: boolean }
 interface FreeLine { kind: string; textBn: string; estMinutes: number }
-interface PickerState { items: PickerItem[]; freeLines: FreeLine[]; seq: number }
+interface PickerState { items: PickerItem[]; freeLines: FreeLine[]; seq: number; carry?: FreeLine | null }
 interface Candidate { qid: string; textBn: string; loCodes: string[]; marks: number; repeat?: boolean }
 type Action =
   | { type: "load"; items: PickerItem[]; freeLines: FreeLine[] }
@@ -20,10 +20,12 @@ type Action =
   | { type: "addBank"; candidate: Candidate; loCode: string }
   | { type: "addOwn"; textBn: string; marks: number }
   | { type: "addFreeLine"; line: FreeLine }
-  | { type: "removeFreeLine"; index: number };
+  | { type: "removeFreeLine"; index: number }
+  | { type: "merge"; items: PickerItem[]; freeLines: FreeLine[] };
 
 const picker = require("../../../app/src/lib/homeworkPicker") as {
-  emptyPicker: () => PickerState;
+  emptyPicker: (carry?: FreeLine | null) => PickerState;
+  ownTextLine: (description: string | null, timeDecl: number) => FreeLine | null;
   pickerReducer: (s: PickerState, a: Action) => PickerState;
   totalMarks: (items: PickerItem[]) => number;
   estMinutes: (s: Pick<PickerState, "items" | "freeLines">, rate: number) => number;
@@ -31,6 +33,13 @@ const picker = require("../../../app/src/lib/homeworkPicker") as {
   addableCandidates: (pool: Candidate[], items: PickerItem[], filter?: string) => Candidate[];
   saveArgs: (s: PickerState) => { selectedQids: string[]; teacherItems: { textBn: string; marks: number }[]; freeLines: FreeLine[] };
   draftToPicker: (items: { origin: string; qid: string | null; textBn: string | null; loCode: string; marks: number; fromBook?: boolean; repeat?: boolean }[], rate: number) => PickerState;
+};
+
+interface DayItem { itemId: string; subject: string; status: string; declaredBy?: string | null; [k: string]: unknown }
+const dayHw = require("../../../app/src/lib/homeworkDayItem") as {
+  dayHomeworkFor: (items: DayItem[] | undefined | null, subject: string | null) => DayItem | null;
+  editItemParam: (it: Record<string, unknown>) => Record<string, unknown>;
+  mayEditDayHomework: (it: DayItem, dayState: string | undefined, who: { userId?: string; declare: boolean; editAll: boolean; supervisor: boolean }) => boolean;
 };
 
 type GridItemX = { itemNo: number; marks: number | null; rework: boolean; tags: string[] };
@@ -322,5 +331,107 @@ describe("no CORRECT / PARTIAL / WRONG word next to marks (AC-B12, R35)", () => 
     expect(ws).toContain("marksLine(r.earnedMarks, r.availableMarks, bnNum)");
     const decl = read("screens/homework/DeclareHomeworkScreen.tsx");
     expect(decl).toContain("pick || editPaperId || pickerActive ? {} : { timeDecl: td, qCount: q }");
+  });
+});
+
+describe("the homework's own text and minutes survive the question sheet", () => {
+  const line = (): FreeLine => picker.ownTextLine("  বইয়ের ৫ নং অঙ্ক  ", 40)!;
+  const start = (): PickerState =>
+    picker.pickerReducer(picker.emptyPicker(line()), { type: "load", items: [], freeLines: [] });
+
+  it("the line is TEXTBOOK, trimmed, minutes capped to the server's 0..240; no text = no line", () => {
+    expect(line()).toEqual({ kind: "TEXTBOOK", textBn: "বইয়ের ৫ নং অঙ্ক", estMinutes: 40 });
+    expect(picker.ownTextLine("ক", 300)!.estMinutes).toBe(240);
+    expect(picker.ownTextLine("   ", 40)).toBeNull();
+    expect(picker.ownTextLine(null, 40)).toBeNull();
+  });
+
+  it("opening the form adds nothing", () => {
+    expect(start().freeLines).toEqual([]);
+    expect(picker.saveArgs(start()).freeLines).toEqual([]);
+  });
+
+  it("the first bank or own question brings it in once, and the total shows both", () => {
+    const s = picker.pickerReducer(start(), { type: "addBank", candidate: bank("C"), loCode: "LO1" });
+    expect(s.freeLines).toEqual([line()]);
+    expect(picker.estMinutes(s, 2)).toBe(44);
+    const s2 = picker.pickerReducer(s, { type: "addOwn", textBn: "নিজের", marks: 1 });
+    expect(s2.freeLines).toHaveLength(1);
+    expect(picker.pickerReducer(start(), { type: "addOwn", textBn: "নিজের", marks: 1 }).freeLines).toEqual([line()]);
+  });
+
+  it("so does a first free line, which would otherwise replace the minutes", () => {
+    const other = { kind: "READING", textBn: "পাঠ পড়বে", estMinutes: 5 };
+    expect(picker.pickerReducer(start(), { type: "addFreeLine", line: other }).freeLines).toEqual([line(), other]);
+  });
+
+  it("a loaded draft brings it in; an empty draft does not use it up", () => {
+    const empty = picker.pickerReducer(start(), { type: "merge", items: [], freeLines: [] });
+    expect(empty.freeLines).toEqual([]);
+    const s = picker.pickerReducer(empty, { type: "merge", items: [item("A")], freeLines: [] });
+    expect(s.items.map((i) => i.key)).toEqual(["A"]);
+    expect(s.freeLines).toEqual([line()]);
+  });
+
+  it("removed once, it stays removed", () => {
+    let s = picker.pickerReducer(start(), { type: "addBank", candidate: bank("C"), loCode: "LO1" });
+    s = picker.pickerReducer(s, { type: "removeFreeLine", index: 0 });
+    s = picker.pickerReducer(s, { type: "addBank", candidate: bank("D"), loCode: "LO1" });
+    expect(s.freeLines).toEqual([]);
+  });
+
+  it("merging a draft keeps what the teacher already added, without doubles or clashing keys", () => {
+    let s = picker.pickerReducer(picker.emptyPicker(), { type: "addOwn", textBn: "নিজের", marks: 1 });
+    s = picker.pickerReducer(s, { type: "addBank", candidate: bank("A"), loCode: "LO1" });
+    const own: PickerItem = { key: "own:1", origin: "TEACHER", qid: null, textBn: "খসড়ার", loCode: "L", marks: 2, repeat: false };
+    const l = { kind: "TEXTBOOK", textBn: "অনুশীলনী", estMinutes: 3 };
+    s = picker.pickerReducer(s, { type: "merge", items: [item("A"), item("B"), own], freeLines: [l, l] });
+    expect(s.items.map((i) => i.textBn)).toEqual(["নিজের", "প্রশ্ন A", "প্রশ্ন B", "খসড়ার"]);
+    expect(new Set(s.items.map((i) => i.key)).size).toBe(4);
+    expect(s.freeLines).toEqual([l]);
+  });
+});
+
+describe("a homework that already exists for the day", () => {
+  const it1: DayItem = { itemId: "1", subject: "MATH", status: "declared", declaredBy: "me" };
+
+  it("is found by subject", () => {
+    expect(dayHw.dayHomeworkFor([it1], "MATH")).toBe(it1);
+    expect(dayHw.dayHomeworkFor([it1], "BAN")).toBeNull();
+    expect(dayHw.dayHomeworkFor(undefined, "MATH")).toBeNull();
+    expect(dayHw.dayHomeworkFor([it1], null)).toBeNull();
+  });
+
+  it("opens with the same edit item the list builds", () => {
+    const p = dayHw.editItemParam({ itemId: "1", hwId: "HW-1", subject: "MATH", status: "declared", description: "d", timeDecl: 40, qCount: null, revItem: false });
+    expect(p).toMatchObject({ itemId: "1", hwId: "HW-1", topTags: [], poolRef: null, attachmentIds: [], paperId: null, paperCode: null, freeLines: [] });
+    const read = (rel: string) => readFileSync(path.resolve(__dirname, "../../../app/src", rel), "utf8");
+    expect(read("screens/homework/HomeworkHomeScreen.tsx")).toContain("editItem: editItemParam(it)");
+    expect(read("screens/homework/DeclareHomeworkScreen.tsx")).toContain("editItem: editItemParam(existing)");
+  });
+
+  it("the edit rule is the list's: own (or edit_all / supervisor), and not a closed day", () => {
+    const me = { userId: "me", declare: true, editAll: false, supervisor: false };
+    expect(dayHw.mayEditDayHomework(it1, "open", me)).toBe(true);
+    expect(dayHw.mayEditDayHomework(it1, "reconciled", me)).toBe(false);
+    expect(dayHw.mayEditDayHomework(it1, "open", { ...me, userId: "other" })).toBe(false);
+    expect(dayHw.mayEditDayHomework(it1, "open", { ...me, userId: "other", editAll: true })).toBe(true);
+    expect(dayHw.mayEditDayHomework(it1, "open", { ...me, declare: false })).toBe(false);
+  });
+
+  it("the form looks it up only with the switch on, and the menu opens the list", () => {
+    const read = (rel: string) => readFileSync(path.resolve(__dirname, "../../../app/src", rel), "utf8");
+    const form = read("screens/homework/DeclareHomeworkScreen.tsx");
+    expect(form).toContain("const lookUpDay = loopOn && !isEdit");
+    expect(form).toContain("HOMEWORK_DAY_TALLY");
+    expect(read("navigation/DrawerContent.tsx")).toMatch(/route: "HomeworkTab", labelKey: "tabHomework", icon: "📒", home: "HomeworkHome"/);
+  });
+});
+
+describe("a printed homework sheet opens from the print screens", () => {
+  const read = (rel: string) => readFileSync(path.resolve(__dirname, "../../../app/src", rel), "utf8");
+  it("the queries ask for the paper id and the open path uses it", () => {
+    expect(read("graphql/printing.ts")).toMatch(/const PRINT_REQUEST_FIELDS = `[^`]*\bmasteryPaperId\b/);
+    expect(read("lib/printSource.ts")).toMatch(/r\.sourceType === "MASTERY_PAPER" && r\.masteryPaperId[\s\S]{0,120}\/pdf\/mastery-homework\/\$\{r\.masteryPaperId\}/);
   });
 });

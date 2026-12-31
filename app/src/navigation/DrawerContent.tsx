@@ -31,6 +31,7 @@ import { CT_QUESTION_COUNTS, CLASS_TEST_OVERDUE_COUNTS } from "../graphql/classT
 import { STAFF_LEAVE_PENDING_COUNT, COMMENT_REVIEW_COUNT, OBSERVATION_COUNTS } from "../graphql/operations";
 import { MY_SYLLABUS_APPROVAL_COUNT } from "../graphql/examSyllabus";
 import { MY_WORK_BOARD_COUNTS } from "../graphql/workBoard";
+import { MASTERY_LOOP_POLICY_QUERY } from "../graphql/mastery";
 import { REVIEW_HOME_PERMS } from "../lib/reviewHubPerms";
 import { subscribeLiveEvents } from "../lib/liveEvents";
 import { useAuth } from "../auth/AuthContext";
@@ -83,6 +84,8 @@ type NavLeaf = {
   labelKey: LabelKey;
   icon: string;
   screen?: string;
+  /** The stack's list screen, for an entry that must show it again even when a form is open on top. */
+  home?: string;
   perms?: string[];
   allOf?: string[];
   /** Hidden for anyone who holds ANY of these (the plain-teacher entry of an area the coordinators have a tab version of). */
@@ -92,6 +95,8 @@ type NavLeaf = {
   needsLessonProgress?: boolean;
   /** Support profile (CSP-5 review): shown only while the server says the feature is on for this caller (teachers: switch ON). */
   needsSupportSwitch?: boolean;
+  /** Shown only while the school's 2027 academic-loop switch (`academicLoop2027On`) is on. */
+  needsLoop2027?: boolean;
   /** Data assistant (D-#1570): also shown while the Principal uses "View as" (the server decides). */
   orViewAs?: boolean;
 };
@@ -139,8 +144,10 @@ const STAFF_NAV: NavSection[] = [
     icon: "📒",
     items: [
       { route: "TrackersTab", labelKey: "drawerItemDailyTracker", icon: "✅" },
-      { route: "HomeworkTab", labelKey: "tabHomework", icon: "📒" },
+      { route: "HomeworkTab", labelKey: "tabHomework", icon: "📒", home: "HomeworkHome" },
       { route: "AssignmentTab", labelKey: "tabAssignment", icon: "📋" },
+      // AL-8: the Office cannot open MasteryWork (it has the only button), so every শাখা's week gets its own entry.
+      { route: "MasteryTab", labelKey: "al8OfficeButton", icon: "📑", screen: "AssignmentOfficeWeeks", perms: ["assignment:view_all"], needsLoop2027: true },
       { route: "RevisionTab", labelKey: "tabRevision", icon: "🕌" },
       // D-#1620: winter-holiday booklet review (a named reviewer + the Principal).
       { route: "WinterTaskTab", labelKey: "wtNav", icon: "❄️", perms: ["winter_task:review", "winter_task:manage"] },
@@ -633,6 +640,8 @@ export default function DrawerContent(props: DrawerContentComponentProps): React
   const supportAny = can("support_profile:report") || can("support_profile:view_all") || can("safeguarding:receive");
   const [supportQ] = useQuery<{ supportProfileEnabled: boolean }>({ query: SUPPORT_ENABLED, pause: !supportAny, requestPolicy: "cache-and-network" });
   const supportOn = supportQ.data?.supportProfileEnabled === true;
+  const [loopQ] = useQuery({ query: MASTERY_LOOP_POLICY_QUERY, pause: !can("assignment:view_all") || !can("mastery:view"), requestPolicy: "cache-and-network" });
+  const loopOn = loopQ.data?.masteryPolicy?.resolved?.academicLoop2027On === true;
   const present = React.useMemo(() => new Set(props.state.routeNames), [props.state.routeNames]);
   /** Route-gate + the optional per-leaf effective-permission gate (see NavLeaf). */
   const visibleLeaf = React.useCallback(
@@ -640,11 +649,12 @@ export default function DrawerContent(props: DrawerContentComponentProps): React
       !leaf.hidden &&
       (!leaf.needsLessonProgress || lessonProgressOn) &&
       (!leaf.needsSupportSwitch || supportOn) &&
+      (!leaf.needsLoop2027 || loopOn) &&
       present.has(leaf.route) &&
       (!leaf.perms || leaf.perms.some(can) || (!!leaf.orViewAs && !!viewAs)) &&
       (leaf.allOf ?? []).every(can) &&
       !(leaf.noneOf ?? []).some(can),
-    [present, can, lessonProgressOn, supportOn, viewAs],
+    [present, can, lessonProgressOn, supportOn, loopOn, viewAs],
   );
   const focusedTab = props.state.routes[props.state.index];
   const activeRoute = focusedTab?.name as RouteName | undefined;
@@ -948,6 +958,10 @@ export default function DrawerContent(props: DrawerContentComponentProps): React
     void recordNavUse({ key: leafKey(leaf) });
     if (leaf.screen) navigate(leaf.route, { screen: leaf.screen, initial: false });
     else navigate(leaf.route);
+    // `home`: the entry means that list, not whatever form the tab was left on. Asked on the next tick, once the
+    // tab's stack is mounted (a saved state would otherwise win — D-#871).
+    const home = leaf.home;
+    if (home) setTimeout(() => navigate(leaf.route, { screen: home }), 0);
   };
 
   /** The leaf of the screen on show: same route, and the same deep-linked screen (or, for a

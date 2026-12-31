@@ -48,6 +48,7 @@ import { useToast } from "../../state/ToastContext";
 import { useSectionContext } from "../../state/SectionContext";
 import { space, useColors } from "../../theme";
 import { dateKey } from "../../lib/dates";
+import { editItemParam, mayEditDayHomework } from "../../lib/homeworkDayItem";
 
 type Props = NativeStackScreenProps<HomeworkStackParamList, "HomeworkHome">;
 
@@ -218,14 +219,15 @@ export default function HomeworkHomeScreen({ navigation }: Props): React.ReactEl
                 // WHOSE work it is. Another subject teacher looking at the same class-day
                 // must not be able to rewrite or delete homework they did not set
                 // (owner report 2026-08-04); Office/Principal keep the override. The
-                // reconciled-day rule still applies on top.
+                // reconciled-day rule still applies on top (`mayEditDayHomework`).
                 // PM: own item under `homework:declare`; others' under `homework:edit_all`
                 // (the supervisor keeps today's override). F-9: the server checks no owner.
-                const mine =
-                  can("homework:declare") &&
-                  (can("homework:edit_all") || !!user?.homeworkSupervisor || (!!user && it.declaredBy === user.id));
-                const dayOpen = it.status === "declared" ? tally?.state !== "reconciled" : true;
-                const editable = mine && dayOpen;
+                const editable = mayEditDayHomework(it, tally?.state, {
+                  userId: user?.id,
+                  declare: can("homework:declare"),
+                  editAll: can("homework:edit_all"),
+                  supervisor: !!user?.homeworkSupervisor,
+                });
                 const canDelete = it.status === "declared" && (editable || canVoid);
                 return (
                   <Card key={it.itemId}>
@@ -253,25 +255,7 @@ export default function HomeworkHomeScreen({ navigation }: Props): React.ReactEl
                             title={STR.hwEditAction}
                             variant="secondary"
                             onPress={() =>
-                              navigation.navigate("DeclareHomework", {
-                                date,
-                                editItem: {
-                                  itemId: it.itemId,
-                                  hwId: it.hwId,
-                                  subject: it.subject,
-                                  status: it.status,
-                                  description: it.description,
-                                  topTags: it.topTags ?? [],
-                                  timeDecl: it.timeDecl,
-                                  qCount: it.qCount,
-                                  poolRef: it.poolRef ?? null,
-                                  revItem: it.revItem,
-                                  attachmentIds: it.attachmentIds ?? [],
-                                  paperId: it.paperId ?? null,
-                                  paperCode: it.paperCode ?? null,
-                                  freeLines: it.freeLines ?? [],
-                                },
-                              })
+                              navigation.navigate("DeclareHomework", { date, editItem: editItemParam(it) })
                             }
                           />
                         </View>

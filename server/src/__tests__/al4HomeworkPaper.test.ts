@@ -60,7 +60,7 @@ import { callerHasPermission } from "@scd/shared";
 import { checkRecord } from "../modules/trackers/services/HomeworkResubmissionService";
 import { tallyDay } from "../modules/trackers/services/HomeworkReconciliationService";
 import { freeLineGrid, saveFreeLineTicks } from "../modules/trackers/services/HomeworkFreeLineService";
-import { createPrintRequest, cancelPrintRequest } from "../modules/printing/services/PrintRequestService";
+import { createPrintRequest, cancelPrintRequest, markPrinted, reprintPrintRequest } from "../modules/printing/services/PrintRequestService";
 import { backfillPaperExtraFalse, PAPER_LINK_INDEX_NAME } from "../modules/mastery/services/PaperLinkIndex";
 import { renderHomeworkPaperPdf } from "../modules/mastery/services/MasteryHomeworkPdf";
 import {
@@ -668,6 +668,19 @@ describe("review fixes", () => {
     expect(out.pdf.subarray(0, 4).toString()).toBe("%PDF");
     await cancelPrintRequest(String(pr._id), TEACHER_ID, { isOffice: false });
     await expect(renderHomeworkPaperPdf(String(paper._id), office as never)).rejects.toThrow(MasteryWorkError); // cancelled → withdrawn
+  });
+
+  it("3b: a printed sheet can be reprinted from the history; the copy keeps the paper, so the Office can open it", async () => {
+    await setLoop(true);
+    const it = await declare({ dateGiven: "2027-04-13", selectedQids: [MQ(2)], qCount: 1 });
+    const paper = (await paperOf(it.itemId))!;
+    const pr = await createPrintRequest({ title: "x", purpose: "HOMEWORK", sourceType: "MASTERY_PAPER", masteryPaperId: String(paper._id), colour: "BW", sides: "SINGLE", copies: 1, copiesMode: "CLASS_PRESENT", neededByKey: "2027-04-14", requestedBy: TEACHER_ID });
+    const officeId = new Types.ObjectId().toString();
+    await markPrinted(String(pr._id), officeId, 6);
+    const again = await reprintPrintRequest({ sourceRequestId: String(pr._id), neededByKey: "2027-04-15", copiesMode: "FIXED", copies: 2, actorId: officeId, isOffice: true });
+    expect(String(again.masteryPaperId)).toBe(String(paper._id));
+    const out = await renderHomeworkPaperPdf(String(again.masteryPaperId), { userId: officeId, role: "OFFICE" } as never);
+    expect(out.pdf.subarray(0, 4).toString()).toBe("%PDF");
   });
 
   it("4: trim and a direct time / count edit of a paper-linked declared item are refused (switch ON)", async () => {

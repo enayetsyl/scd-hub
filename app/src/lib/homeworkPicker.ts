@@ -34,6 +34,12 @@ export interface PickerState {
   freeLines: PickerFreeLine[];
   /** Next id for the teacher's own items. */
   seq: number;
+  /**
+   * The homework's own text + minutes, waiting for the first thing put on the sheet (`ownTextLine`). The server counts
+   * only questions and free lines, so without it a 40-minute text homework would become the minutes of one question.
+   * Added once, then dropped: a teacher who removes the line keeps it removed.
+   */
+  carry?: PickerFreeLine | null;
 }
 
 /** A bank question the teacher may swap in or add (from the gold bank, on one objective). */
@@ -53,9 +59,18 @@ export type PickerAction =
   | { type: "addBank"; candidate: PickerCandidate; loCode: string }
   | { type: "addOwn"; textBn: string; marks: number }
   | { type: "addFreeLine"; line: PickerFreeLine }
-  | { type: "removeFreeLine"; index: number };
+  | { type: "removeFreeLine"; index: number }
+  /** A draft fetched onto a sheet that may already hold the teacher's additions. */
+  | { type: "merge"; items: PickerItem[]; freeLines: PickerFreeLine[] };
 
-export const emptyPicker = (): PickerState => ({ items: [], freeLines: [], seq: 1 });
+export const emptyPicker = (carry: PickerFreeLine | null = null): PickerState => ({ items: [], freeLines: [], seq: 1, carry });
+
+/** The text homework as one free line. The server caps a free line's minutes at 240 (its text has no cap). */
+export function ownTextLine(description: string | null | undefined, timeDecl: number): PickerFreeLine | null {
+  const textBn = (description ?? "").trim();
+  if (!textBn) return null;
+  return { kind: "TEXTBOOK", textBn, estMinutes: Math.min(240, Math.max(0, Math.round(timeDecl) || 0)) };
+}
 
 const bankItem = (c: PickerCandidate, loCode: string): PickerItem => ({
   key: c.qid,
@@ -68,9 +83,28 @@ const bankItem = (c: PickerCandidate, loCode: string): PickerItem => ({
 });
 
 export function pickerReducer(state: PickerState, a: PickerAction): PickerState {
+  const next = reduce(state, a);
+  if (!next.carry || next === state || (next.items.length === 0 && next.freeLines.length === 0)) return next;
+  return { ...next, freeLines: [next.carry, ...next.freeLines], carry: null };
+}
+
+function reduce(state: PickerState, a: PickerAction): PickerState {
   switch (a.type) {
     case "load":
-      return { items: a.items, freeLines: a.freeLines, seq: a.items.filter((i) => i.origin === "TEACHER").length + 1 };
+      return { items: a.items, freeLines: a.freeLines, seq: a.items.filter((i) => i.origin === "TEACHER").length + 1, carry: state.carry };
+    case "merge": {
+      let seq = state.seq;
+      const items = state.items.slice();
+      for (const i of a.items) {
+        if (i.origin === "TEACHER") {
+          if (!items.some((x) => x.origin === "TEACHER" && x.textBn === i.textBn)) items.push({ ...i, key: `own:${seq++}` });
+        } else if (!items.some((x) => x.key === i.key)) items.push(i);
+      }
+      const freeLines = state.freeLines.slice();
+      for (const l of a.freeLines) if (!freeLines.some((x) => x.kind === l.kind && x.textBn === l.textBn)) freeLines.push(l);
+      if (items.length === state.items.length && freeLines.length === state.freeLines.length) return state;
+      return { ...state, items, freeLines, seq };
+    }
     case "swap": {
       const at = state.items.findIndex((i) => i.key === a.key);
       if (at < 0 || state.items.some((i) => i.key === a.candidate.qid)) return state;
