@@ -13,6 +13,10 @@ export interface DayHomeworkLike {
 export const dayHomeworkFor = <T extends DayHomeworkLike>(items: readonly T[] | null | undefined, subject: string | null): T | null =>
   (subject ? items?.find((i) => i.subject === subject) : null) ?? null;
 
+/** The notice for a day that already has homework; "add questions to it" only when it can be opened. */
+export const dayNoticeKey = (it: DayHomeworkLike, canOpen: boolean): "hwDayIssued" | "hwDayExists" | "hwDayExistsLocked" =>
+  it.status !== "declared" ? "hwDayIssued" : canOpen ? "hwDayExists" : "hwDayExistsLocked";
+
 /** The `editItem` route param DeclareHomework's edit mode prefills from (D-#336). */
 export function editItemParam(it: {
   itemId: string;

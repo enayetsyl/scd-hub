@@ -44,6 +44,7 @@ const kindLabel = (k: string): string =>
 export function HomeworkQuestionPicker({
   state,
   dispatch,
+  onPendingText,
   minutesPerMark,
   sectionId,
   subject,
@@ -59,6 +60,8 @@ export function HomeworkQuestionPicker({
 }: {
   state: PickerState;
   dispatch: (a: PickerAction) => void;
+  /** Says whether something is typed here but not added yet (the screen's leave warning). */
+  onPendingText: (has: boolean) => void;
   /** The school policy's minutes per mark (R26). */
   minutesPerMark: number;
   sectionId: string;
@@ -192,6 +195,11 @@ export function HomeworkQuestionPicker({
   const [lineText, setLineText] = useState("");
   const [lineMin, setLineMin] = useState("10");
   const [lineErr, setLineErr] = useState(false);
+  const typed = Boolean(ownText.trim() || ownMarks.trim() || lineText.trim());
+  useEffect(() => {
+    onPendingText(typed);
+    return () => onPendingText(false);
+  }, [typed, onPendingText]);
 
   function onSwap(item: PickerItem): void {
     const c = nextCandidate(pool, state.items, item);

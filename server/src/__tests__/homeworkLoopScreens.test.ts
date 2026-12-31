@@ -21,6 +21,7 @@ type Action =
   | { type: "addOwn"; textBn: string; marks: number }
   | { type: "addFreeLine"; line: FreeLine }
   | { type: "removeFreeLine"; index: number }
+  | { type: "ownText"; line: FreeLine | null }
   | { type: "merge"; items: PickerItem[]; freeLines: FreeLine[] };
 
 const picker = require("../../../app/src/lib/homeworkPicker") as {
@@ -39,6 +40,7 @@ interface DayItem { itemId: string; subject: string; status: string; declaredBy?
 const dayHw = require("../../../app/src/lib/homeworkDayItem") as {
   dayHomeworkFor: (items: DayItem[] | undefined | null, subject: string | null) => DayItem | null;
   editItemParam: (it: Record<string, unknown>) => Record<string, unknown>;
+  dayNoticeKey: (it: DayItem, canOpen: boolean) => string;
   mayEditDayHomework: (it: DayItem, dayState: string | undefined, who: { userId?: string; declare: boolean; editAll: boolean; supervisor: boolean }) => boolean;
 };
 
@@ -433,5 +435,91 @@ describe("a printed homework sheet opens from the print screens", () => {
   it("the queries ask for the paper id and the open path uses it", () => {
     expect(read("graphql/printing.ts")).toMatch(/const PRINT_REQUEST_FIELDS = `[^`]*\bmasteryPaperId\b/);
     expect(read("lib/printSource.ts")).toMatch(/r\.sourceType === "MASTERY_PAPER" && r\.masteryPaperId[\s\S]{0,120}\/pdf\/mastery-homework\/\$\{r\.masteryPaperId\}/);
+  });
+});
+
+describe("the line made from the homework's own text follows the form (review of #1845)", () => {
+  const line = (text: string, min: number): FreeLine => picker.ownTextLine(text, min)!;
+  const run = (s: PickerState, ...actions: Action[]): PickerState => actions.reduce(picker.pickerReducer, s);
+  const open = (): PickerState => run(picker.emptyPicker(line("পৃষ্ঠা ১২", 40)), { type: "load", items: [], freeLines: [] });
+  const addQ: Action = { type: "addBank", candidate: bank("C"), loCode: "LO1" };
+
+  it("an edit before the first question: the sheet gets the current text and minutes", () => {
+    const s = run(open(), { type: "ownText", line: line("পৃষ্ঠা ১৪", 20) }, addQ);
+    expect(picker.saveArgs(s).freeLines).toEqual([line("পৃষ্ঠা ১৪", 20)]);
+  });
+
+  it("an edit after it: the line on the sheet follows, in place, beside the teacher's own lines", () => {
+    const other = { kind: "READING", textBn: "পাঠ পড়বে", estMinutes: 5 };
+    const s = run(open(), addQ, { type: "addFreeLine", line: other }, { type: "ownText", line: line("পৃষ্ঠা ১৪", 20) });
+    expect(s.freeLines).toEqual([line("পৃষ্ঠা ১৪", 20), other]);
+    expect(run(s, { type: "ownText", line: line("পৃষ্ঠা ১৫", 20) }).freeLines).toEqual([line("পৃষ্ঠা ১৫", 20), other]);
+  });
+
+  it("a line the teacher removed stays removed; a blank text changes nothing", () => {
+    const s = run(open(), addQ, { type: "removeFreeLine", index: 0 });
+    expect(run(s, { type: "ownText", line: line("পৃষ্ঠা ১৪", 20) })).toBe(s);
+    const kept = run(open(), addQ);
+    expect(run(kept, { type: "ownText", line: null })).toBe(kept);
+  });
+
+  it("the screen sends every change of the fields to the picker", () => {
+    const src = readFileSync(path.resolve(__dirname, "../../../app/src/screens/homework/DeclareHomeworkScreen.tsx"), "utf8");
+    expect(src).toContain('dispatchPicker({ type: "ownText", line: ownLine });\n  }, [ownLine?.textBn, ownLine?.estMinutes]);');
+  });
+});
+
+describe("the day-exists notice says only what can be done (review of #1845)", () => {
+  const it1: DayItem = { itemId: "1", subject: "MATH", status: "declared", declaredBy: "other" };
+
+  it("asks to add questions only when the homework can be opened", () => {
+    expect(dayHw.dayNoticeKey(it1, true)).toBe("hwDayExists");
+    expect(dayHw.dayNoticeKey(it1, false)).toBe("hwDayExistsLocked");
+    expect(dayHw.dayNoticeKey({ ...it1, status: "issued" }, false)).toBe("hwDayIssued");
+  });
+});
+
+interface FormInput { description: string; timeDecl: string; qCount: string; poolRef: string; revItem: boolean; fileIds: string[]; topics: string[]; sheetTouched: boolean; pendingText: boolean }
+describe("a half-filled form is not dropped by the menu without asking (review of #1845)", () => {
+  // Required inside the tests so that a missing module fails them, not the whole file.
+  const load = () =>
+    require("../../../app/src/lib/unsavedForm") as {
+      registerUnsavedForm: (isDirty: () => boolean) => () => void;
+      leaveUnlessKept: (ask: () => Promise<boolean>, leave: () => void) => Promise<void>;
+      homeworkFormDirty: (start: FormInput, now: FormInput) => boolean;
+    };
+  const start: FormInput = { description: "", timeDecl: "20", qCount: "", poolRef: "", revItem: false, fileIds: [], topics: [], sheetTouched: false, pendingText: false };
+
+  it("asks while a form has unsaved input; keeping it does not leave, confirming does", async () => {
+    const form = load();
+    let dirty = true;
+    const off = form.registerUnsavedForm(() => dirty);
+    const leave = jest.fn();
+    const no = jest.fn(async () => false);
+    await form.leaveUnlessKept(no, leave);
+    expect(no).toHaveBeenCalledTimes(1);
+    expect(leave).not.toHaveBeenCalled();
+    await form.leaveUnlessKept(async () => true, leave);
+    expect(leave).toHaveBeenCalledTimes(1);
+    dirty = false;
+    await form.leaveUnlessKept(no, leave);
+    dirty = true;
+    off(); // the form closed
+    await form.leaveUnlessKept(no, leave);
+    expect(no).toHaveBeenCalledTimes(1);
+    expect(leave).toHaveBeenCalledTimes(3);
+  });
+
+  it("any typed or picked field counts; an untouched form does not", () => {
+    const { homeworkFormDirty } = load();
+    expect(homeworkFormDirty(start, { ...start })).toBe(false);
+    const changes: Partial<FormInput>[] = [{ description: "অ" }, { timeDecl: "25" }, { qCount: "3" }, { poolRef: "x" }, { revItem: true }, { fileIds: ["f"] }, { topics: ["T"] }, { sheetTouched: true }, { pendingText: true }];
+    for (const c of changes) expect(homeworkFormDirty(start, { ...start, ...c })).toBe(true);
+  });
+
+  it("the form registers itself and the menu goes back to the list through the check", () => {
+    const read = (rel: string) => readFileSync(path.resolve(__dirname, "../../../app/src", rel), "utf8");
+    expect(read("screens/homework/DeclareHomeworkScreen.tsx")).toContain("registerUnsavedForm(() => formDirty.current)");
+    expect(read("navigation/DrawerContent.tsx")).toContain("leaveUnlessKept(ask, () => navigate(leaf.route, { screen: home }))");
   });
 });

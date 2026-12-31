@@ -40,6 +40,8 @@ export interface PickerState {
    * Added once, then dropped: a teacher who removes the line keeps it removed.
    */
   carry?: PickerFreeLine | null;
+  /** The `carry` line as it was put on the sheet; `ownText` keeps that one line in step with the form's fields. */
+  placed?: PickerFreeLine | null;
 }
 
 /** A bank question the teacher may swap in or add (from the gold bank, on one objective). */
@@ -60,6 +62,8 @@ export type PickerAction =
   | { type: "addOwn"; textBn: string; marks: number }
   | { type: "addFreeLine"; line: PickerFreeLine }
   | { type: "removeFreeLine"; index: number }
+  /** The form's text / minutes changed: the line made from them follows, unless the teacher removed it. */
+  | { type: "ownText"; line: PickerFreeLine | null }
   /** A draft fetched onto a sheet that may already hold the teacher's additions. */
   | { type: "merge"; items: PickerItem[]; freeLines: PickerFreeLine[] };
 
@@ -85,13 +89,13 @@ const bankItem = (c: PickerCandidate, loCode: string): PickerItem => ({
 export function pickerReducer(state: PickerState, a: PickerAction): PickerState {
   const next = reduce(state, a);
   if (!next.carry || next === state || (next.items.length === 0 && next.freeLines.length === 0)) return next;
-  return { ...next, freeLines: [next.carry, ...next.freeLines], carry: null };
+  return { ...next, freeLines: [next.carry, ...next.freeLines], carry: null, placed: next.carry };
 }
 
 function reduce(state: PickerState, a: PickerAction): PickerState {
   switch (a.type) {
     case "load":
-      return { items: a.items, freeLines: a.freeLines, seq: a.items.filter((i) => i.origin === "TEACHER").length + 1, carry: state.carry };
+      return { ...state, items: a.items, freeLines: a.freeLines, seq: a.items.filter((i) => i.origin === "TEACHER").length + 1 };
     case "merge": {
       let seq = state.seq;
       const items = state.items.slice();
@@ -131,6 +135,16 @@ function reduce(state: PickerState, a: PickerAction): PickerState {
     }
     case "removeFreeLine":
       return { ...state, freeLines: state.freeLines.filter((_, i) => i !== a.index) };
+    case "ownText": {
+      const same = (x: PickerFreeLine | null | undefined): boolean => x?.textBn === a.line?.textBn && x?.estMinutes === a.line?.estMinutes;
+      if (!state.placed) return same(state.carry) ? state : { ...state, carry: a.line };
+      // A blank text keeps the last line (the form cannot be saved without a text).
+      const at = state.freeLines.indexOf(state.placed);
+      if (at < 0 || !a.line || same(state.placed)) return state;
+      const freeLines = state.freeLines.slice();
+      freeLines[at] = a.line;
+      return { ...state, freeLines, placed: a.line };
+    }
   }
 }
 
