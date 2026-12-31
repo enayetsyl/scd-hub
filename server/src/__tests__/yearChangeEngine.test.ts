@@ -67,6 +67,16 @@ afterAll(async () => {
   await mongo.stop();
 });
 
+// The engine reads today from new Date(); these tests sit before the old year's last day. Only Date is faked
+// (and it keeps running), so the in-memory Mongo driver's timers are untouched.
+const FAKE_ALL_BUT_DATE = ["hrtime", "nextTick", "performance", "queueMicrotask", "requestAnimationFrame", "cancelAnimationFrame", "requestIdleCallback", "cancelIdleCallback", "setImmediate", "clearImmediate", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] as const;
+beforeEach(() => {
+  jest.useFakeTimers({ now: new Date("2026-12-01T10:00:00+06:00"), advanceTimers: true, doNotFake: [...FAKE_ALL_BUT_DATE] });
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
+
 let w: EngineWorld;
 beforeEach(async () => {
   await clearYearChangeFixtures();
@@ -557,7 +567,7 @@ describe("YC-4 review: guards", () => {
     await prepare();
     expect((await planCutover(RUN, undefined, { today: "2026-12-30" })).refusals.join(" ")).toContain("2026-12-31");
     await expect(applyCutover(RUN, w.principal, { today: "2026-12-30" })).rejects.toBeInstanceOf(YearChangeRefusal);
-    await expect(applyCutover(RUN, w.principal)).rejects.toBeInstanceOf(YearChangeRefusal); // the real clock is far earlier
+    await expect(applyCutover(RUN, w.principal)).rejects.toBeInstanceOf(YearChangeRefusal); // the test clock (1 Dec 2026) is far earlier
     expect((await AcademicYear.findById(w.years.y2026))!.current).toBe(true);
     expect((await planCutover(RUN, undefined, { today: "2026-12-31" })).refusals).toEqual([]);
     const r = await applyCutover(RUN, w.principal, { today: "2026-12-31" });
