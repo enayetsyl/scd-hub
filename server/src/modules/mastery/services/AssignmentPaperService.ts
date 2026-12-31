@@ -29,7 +29,8 @@ import { dateOnlyISO } from "../../trackers/assignmentCalendar";
 import { writeAudit } from "../../platform/services/AuditService";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { recordUsesSafe, usesOfPaper } from "../../assessment/services/QuestionUseService";
-import { groupStimulusParts, printPlan } from "../parts";
+import { schoolWeekKey } from "../diagnosis";
+import { printPlan } from "../parts";
 import { isMasteryEnabled } from "./MasteryCatalogueService";
 import { MasteryWorkError, nextPaperId, sectionContext } from "./MasteryWorkService";
 import { PAPER_LOCKED_MESSAGE, bankItemsOf, lockPaper, removePaperById, removePaperOfAsItem } from "./HomeworkPaperService";
@@ -73,13 +74,22 @@ const dayNum = (key: string): number => Date.parse(`${key}T00:00:00.000Z`) / DAY
 /**
  * The paper ↔ item ↔ peers match is by the TRACKER week, never by the due date's ISO week: a holiday / Eid roll can land a
  * Sunday due date on a Monday and two tracker weeks' dues in one ISO week. Two due days belong to the same tracker week
- * when they are within 3 days (a roll moves a due day by a few days; the next week's is a week away), and an explicit
- * `asItemId` link always wins.
+ * when they fall in the same school week (Sun–Sat; see `assignmentWeekKey`), and an explicit `asItemId` link always wins.
  */
-export const sameTrackerWeek = (a: string, b: string): boolean => Math.abs(dayNum(a) - dayNum(b)) <= 3;
-const dueRange = (key: string) => ({ $gte: new Date((dayNum(key) - 3) * DAY_MS), $lte: new Date((dayNum(key) + 3) * DAY_MS) });
+const schoolWeekOf = (key: string): string => schoolWeekKey(new Date(`${key}T00:00:00.000Z`));
+export const sameTrackerWeek = (a: string, b: string): boolean => schoolWeekOf(a) === schoolWeekOf(b);
+/** Sunday 00:00Z to the end of Saturday — for date-only UTC keys (`MasteryAssignment.dueDate`). */
+const dueRange = (key: string) => {
+  const sunday = dayNum(schoolWeekOf(key)) * DAY_MS;
+  return { $gte: new Date(sunday), $lte: new Date(sunday + 7 * DAY_MS - 1) };
+};
+/** Tracker items store a LOCAL-midnight due day: fetch a day wider on each side, then keep by `sameTrackerWeek`. */
+const itemDueRange = (key: string) => {
+  const { $gte, $lte } = dueRange(key);
+  return { $gte: new Date($gte.getTime() - DAY_MS), $lte: new Date($lte.getTime() + DAY_MS) };
+};
 
-/** The tailored assignment (any status) of this item's tracker week: linked to it, or unlinked with a due day within the week. */
+/** The tailored assignment (any status) of this item's tracker week: linked to it, or unlinked with a due day in that week. */
 async function tailoredFor(item: Pick<IAssignmentItem, "_id" | "sectionId" | "subject" | "dueDate">) {
   return MasteryAssignment.findOne({
     sectionId: item.sectionId,
@@ -105,7 +115,7 @@ export async function weekPeers(sectionId: Types.ObjectId | string, dueKey: stri
       minutesByDay: t.minutesByDay ? { FRI: t.minutesByDay.FRI ?? 0, SAT: t.minutesByDay.SAT ?? 0 } : null,
     }));
   const covered = new Set([...tailored.map((t) => t.subject as string), ...(exceptSubject ? [exceptSubject] : [])]);
-  // Tracker items of that tracker week (due days within the week window; see `sameTrackerWeek`).
+  // Tracker items of that tracker week (see `sameTrackerWeek`).
   const items = await AssignmentItem.find({ sectionId: oid(sectionId) })
     .sort({ dueDate: -1 })
     .limit(80)
@@ -141,9 +151,10 @@ export interface FinalisePlan {
 async function findItemForWeek(a: IMasteryAssignment): Promise<Types.ObjectId | null> {
   if (a.asItemId) return a.asItemId;
   const key = a.dueDate.toISOString().slice(0, 10);
-  const near = await AssignmentItem.find({ sectionId: a.sectionId, subject: a.subject, dueDate: dueRange(key) })
+  const near = (await AssignmentItem.find({ sectionId: a.sectionId, subject: a.subject, dueDate: itemDueRange(key) })
     .select("dueDate")
-    .lean(); // bounded: a subject's items within one week window
+    .lean()) // bounded: a subject's items within one week window
+    .filter((i) => sameTrackerWeek(dueDayKey(i.dueDate), key));
   const taken = new Set((await MasteryAssignment.find({ asItemId: { $in: near.map((i) => i._id) } }).select("asItemId").lean()).map((x) => String(x.asItemId)));
   const free = near.filter((i) => !taken.has(String(i._id))).sort((x, y) => Math.abs(dayNum(dueDayKey(x.dueDate)) - dayNum(key)) - Math.abs(dayNum(dueDayKey(y.dueDate)) - dayNum(key)));
   return free[0] ? (free[0]._id as Types.ObjectId) : null;
@@ -268,16 +279,22 @@ export async function syncAsPaperForItem(item: IAssignmentItem, actorId: string)
   const ctx = await sectionContext(String(item.sectionId));
   const enabled = await isMasteryEnabled(ctx.academicYearId, ctx.classToken, item.subject as MasterySubject);
   const { built } = await bankItemsOf(item, qids, enabled, ctx);
-  const grouped = groupStimulusParts(built);
-  const labels = printPlan(grouped).map((l) => l.partLabel);
-  const items: IMasteryPaperItem[] = grouped.map((x, i) => ({ ...x, itemNo: i + 1, ...(labels[i] ? { partLabel: labels[i]! } : {}) }));
+  // A set-made paper follows the printed set PDF: basket order, 1..n, no passage grouping and no ক/খ (the app grid
+  // derives ক/খ from `stimulusRef`, so that goes too). A tailored paper never reaches this point (returned above).
+  const items: IMasteryPaperItem[] = built.map((x, i) => ({ ...x, itemNo: i + 1, partLabel: undefined, stimulusRef: undefined }));
 
   if (existing) {
-    const same =
-      existing.items.length === items.length && existing.items.every((x, i) => x.qid === items[i]!.qid && x.marks === items[i]!.marks);
-    if (!same || Boolean(existing.marksOnly) !== !enabled) {
-      if (existing.lockedAt || existing.entryState === "CONFIRMED") throw new MasteryWorkError(PAPER_LOCKED_MESSAGE);
-      if (await MasteryResult.exists({ paperId: existing._id })) throw new MasteryWorkError("নম্বর তোলা শুরু হয়েছে — প্রশ্ন বদলানো যায় না।");
+    const marksOnlyChanged = Boolean(existing.marksOnly) !== !enabled;
+    const sameOrder =
+      existing.items.length === items.length &&
+      existing.items.every((x, i) => x.qid === items[i]!.qid && x.marks === items[i]!.marks && !x.partLabel && !x.stimulusRef);
+    const signature = (xs: { qid?: string; marks: number }[]) => xs.map((x) => `${x.qid}:${x.marks}`).sort().join(",");
+    const sameSet = signature(existing.items) === signature(items);
+    const closed = Boolean(existing.lockedAt) || existing.entryState === "CONFIRMED";
+    const worked = closed || Boolean(await MasteryResult.exists({ paperId: existing._id }));
+    // A worked paper is never rewritten: the same questions in any order leave it as it is, others are refused.
+    if (worked && !sameSet) throw new MasteryWorkError(closed ? PAPER_LOCKED_MESSAGE : "নম্বর তোলা শুরু হয়েছে — প্রশ্ন বদলানো যায় না।");
+    if (!worked && (!sameOrder || marksOnlyChanged)) {
       existing.items = items as never;
       existing.marksOnly = !enabled;
       await existing.save();

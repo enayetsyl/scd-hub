@@ -362,7 +362,7 @@ builder.queryFields((t) => ({
 
   masteryAssignment: t.field({
     type: AssignmentForRef,
-    description: "The section × subject's weekly assignment for the due date's ISO week (or none) and the layout a new one starts from.",
+    description: "The section × subject's weekly assignment for the due date's school week, Sun–Sat (or none) and the layout a new one starts from.",
     authScopes: { hasPermission: "mastery:view" },
     args: {
       sectionId: t.arg.string({ required: true }),
@@ -565,7 +565,7 @@ AssignmentCommentRef.implement({
 builder.queryFields((t) => ({
   assignmentOfficeWeeksPage: t.field({
     type: OfficeWeekPageRef,
-    description: "AL-8 (C6): every শাখা's drafts and finalised weeks for the due date's ISO week, paged. Office / Principal.",
+    description: "AL-8 (C6): every শাখা's drafts and finalised weeks for the due date's school week (Sun–Sat), paged. Office / Principal.",
     authScopes: { hasPermission: "assignment:view_all" },
     args: { dueDate: t.arg.string({ required: true }), page: t.arg.int({ required: false }), pageSize: t.arg.int({ required: false }) },
     resolve: async (_r, args) => assignmentOfficeWeeksPage(args.dueDate, { page: args.page, pageSize: args.pageSize }),

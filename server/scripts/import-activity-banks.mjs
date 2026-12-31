@@ -3,9 +3,11 @@
  * Import the school's 25 activity banks (AS-1, D-#988/#989) through the API, as Office.
  * Idempotent: a bank whose code already exists is skipped (or, with --attach, given any
  * PDF it is missing). Banks land as DRAFT; --publish publishes the ones that have pages.
+ * --edition: a bank that already exists gets its corrected csv + sheet PDF + answer PDF (sheets keep
+ * their history). With --dry-run it logs in and the server only checks and counts; nothing is written.
  *
  *   SCD_IMPORT_EMAIL=… SCD_IMPORT_PASSWORD=… node server/scripts/import-activity-banks.mjs --api https://… \
- *        [--dir "C:/Users/HP/Downloads/Activity sheets"] [--only SD,CO] [--dry-run] [--publish] [--attach]
+ *        [--dir "C:/Users/HP/Downloads/Activity sheets"] [--only SD,CO] [--dry-run] [--publish] [--attach] [--edition]
  *
  * The Bangla names are first drafts — Office edits them in the bank manager.
  */
@@ -23,6 +25,7 @@ const API = (opt("api", process.env.SCD_API ?? "http://localhost:4000")).replace
 const DIR = opt("dir", "C:/Users/HP/Downloads/Activity sheets");
 const ONLY = opt("only") ? opt("only").split(",").map((s) => s.trim().toUpperCase()) : null;
 const DRY = flag("dry-run");
+const EDITION = flag("edition");
 
 const IDX = {
   main: "SCD_Activity_Bank_Index.csv",
@@ -113,14 +116,22 @@ async function main() {
   for (const p of plan) {
     console.log(`${p.code.padEnd(3)} #${String(p.no).padStart(2)} ${p.skill.padEnd(9)} csv:${p.csv ? "✓" : "✗"} sheets:${p.sheets ? "✓" : "—"} answers:${p.answers ? "✓" : "—"}  ${p.nameBn}`);
   }
-  if (DRY) return;
+  if (DRY && !EDITION) return;
   const token = await login();
   const existing = (await gql(token, "{ activityBanks { id code status hasSheetPdf hasAnswerPdf withoutPages } }")).activityBanks;
   const byCode = new Map(existing.map((b) => [b.code, b]));
-  let added = 0, skipped = 0, attached = 0, problems = 0;
+  let added = 0, skipped = 0, attached = 0, edited = 0, problems = 0;
   for (const p of plan) {
     try {
       const have = byCode.get(p.code);
+      if (have && EDITION) {
+        // Without the csv the server would treat this as a plain PDF attach (and write).
+        if (!p.csv || !p.sheets) throw new Error("edition needs the index CSV and the sheet PDF");
+        const r = await upload(token, "activity-bank", { bankId: have.id, dryRun: DRY ? "1" : null }, { csv: p.csv, sheets: p.sheets, answers: p.answers });
+        console.log(`  ${p.code}: ${DRY ? "would update" : "updated"} ${r.updated}, add ${r.added}, answers ${r.answersFound}${r.warnings?.length ? " — " + r.warnings.join("; ") : ""}`);
+        edited++;
+        continue;
+      }
       if (have) {
         if (flag("attach") && ((!have.hasSheetPdf && p.sheets) || (!have.hasAnswerPdf && p.answers))) {
           await upload(token, "activity-bank", { bankId: have.id }, { sheets: have.hasSheetPdf ? null : p.sheets, answers: have.hasAnswerPdf ? null : p.answers });
@@ -130,6 +141,10 @@ async function main() {
         continue;
       }
       if (!p.csv) throw new Error("index CSV missing");
+      if (DRY) {
+        console.log(`  ${p.code}: new bank, would be imported`);
+        continue;
+      }
       const r = await upload(token, "activity-bank", { code: p.code, bankNo: p.no, nameBn: p.nameBn, skillArea: p.skill }, { csv: p.csv, sheets: p.sheets, answers: p.answers });
       console.log(`  ${p.code}: ${r.sheets} sheets, ${r.answersFound} answers${r.warnings?.length ? " — " + r.warnings.join("; ") : ""}`);
       byCode.set(p.code, { id: r.bankId, code: p.code, status: "DRAFT", hasSheetPdf: !!p.sheets });
@@ -139,14 +154,14 @@ async function main() {
       problems++;
     }
   }
-  if (flag("publish")) {
+  if (flag("publish") && !DRY) {
     const now = (await gql(token, "{ activityBanks { id code status hasSheetPdf } }")).activityBanks;
     for (const b of now.filter((x) => x.status === "DRAFT" && x.hasSheetPdf && (!ONLY || ONLY.includes(x.code)))) {
       await gql(token, "mutation($id:String!){ updateActivityBank(bankId:$id,status:\"PUBLISHED\"){ id } }", { id: b.id });
       console.log(`  ${b.code}: published`);
     }
   }
-  console.log(`\nadded ${added}, attached ${attached}, already there ${skipped}, problems ${problems}`);
+  console.log(`\nadded ${added}, attached ${attached}, already there ${skipped}${EDITION ? `, ${DRY ? "editions checked" : "editions replaced"} ${edited}` : ""}, problems ${problems}`);
   if (problems) process.exitCode = 1;
 }
 

@@ -719,6 +719,75 @@ export const BUDGET_SUBSIDY_VIEW_QUERY = gql<
 `;
 
 // ---------------------------------------------------------------------------
+// Fee and deficit projection (Principal only)
+// ---------------------------------------------------------------------------
+
+export interface FinanceProjectionMonthT {
+  monthKey: string;
+  complete: boolean;
+  completedAt: string | null;
+  canComplete: boolean;
+  fees: number;
+  feesFromFund: number;
+  feesReceived: number;
+  otherIncome: number;
+  income: number;
+  expense: number;
+  expenseEntered: number;
+  salaryEntered: number;
+  deficit: number;
+  studentsWithoutPlan: number;
+}
+export interface FinanceProjectionEstimateLineT {
+  head: string;
+  amount: number;
+  source: "BUDGET" | "PAYROLL" | "AVERAGE";
+}
+export interface FinanceFeeProjectionT {
+  academicYearId: string;
+  currentMonth: string;
+  basisMonths: string[];
+  months: FinanceProjectionMonthT[];
+  totals: {
+    income: number;
+    expense: number;
+    deficit: number;
+    completeDeficit: number;
+    openDeficit: number;
+    completeCount: number;
+  };
+  estimate: { monthKey: string; total: number; lines: FinanceProjectionEstimateLineT[] } | null;
+}
+
+export const FINANCE_FEE_PROJECTION_QUERY = gql<
+  { financeFeeProjection: FinanceFeeProjectionT | null },
+  { academicYearId: string }
+>`
+  query FinanceFeeProjection($academicYearId: String!) {
+    financeFeeProjection(academicYearId: $academicYearId) {
+      academicYearId
+      currentMonth
+      basisMonths
+      months {
+        monthKey complete completedAt canComplete fees feesFromFund feesReceived otherIncome
+        income expense expenseEntered salaryEntered deficit studentsWithoutPlan
+      }
+      totals { income expense deficit completeDeficit openDeficit completeCount }
+      estimate { monthKey total lines { head amount source } }
+    }
+  }
+`;
+
+export const SET_FINANCE_MONTH_COMPLETE = gql<
+  { setFinanceMonthComplete: boolean | null },
+  { monthKey: string; complete: boolean }
+>`
+  mutation SetFinanceMonthComplete($monthKey: String!, $complete: Boolean!) {
+    setFinanceMonthComplete(monthKey: $monthKey, complete: $complete)
+  }
+`;
+
+// ---------------------------------------------------------------------------
 // FIN-6A — monthly report + year overview + YTD income statement + trends
 // ---------------------------------------------------------------------------
 

@@ -34,7 +34,7 @@ import { addAssignmentComment, assignmentComments, assignmentForReview, assignme
 import { addCandidates, approveAllSheets, sheetDetail } from "../modules/mastery/services/MasteryAssignmentService";
 import { MasteryAssignmentSheet } from "../modules/mastery/models/MasteryAssignmentSheet";
 import { Student } from "../modules/foundation/models/Student";
-import { isoWeekKey } from "../modules/mastery/evidence";
+import { assignmentWeekKey, isoWeekKey } from "../modules/mastery/evidence";
 import { dayOf } from "../modules/mastery/services/MasteryWorkService";
 
 jest.setTimeout(180_000);
@@ -139,7 +139,7 @@ describe("C6: the Office / Principal view and comment", () => {
     const before = await MasteryAssignment.findById(assignmentId).lean();
     try {
       const moved = new Date("2027-01-25T00:00:00.000Z");
-      await MasteryAssignment.updateOne({ _id: assignmentId }, { $set: { week: isoWeekKey(moved), dueDate: moved } });
+      await MasteryAssignment.updateOne({ _id: assignmentId }, { $set: { week: assignmentWeekKey(moved), dueDate: moved } });
       expect((await assignmentOfficeWeeksPage("2027-01-24", {})).rows.map((r) => r.assignmentId)).toEqual([assignmentId]);
     } finally {
       await MasteryAssignment.updateOne({ _id: assignmentId }, { $set: { week: before!.week, dueDate: before!.dueDate } });
