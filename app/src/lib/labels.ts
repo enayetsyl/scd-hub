@@ -12735,10 +12735,7 @@ const STR_BN = {
   // Giving out books and supplies
   dstNav: "বই-খাতা বিতরণ",
   dstHomeTitle: "বই-খাতা ও উপকরণ বিতরণ",
-  dstGiveTitle: "শিক্ষার্থীকে দেওয়া",
-  dstHandoverTitle: "অফিসের সঙ্গে হিসাব",
   dstMissingTitle: "কে কী পায়নি",
-  dstChildTitle: "শিক্ষার্থীর হিসাব",
   dstSetupTitle: "পরিকল্পনা ও সংখ্যা",
   dstNoPlan: "এ বছরের বিতরণের পরিকল্পনা এখনো তৈরি হয়নি।",
   dstNoSection: "আপনার নামে কোনো শাখা নেই। অফিসে জানান।",
@@ -24073,10 +24070,7 @@ const STR_EN: StrTable = {
   // Giving out books and supplies
   dstNav: "Books & supplies",
   dstHomeTitle: "Giving out books & supplies",
-  dstGiveTitle: "Give to children",
-  dstHandoverTitle: "Account with the office",
   dstMissingTitle: "Who still misses what",
-  dstChildTitle: "Child's record",
   dstSetupTitle: "Plan and numbers",
   dstNoPlan: "There is no plan for this year yet.",
   dstNoSection: "No section is set for you. Tell the office.",
