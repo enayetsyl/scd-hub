@@ -26,11 +26,14 @@ export interface DistributionChildRow {
   studentId: string; schoolId: string; name: string; // nameBn || name
   arabicBook: string | null; cells: DistributionCell[]; // active items only, in item order
 }
+/** A child who has left the school but still has something booked: only to be corrected. */
+export interface DistributionLeftChild { studentId: string; schoolId: string; name: string }
 export interface DistributionSectionView {
   sectionId: string; classLevel: number; sectionNameBn: string;
   teacherId: string | null; // the chosen teacher only, null = class teacher
   teacherName: string | null; // the teacher in effect
-  items: DistributionItem[]; numbers: DistributionNumber[]; children: DistributionChildRow[]; canWrite: boolean;
+  items: DistributionItem[]; numbers: DistributionNumber[]; children: DistributionChildRow[];
+  leftChildren: DistributionLeftChild[]; canWrite: boolean;
 }
 export interface DistributionAccountLine {
   itemKey: string; needed: number; taken: number; waiting: number;
@@ -51,6 +54,7 @@ export interface DistributionChild {
   classLevel: number; sectionNameBn: string; arabicBook: string | null; items: DistributionItem[];
   cells: DistributionCell[]; // active items, plus inactive ones with given > 0
   entries: DistributionEntryRow[]; // newest first, at most 200 by the write rule
+  active: boolean; // false = has left the school
   canWrite: boolean;
 }
 export interface DistributionHandoverLine { itemKey: string; qty: number; confirmedQty: number | null }

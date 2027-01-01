@@ -28,6 +28,12 @@ describe("account with the office", () => {
     expect(account).toMatch(/\{canSendBack \? \(\s*<SendForm kind="BACK"/);
   });
 
+  test("a switched-off item is marked and can only be sent back", () => {
+    expect(account).toContain('return item.active ? item.nameBn : STR.dstItemOff.replace("{item}", item.nameBn);');
+    expect(account).toMatch(/i\.active \|\| \(kind === "BACK" && \(defaultOf\(i\.key\) > 0/);
+    expect(account).toContain("label={itemName(items, item.key)}");
+  });
+
   test("confirm and cancel need the server's flag and the permission", () => {
     expect(account).toMatch(
       /row\.canConfirm && can\(row\.kind === "OUT" \? "distribution:receive" : "distribution:hand_over"\)/,
@@ -43,12 +49,30 @@ describe("account with the office", () => {
   test("one lock for all saves, a kept key for each create, a confirm before a differing count or a cancel", () => {
     expect(account.match(/makeSubmitLock\(\)/g)).toHaveLength(1);
     expect(account).toContain("keeper.keyFor(form)");
-    expect(account).toContain("keeper.saved()");
+    expect(account.match(/keeper\.saved\(\)/g)).toHaveLength(1);
     expect(account).toContain("STR.dstRecvDiffAsk");
     expect(account.match(/await confirmAction\(/g)).toHaveLength(2);
     for (const call of ["confirmCount", "cancelIt(reason.trim())", "save(counts)"]) {
       expect(account).toMatch(new RegExp(`run\\((\\(\\) => )?${call.replace(/[().]/g, "\\$&")}\\)`));
     }
+  });
+
+  test("no clear answer: both forms say so, read the account again and keep what was typed with its key", () => {
+    const form = account.slice(account.indexOf("function SendForm("), account.indexOf("function HandoverCard("));
+    const failed = form.slice(form.indexOf("if (res.error) {"), form.indexOf("close();\n    toast.show("));
+    expect(failed).toContain("const uncertain = isUncertain(res.error);");
+    expect(failed).toContain("if (uncertain) setUnsure(true);");
+    // A failed read leaves no items: saving then would be another send, with another key.
+    expect(form).toContain("disabled={stale || items.length === 0}");
+    expect(failed).toContain("toast.show(uncertain ? STR.dstSendUnsure : friendlyError(res.error)");
+    expect(failed).toContain("if (uncertain) reload();");
+    expect(failed).not.toMatch(/close\(\)|keeper\.saved/);
+    expect(form).toContain('{unsure ? <Notice tone="warn" message={STR.dstSendUnsure} /> : null}');
+    // A failed read unmounts the forms, so nothing of the draft may live in them.
+    expect(form).not.toMatch(/useState|useRef/);
+    const page = account.slice(account.indexOf("function SectionAccount("), account.indexOf("<QueryGate"));
+    expect(page.match(/= useSendDraft\(\);/g)).toHaveLength(2);
+    expect(account).toContain("<SectionAccount key={route.params.sectionId}");
   });
 
   test("the history is paged", () => {
@@ -80,6 +104,14 @@ describe("child's record", () => {
     expect(child).toContain("givenBefore: picked.before");
     expect(child).toContain("makeSubmitLock()");
     expect(child).toContain("keeper.keyFor(form)");
+  });
+
+  test("a switched-off item the child has can be corrected too", () => {
+    expect(child).toMatch(/\{cells\.map\(\(c\) => \(\s*<Chip/);
+  });
+
+  test("says when the child has left the school", () => {
+    expect(child).toContain('{child.active ? null : <Badge text={STR.dstChildLeft} tone="warn" />}');
   });
 
   test("keeps the form when there is no connection", () => {

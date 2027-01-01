@@ -5,7 +5,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
-import { useMutation, useQuery, type CombinedError } from "urql";
+import { useMutation, useQuery } from "urql";
 import { useFocusEffect } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
@@ -27,6 +27,7 @@ import {
   encodePending,
   isFirstRound,
   openChildren,
+  partPicks,
   pendingKey,
   pickSummary,
   startPicks,
@@ -35,7 +36,7 @@ import {
 } from "../../lib/distributionForm";
 import { makeKeyKeeper, makeSubmitLock } from "../../lib/financeInput";
 import { getItem, removeItem, setItem } from "../../lib/storage";
-import { friendlyError } from "../../lib/errors";
+import { friendlyError, isForbidden, isUncertain } from "../../lib/errors";
 import { STR, bnNum } from "../../lib/labels";
 import { space, useColors } from "../../theme";
 import type { DistributionStackParamList } from "../../navigation/types";
@@ -55,10 +56,6 @@ const bookOptions = (): { label: string; value: string }[] => [
   { label: STR.dstArabicQuranic, value: "QURANIC" },
   { label: STR.dstArabicQaida, value: "QAIDA" },
 ];
-
-/** No answer from the server, or it broke: the list may or may not be saved, so it is kept. */
-const notSent = (error: CombinedError): boolean =>
-  !!error.networkError || error.graphQLErrors.some((e) => e.extensions?.code === "INTERNAL_SERVER_ERROR");
 
 export default function DistributionGiveScreen({ route, navigation }: Props): React.ReactElement {
   const { sectionId } = route.params;
@@ -87,6 +84,8 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
 
   const view = q.data?.distributionSection;
   const children = view?.children ?? [];
+  /** Only to be corrected on their own page: never in `children`, so never ticked or counted. */
+  const leftChildren = view?.leftChildren ?? [];
   const items = (view?.items ?? []).filter((i) => i.active);
   const canGive = can("distribution:give") && view?.canWrite === true;
 
@@ -166,8 +165,12 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
       const rows = pending.rows.slice(at, at + ROWS_PER_CALL);
       const res = await give({ sectionId: pending.sectionId, itemKey: pending.itemKey, rows, clientKey: pending.clientKey });
       if (res.error) {
-        if (notSent(res.error)) {
+        if (isUncertain(res.error)) {
+          // It may or may not be saved, so the list is kept.
           toast.show(STR.dstNotSent, "danger");
+        } else if (isForbidden(res.error)) {
+          // An expired login is refused in the same words as a missing right: kept for after the next login.
+          toast.show(friendlyError(res.error), "danger");
         } else {
           await forget(pending);
           toast.show(friendlyError(res.error), "danger");
@@ -183,21 +186,27 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
     // Nobody stays ticked while the fresh list is on its way.
     if (pending.itemKey === itemKey) setDraft({ signature, picks: {} });
     setConflictCount(refused);
-    if (saved > 0) toast.show(STR.dstGiveSaved.replace("{n}", bnNum(saved)), "ok");
-    else if (refused > 0) toast.show(STR.dstGiveConflict.replace("{n}", bnNum(refused)), "danger");
+    // A refusal is never hidden behind "saved".
+    if (refused > 0) toast.show(STR.dstGiveConflict.replace("{n}", bnNum(refused)), "danger");
+    else if (saved > 0) toast.show(STR.dstGiveSaved.replace("{n}", bnNum(saved)), "ok");
     reload();
   };
 
   const save = async (): Promise<void> => {
     const rows = buildRows(open, itemKey, picks);
     if (rows.length === 0) return;
+    const part = partPicks(open, itemKey, picks).map((p) =>
+      STR.dstGiveConfirmPartOne.replace("{name}", p.name).replace("{missing}", bnNum(p.missing)).replace("{n}", bnNum(p.qty)),
+    );
+    const told = [
+      summary.leftOut.length ? STR.dstGiveConfirmLeft.replace("{names}", summary.leftOut.join(", ")) : "",
+      part.length ? STR.dstGiveConfirmPart.replace("{names}", part.join(", ")) : "",
+    ].filter(Boolean);
     const yes = await confirmAction({
       title: STR.dstGiveConfirmTitle.replace("{item}", nameOf(itemKey))
         .replace("{n}", bnNum(summary.count))
         .replace("{qty}", bnNum(summary.qty)),
-      message: summary.leftOut.length
-        ? STR.dstGiveConfirmLeft.replace("{names}", summary.leftOut.join(", "))
-        : STR.dstGiveConfirmAll,
+      message: told.length ? told.join("\n") : STR.dstGiveConfirmAll,
       confirmLabel: STR.dstGiveConfirmYes,
       tone: "primary",
     });
@@ -229,7 +238,7 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
     reload();
   };
 
-  const openChild = (c: DistributionChildRowT): void =>
+  const openChild = (c: { studentId: string; name: string }): void =>
     navigation.navigate("DistributionChild", { studentId: c.studentId, title: c.name });
 
   const bookSelect = (c: DistributionChildRowT): React.ReactElement | null =>
@@ -293,7 +302,6 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
               </View>
             </Card>
           ))}
-          {conflictCount > 0 ? <Notice tone="danger" message={STR.dstGiveConflict.replace("{n}", bnNum(conflictCount))} /> : null}
 
           <H2>{STR.dstPickItem}</H2>
           <ChipRow>
@@ -342,8 +350,28 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
               ))}
             </>
           ) : null}
+
+          {leftChildren.length > 0 ? (
+            <>
+              <H2>{STR.dstChildLeft}</H2>
+              {leftChildren.map((c) => (
+                <Card key={c.studentId}>
+                  <Pressable onPress={() => openChild(c)} style={{ minHeight: TOUCH, justifyContent: "center" }}>
+                    <Body>{c.name}</Body>
+                    <Muted>{c.schoolId}</Muted>
+                  </Pressable>
+                </Card>
+              ))}
+            </>
+          ) : null}
         </QueryGate>
       </ScrollView>
+      {/* Outside the scrolling list, so it is in view wherever the list stands. */}
+      {conflictCount > 0 ? (
+        <View style={{ paddingHorizontal: space(3), paddingTop: space(2) }}>
+          <Notice tone="danger" message={STR.dstGiveConflict.replace("{n}", bnNum(conflictCount))} />
+        </View>
+      ) : null}
       {canGive && open.length > 0 ? (
         <View style={{ padding: space(3), borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
           <Button

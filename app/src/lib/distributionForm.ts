@@ -105,6 +105,19 @@ function pickSummary(
   return { count, qty, leftOut };
 }
 
+/** Children who get some of what they still miss, but not all of it. */
+function partPicks(
+  children: Child[],
+  itemKey: string,
+  picks: Record<string, number>
+): { name: string; qty: number; missing: number }[] {
+  return children.flatMap((child) => {
+    const { missing } = cellFor(child, itemKey);
+    const qty = picks[child.studentId] ?? 0;
+    return qty > 0 && qty < missing ? [{ name: child.name, qty, missing }] : [];
+  });
+}
+
 function pendingKey(
   userId: string,
   sectionId: string,
@@ -171,6 +184,7 @@ export {
   changePick,
   buildRows,
   pickSummary,
+  partPicks,
   pendingKey,
   encodePending,
   decodePending,

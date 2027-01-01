@@ -19,6 +19,7 @@ import { DistributionSectionPlan } from "../modules/distribution/models/Distribu
 import {
   distributionAccount, distributionChild, distributionMissingPage, distributionOverview, distributionSection,
 } from "../modules/distribution/services/DistributionReadService";
+import { correctDistribution } from "../modules/distribution/services/DistributionGiveService";
 
 let mongo: MongoMemoryServer;
 const id = () => new Types.ObjectId();
@@ -138,6 +139,27 @@ describe("section view", () => {
     ]);
   });
 
+  test("a child who has left is listed apart only while the total is not 0", async () => {
+    await addChild("leftEmpty", "31", (await Section.findById(one).lean())!.classId, one, { active: false });
+    const view = await distributionSection(teacher, String(one));
+    expect(view.leftChildren).toEqual([{ studentId: String(kid.left), schoolId: "30", name: "Syn left" }]);
+    expect(view.children.map((c) => c.schoolId)).toEqual(["9", "10"]);
+
+    const child = await distributionChild(teacher, String(kid.left));
+    expect(child).toMatchObject({ active: false, canWrite: true });
+    expect(child.cells.map((c) => c.missing)).toEqual([0, 0, 0]);
+    expect((await distributionChild(teacher, String(kid.nine))).active).toBe(true);
+
+    const change = (givenBefore: number, newTotal: number) => correctDistribution(teacher, {
+      studentId: String(kid.left), itemKey: "book", newTotal, givenBefore, reasonBn: "never came", clientKey: `left-key-${newTotal}`,
+    });
+    const before = (await lineOf(one, "book"))!;
+    await change(2, 0);
+    expect((await distributionSection(teacher, String(one))).leftChildren).toEqual([]);
+    expect(await lineOf(one, "book")).toMatchObject({ given: before.given - 2, left: before.left + 2 });
+    await change(0, 2);
+  });
+
   test("View as can read but not write", async () => {
     const viewAs = ctxOf(authOf("TEACHER", teacherId, { impersonatorId: String(id()) }));
     expect((await distributionSection(viewAs, String(one))).canWrite).toBe(false);
@@ -157,7 +179,16 @@ describe("account", () => {
     });
     // Missing 5, holds 2, 1 on the way.
     expect(await lineOf(one, "cw")).toMatchObject({ taken: 2, waiting: 1, left: 2, needed: 2 });
-    expect((await distributionAccount(office, String(one))).lines.map((l) => l.itemKey)).toEqual(["book", "cw", "bag"]);
+    expect((await distributionAccount(office, String(one))).lines.map((l) => l.itemKey)).toEqual(["book", "cw", "bag", "old"]);
+  });
+
+  test("a switched-off item keeps its line while the stock is not 0, and is never needed", async () => {
+    // Section one plans 9 of "old" per child; 2 were given and none was taken.
+    expect(await lineOf(one, "old")).toMatchObject({ needed: 0, given: 2, left: -2 });
+    expect(await lineOf(two, "old")).toBeUndefined();
+    const taken = await handover("OUT", "CONFIRMED", [{ itemKey: "old", qty: 2, confirmedQty: 2 }]);
+    expect(await lineOf(one, "old")).toBeUndefined();
+    await taken.deleteOne();
   });
 
   test("left may be negative; it does not raise needed", async () => {

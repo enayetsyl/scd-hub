@@ -27,11 +27,14 @@ export interface DistributionChildRowT {
   studentId: string; schoolId: string; name: string; // nameBn || name
   arabicBook: string | null; cells: DistributionCellT[]; // active items only, in item order
 }
+export interface DistributionLeftChildT { studentId: string; schoolId: string; name: string }
 export interface DistributionSectionViewT {
   sectionId: string; classLevel: number; sectionNameBn: string;
   teacherId: string | null; // the chosen teacher only, null = class teacher
   teacherName: string | null; // the teacher in effect
-  items: DistributionItemT[]; numbers: DistributionNumberT[]; children: DistributionChildRowT[]; canWrite: boolean;
+  items: DistributionItemT[]; numbers: DistributionNumberT[]; children: DistributionChildRowT[];
+  leftChildren: DistributionLeftChildT[]; // have left the school, total not 0
+  canWrite: boolean;
 }
 export interface DistributionAccountLineT {
   itemKey: string; needed: number; taken: number; waiting: number;
@@ -52,6 +55,7 @@ export interface DistributionChildT {
   classLevel: number; sectionNameBn: string; arabicBook: string | null; items: DistributionItemT[];
   cells: DistributionCellT[]; // active items, plus inactive ones with given > 0
   entries: DistributionEntryT[]; // newest first, at most 200 by the write rule
+  active: boolean; // false = has left the school
   canWrite: boolean;
 }
 export interface DistributionHandoverLineT { itemKey: string; qty: number; confirmedQty: number | null }
@@ -105,6 +109,7 @@ export const DISTRIBUTION_SECTION = gql<{ distributionSection: DistributionSecti
       items { ${ITEM} }
       numbers { itemKey qty }
       children { studentId schoolId name arabicBook cells { ${CELL} } }
+      leftChildren { studentId schoolId name }
     }
   }
 `;
@@ -146,7 +151,7 @@ export const DISTRIBUTION_HANDOVERS_PAGE = gql<
 export const DISTRIBUTION_CHILD = gql<{ distributionChild: DistributionChildT }, { studentId: string }>`
   query DistributionChild($studentId: String!) {
     distributionChild(studentId: $studentId) {
-      studentId schoolId name sectionId classLevel sectionNameBn arabicBook canWrite
+      studentId schoolId name sectionId classLevel sectionNameBn arabicBook canWrite active
       items { ${ITEM} }
       cells { ${CELL} }
       entries { ${ENTRY} }
