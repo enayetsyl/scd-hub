@@ -2,16 +2,18 @@
  * Home of giving out books and supplies: one card per section (teacher, given of planned, what
  * waits), the whole-school totals for view_all and the plan setup for manage.
  */
-import React, { useCallback, useRef } from "react";
-import { View } from "react-native";
+import React, { useCallback, useRef, useState } from "react";
+import { Pressable, View } from "react-native";
 import { useQuery } from "urql";
 import { useFocusEffect } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { DISTRIBUTION_OVERVIEW, type DistributionSectionSummaryT } from "../../graphql/distribution";
-import { Badge, Body, Button, Card, H2, Muted, Screen } from "../../components/ui";
+import { Badge, Body, Button, Card, H2, Muted, Notice, Screen } from "../../components/ui";
 import { QueryGate } from "../../components/QueryGate";
 import { useAuth } from "../../auth/AuthContext";
+import { decodePending, pendingKey, type Pending } from "../../lib/distributionForm";
 import { STR, bnNum, classLevelLabel } from "../../lib/labels";
+import { getItem } from "../../lib/storage";
 import { space } from "../../theme";
 import type { DistributionStackParamList } from "../../navigation/types";
 
@@ -20,7 +22,9 @@ type Props = NativeStackScreenProps<DistributionStackParamList, "DistributionHom
 const ROW = { flexDirection: "row", flexWrap: "wrap", gap: space(2), marginVertical: space(2) } as const;
 
 export default function DistributionHomeScreen({ navigation }: Props): React.ReactElement {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
+  const userId = user?.id ?? "";
+  const canGive = can("distribution:give");
   const [q, refetch] = useQuery({ query: DISTRIBUTION_OVERVIEW, requestPolicy: "cache-and-network" });
   const reload = useCallback((): void => refetch({ requestPolicy: "network-only" }), [refetch]);
 
@@ -42,11 +46,45 @@ export default function DistributionHomeScreen({ navigation }: Props): React.Rea
   const items = (plan?.items ?? []).filter((i) => i.active);
   const totals = plan?.totals ?? [];
 
+  /** Lists kept on this phone and not yet sent, read again each time the page gets the focus. */
+  const [pendings, setPendings] = useState<Pending[]>([]);
+  const sectionIds = sections.map((s) => s.sectionId).join(",");
+  const itemKeys = items.map((i) => i.key).join(",");
+  useFocusEffect(
+    useCallback(() => {
+      if (!canGive || !userId || !sectionIds || !itemKeys) {
+        setPendings([]);
+        return;
+      }
+      let gone = false;
+      const read = async (sectionId: string, key: string): Promise<Pending[]> => {
+        const kept = decodePending(await getItem(pendingKey(userId, sectionId, key)).catch(() => null));
+        return kept && kept.sectionId === sectionId && kept.itemKey === key ? [kept] : [];
+      };
+      void Promise.all(sectionIds.split(",").flatMap((s) => itemKeys.split(",").map((k) => read(s, k)))).then((found) => {
+        if (!gone) setPendings(found.flat());
+      });
+      return () => {
+        gone = true;
+      };
+    }, [canGive, userId, sectionIds, itemKeys]),
+  );
+
   const card = (s: DistributionSectionSummaryT): React.ReactElement => {
     const params = { sectionId: s.sectionId, title: `${classLevelLabel(s.classLevel)} · ${s.sectionNameBn}` };
     return (
       <Card key={s.sectionId}>
         <H2>{params.title}</H2>
+        {pendings.filter((p) => p.sectionId === s.sectionId).map((p) => (
+          <Pressable key={p.itemKey} accessibilityRole="button" onPress={() => navigation.navigate("DistributionGive", params)}>
+            <Notice
+              tone="warn"
+              message={STR.dstPending
+                .replace("{item}", items.find((i) => i.key === p.itemKey)?.nameBn ?? p.itemKey)
+                .replace("{n}", bnNum(p.rows.length))}
+            />
+          </Pressable>
+        ))}
         <Muted>{s.teacherName ? STR.dstTeacher.replace("{name}", s.teacherName) : STR.dstTeacherNone}</Muted>
         <Muted>{STR.dstChildren.replace("{n}", bnNum(s.childCount))}</Muted>
         <Body>{STR.dstGivenOf.replace("{planned}", bnNum(s.planned)).replace("{given}", bnNum(s.given))}</Body>
@@ -60,7 +98,7 @@ export default function DistributionHomeScreen({ navigation }: Props): React.Rea
           {s.waitingReturns > 0 ? <Badge text={STR.dstWaitReturn} tone="info" /> : null}
         </View>
         <View style={{ gap: space(2) }}>
-          {can("distribution:give") ? (
+          {canGive ? (
             <Button title={STR.dstBtnGive} onPress={() => navigation.navigate("DistributionGive", params)} />
           ) : null}
           {can("distribution:view") ? (
