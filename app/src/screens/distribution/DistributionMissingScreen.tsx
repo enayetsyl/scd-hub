@@ -34,7 +34,8 @@ export default function DistributionMissingScreen({ route, navigation }: Props):
   }, [refetchOverview, refetchMissing]);
 
   // A correction made on the child's page must show when coming back.
-  const firstFocus = useRef(true);
+  // Not when the page opened underneath another one (a restored web page): then read on first focus.
+  const firstFocus = useRef(navigation.isFocused());
   useFocusEffect(
     useCallback(() => {
       if (firstFocus.current) {

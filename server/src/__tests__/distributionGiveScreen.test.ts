@@ -86,6 +86,20 @@ describe("giving", () => {
   });
 });
 
+// A restored web page mounts home under the giving page: skipping that first focus left old numbers.
+test("the first focus is skipped only by a page that opened focused", () => {
+  for (const source of [home, give, read("Missing")]) {
+    expect(source).toContain("const firstFocus = useRef(navigation.isFocused());");
+  }
+});
+
+// The header lane is about 130 px at 360 px: the long title was cut there.
+test("the home header uses the short name and the page shows the full one", () => {
+  const tabs = readFileSync(path.join(__dirname, "../../../app/src/navigation/AppTabs.tsx"), "utf8");
+  expect(tabs).toContain("component={DistributionHomeScreen} options={{ title: STR.dstNav }}");
+  expect(home).toContain("<H2>{STR.dstHomeTitle}</H2>");
+});
+
 test("every text of these two pages is shown", () => {
   const both = home + give;
   const keys = [

@@ -113,8 +113,12 @@ function pendingKey(
   return `dst_pending_${userId}_${sectionId}_${itemKey}`;
 }
 
+/**
+ * Rows are kept as [studentId, qty, givenBefore]: expo-secure-store advises at most 2048 bytes
+ * a value, and with the field names a class of about 28 already passed it. This way 50 fit.
+ */
 function encodePending(p: Pending): string {
-  return JSON.stringify(p);
+  return JSON.stringify({ ...p, rows: p.rows.map((r) => [r.studentId, r.qty, r.givenBefore]) });
 }
 
 function decodePending(raw: string | null): Pending | null {
@@ -138,7 +142,10 @@ function decodePending(raw: string | null): Pending | null {
   if (typeof p.itemKey !== "string" || p.itemKey === "") return null;
   if (typeof p.clientKey !== "string" || p.clientKey === "") return null;
   if (!Array.isArray(p.rows) || p.rows.length === 0) return null;
-  for (const row of p.rows) {
+  const rows = p.rows.map((row: unknown) =>
+    Array.isArray(row) ? { studentId: row[0], qty: row[1], givenBefore: row[2] } : row,
+  );
+  for (const row of rows) {
     if (
       typeof row !== "object" ||
       row === null ||
@@ -151,7 +158,7 @@ function decodePending(raw: string | null): Pending | null {
     if (typeof r.qty !== "number" || !Number.isInteger(r.qty) || r.qty < 1) return null;
     if (typeof r.givenBefore !== "number" || !Number.isInteger(r.givenBefore) || r.givenBefore < 0) return null;
   }
-  return p as Pending;
+  return { ...p, rows } as Pending;
 }
 
 export {
