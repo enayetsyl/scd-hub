@@ -61,6 +61,13 @@ describe("giving", () => {
     expect(give).toContain("!!error.networkError");
   });
 
+  test("a refused child is always told, also when others were saved, and the warning does not scroll away", () => {
+    const send = between("const send = async", "const save = async");
+    expect(send).toMatch(/if \(refused > 0\) toast\.show\(STR\.dstGiveConflict[^\n]*\n\s*else if \(saved > 0\) toast\.show\(STR\.dstGiveSaved/);
+    expect(give.indexOf("{conflictCount > 0 ? (")).toBeGreaterThan(give.indexOf("</ScrollView>"));
+    expect(give.match(/conflictCount > 0/g)).toHaveLength(1);
+  });
+
   test("a kept list goes to its own section and is not overwritten from a second window", () => {
     expect(give).toContain("give({ sectionId: pending.sectionId,");
     expect(between("const save = async", "const drop = async")).toMatch(/const other = await readKept\(itemKey\);[\s\S]*return;[\s\S]*await setItem\(/);

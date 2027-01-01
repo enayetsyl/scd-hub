@@ -183,8 +183,9 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
     // Nobody stays ticked while the fresh list is on its way.
     if (pending.itemKey === itemKey) setDraft({ signature, picks: {} });
     setConflictCount(refused);
-    if (saved > 0) toast.show(STR.dstGiveSaved.replace("{n}", bnNum(saved)), "ok");
-    else if (refused > 0) toast.show(STR.dstGiveConflict.replace("{n}", bnNum(refused)), "danger");
+    // A refusal is never hidden behind "saved".
+    if (refused > 0) toast.show(STR.dstGiveConflict.replace("{n}", bnNum(refused)), "danger");
+    else if (saved > 0) toast.show(STR.dstGiveSaved.replace("{n}", bnNum(saved)), "ok");
     reload();
   };
 
@@ -293,7 +294,6 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
               </View>
             </Card>
           ))}
-          {conflictCount > 0 ? <Notice tone="danger" message={STR.dstGiveConflict.replace("{n}", bnNum(conflictCount))} /> : null}
 
           <H2>{STR.dstPickItem}</H2>
           <ChipRow>
@@ -344,6 +344,12 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
           ) : null}
         </QueryGate>
       </ScrollView>
+      {/* Outside the scrolling list, so it is in view wherever the list stands. */}
+      {conflictCount > 0 ? (
+        <View style={{ paddingHorizontal: space(3), paddingTop: space(2) }}>
+          <Notice tone="danger" message={STR.dstGiveConflict.replace("{n}", bnNum(conflictCount))} />
+        </View>
+      ) : null}
       {canGive && open.length > 0 ? (
         <View style={{ padding: space(3), borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
           <Button
