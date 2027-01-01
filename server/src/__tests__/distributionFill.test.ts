@@ -81,6 +81,33 @@ describe("fill", () => {
     expect(await DistributionSectionPlan.countDocuments({ "numbers.cw": 9 })).toBe(1);
   });
 
+  // Written out here on purpose: a slip in the rules file must not pass by agreeing with itself.
+  test("every class gets its own numbers", async () => {
+    const KEYS = ["book", "support", "islam", "cw", "hw", "bag", "pot", "arabic", "qaida"];
+    const EXPECTED: Record<string, number[]> = {
+      "-1": [4, 0, 0, 4, 4, 0, 0, 1, 0],
+      "0": [3, 0, 0, 4, 4, 0, 0, 1, 1],
+      "1": [3, 3, 2, 5, 5, 0, 0, 1, 0],
+      "2": [3, 3, 0, 5, 5, 0, 0, 1, 0],
+      "3": [6, 6, 0, 7, 7, 0, 0, 1, 0],
+      "4": [6, 6, 0, 7, 7, 0, 0, 1, 0],
+      "5": [6, 6, 0, 7, 7, 0, 0, 1, 0],
+      "6": [8, 8, 0, 7, 7, 0, 0, 1, 0],
+    };
+    for (const level of [-1, 1, 3, 4, 5, 6]) {
+      const cls = await Class.create({ level, nameBn: String(level), academicYearId: yearId });
+      await Section.create({ classId: cls._id, code: "A", nameBn: "ক" });
+    }
+    await fill(true);
+    const written: Record<string, number[]> = {};
+    for (const row of await DistributionSectionPlan.find().lean()) {
+      const section = (await Section.findById(row.sectionId).lean())!;
+      const numbers = row.numbers as Record<string, number>;
+      written[String((await Class.findById(section.classId).lean())!.level)] = KEYS.map((k) => numbers[k] ?? 0);
+    }
+    expect(written).toEqual(EXPECTED);
+  });
+
   test("two runs at once make one plan", async () => {
     await DistributionPlan.init();
     const both = await Promise.allSettled([fill(true), fill(true)]);

@@ -58,6 +58,12 @@ describe("giving", () => {
     expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
 
+  test("Cancel on the confirm sheet stops everything: nothing is kept and nothing is sent", () => {
+    const save = between("const save = async", "const drop = async");
+    expect(save).toMatch(/const yes = await confirmAction\(\{(?:(?!\n    \}\);)[\s\S])*\n    \}\);\n    if \(!yes\) return;\n/);
+    expect(between("const drop = async", "const chooseBook")).toMatch(/if \(!\(await confirmAction\([^\n]*\)\)\) return;/);
+  });
+
   test("a kept list goes again with its own key, only when a person taps", () => {
     expect(give).toContain("clientKey: pending.clientKey");
     expect(give).toContain("run(() => send(p))");
