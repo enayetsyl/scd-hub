@@ -61,9 +61,13 @@ import {
 export type Auth = AccessProfile & { userId: string; role: string };
 
 export class MasteryWorkError extends Error {
-  constructor(message: string) {
+  /** `{ code: "FORBIDDEN" }` on a refusal of the caller (not of the input); it reaches the client (errorMask). */
+  readonly extensions?: { code: "FORBIDDEN" };
+
+  constructor(message: string, code?: "FORBIDDEN") {
     super(message);
     this.name = "MasteryWorkError";
+    if (code) this.extensions = { code };
   }
 }
 
@@ -131,7 +135,7 @@ export async function assertMayWork(auth: Auth, sectionId: Types.ObjectId, subje
     const { isTodaySubstituteFor } = await import("./HomeworkPaperService");
     if (await isTodaySubstituteFor(String(auth.userId), sectionId, subject)) return;
   }
-  throw new MasteryWorkError("রুটিন অনুযায়ী এই শাখা ও বিষয়ের দায়িত্ব আপনার নয়।");
+  throw new MasteryWorkError("রুটিন অনুযায়ী এই শাখা ও বিষয়ের দায়িত্ব আপনার নয়।", "FORBIDDEN");
 }
 
 export async function assertEnabled(ctx: SectionCtx, subject: MasterySubject): Promise<void> {

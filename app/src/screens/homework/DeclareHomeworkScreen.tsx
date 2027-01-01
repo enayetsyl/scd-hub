@@ -10,11 +10,13 @@
  * (server re-gates): only description, topics and attachments stay editable.
  */
 import React, { useEffect, useReducer, useRef, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { useQuery, useMutation } from "urql";
+import { UNSTABLE_usePreventRemove as usePreventRemove } from "@react-navigation/native";
+import { useClient, useQuery, useMutation, type CombinedError } from "urql";
 import { HW_SUBJECTS, MASTERY_POLICY_DEFAULTS, subjectsForClassLevel } from "@scd/shared";
 import {
+  ACADEMIC_YEARS_QUERY,
   CLASSES_QUERY,
   DECLARE_HOMEWORK_ITEM,
   UPDATE_HOMEWORK_ITEM,
@@ -36,11 +38,13 @@ import {
   type UploadedFile,
   type MultiUploadResult,
 } from "../../lib/files";
-import { MASTERY_LOOP_POLICY_QUERY, MASTERY_PAPER_QUERY, type MasteryPaperRow } from "../../graphql/mastery";
-import { HomeworkQuestionPicker, SendHomeworkToPrint } from "../../components/HomeworkQuestionPicker";
+import { MASTERY_LOOP_POLICY_QUERY, MASTERY_PAPER_QUERY } from "../../graphql/mastery";
+import { HomeworkQuestionPicker, SendHomeworkToPrint, type SheetDetail } from "../../components/HomeworkQuestionPicker";
+import { QueryGate } from "../../components/QueryGate";
+import { homeworkFormGate, readSheet, type SheetAnswer } from "../../lib/homeworkSheet";
 import { emptyPicker, estMinutes, ownTextLine, pickerReducer, saveArgs, type PickerAction } from "../../lib/homeworkPicker";
 import { dayHomeworkFor, dayNoticeKey, editItemParam, mayEditDayHomework } from "../../lib/homeworkDayItem";
-import { homeworkFormDirty, registerUnsavedForm, type HomeworkFormInput } from "../../lib/unsavedForm";
+import { homeworkFormDirty, leaveUnlessKept, registerUnsavedForm, takeNewParams, type HomeworkFormInput } from "../../lib/unsavedForm";
 import { useAuth } from "../../auth/AuthContext";
 import type { HomeworkStackParamList } from "../../navigation/types";
 import { Screen, breakAnywhere, Body, Muted, Card, Field, Button, Chip, ChipRow, EmptyState, Loader } from "../../components/ui";
@@ -53,6 +57,8 @@ import { friendlyError } from "../../lib/errors";
 import { required } from "../../lib/validate";
 import { useSectionContext } from "../../state/SectionContext";
 import { useToast } from "../../state/ToastContext";
+import { useConfirm } from "../../state/ConfirmContext";
+import { findLessonSection } from "../../lib/sectionPicks";
 import { useColors } from "../../theme";
 import { space } from "../../theme/tokens";
 import { dateKey } from "../../lib/dates";
@@ -62,12 +68,22 @@ type Props = NativeStackScreenProps<HomeworkStackParamList, "DeclareHomework">;
 const today = (): string => dateKey();
 
 export default function DeclareHomeworkScreen(props: Props): React.ReactElement {
-  // The screen may still be open from an earlier press: the key starts a new form for this lesson.
-  return <DeclareHomeworkForm key={props.route.params?.fromLesson?.at ?? "form"} {...props} />;
+  // The screen may still be open from an earlier press of the class-note button: a new press starts a new form,
+  // after the leave question when something is unsaved. Until then the open form keeps its own params.
+  const next = props.route.params;
+  const [shown, setShown] = useState(next);
+  const { confirmAction } = useConfirm();
+  useEffect(() => {
+    const ask = () => confirmAction({ title: STR.formLeaveTitle, message: STR.formLeaveBody, confirmLabel: STR.formLeave });
+    void takeNewParams(next?.fromLesson?.at === shown?.fromLesson?.at, ask, () => setShown(next));
+    // Only a navigation asks; `shown` changing must not ask again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [next]);
+  return <DeclareHomeworkForm key={shown?.fromLesson?.at ?? "form"} {...props} route={{ ...props.route, params: shown }} />;
 }
 
 function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
-  const { selection, hasSection, setSection, clearSection } = useSectionContext();
+  const { selection, hasSection, setSection, setAcademicYearId, clearSection } = useSectionContext();
   const fromLesson = route.params?.fromLesson ?? null;
   // D-#336 edit mode: prefill from the carried item; identity fields are locked.
   const editItem = route.params?.editItem ?? null;
@@ -87,7 +103,7 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   // AL-5: the 2027 question picker. Everything below is inert while the school's release switch is off.
-  const [loopQ] = useQuery({ query: MASTERY_LOOP_POLICY_QUERY });
+  const [loopQ, refetchLoop] = useQuery({ query: MASTERY_LOOP_POLICY_QUERY });
   const loopOn = loopQ.data?.masteryPolicy?.resolved?.academicLoop2027On === true;
   const policyRate = Number(loopQ.data?.masteryPolicy?.resolved?.minutesPerMark);
   const minutesPerMark = policyRate > 0 ? policyRate : MASTERY_POLICY_DEFAULTS.minutesPerMark;
@@ -97,7 +113,8 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
     editItem && !issued && !editItem.paperId && !editItem.paperCode && !editItem.freeLines?.length
       ? ownTextLine(description, timeDecl.trim() === "" ? editItem.timeDecl : parseInt(timeDecl, 10))
       : null;
-  const [picker, dispatchPicker] = useReducer(pickerReducer, undefined, () => emptyPicker(ownLine));
+  const savedText = editItem && !issued ? editItem.description : null;
+  const [picker, dispatchPicker] = useReducer(pickerReducer, undefined, () => emptyPicker(ownLine, savedText));
   useEffect(() => {
     dispatchPicker({ type: "ownText", line: ownLine });
   }, [ownLine?.textBn, ownLine?.estMinutes]);
@@ -111,8 +128,33 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
   // The paper CODE ("MP-…") is what every mastery read takes; the Mongo id is only for the print request.
   const editPaperId = editItem?.paperCode ?? null;
   const editPaperMongoId = editItem?.paperId ?? null;
-  const [lockQ, refetchLock] = useQuery({ query: MASTERY_PAPER_QUERY, variables: { paperId: editPaperId ?? "" }, pause: !editPaperId || !loopOn });
-  const paperLocked = ((lockQ.data?.masteryPaper?.paper ?? null) as MasteryPaperRow | null)?.locked === true;
+  // The saved sheet, read from the server when the form opens (`sheetRead` asks again). The form is drawn only then.
+  const client = useClient();
+  const [sheet, setSheet] = useState<SheetAnswer<SheetDetail> | null>(null);
+  const [sheetRead, setSheetRead] = useState(0);
+  const needsSheet = loopOn && !!editPaperId;
+  useEffect(() => {
+    if (!needsSheet) return;
+    let live = true;
+    void readSheet<SheetDetail>(client, MASTERY_PAPER_QUERY, editPaperId!).then((answer) => {
+      if (live) setSheet(answer);
+    });
+    return () => {
+      live = false;
+    };
+  }, [client, needsSheet, editPaperId, sheetRead]);
+  const readSheetAgain = (): void => {
+    if (sheet?.error) setSheet(null); // retry: the loader again
+    setSheetRead((n) => n + 1);
+  };
+  const gate = homeworkFormGate(loopQ, needsSheet, sheet);
+  /** The saved sheet is not this person's to read: the homework is edited without it. */
+  const noSheetAccess = gate.show === "form" && !gate.picker;
+  const paperLocked = sheet?.detail?.paper.locked === true;
+  // The print shows the sheet's lines, not the description: the line made from it follows a change of it.
+  useEffect(() => {
+    if (!paperLocked) dispatchPicker({ type: "editText", text: description });
+  }, [description, picker.placed, paperLocked]);
   const pickerActive = loopOn && (picker.items.length > 0 || picker.freeLines.length > 0);
   const toast = useToast();
   const colors = useColors();
@@ -198,13 +240,24 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
   const [lessonPicked, setLessonPicked] = useState(!fromLesson || selection.sectionId === fromLesson.sectionId);
   useEffect(() => {
     if (lessonPicked || !fromLesson || !(classesQ.data || classesQ.error)) return;
-    const cls = classesQ.data?.classes?.find((c) => c.sections.some((s) => s.id === fromLesson.sectionId));
-    const sec = cls?.sections.find((s) => s.id === fromLesson.sectionId);
-    if (cls && sec) {
-      setSection({ classId: cls.id, sectionId: sec.id, classLevel: cls.level, classNameBn: cls.nameBn, sectionCode: sec.code, sectionNameBn: sec.nameBn });
-    } else clearSection(); // not found → the teacher picks the শাখা
-    setLessonPicked(true);
-  }, [lessonPicked, fromLesson, classesQ.data, classesQ.error, setSection, clearSection]);
+    let live = true;
+    void findLessonSection(
+      fromLesson.sectionId,
+      { yearId: selection.academicYearId, classes: classesQ.data?.classes ?? [] },
+      async () => (await client.query(ACADEMIC_YEARS_QUERY, {}).toPromise()).data?.academicYears ?? [],
+      async (academicYearId) => (await client.query(CLASSES_QUERY, { academicYearId }).toPromise()).data?.classes ?? [],
+    ).then((found) => {
+      if (!live) return;
+      if (found) {
+        if (found.yearId) setAcademicYearId(found.yearId);
+        setSection(found.pick);
+      } else clearSection(); // not found → the teacher picks the শাখা
+      setLessonPicked(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [lessonPicked, fromLesson, classesQ.data, classesQ.error, selection.academicYearId, client, setAcademicYearId, setSection, clearSection]);
   const classLevel = classesQ.data?.classes?.find((c) => c.id === selection.classId)?.level ?? null;
 
   // Switch on, new form: does this শাখা × subject already have homework that day (a published class note makes one)?
@@ -260,6 +313,25 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
   // With one topic or none to choose from, the form picked it, not the teacher.
   formDirty.current = homeworkFormDirty(formStart, topics.length > 1 ? formNow : { ...formNow, topics: formStart.topics });
   useEffect(() => registerUnsavedForm(() => formDirty.current), []);
+  // The ← arrow, the phone's back button and the swipe back ask the same question the menu asks.
+  const dirty = formDirty.current;
+  const { confirmAction } = useConfirm();
+  usePreventRemove(dirty, ({ data }) => {
+    const leave = (): void => navigation.dispatch(data.action);
+    if (!formDirty.current) return leave(); // just saved
+    const ask = () => confirmAction({ title: STR.formLeaveTitle, message: STR.formLeaveBody, confirmLabel: STR.formLeave });
+    void leaveUnlessKept(ask, leave);
+  });
+  // Web: the browser's own back, reload and close leave the app itself; only the browser can ask there.
+  useEffect(() => {
+    if (!dirty || Platform.OS !== "web") return;
+    const warn = (e: BeforeUnloadEvent): void => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
   function chooseSubject(s: string): void {
     setSubject(s);
     setSelectedTopics([]);
@@ -307,7 +379,7 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
     // The picker's save arguments; sent only while the switch is on and the sheet is not locked.
     const touchesSheet = pickerActive || Boolean(editPaperId) || (editItem?.freeLines?.length ?? 0) > 0;
     // An edit never sends the picker before the saved sheet has loaded into it (an empty list would drop the sheet).
-    const sheetLoaded = !editPaperId || Boolean(lockQ.data?.masteryPaper);
+    const sheetLoaded = !editPaperId || Boolean(sheet?.detail);
     const pick = loopOn && touchesSheet && sheetLoaded && !(isEdit && (issued || paperLocked)) ? saveArgs(picker) : null;
 
     // D-#336 edit mode — same form, updateHomeworkItem instead. Issued items send
@@ -336,6 +408,7 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
         return;
       }
       toast.show(`${res.data.updateHomeworkItem.hwId} — ${STR.hwUpdated}`, "ok");
+      formDirty.current = false; // saved: leave without a question
       navigation.goBack();
       return;
     }
@@ -447,6 +520,19 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
       <Screen>
         <ClassSectionDashboard />
         <EmptyState message={STR.pickSection} />
+      </Screen>
+    );
+  }
+
+  if (gate.show !== "form") {
+    return (
+      <Screen>
+        <QueryGate
+          result={{ fetching: gate.show === "loader", error: gate.show === "error" ? (gate.error as CombinedError) : undefined }}
+          onRetry={gate.show === "error" && gate.of === "setting" ? () => refetchLoop({ requestPolicy: "network-only" }) : readSheetAgain}
+        >
+          {null}
+        </QueryGate>
       </Screen>
     );
   }
@@ -577,7 +663,7 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
         </Card>
         {/* AL-5: the question picker (switch on). Create mode drafts from the sessions taught that day; edit mode
             loads the saved sheet and is read-only once it is issued or sent to print. */}
-        {loopOn && (isEdit || subject) ? (
+        {loopOn && !noSheetAccess && (isEdit || subject) ? (
           <>
             <HomeworkQuestionPicker
               state={picker}
@@ -592,6 +678,7 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
               offerDraft={isEdit && !issued && !editPaperId && !editPaperMongoId}
               autoDraft={route.params?.loadQuestions === true}
               editPaperId={editPaperId}
+              sheet={sheet?.detail ?? null}
               editFreeLines={editItem?.freeLines}
               description={description}
               readOnly={isEdit && (issued || paperLocked)}
@@ -605,13 +692,13 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
                 classId={selection.classId ?? ""}
                 sectionId={selection.sectionId ?? ""}
                 dateGiven={route.params?.date ?? today()}
-                onSent={() => refetchLock({ requestPolicy: "network-only" })}
+                onSent={readSheetAgain}
               />
             ) : null}
           </>
         ) : null}
         {/* D-#336: TIME_DECL/Q_COUNT freeze at issue (reconciled DAY_TOTAL contract). */}
-        {issued || pickerActive ? null : (
+        {issued || pickerActive || noSheetAccess ? null : (
           <>
             <Field label={STR.hwTimeDecl} value={timeDecl} onChangeText={setTimeDecl} keyboardType="number-pad" />
             <Field label={STR.hwQCount} value={qCount} onChangeText={setQCount} keyboardType="number-pad" error={fieldErrors.qCount} />

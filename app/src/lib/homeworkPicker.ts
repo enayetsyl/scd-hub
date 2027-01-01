@@ -42,6 +42,8 @@ export interface PickerState {
   carry?: PickerFreeLine | null;
   /** The `carry` line as it was put on the sheet; `ownText` keeps that one line in step with the form's fields. */
   placed?: PickerFreeLine | null;
+  /** Edit mode: the saved description. The loaded line with these words counts as made from it (becomes `placed`), even one she typed herself. */
+  saved?: string | null;
 }
 
 /** A bank question the teacher may swap in or add (from the gold bank, on one objective). */
@@ -64,10 +66,18 @@ export type PickerAction =
   | { type: "removeFreeLine"; index: number }
   /** The form's text / minutes changed: the line made from them follows, unless the teacher removed it. */
   | { type: "ownText"; line: PickerFreeLine | null }
+  /** A saved sheet: the description changed, so the line made from it takes the new words (its minutes stay). */
+  | { type: "editText"; text: string }
   /** A draft fetched onto a sheet that may already hold the teacher's additions. */
   | { type: "merge"; items: PickerItem[]; freeLines: PickerFreeLine[] };
 
-export const emptyPicker = (carry: PickerFreeLine | null = null): PickerState => ({ items: [], freeLines: [], seq: 1, carry });
+export const emptyPicker = (carry: PickerFreeLine | null = null, saved: string | null = null): PickerState => ({
+  items: [],
+  freeLines: [],
+  seq: 1,
+  carry,
+  saved: saved?.trim() || null,
+});
 
 /** The text homework as one free line. The server caps a free line's minutes at 240 (its text has no cap). */
 export function ownTextLine(description: string | null | undefined, timeDecl: number): PickerFreeLine | null {
@@ -98,8 +108,11 @@ export function pickerReducer(state: PickerState, a: PickerAction): PickerState 
 
 function reduce(state: PickerState, a: PickerAction): PickerState {
   switch (a.type) {
-    case "load":
-      return { ...state, items: a.items, freeLines: a.freeLines, seq: a.items.filter((i) => i.origin === "TEACHER").length + 1 };
+    case "load": {
+      const made = state.saved ? a.freeLines.find((l) => l.kind === "TEXTBOOK" && l.textBn.trim() === state.saved) : undefined;
+      const seq = a.items.filter((i) => i.origin === "TEACHER").length + 1;
+      return { ...state, items: a.items, freeLines: a.freeLines, seq, ...(made ? { placed: made } : {}) };
+    }
     case "merge": {
       let seq = state.seq;
       const items = state.items.slice();
@@ -139,6 +152,15 @@ function reduce(state: PickerState, a: PickerAction): PickerState {
     }
     case "removeFreeLine":
       return { ...state, freeLines: state.freeLines.filter((_, i) => i !== a.index) };
+    case "editText": {
+      const textBn = a.text.trim();
+      const at = state.placed ? state.freeLines.indexOf(state.placed) : -1;
+      if (at < 0 || !textBn || state.placed!.textBn === textBn) return state;
+      const placed = { ...state.placed!, textBn };
+      const freeLines = state.freeLines.slice();
+      freeLines[at] = placed;
+      return { ...state, freeLines, placed };
+    }
     case "ownText": {
       const same = (x: PickerFreeLine | null | undefined): boolean => x?.textBn === a.line?.textBn && x?.estMinutes === a.line?.estMinutes;
       if (!state.placed) return same(state.carry) ? state : { ...state, carry: a.line };

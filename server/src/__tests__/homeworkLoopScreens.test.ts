@@ -22,10 +22,11 @@ type Action =
   | { type: "addFreeLine"; line: FreeLine }
   | { type: "removeFreeLine"; index: number }
   | { type: "ownText"; line: FreeLine | null }
+  | { type: "editText"; text: string }
   | { type: "merge"; items: PickerItem[]; freeLines: FreeLine[] };
 
 const picker = require("../../../app/src/lib/homeworkPicker") as {
-  emptyPicker: (carry?: FreeLine | null) => PickerState;
+  emptyPicker: (carry?: FreeLine | null, saved?: string | null) => PickerState;
   ownTextLine: (description: string | null, timeDecl: number) => FreeLine | null;
   sameAsDescription: (lineText: string, description: string | null | undefined) => boolean;
   pickerReducer: (s: PickerState, a: Action) => PickerState;
@@ -531,5 +532,86 @@ describe("a half-filled form is not dropped by the menu without asking (review o
     const read = (rel: string) => readFileSync(path.resolve(__dirname, "../../../app/src", rel), "utf8");
     expect(read("screens/homework/DeclareHomeworkScreen.tsx")).toContain("registerUnsavedForm(() => formDirty.current)");
     expect(read("navigation/DrawerContent.tsx")).toContain("leaveUnlessKept(ask, () => navigate(leaf.route, { screen: home }))");
+  });
+});
+
+describe("a saved sheet's own-text line follows a changed description", () => {
+  const saved = { kind: "TEXTBOOK", textBn: "পৃষ্ঠা ১২", estMinutes: 40 };
+  const other = { kind: "READING", textBn: "পাঠ পড়বে", estMinutes: 5 };
+  const run = (s: PickerState, ...actions: Action[]): PickerState => actions.reduce(picker.pickerReducer, s);
+  const reopen = (words = "পৃষ্ঠা ১২"): PickerState =>
+    run(picker.emptyPicker(null, words), { type: "load", items: [item("C")], freeLines: [other, saved] });
+
+  it("the line takes the new words and keeps its minutes; the teacher's other line is left alone", () => {
+    const s = run(reopen(), { type: "editText", text: " পৃষ্ঠা ১৪ " });
+    expect(picker.saveArgs(s).freeLines).toEqual([other, { ...saved, textBn: "পৃষ্ঠা ১৪" }]);
+    expect(picker.saveArgs(run(s, { type: "editText", text: "পৃষ্ঠা ১৫" })).freeLines[1]!.textBn).toBe("পৃষ্ঠা ১৫");
+  });
+
+  it("nothing changes for an unchanged or blank text, a removed line, or a line the teacher wrote", () => {
+    const s = reopen();
+    expect(run(s, { type: "editText", text: "পৃষ্ঠা ১২" })).toBe(s);
+    expect(run(s, { type: "editText", text: "  " })).toBe(s);
+    const removed = run(s, { type: "removeFreeLine", index: 1 });
+    expect(run(removed, { type: "editText", text: "পৃষ্ঠা ১৪" })).toBe(removed);
+    const unrelated = reopen("অন্য বিবরণ");
+    expect(run(unrelated, { type: "editText", text: "পৃষ্ঠা ১৪" })).toBe(unrelated);
+  });
+
+  it("the screen sends the changed description to the sheet unless it is locked", () => {
+    const src = readFileSync(path.resolve(__dirname, "../../../app/src/screens/homework/DeclareHomeworkScreen.tsx"), "utf8");
+    expect(src).toContain('if (!paperLocked) dispatchPicker({ type: "editText", text: description });');
+  });
+});
+
+describe("leaving the homework form by a back button asks first", () => {
+  const src = readFileSync(path.resolve(__dirname, "../../../app/src/screens/homework/DeclareHomeworkScreen.tsx"), "utf8");
+  it("the back arrow and the phone's back go through the unsaved-form guard", () => {
+    expect(src).toContain("usePreventRemove(dirty,");
+    expect(src).toContain("leaveUnlessKept(ask, leave)");
+    expect(src).toMatch(/formDirty\.current = false;[^\n]*\n\s*navigation\.goBack\(\);/);
+  });
+  it("the browser's back / reload / close warns only while something is unsaved", () => {
+    expect(src).toContain('if (!dirty || Platform.OS !== "web") return;');
+    expect(src).toContain('window.addEventListener("beforeunload", warn)');
+  });
+});
+
+describe("the class-note button opens its own class", () => {
+  interface Cls { id: string; level: number; nameBn: string; sections: { id: string; code: string; nameBn: string }[] }
+  const load = () =>
+    require("../../../app/src/lib/sectionPicks") as {
+      findLessonSection: (
+        sectionId: string,
+        selected: { yearId: string | null; classes: Cls[] },
+        years: () => Promise<{ id: string; current: boolean }[]>,
+        classesOf: (yearId: string) => Promise<Cls[]>,
+      ) => Promise<{ yearId: string | null; pick: Record<string, unknown> } | null>;
+    };
+  const cls = (id: string, sectionId: string): Cls => ({ id, level: 2, nameBn: "দ্বিতীয়", sections: [{ id: sectionId, code: "B", nameBn: "শাখা B" }] });
+  const years = async () => [{ id: "y25", current: false }, { id: "y27", current: true }, { id: "y26", current: false }];
+  const byYear: Record<string, Cls[]> = { y27: [cls("c27", "s27")], y26: [cls("c26", "s26")], y25: [] };
+  const classesOf = async (y: string) => byYear[y]!;
+
+  it("a section of the picked year is taken without looking further", async () => {
+    const never = jest.fn(years);
+    const got = await load().findLessonSection("s27", { yearId: "y27", classes: byYear.y27! }, never, classesOf);
+    expect(got).toEqual({ yearId: null, pick: { classId: "c27", sectionId: "s27", classLevel: 2, classNameBn: "দ্বিতীয়", sectionCode: "B", sectionNameBn: "শাখা B" } });
+    expect(never).not.toHaveBeenCalled();
+  });
+
+  it("a note of another school year than the picked one is still found, with that year", async () => {
+    const got = await load().findLessonSection("s27", { yearId: "y26", classes: byYear.y26! }, years, classesOf);
+    expect(got).toMatchObject({ yearId: "y27", pick: { classId: "c27", sectionId: "s27" } });
+  });
+
+  it("an unknown section is not found", async () => {
+    expect(await load().findLessonSection("zz", { yearId: "y27", classes: byYear.y27! }, years, classesOf)).toBeNull();
+  });
+
+  it("the screen uses it, and the button does not carry an earlier edit into the new form", () => {
+    const read = (rel: string) => readFileSync(path.resolve(__dirname, "../../../app/src", rel), "utf8");
+    expect(read("screens/homework/DeclareHomeworkScreen.tsx")).toContain("findLessonSection(");
+    expect(read("components/HomeworkFromLessonLink.tsx")).toContain("editItem: undefined, loadQuestions: undefined");
   });
 });

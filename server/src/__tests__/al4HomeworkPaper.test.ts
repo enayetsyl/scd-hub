@@ -369,6 +369,53 @@ describe("print: items lock, rows at send, cancel unlocks", () => {
     expect((await paperOf(it.itemId))!.items.map((i) => i.qid)).toEqual([MQ(9)]);
   });
 
+  it("a sheet sent to print refuses a changed line from a stale form; the same lines still save", async () => {
+    const line = { kind: "TEXTBOOK", textBn: "পৃষ্ঠা ১২", estMinutes: 10 };
+    const it = await declare({ dateGiven: "2027-05-16", selectedQids: [MQ(15)], freeLines: [line] });
+    const paper = (await paperOf(it.itemId))!;
+    const pr = await createPrintRequest({
+      title: "বাড়ির কাজ", purpose: "HOMEWORK", sourceType: "MASTERY_PAPER", masteryPaperId: String(paper._id),
+      colour: "BW", sides: "SINGLE", copies: 1, copiesMode: "CLASS_PRESENT", neededByKey: "2027-05-17", requestedBy: TEACHER_ID,
+    });
+    for (const freeLines of [[{ ...line, textBn: "পৃষ্ঠা ১৪" }], []]) {
+      await expect(updateHomeworkItem({ itemId: it.itemId, description: "নতুন", freeLines, actorId: TEACHER_ID })).rejects.toThrow(PAPER_LOCKED_MESSAGE);
+    }
+    expect((await itemOf(it.itemId))!.freeLines!.map((l) => l.textBn)).toEqual([line.textBn]);
+    await updateHomeworkItem({ itemId: it.itemId, description: "নতুন", freeLines: [line], actorId: TEACHER_ID });
+    expect((await itemOf(it.itemId))!.description).toBe("নতুন");
+    await cancelPrintRequest(String(pr._id), TEACHER_ID, { isOffice: false });
+  });
+
+  it("a changed description with no lines sent moves the declared TEXTBOOK line that repeated it", async () => {
+    const line = (textBn: string) => ({ kind: "TEXTBOOK", textBn, estMinutes: 10 });
+    const texts = async (id: string) => (await itemOf(id))!.freeLines!.map((l) => l.textBn);
+    const edit = (id: string, over: Record<string, unknown>) => updateHomeworkItem({ itemId: id, actorId: TEACHER_ID, ...over });
+    const make = (dateGiven: string, freeLines: object[], over = {}) => declare({ dateGiven, description: "পুরোনো", freeLines, ...over });
+
+    const plain = await make("2027-05-23", [line("পুরোনো"), line("অন্য")]);
+    await edit(plain.itemId, { description: " নতুন " });
+    expect(await texts(plain.itemId)).toEqual(["নতুন", "অন্য"]);
+
+    const noMatch = await make("2027-05-24", [line("অন্য"), { ...line("পুরোনো"), kind: "READING" }]);
+    await edit(noMatch.itemId, { description: "নতুন" });
+    expect(await texts(noMatch.itemId)).toEqual(["অন্য", "পুরোনো"]);
+
+    const sent = await make("2027-05-25", [line("পুরোনো")]);
+    await edit(sent.itemId, { description: "নতুন", freeLines: [line("পুরোনো")] });
+    expect(await texts(sent.itemId)).toEqual(["পুরোনো"]);
+
+    const locked = await make("2027-05-26", [line("পুরোনো")], { selectedQids: [MQ(16)] });
+    await MasteryPaper.updateOne({ _id: (await paperOf(locked.itemId))!._id }, { $set: { lockedAt: new Date() } });
+    await edit(locked.itemId, { description: "নতুন" });
+    expect(await texts(locked.itemId)).toEqual(["পুরোনো"]);
+    expect((await itemOf(locked.itemId))!.description).toBe("নতুন");
+
+    const issued = await make("2027-05-27", [line("পুরোনো")]);
+    await issueHomeworkItem(issued.itemId, roster(sids), TEACHER_ID);
+    await edit(issued.itemId, { description: "নতুন" });
+    expect(await texts(issued.itemId)).toEqual(["পুরোনো"]);
+  });
+
   it("issue locks the paper and the PAPER writes the rows; a cancel after issue keeps them", async () => {
     const it = await declare({ dateGiven: "2027-03-22", selectedQids: [MQ(10)], qCount: 1 });
     const paper = (await paperOf(it.itemId))!;
@@ -524,6 +571,7 @@ describe("AC-S1: today's substitute", () => {
     const it = await declare({ dateGiven: "2027-04-01", selectedQids: [MQ(1)], qCount: 1 });
     const paper = (await paperOf(it.itemId))!;
     await expect(paperDetail(paper.paperId, { userId: SUB, role: "TEACHER" as const })).rejects.toThrow(MasteryWorkError); // no substitution yet
+    await expect(paperDetail(paper.paperId, { userId: SUB, role: "TEACHER" as const })).rejects.toMatchObject({ extensions: { code: "FORBIDDEN" } }); // the app reads this code
     const [slot] = await RoutineSlot.create([{
       groupType: "section", groupId: new Types.ObjectId(sectionId), dayOfWeek: "SUN", periodNumber: 1, subject: "MATH", track: "general",
       teacherId: new Types.ObjectId(TEACHER_ID), effectiveFrom: new Date("2026-01-01"), active: true, createdBy: new Types.ObjectId(PRINCIPAL.userId),

@@ -54,7 +54,8 @@ export function HomeworkFromLessonLink({
         declares
           ? nav.navigate("HomeworkTab", {
               screen: "DeclareHomework",
-              params: { date, fromLesson: { sectionId, subject, at: Date.now() } },
+              // A form already open keeps its params unless they are cleared here: never open an earlier edit.
+              params: { date, fromLesson: { sectionId, subject, at: Date.now() }, editItem: undefined, loadQuestions: undefined },
               initial: false,
             })
           : nav.navigate("MasteryTab", {

@@ -218,7 +218,11 @@ export async function syncPaperForItem(
   const qids = [...new Set((item.selectedQids ?? []).filter(Boolean))];
   const existing = item.paperId ? await MasteryPaper.findById(item.paperId) : null;
   if (opts.freeLines !== undefined && opts.freeLines !== null) {
-    item.freeLines = normalizeFreeLines(opts.freeLines);
+    const lines = normalizeFreeLines(opts.freeLines);
+    // A stale form (the sheet was sent from another device) must not change what is printed: lines are locked too.
+    const key = (ls: readonly IHomeworkFreeLine[]) => JSON.stringify(ls.map((l) => [l.kind, l.textBn, l.estMinutes]));
+    if (existing?.lockedAt && key(lines) !== key(item.freeLines ?? [])) throw new MasteryWorkError(PAPER_LOCKED_MESSAGE);
+    item.freeLines = lines;
   }
   // Teacher items: given → replace; omitted on an edit that only touches other fields → keep what the paper has.
   const teacher =

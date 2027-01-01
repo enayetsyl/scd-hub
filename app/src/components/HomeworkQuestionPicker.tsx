@@ -16,7 +16,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import { useClient, useMutation, useQuery } from "urql";
 import { HOMEWORK_FREE_LINE_KINDS, HOMEWORK_FREE_LINE_KIND_LABELS_BN, HOMEWORK_FREE_LINE_KIND_LABELS_EN, PRINT_COLOURS, PRINT_COLOUR_LABELS_BN, PRINT_COLOUR_LABELS_EN, PRINT_SIDES, PRINT_SIDES_LABELS_BN, PRINT_SIDES_LABELS_EN } from "@scd/shared";
-import { MASTERY_HOMEWORK_CANDIDATES_QUERY, MASTERY_HOMEWORK_DRAFT_QUERY, MASTERY_PAPER_QUERY, type MasteryHomeworkDraft, type MasteryPaperRow } from "../graphql/mastery";
+import { MASTERY_HOMEWORK_CANDIDATES_QUERY, MASTERY_HOMEWORK_DRAFT_QUERY, type MasteryHomeworkDraft, type MasteryPaperRow } from "../graphql/mastery";
 import { CREATE_PRINT_REQUEST } from "../graphql/printing";
 import { Badge, Body, Button, Card, Chip, ChipRow, Field, Muted, Notice } from "./ui";
 import { useConfirm } from "../state/ConfirmContext";
@@ -39,6 +39,12 @@ import {
 } from "../lib/homeworkPicker";
 import { space } from "../theme/tokens";
 
+/** `masteryPaper` as the edit form reads it (see lib/homeworkSheet). */
+export interface SheetDetail {
+  paper: MasteryPaperRow;
+  freeLines?: PickerFreeLine[] | null;
+}
+
 const kindLabel = (k: string): string =>
   (getActiveLang() === "en" ? HOMEWORK_FREE_LINE_KIND_LABELS_EN : HOMEWORK_FREE_LINE_KIND_LABELS_BN)[k as keyof typeof HOMEWORK_FREE_LINE_KIND_LABELS_BN] ?? k;
 
@@ -55,6 +61,7 @@ export function HomeworkQuestionPicker({
   offerDraft,
   autoDraft,
   editPaperId,
+  sheet,
   editFreeLines,
   description,
   readOnly,
@@ -76,8 +83,9 @@ export function HomeworkQuestionPicker({
   offerDraft?: boolean;
   /** …and fetch it on arrival (opened from the "already exists" notice). */
   autoDraft?: boolean;
-  /** Edit mode: the saved HW paper to load the picked questions from, and the item's free lines. */
+  /** Edit mode: the saved HW paper's code, that paper as just read from the server, and the item's free lines. */
   editPaperId?: string | null;
+  sheet?: SheetDetail | null;
   editFreeLines?: PickerFreeLine[];
   /** The form's brief description: a free line repeating it is named, not written out a second time. */
   description?: string;
@@ -135,14 +143,12 @@ export function HomeworkQuestionPicker({
   }, [loadDraft, sectionId, subject, date]);
 
   // --- edit mode: the saved sheet's questions ---
-  const [paperQ] = useQuery({ query: MASTERY_PAPER_QUERY, variables: { paperId: editPaperId ?? "" }, pause: !editPaperId });
   useEffect(() => {
     if (loadDraft) return;
     if (loadedKey.current === "edit") return;
     if (editPaperId) {
-      const detail = paperQ.data?.masteryPaper;
-      const paper = (detail?.paper ?? null) as MasteryPaperRow | null;
-      if (!paper) return;
+      if (!sheet) return;
+      const paper = sheet.paper;
       loadedKey.current = "edit";
       let own = 0;
       dispatch({
@@ -152,14 +158,14 @@ export function HomeworkQuestionPicker({
             ? { key: i.qid, origin: "BANK" as const, qid: i.qid, textBn: i.textBn ?? i.qid, loCode: i.loCodes[0] ?? "", marks: i.marks, repeat: false }
             : { key: `own:${(own += 1)}`, origin: "TEACHER" as const, qid: null, textBn: i.textBn ?? "", loCode: "", marks: i.marks, repeat: false },
         ),
-        freeLines: ((detail?.freeLines ?? editFreeLines ?? []) as PickerFreeLine[]).map((l) => ({ kind: l.kind, textBn: l.textBn, estMinutes: l.estMinutes })),
+        freeLines: (sheet.freeLines ?? editFreeLines ?? []).map((l) => ({ kind: l.kind, textBn: l.textBn, estMinutes: l.estMinutes })),
       });
     } else {
       loadedKey.current = "edit";
       dispatch({ type: "load", items: [], freeLines: editFreeLines ?? [] });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadDraft, editPaperId, paperQ.data]);
+  }, [loadDraft, editPaperId, sheet]);
 
   // --- edit mode, opened from the "already exists" notice: fetch the draft once ---
   const autoDrafted = useRef(false);
