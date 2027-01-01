@@ -31,6 +31,10 @@ jest.mock("../modules/attendance/examDayStatus", () => ({
   examUnitStatusFn: () => Promise.resolve(() => "NONE"),
   unitExamStatus: () => Promise.resolve("NONE"),
 }));
+// A holiday asks for class openings; none here (own tests: classOpening.test.ts).
+jest.mock("../modules/routine/services/ClassOpeningService", () => ({
+  openGroupsOn: () => Promise.resolve([]),
+}));
 jest.mock("../modules/foundation/models/Section", () => ({
   Section: { findById: (id: unknown) => ({ lean: () => mockSectionFindById(id) }) },
 }));
