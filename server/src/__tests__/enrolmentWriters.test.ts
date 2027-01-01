@@ -160,7 +160,8 @@ describe("merge and split", () => {
 
 describe("moveStudent", () => {
   it("works with no enrolment yet (creates the rows) and writes an ENROLMENT_MOVED audit", async () => {
-    const next = await moveStudent(b1, girls, TODAY, ACTOR);
+    // A date inside the fixture year (2026): today's date is outside it from 1 January 2027.
+    const next = await moveStudent(b1, girls, "2026-09-10", ACTOR);
     expect(next.status).toBe("ACTIVE");
     expect((await Student.findById(b1))!.sectionId.toString()).toBe(girls.toString());
     const rows = await Enrolment.find({ studentId: b1 }).sort({ startKey: 1 });
@@ -170,7 +171,7 @@ describe("moveStudent", () => {
     const audit = await Audit.findOne({ eventKind: "ENROLMENT_MOVED", targetId: b1 });
     expect(audit).toBeTruthy();
     expect(audit!.actorId!.toString()).toBe(ACTOR.toString());
-    expect(audit!.meta).toMatchObject({ fromSectionId: boys.toString(), toSectionId: girls.toString(), onKey: TODAY });
+    expect(audit!.meta).toMatchObject({ fromSectionId: boys.toString(), toSectionId: girls.toString(), onKey: "2026-09-10" });
     // the other children have no rows yet; the moved child's own pair is consistent
     expect((await checkInvariant()).filter((v) => v.studentId === b1.toString())).toEqual([]);
   });
