@@ -61,7 +61,11 @@ export default function DistributionChildScreen({ route }: Props): React.ReactEl
   const { shown: entries, pager } = usePagedRows(child?.entries ?? [], { resetKey: studentId });
   const items = child?.items ?? [];
   const cells = child?.cells ?? [];
-  const nameOf = (key: string): string => items.find((i) => i.key === key)?.nameBn ?? key;
+  const nameOf = (key: string): string => {
+    const item = items.find((i) => i.key === key);
+    if (!item) return key;
+    return item.active ? item.nameBn : STR.dstItemOff.replace("{item}", item.nameBn);
+  };
 
   const close = (): void => {
     setOpen(false);
