@@ -27,6 +27,7 @@ import {
   encodePending,
   isFirstRound,
   openChildren,
+  partPicks,
   pendingKey,
   pickSummary,
   startPicks,
@@ -192,13 +193,18 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
   const save = async (): Promise<void> => {
     const rows = buildRows(open, itemKey, picks);
     if (rows.length === 0) return;
+    const part = partPicks(open, itemKey, picks).map((p) =>
+      STR.dstGiveConfirmPartOne.replace("{name}", p.name).replace("{missing}", bnNum(p.missing)).replace("{n}", bnNum(p.qty)),
+    );
+    const told = [
+      summary.leftOut.length ? STR.dstGiveConfirmLeft.replace("{names}", summary.leftOut.join(", ")) : "",
+      part.length ? STR.dstGiveConfirmPart.replace("{names}", part.join(", ")) : "",
+    ].filter(Boolean);
     const yes = await confirmAction({
       title: STR.dstGiveConfirmTitle.replace("{item}", nameOf(itemKey))
         .replace("{n}", bnNum(summary.count))
         .replace("{qty}", bnNum(summary.qty)),
-      message: summary.leftOut.length
-        ? STR.dstGiveConfirmLeft.replace("{names}", summary.leftOut.join(", "))
-        : STR.dstGiveConfirmAll,
+      message: told.length ? told.join("\n") : STR.dstGiveConfirmAll,
       confirmLabel: STR.dstGiveConfirmYes,
       tone: "primary",
     });
