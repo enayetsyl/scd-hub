@@ -30,6 +30,11 @@ const oid = () => new mongoose.Types.ObjectId();
 // ---------------------------------------------------------------------------
 
 const mockGuardianFindById = jest.fn();
+// A holiday asks for class openings; none here (own tests: classOpening.test.ts).
+jest.mock("../modules/routine/services/ClassOpeningService", () => ({
+  openGroupsOn: () => Promise.resolve([]),
+  openingsBetween: () => Promise.resolve(() => []),
+}));
 jest.mock("../modules/foundation/models/Guardian", () => ({
   Guardian: { findById: (id: unknown) => ({ lean: () => mockGuardianFindById(id) }) },
 }));

@@ -56,7 +56,11 @@ import { emitExamSeatDayNotices } from "../../exams/services/ExamSeatPlanService
 import { syncExamAttendance } from "../../exams/services/ExamAttendanceService";
 import { resumeResultNotices } from "../../exams/services/ExamPublishService";
 import { dateKeyOf } from "../../attendance/dates";
-import { dispatchAttendanceReminders } from "../../attendance/services/AttendanceReminderService";
+import {
+  dispatchAttendanceReminders,
+  openGroupReminderTimes,
+} from "../../attendance/services/AttendanceReminderService";
+import { openGroupsOn } from "../../routine/services/ClassOpeningService";
 import { dispatchLibraryReminders } from "../../library/services/LibraryReminderService";
 import { runDueOffboardingRevocations } from "../../hr/services/OffboardingService";
 import { sweepYear as sweepHomeworkIntegrity } from "../../homework-integrity/services/IntegrityService";
@@ -545,6 +549,22 @@ export async function runSchedulerTick(now = new Date()): Promise<TickSummary> {
     startTelegramNoticeSweep(); // "your ticket is fixed" notices (TB-1; throttled, not awaited)
     // The lesson-plan countdown still goes on OFF/HOLIDAY days (owner 17 Dec 2026), pace-only.
     await reviewBacklogFamily(now, dateKey, dayType, summary);
+    // A class opening on a holiday: the teacher of a still-unmarked open group is reminded,
+    // timed from the opening's start. Nothing else is added to the holiday.
+    if (dayType === "HOLIDAY") {
+      await family("attendance reminder (class opening)", async () => {
+        const open = await openGroupsOn(dateKey);
+        if (open.length === 0) return;
+        const due = openGroupReminderTimes(open);
+        for (const dueMin of new Set(due.map((g) => g.dueMin))) {
+          if (!windowOpen(minutesOfDay(now), dueMin)) continue;
+          const ran = await runOnce(dateKey, `ATT-OPEN:${dueMin}`, async () => {
+            await dispatchAttendanceReminders("T1210", dateKey, now);
+          });
+          if (ran) summary.attendanceTiersRun.push("T1210");
+        }
+      });
+    }
     return summary; // N2.5 — silent otherwise
   }
   const nowMin = minutesOfDay(now);

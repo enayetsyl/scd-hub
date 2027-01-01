@@ -61,6 +61,10 @@ jest.mock("../modules/foundation/models/User", () => ({
 jest.mock("../modules/attendance/services/AttendanceReminderService", () => ({
   dispatchAttendanceReminders: (t: unknown, k: unknown) => mockDispatchAttendance(t, k),
 }));
+// A holiday tick asks for class openings; none here (own tests: classOpening.test.ts).
+jest.mock("../modules/routine/services/ClassOpeningService", () => ({
+  openGroupsOn: jest.fn().mockResolvedValue([]),
+}));
 jest.mock("../modules/library/services/LibraryReminderService", () => ({
   dispatchLibraryReminders: (n: unknown) => mockDispatchLibrary(n),
 }));

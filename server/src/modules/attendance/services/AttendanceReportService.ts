@@ -21,6 +21,7 @@
  * own section, §8/§11). NO corpus path (ADR-005).
  */
 import { resolveDayType } from "../../routine/calendar";
+import { openGroupsOn, type OpenGroup } from "../../routine/services/ClassOpeningService";
 import { isPausedOn } from "../../academic-pause/services/AcademicPauseService";
 import { parseDateKey } from "../dates";
 import { StudentAttendanceDay, type IStudentAttendanceDay } from "../models/StudentAttendanceDay";
@@ -915,6 +916,29 @@ export async function unmarkedSections(
   return out.sort((a, b) => a.classLevel - b.classLevel || a.sectionCode.localeCompare(b.sectionCode));
 }
 
+/** The groups of a holiday's class opening that still have no day record, each in the
+ *  shape the reminder engine reads from `unmarkedSections` (the unit id as `sectionId`). */
+export async function unmarkedOpenGroups(
+  dateKey: string,
+  open: OpenGroup[],
+): Promise<Array<Pick<UnmarkedSection, "sectionId" | "sectionNameBn" | "markerTeacherId">>> {
+  const ids = open.map((g) => g.groupId);
+  const [marked, groups, examStatusOf] = await Promise.all([
+    StudentAttendanceDay.find({ dateKey, subjectGroupId: { $in: ids } }).select("subjectGroupId").lean(),
+    SubjectGroup.find({ _id: { $in: ids } }).select("nameBn code").lean(),
+    examUnitStatusFn(dateKey),
+  ]);
+  const markedUnits = new Set((marked as unknown as DayLike[]).map(unitKeyOfDay));
+  const out = [];
+  for (const group of groups) {
+    const unit: AttendanceUnit = { unitType: "subjectgroup", unitId: group._id.toString() };
+    if (markedUnits.has(unitKey(unit)) || examStatusOf(unit) !== "NONE") continue;
+    const marker = await markerForUnit(unit, dateKey);
+    out.push({ sectionId: unit.unitId, sectionNameBn: group.nameBn || group.code, markerTeacherId: marker.teacherId });
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Admin unit list for a date (D-#292) — the Principal/Office mark/amend surface
 // ---------------------------------------------------------------------------
@@ -937,10 +961,13 @@ export interface AdminUnitDay {
  * the Principal/Office mark-any-class/any-day surface (D-#292). Date-aware: a
  * pre-cutover date lists SECTIONS (the shape attendance had then); marked units
  * are included (tap → amend), unlike `unmarkedSections` which chases gaps only.
+ * A holiday lists only the groups a class opening opens.
  */
 export async function attendanceUnitsForDate(dateKey: string): Promise<AdminUnitDay[]> {
   const dayType = await resolveDayType(parseDateKey(dateKey));
-  if (dayType !== "FULL") return [];
+  const open = dayType === "HOLIDAY" ? await openGroupsOn(dateKey) : [];
+  if (dayType !== "FULL" && open.length === 0) return [];
+  const openKeys = new Set(open.map((g) => unitKey({ unitType: "subjectgroup", unitId: g.groupId })));
 
   const byEnrolment = await enrolmentsInUse();
   const [currentSections, marked, students] = await Promise.all([
@@ -996,6 +1023,7 @@ export async function attendanceUnitsForDate(dateKey: string): Promise<AdminUnit
   const examStatusOf = await examUnitStatusFn(dateKey, { lites: students.map(toLite), units });
   for (const { unit, sectionIds, count } of byUnit.values()) {
     if (examStatusOf(unit) === "NO_EXAM") continue;
+    if (dayType === "HOLIDAY" && !openKeys.has(unitKey(unit))) continue;
     const marker = await markerForUnit(unit, dateKey);
     const teacher = marker.teacherId
       ? await User.findById(marker.teacherId).select("name").lean()

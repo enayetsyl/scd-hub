@@ -37,6 +37,8 @@ import { RoutineSlot, type IRoutineSlot } from "../models/RoutineSlot";
 import { RoutineSubstitution } from "../models/RoutineSubstitution";
 import { enrichRoutineSlots, type SlotViewFields } from "../slotView";
 import { resolveDayType, dayTypeAdmitsTrack } from "../calendar";
+import { openGroupsOn } from "./ClassOpeningService";
+import { slotsForDate } from "./RoutineSlotService";
 import {
   returningStudentsFor,
   previousSchoolDayKey,
@@ -197,6 +199,33 @@ export async function myDayFor(ctx: AppContext, dateStr: string): Promise<MyDayR
     }
   }
 
+  // The caller's attendance units for the date (read by 1d and 3).
+  const marking = callerHasPermission(auth, "attendance:mark") ? await myMarkingUnits(auth.userId, dateKey) : [];
+
+  // 1d. A holiday with a class opening: the teacher of an open group sees ONE block for it,
+  //     at the opening's times. On a holiday `marking` holds open groups only.
+  if (dayType === "HOLIDAY" && marking.length > 0 && callerHasPermission(auth, "routine:view")) {
+    const times = new Map((await openGroupsOn(dateKey)).map((g) => [g.groupId, g]));
+    const firstSlots: IRoutineSlot[] = [];
+    for (const m of marking) {
+      const first = (await slotsForDate("subjectgroup", m.unitId, d)).find((s) => !s.isBreak);
+      if (first) firstSlots.push(first);
+    }
+    if (firstSlots.length > 0) {
+      const blocks = (await enrichRoutineSlots(firstSlots, d)) as MyDaySlot[];
+      slots = blocks.map((s) => {
+        const open = times.get(s.groupId.toString())!;
+        return {
+          ...s,
+          startTime: open.startTime,
+          endTime: open.endTime,
+          coverTeacherId: null,
+          isCovering: s.teacherId?.toString() !== auth.userId,
+        };
+      }) as unknown as MyDaySlot[];
+    }
+  }
+
   // 2. Homework counts over the caller's accessible refs — per-section authorization
   //    identical to homeworkClassOverview (confirm-scope first, then read-scope;
   //    unreadable refs silently skipped so a stale ref never breaks the dashboard).
@@ -240,11 +269,7 @@ export async function myDayFor(ctx: AppContext, dateStr: string): Promise<MyDayR
   // 3. Attendance pending — the caller marks ≥1 attendance UNIT for the date (their
   //    Quran group or Nursery/KG section, D-#278) and its day record is still absent
   //    (first-class-teacher / cover / override / class-teacher-fallback path, AT2.3).
-  let attendancePending = false;
-  if (callerHasPermission(auth, "attendance:mark")) {
-    const marking = await myMarkingUnits(auth.userId, dateKey);
-    attendancePending = marking.some((m) => !m.marked);
-  }
+  const attendancePending = marking.some((m) => !m.marked);
 
   // 4. Backlog alerts (D-#279) + the assignment-prep countdown (D-#280) — anything the
   //    caller owes today OR on a previous school day, and how long is left before the

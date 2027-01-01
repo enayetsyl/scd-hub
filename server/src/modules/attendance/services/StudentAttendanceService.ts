@@ -37,6 +37,7 @@ import { emitStudentReturned } from "../../notifications/services/emitters";
 import type { AppContext } from "../../../context";
 import { ForbiddenError } from "../../../middleware/authz";
 import { resolveDayType } from "../../routine/calendar";
+import { openGroupsOn } from "../../routine/services/ClassOpeningService";
 import { dateKeyOf, parseDateKey } from "../dates";
 import {
   SectionAttendanceAssignment,
@@ -292,11 +293,14 @@ async function validateAbsentees(
   return unique.map((id) => new Types.ObjectId(id));
 }
 
-async function assertFullDay(dateKey: string): Promise<void> {
+/** FULL days, plus a holiday for a Quran group a class opening opens. */
+async function assertFullDay(dateKey: string, unit: AttendanceUnit): Promise<void> {
   const dayType = await resolveDayType(parseDateKey(dateKey));
-  if (dayType !== "FULL") {
-    throw new AttendanceError(`Attendance is not expected on a ${dayType} day (D-#50)`);
+  if (dayType === "FULL") return;
+  if (dayType === "HOLIDAY" && unit.unitType === "subjectgroup") {
+    if ((await openGroupsOn(dateKey)).some((g) => g.groupId === unit.unitId)) return;
   }
+  throw new AttendanceError(`Attendance is not expected on a ${dayType} day (D-#50)`);
 }
 
 async function upsertDay(
@@ -435,7 +439,7 @@ export async function markAttendanceUnit(
       "This day is locked (editable until end of day) — Principal/Office can amend it (O2)",
     );
   }
-  await assertFullDay(dateKey);
+  await assertFullDay(dateKey, unit);
   const absentIds = await validateAbsentees(unit, absentStudentIds, dateKey);
   const day = await upsertDay(unit, dateKey, absentIds, ctx.auth!.userId, false);
 
@@ -473,7 +477,7 @@ export async function amendAttendanceUnit(
     const section = await Section.findById(unit.unitId).lean();
     if (!section) throw new AttendanceError("Section not found");
   }
-  await assertFullDay(dateKey);
+  await assertFullDay(dateKey, unit);
   const absentIds = await validateAbsentees(unit, absentStudentIds, dateKey);
   const day = await upsertDay(unit, dateKey, absentIds, actorId, true);
   // An amendment can be the first time a return is recorded, so it fires too —
@@ -533,12 +537,18 @@ function dayBounds(date: Date): { start: Date; end: Date } {
  * responsible — the routine they teach, a cover they hold, a class-teacher
  * designation, or an admin assignment — and each candidate is then CONFIRMED
  * through `markerForUnit`, so an override that moved the duty elsewhere drops out.
+ * On a holiday the only candidates are the groups a class opening opens.
  */
 export async function myMarkingUnits(userId: string, dateKey: string): Promise<MarkingUnit[]> {
   const date = parseDateKey(dateKey);
   // Attendance isn't expected on OFF/QURAN_ONLY/HOLIDAY days (AT4.1, D-#50) — return an
   // empty worklist rather than nagging for a mark the write path would reject anyway.
-  if ((await resolveDayType(date)) !== "FULL") return [];
+  const dayType = await resolveDayType(date);
+  if (dayType === "HOLIDAY") {
+    const open = await openGroupsOn(dateKey);
+    return open.length ? markingUnitsAmong(userId, dateKey, open.map((g) => groupUnit(g.groupId))) : [];
+  }
+  if (dayType !== "FULL") return [];
   const { start, end } = dayBounds(date);
 
   const [ownSlots, subs, hrCovers, ctSections, assignments] = await Promise.all([
@@ -590,10 +600,15 @@ export async function myMarkingUnits(userId: string, dateKey: string): Promise<M
     else if (a.subjectGroupId) add(groupUnit(a.subjectGroupId.toString()));
   }
 
+  return markingUnitsAmong(userId, dateKey, [...candidates.values()]);
+}
+
+/** The candidates the caller really is marker of, with marked state. */
+async function markingUnitsAmong(userId: string, dateKey: string, candidates: AttendanceUnit[]): Promise<MarkingUnit[]> {
   const out: MarkingUnit[] = [];
   // D-#1709: exam-period days take no teacher attendance (EXAM = from the exam, NO_EXAM = none).
   const examStatusOf = await examUnitStatusFn(dateKey);
-  for (const unit of candidates.values()) {
+  for (const unit of candidates) {
     if (examStatusOf(unit) !== "NONE") continue;
     const marker = await markerForUnit(unit, dateKey);
     if (marker.teacherId !== userId) continue; // not (or no longer) responsible

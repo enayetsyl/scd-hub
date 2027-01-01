@@ -5,7 +5,9 @@
  * idempotency, so the endpoint is safe to call repeatedly (AT4.6).
  *
  *   AT4.1  runs ONLY on a FULL day (resolveDayType — the single calendar source,
- *          D-#50); OFF/HOLIDAY/Saturday ⇒ a no-op.
+ *          D-#50); OFF/HOLIDAY/Saturday ⇒ a no-op. One exception: a holiday with a class
+ *          opening reminds the MARKER of each still-unmarked open group (T1210 only, no
+ *          class teacher / Office / Principal), 30 minutes after the opening's start.
  *   AT4.2  the work-list = sections still UNMARKED today (reuses unmarkedSections).
  *   AT4.3  T1210 → each section's marker-of-the-day + class teacher ("mark your
  *          section" — teachers NEVER chase guardians, O3).
@@ -22,9 +24,11 @@
  * (ATTENDANCE_REMINDER_SENT). Identity-plane only (ADR-005) — no corpus path.
  */
 import { resolveDayType } from "../../routine/calendar";
+import { openGroupsOn, type OpenGroup } from "../../routine/services/ClassOpeningService";
+import { hhmmToMinutes } from "../../routine/schedule";
 import { isPausedOn } from "../../academic-pause/services/AcademicPauseService";
 import { parseDateKey, dateKeyOf } from "../dates";
-import { unmarkedSections } from "./AttendanceReportService";
+import { unmarkedSections, unmarkedOpenGroups } from "./AttendanceReportService";
 import { Section } from "../../foundation/models/Section";
 import { holdersOf } from "../../access-control/services/holders";
 import { AttendanceReminderDispatch } from "../models/AttendanceReminderDispatch";
@@ -98,6 +102,14 @@ async function escalationHolderIds(tier: "T1245" | "T1400"): Promise<string[]> {
     .map((u) => u._id.toString());
 }
 
+/** A class opening's teacher is reminded this long after its start (owner: 10:00 → 10:30). */
+export const OPEN_GROUP_REMINDER_DELAY_MINUTES = 30;
+
+/** When each open group's teacher is due a reminder (minutes from midnight). */
+export function openGroupReminderTimes(open: OpenGroup[]): Array<OpenGroup & { dueMin: number }> {
+  return open.map((g) => ({ ...g, dueMin: hhmmToMinutes(g.startTime) + OPEN_GROUP_REMINDER_DELAY_MINUTES }));
+}
+
 /**
  * Run one trigger tier for a date (default: today, school-local). Idempotent and
  * FULL-day-gated. Returns a summary; delivery is the emit() seam (the inbox row
@@ -106,11 +118,12 @@ async function escalationHolderIds(tier: "T1245" | "T1400"): Promise<string[]> {
 export async function dispatchAttendanceReminders(
   tier: AttendanceReminderTier,
   dateKey?: string,
+  now: Date = new Date(),
 ): Promise<ReminderDispatchSummary> {
   if (!ATTENDANCE_REMINDER_TIERS.includes(tier)) {
     throw new AttendanceReminderError(`Invalid reminder tier: ${tier}`);
   }
-  const key = dateKey ?? dateKeyOf(new Date());
+  const key = dateKey ?? dateKeyOf(now);
   const base: ReminderDispatchSummary = {
     dateKey: key,
     tier,
@@ -122,16 +135,24 @@ export async function dispatchAttendanceReminders(
     recipientCount: 0,
   };
 
-  // AT4.1 — single calendar source; only FULL days fire.
+  // AT4.1 — single calendar source; only FULL days fire (and a holiday's open groups).
   const dayType = await resolveDayType(parseDateKey(key));
   base.dayType = dayType;
-  if (dayType !== "FULL") return base;
-  base.isFullDay = true;
+  let dueOpen: OpenGroup[] = [];
+  if (dayType === "HOLIDAY" && tier === "T1210") {
+    const midnight = parseDateKey(key).getTime();
+    dueOpen = openGroupReminderTimes(await openGroupsOn(key)).filter(
+      (g) => now.getTime() >= midnight + g.dueMin * 60_000,
+    );
+  }
+  if (dayType !== "FULL" && dueOpen.length === 0) return base;
+  base.isFullDay = dayType === "FULL";
   // Academic pause (STUDENT_ATTENDANCE): attendance is not expected, so nobody is reminded.
   if (await isPausedOn("STUDENT_ATTENDANCE", key)) return base;
 
   // AT4.2 — work-list (unmarkedSections is itself FULL-gated; returns marker).
-  const unmarked = await unmarkedSections(key);
+  const unmarked =
+    dayType === "FULL" ? await unmarkedSections(key) : await unmarkedOpenGroups(key, dueOpen);
   base.unmarkedCount = unmarked.length;
   if (unmarked.length === 0) return base;
 
@@ -213,7 +234,7 @@ export async function dispatchAttendanceReminders(
       eventKind: "ATTENDANCE_REMINDER_SENT",
       actorRole: "SYSTEM",
       targetId: section.sectionId,
-      targetKind: "Section",
+      targetKind: dayType === "FULL" ? "Section" : "SubjectGroup",
       meta: { tier, dateKey: key, recipientCount: recipientIds.length },
     });
     // D-#955: still unmarked at the last reminder — the marker's missed duty.
