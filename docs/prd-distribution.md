@@ -25,9 +25,17 @@ replaces the paper; there is no paper fallback and no child signature.
 - Section account: **left** = taken − given − returned − return waiting (red when negative);
   **needed** = max(0, missing of the current children − max(0, left) − waiting).
 - The server never stops a teacher because the office account does not match; it shows the difference.
+- A switched-off item is never handed out. Its account line stays while the stock is not 0, it can be
+  sent back, and what a child has of it can be corrected.
+- A child who has left the school misses nothing. While their total is not 0 they are listed under
+  the section for correction only.
+- The confirm sheet names the children left out and those who get only a part. Children who were not
+  saved are reported, not hidden behind "saved".
 - Nobody confirms their own sending. Only an unconfirmed sending can be cancelled.
 - "View as" cannot write: the record names the real person.
-- The same save sent twice counts once (client key). An unsent list stays on the phone.
+- The same save sent twice counts once (client key). An unsent list stays on the phone, shows on the
+  Home card and is kept when the login is refused. A hand-over or return with no clear answer keeps
+  its key while the form is open.
 - Guardians see nothing in this version.
 
 ## Data
