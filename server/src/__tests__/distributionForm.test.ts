@@ -217,6 +217,18 @@ describe("encodePending / decodePending", () => {
     const decoded = dist.decodePending(encoded);
     expect(decoded).toEqual(validPending);
   });
+  it("50 children stay within the 2048 bytes expo-secure-store advises, 35 well within", () => {
+    const pending = (n: number) => ({
+      v: 1,
+      sectionId: "a".repeat(24),
+      itemKey: "x".repeat(9),
+      clientKey: "k".repeat(30),
+      rows: Array.from({ length: n }, (_, i) => ({ studentId: String(i).padStart(24, "0"), qty: 10, givenBefore: 10 })),
+    });
+    expect(Buffer.byteLength(dist.encodePending(pending(35)))).toBeLessThan(1500);
+    expect(Buffer.byteLength(dist.encodePending(pending(50)))).toBeLessThanOrEqual(2048);
+    expect(dist.decodePending(dist.encodePending(pending(50)))).toEqual(pending(50));
+  });
   it("null input -> null", () => {
     expect(dist.decodePending(null)).toBeNull();
   });
