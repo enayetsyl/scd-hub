@@ -16,6 +16,12 @@ export function isForbidden(error?: CombinedError | null): boolean {
   return error.graphQLErrors.some((e) => FORBIDDEN_RE.test(e.message));
 }
 
+/** No answer from the server, or it broke: what was sent may or may not be saved. */
+export function isUncertain(error?: CombinedError | null): boolean {
+  if (!error) return false;
+  return !!error.networkError || error.graphQLErrors.some((e) => e.extensions?.code === "INTERNAL_SERVER_ERROR");
+}
+
 /** A user-facing Bangla message for any urql error. */
 export function friendlyError(error?: CombinedError | null): string {
   if (!error) return STR.errGeneric;

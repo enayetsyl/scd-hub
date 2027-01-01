@@ -43,12 +43,30 @@ describe("account with the office", () => {
   test("one lock for all saves, a kept key for each create, a confirm before a differing count or a cancel", () => {
     expect(account.match(/makeSubmitLock\(\)/g)).toHaveLength(1);
     expect(account).toContain("keeper.keyFor(form)");
-    expect(account).toContain("keeper.saved()");
+    expect(account.match(/keeper\.saved\(\)/g)).toHaveLength(1);
     expect(account).toContain("STR.dstRecvDiffAsk");
     expect(account.match(/await confirmAction\(/g)).toHaveLength(2);
     for (const call of ["confirmCount", "cancelIt(reason.trim())", "save(counts)"]) {
       expect(account).toMatch(new RegExp(`run\\((\\(\\) => )?${call.replace(/[().]/g, "\\$&")}\\)`));
     }
+  });
+
+  test("no clear answer: both forms say so, read the account again and keep what was typed with its key", () => {
+    const form = account.slice(account.indexOf("function SendForm("), account.indexOf("function HandoverCard("));
+    const failed = form.slice(form.indexOf("if (res.error) {"), form.indexOf("close();\n    toast.show("));
+    expect(failed).toContain("const uncertain = isUncertain(res.error);");
+    expect(failed).toContain("if (uncertain) setUnsure(true);");
+    // A failed read leaves no items: saving then would be another send, with another key.
+    expect(form).toContain("disabled={stale || items.length === 0}");
+    expect(failed).toContain("toast.show(uncertain ? STR.dstSendUnsure : friendlyError(res.error)");
+    expect(failed).toContain("if (uncertain) reload();");
+    expect(failed).not.toMatch(/close\(\)|keeper\.saved/);
+    expect(form).toContain('{unsure ? <Notice tone="warn" message={STR.dstSendUnsure} /> : null}');
+    // A failed read unmounts the forms, so nothing of the draft may live in them.
+    expect(form).not.toMatch(/useState|useRef/);
+    const page = account.slice(account.indexOf("function SectionAccount("), account.indexOf("<QueryGate"));
+    expect(page.match(/= useSendDraft\(\);/g)).toHaveLength(2);
+    expect(account).toContain("<SectionAccount key={route.params.sectionId}");
   });
 
   test("the history is paged", () => {
