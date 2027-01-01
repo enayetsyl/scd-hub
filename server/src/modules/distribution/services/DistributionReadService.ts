@@ -19,6 +19,7 @@ import { cellOf, compareSchoolId } from "../distributionMath";
 import { DistributionError } from "../distributionText";
 import type {
   DistributionAccount, DistributionAccountLine, DistributionCell, DistributionChild, DistributionItem,
+  DistributionLeftChild,
   DistributionItemTotal, DistributionMissingRow, DistributionOverview, DistributionSectionView,
 } from "../types";
 import {
@@ -110,6 +111,21 @@ async function loadChildren(plan: IDistributionPlan, sectionIds: readonly string
   return { children, planOf };
 }
 
+/** Children of this section who have left the school with a total that is not 0. They count nowhere else. */
+async function loadLeftChildren(plan: IDistributionPlan, sectionId: string): Promise<DistributionLeftChild[]> {
+  const students = await Student.find({ sectionId, active: false }).select("schoolId name nameBn").lean();
+  const records = await DistributionChildRecord.find({ planId: plan._id, studentId: { $in: students.map((s) => s._id) } })
+    .select("studentId given")
+    .lean();
+  const holding = new Set(
+    records.filter((r) => Object.values(r.given ?? {}).some((n) => n !== 0)).map((r) => String(r.studentId)),
+  );
+  return students
+    .filter((s) => holding.has(String(s._id)))
+    .map((s) => ({ studentId: String(s._id), schoolId: s.schoolId, name: s.nameBn || s.name }))
+    .sort((a, b) => compareSchoolId(a.schoolId, b.schoolId));
+}
+
 function totalsOf(items: DistributionItem[], children: ChildInfo[]): DistributionItemTotal[] {
   return items.map((item, i) => {
     const total = { itemKey: item.key, planned: 0, given: 0, missing: 0 };
@@ -199,7 +215,11 @@ async function readableSection(ctx: AppContext, sectionId: string) {
 
 export async function distributionSection(ctx: AppContext, sectionId: string): Promise<DistributionSectionView> {
   const { plan, section, classLevel, id } = await readableSection(ctx, sectionId);
-  const [{ children, planOf }, canWrite] = await Promise.all([loadChildren(plan, [id]), canWriteSection(ctx, plan, id)]);
+  const [{ children, planOf }, leftChildren, canWrite] = await Promise.all([
+    loadChildren(plan, [id]),
+    loadLeftChildren(plan, id),
+    canWriteSection(ctx, plan, id),
+  ]);
   const sectionPlan = planOf.get(id);
   const chosen = sectionPlan?.responsibleTeacherId ? String(sectionPlan.responsibleTeacherId) : null;
   const inEffect = chosen ?? (section.classTeacherId ? String(section.classTeacherId) : null);
@@ -215,6 +235,7 @@ export async function distributionSection(ctx: AppContext, sectionId: string): P
     items,
     numbers: items.map((i) => ({ itemKey: i.key, qty: cellOf(i.key, sectionPlan?.numbers, null).planned })),
     children: children.map(({ sectionId: _sectionId, ...row }) => row),
+    leftChildren,
     canWrite,
   };
 }
@@ -304,7 +325,7 @@ export async function distributionMissingPage(
 export async function distributionChild(ctx: AppContext, studentId: string): Promise<DistributionChild> {
   const plan = await requireDistributionPlan();
   if (!studentId || !isValidObjectId(studentId)) throw new DistributionError("BAD_ID");
-  const student = await Student.findById(studentId).select("schoolId name nameBn sectionId").lean();
+  const student = await Student.findById(studentId).select("schoolId name nameBn sectionId active").lean();
   if (!student) throw new DistributionError("NO_STUDENT");
   // Access follows the child's current section.
   const { classLevel, section, id } = await readableSection(ctx, String(student.sectionId));
@@ -325,6 +346,7 @@ export async function distributionChild(ctx: AppContext, studentId: string): Pro
   const cells: DistributionCell[] = [];
   for (const item of items) {
     const cell = cellOf(item.key, sectionPlan?.numbers, record);
+    if (!student.active) cell.missing = 0; // who has left misses nothing
     if (item.active) cells.push(cell);
     // Off the list: what the child already has stays visible, nothing is planned or missing.
     else if (cell.given > 0) cells.push({ ...cell, planned: 0, missing: 0, exception: false });
@@ -338,6 +360,7 @@ export async function distributionChild(ctx: AppContext, studentId: string): Pro
     classLevel,
     sectionNameBn: section.nameBn,
     arabicBook: record?.arabicBook ?? null,
+    active: student.active,
     items,
     cells,
     // Pushed in order of saving, so reversed = newest first.

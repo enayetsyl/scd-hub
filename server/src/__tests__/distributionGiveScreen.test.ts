@@ -101,6 +101,13 @@ describe("giving", () => {
   });
 });
 
+test("children who have left are only opened, never offered for giving", () => {
+  const list = give.slice(give.indexOf("{leftChildren.length > 0 ? ("), give.indexOf("</ScrollView>"));
+  expect(list).toContain("STR.dstChildLeft");
+  expect(list).toContain("onPress={() => openChild(c)}");
+  expect(give.match(/leftChildren/g)).toHaveLength(4);
+});
+
 // A restored web page mounts home under the giving page: skipping that first focus left old numbers.
 test("the first focus is skipped only by a page that opened focused", () => {
   for (const source of [home, give, read("Missing")]) {

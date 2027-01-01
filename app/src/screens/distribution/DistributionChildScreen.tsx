@@ -11,7 +11,7 @@ import {
   DISTRIBUTION_CHILD,
   type DistributionCellT,
 } from "../../graphql/distribution";
-import { Body, Button, Card, Chip, ChipRow, Field, H2, Muted, Screen } from "../../components/ui";
+import { Badge, Body, Button, Card, Chip, ChipRow, Field, H2, Muted, Screen } from "../../components/ui";
 import { Pager } from "../../components/Pager";
 import { QueryGate } from "../../components/QueryGate";
 import { useAuth } from "../../auth/AuthContext";
@@ -110,6 +110,7 @@ export default function DistributionChildScreen({ route }: Props): React.ReactEl
         {child ? (
           <>
             <H2>{child.name}</H2>
+            {child.active ? null : <Badge text={STR.dstChildLeft} tone="warn" />}
             <Muted>{`${child.schoolId} · ${classLevelLabel(child.classLevel)} · ${child.sectionNameBn}`}</Muted>
             <Muted>{`${STR.dstArabicBook}: ${child.arabicBook ? bookLabel(child.arabicBook) : STR.dstArabicNone}`}</Muted>
 
