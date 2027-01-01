@@ -5,7 +5,7 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 
 ## Unreleased
 
-- 2027-01-01 | Fix | Homework text from a lesson plan no longer carries the teacher's notes or question-bank numbers: the class-note box, guardian screens and weekly message, and the homework sheet's other-work lines (also texts saved earlier); if no real task is left the box is empty. The homework form writes the description once
+- 2027-01-01 | Fix | Homework text from a lesson plan no longer carries the teacher's notes or question-bank numbers (class-note boxes and home guide); text a teacher saved goes to the guardian as typed; if no real task is left the box is empty. The homework form writes the description once
 - 2027-01-01 | Fix | PDFs: ✓ ✔ ✗ ✘ ⚠ are drawn (no bundled font has them), so "Tick (✓)" no longer prints as "Tick (' )" or an empty box
 - 2027-01-01 | Fix | 2027 switch on: a homework or assignment child the teacher sets to present on the marks sheet now counts as handed in (the guardian no longer sees it pending or overdue, the counts agree, an open guardian claim is accepted); correcting the child to not handed in or absent takes that back. Server only.
 - 2026-12-31 | Feature | Finance: fee and deficit projection, Principal only: the school year's fees against the expenses, month by month, with an estimate for months not marked complete, and marking a month complete or opening it again (server and app screen; one new collection, FinanceMonthClose; D-#1751).
