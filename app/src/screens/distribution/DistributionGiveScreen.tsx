@@ -88,6 +88,8 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
 
   const view = q.data?.distributionSection;
   const children = view?.children ?? [];
+  /** Only to be corrected on their own page: never in `children`, so never ticked or counted. */
+  const leftChildren = view?.leftChildren ?? [];
   const items = (view?.items ?? []).filter((i) => i.active);
   const canGive = can("distribution:give") && view?.canWrite === true;
 
@@ -236,7 +238,7 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
     reload();
   };
 
-  const openChild = (c: DistributionChildRowT): void =>
+  const openChild = (c: { studentId: string; name: string }): void =>
     navigation.navigate("DistributionChild", { studentId: c.studentId, title: c.name });
 
   const bookSelect = (c: DistributionChildRowT): React.ReactElement | null =>
@@ -344,6 +346,20 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
                     <Muted>{c.schoolId}</Muted>
                   </Pressable>
                   {bookSelect(c)}
+                </Card>
+              ))}
+            </>
+          ) : null}
+
+          {leftChildren.length > 0 ? (
+            <>
+              <H2>{STR.dstChildLeft}</H2>
+              {leftChildren.map((c) => (
+                <Card key={c.studentId}>
+                  <Pressable onPress={() => openChild(c)} style={{ minHeight: TOUCH, justifyContent: "center" }}>
+                    <Body>{c.name}</Body>
+                    <Muted>{c.schoolId}</Muted>
+                  </Pressable>
                 </Card>
               ))}
             </>

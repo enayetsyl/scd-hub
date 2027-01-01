@@ -23,6 +23,7 @@ import type {
   DistributionOverview,
   DistributionCell,
   DistributionChildRow,
+  DistributionLeftChild,
   DistributionSectionView,
   DistributionAccountLine,
   DistributionAccount,
@@ -118,6 +119,15 @@ DistributionChildRowRef.implement({
   }),
 });
 
+const DistributionLeftChildRef = builder.objectRef<DistributionLeftChild>("DistributionLeftChild");
+DistributionLeftChildRef.implement({
+  fields: (t) => ({
+    studentId: t.exposeString("studentId"),
+    schoolId: t.exposeString("schoolId"),
+    name: t.exposeString("name"),
+  }),
+});
+
 const DistributionSectionViewRef = builder.objectRef<DistributionSectionView>("DistributionSectionView");
 DistributionSectionViewRef.implement({
   fields: (t) => ({
@@ -129,6 +139,7 @@ DistributionSectionViewRef.implement({
     items: t.field({ type: [DistributionItemRef], resolve: (p) => p.items }),
     numbers: t.field({ type: [DistributionNumberRef], resolve: (p) => p.numbers }),
     children: t.field({ type: [DistributionChildRowRef], resolve: (p) => p.children }),
+    leftChildren: t.field({ type: [DistributionLeftChildRef], resolve: (p) => p.leftChildren }),
     canWrite: t.exposeBoolean("canWrite"),
   }),
 });
@@ -202,6 +213,7 @@ DistributionChildRef.implement({
     items: t.field({ type: [DistributionItemRef], resolve: (p) => p.items }),
     cells: t.field({ type: [DistributionCellRef], resolve: (p) => p.cells }),
     entries: t.field({ type: [DistributionEntryRef], resolve: (p) => p.entries }),
+    active: t.exposeBoolean("active"),
     canWrite: t.exposeBoolean("canWrite"),
   }),
 });

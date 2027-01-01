@@ -100,6 +100,10 @@ describe("child's record", () => {
     expect(child).toContain("keeper.keyFor(form)");
   });
 
+  test("says when the child has left the school", () => {
+    expect(child).toContain('{child.active ? null : <Badge text={STR.dstChildLeft} tone="warn" />}');
+  });
+
   test("keeps the form when there is no connection", () => {
     expect(child).toContain("if (!res.error.networkError) {");
   });

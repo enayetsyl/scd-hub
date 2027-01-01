@@ -19,6 +19,7 @@ import { DistributionSectionPlan } from "../modules/distribution/models/Distribu
 import {
   distributionAccount, distributionChild, distributionMissingPage, distributionOverview, distributionSection,
 } from "../modules/distribution/services/DistributionReadService";
+import { correctDistribution } from "../modules/distribution/services/DistributionGiveService";
 
 let mongo: MongoMemoryServer;
 const id = () => new Types.ObjectId();
@@ -136,6 +137,27 @@ describe("section view", () => {
       { itemKey: "cw", planned: 0, given: 0, missing: 0, exception: true },
       { itemKey: "bag", planned: 1, given: 0, missing: 1, exception: true },
     ]);
+  });
+
+  test("a child who has left is listed apart only while the total is not 0", async () => {
+    await addChild("leftEmpty", "31", (await Section.findById(one).lean())!.classId, one, { active: false });
+    const view = await distributionSection(teacher, String(one));
+    expect(view.leftChildren).toEqual([{ studentId: String(kid.left), schoolId: "30", name: "Syn left" }]);
+    expect(view.children.map((c) => c.schoolId)).toEqual(["9", "10"]);
+
+    const child = await distributionChild(teacher, String(kid.left));
+    expect(child).toMatchObject({ active: false, canWrite: true });
+    expect(child.cells.map((c) => c.missing)).toEqual([0, 0, 0]);
+    expect((await distributionChild(teacher, String(kid.nine))).active).toBe(true);
+
+    const change = (givenBefore: number, newTotal: number) => correctDistribution(teacher, {
+      studentId: String(kid.left), itemKey: "book", newTotal, givenBefore, reasonBn: "never came", clientKey: `left-key-${newTotal}`,
+    });
+    const before = (await lineOf(one, "book"))!;
+    await change(2, 0);
+    expect((await distributionSection(teacher, String(one))).leftChildren).toEqual([]);
+    expect(await lineOf(one, "book")).toMatchObject({ given: before.given - 2, left: before.left + 2 });
+    await change(0, 2);
   });
 
   test("View as can read but not write", async () => {
