@@ -179,7 +179,16 @@ describe("account", () => {
     });
     // Missing 5, holds 2, 1 on the way.
     expect(await lineOf(one, "cw")).toMatchObject({ taken: 2, waiting: 1, left: 2, needed: 2 });
-    expect((await distributionAccount(office, String(one))).lines.map((l) => l.itemKey)).toEqual(["book", "cw", "bag"]);
+    expect((await distributionAccount(office, String(one))).lines.map((l) => l.itemKey)).toEqual(["book", "cw", "bag", "old"]);
+  });
+
+  test("a switched-off item keeps its line while the stock is not 0, and is never needed", async () => {
+    // Section one plans 9 of "old" per child; 2 were given and none was taken.
+    expect(await lineOf(one, "old")).toMatchObject({ needed: 0, given: 2, left: -2 });
+    expect(await lineOf(two, "old")).toBeUndefined();
+    const taken = await handover("OUT", "CONFIRMED", [{ itemKey: "old", qty: 2, confirmedQty: 2 }]);
+    expect(await lineOf(one, "old")).toBeUndefined();
+    await taken.deleteOne();
   });
 
   test("left may be negative; it does not raise needed", async () => {

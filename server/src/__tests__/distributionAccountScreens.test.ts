@@ -28,6 +28,12 @@ describe("account with the office", () => {
     expect(account).toMatch(/\{canSendBack \? \(\s*<SendForm kind="BACK"/);
   });
 
+  test("a switched-off item is marked and can only be sent back", () => {
+    expect(account).toContain('return item.active ? item.nameBn : STR.dstItemOff.replace("{item}", item.nameBn);');
+    expect(account).toMatch(/i\.active \|\| \(kind === "BACK" && \(defaultOf\(i\.key\) > 0/);
+    expect(account).toContain("label={itemName(items, item.key)}");
+  });
+
   test("confirm and cancel need the server's flag and the permission", () => {
     expect(account).toMatch(
       /row\.canConfirm && can\(row\.kind === "OUT" \? "distribution:receive" : "distribution:hand_over"\)/,

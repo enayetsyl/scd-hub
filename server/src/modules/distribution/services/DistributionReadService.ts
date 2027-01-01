@@ -1,6 +1,6 @@
 /**
  * The five distribution reads. Every list is built from a fixed number of queries (none per child).
- * An inactive item counts nowhere: no planned, no missing, no account line.
+ * An inactive item counts nowhere: no planned, no missing. Its account line stays while the stock is not 0.
  */
 import { isValidObjectId, Types } from "mongoose";
 import type { AppContext } from "../../../context";
@@ -240,8 +240,8 @@ export async function distributionSection(ctx: AppContext, sectionId: string): P
   };
 }
 
-export async function distributionAccount(ctx: AppContext, sectionId: string): Promise<DistributionAccount> {
-  const { plan, id } = await readableSection(ctx, sectionId);
+/** One line per active item, and per switched-off item of which the stock is not 0. No right is checked here. */
+export async function distributionAccountLines(plan: IDistributionPlan, id: string): Promise<DistributionAccountLine[]> {
   const sid = new Types.ObjectId(id);
   const [{ children }, handovers, given] = await Promise.all([
     loadChildren(plan, [id]),
@@ -258,10 +258,9 @@ export async function distributionAccount(ctx: AppContext, sectionId: string): P
     ]),
   ]);
   const givenOf = new Map(given.map((g) => [g._id, g.qty]));
-  const items = activeItemsOf(plan);
-  const totals = totalsOf(items, children);
+  const missingOf = new Map(totalsOf(activeItemsOf(plan), children).map((t) => [t.itemKey, t.missing]));
 
-  const lines: DistributionAccountLine[] = items.map((item, i) => {
+  return itemsOf(plan).flatMap((item) => {
     let taken = 0;
     let waiting = 0;
     let returned = 0;
@@ -278,9 +277,15 @@ export async function distributionAccount(ctx: AppContext, sectionId: string): P
     }
     const handed = givenOf.get(item.key) ?? 0;
     const left = taken - handed - returned - returnWaiting;
-    const needed = Math.max(0, totals[i].missing - Math.max(0, left) - waiting);
-    return { itemKey: item.key, needed, taken, waiting, given: handed, returned, returnWaiting, left };
+    const needed = Math.max(0, (missingOf.get(item.key) ?? 0) - Math.max(0, left) - waiting);
+    if (!item.active && left === 0) return [];
+    return [{ itemKey: item.key, needed, taken, waiting, given: handed, returned, returnWaiting, left }];
   });
+}
+
+export async function distributionAccount(ctx: AppContext, sectionId: string): Promise<DistributionAccount> {
+  const { plan, id } = await readableSection(ctx, sectionId);
+  const lines = await distributionAccountLines(plan, id);
 
   // All item names: the hand-over history may name an item that has since been taken off the list.
   return { sectionId: id, items: itemsOf(plan), lines };
