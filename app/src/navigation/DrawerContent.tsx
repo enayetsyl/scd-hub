@@ -472,6 +472,8 @@ const STAFF_NAV: NavSection[] = [
       { route: "ReportsTab", labelKey: "finSnapshotTitle", icon: "🧾", screen: "DailySnapshot", perms: REPORT_LEAF_ACTIONS.DailySnapshot },
       { route: "HrTab", labelKey: "tabHr", icon: "🧑‍💼" },
       { route: "PrintTab", labelKey: "tabPrint", icon: "🖨️" },
+      // Giving out books and supplies.
+      { route: "DistributionTab", labelKey: "dstNav", icon: "🎒", perms: ["distribution:view"] },
       // Trip day mode (picnic planner) — trip:view for every teacher/office.
       { route: "TripTab", labelKey: "tripNav", icon: "🚌", perms: ["trip:view"] },
       // The game list (lessons and trips). Registered for the main admin only (AppTabs canGames).

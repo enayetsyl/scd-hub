@@ -376,6 +376,16 @@ export type TripStackParamList = {
   TripPrint: { tripId: string; title: string };
   TripMessages: { tripId: string; title: string };
 };
+/** Giving out books and supplies. DistributionHome stays first: the initial route takes no params. */
+export type DistributionStackParamList = {
+  DistributionHome: undefined;
+  DistributionGive: { sectionId: string; title: string };
+  DistributionHandover: { sectionId: string; title: string };
+  DistributionMissing: { sectionId?: string; title?: string } | undefined;
+  DistributionChild: { studentId: string; title: string };
+  DistributionSetup: undefined;
+  DistributionSetupSection: { sectionId: string; title: string };
+};
 /** The school's games — used in lessons as well as on trips. */
 export type GamesStackParamList = {
   Games: undefined;
@@ -1043,6 +1053,8 @@ export type TabParamList = {
   AttendanceTab: NavigatorScreenParams<AttendanceStackParamList>;
   /** PQ-4 (D-#281) — the one print queue. */
   PrintTab: NavigatorScreenParams<PrintStackParamList>;
+  /** Giving out books and supplies (distribution:view). */
+  DistributionTab: NavigatorScreenParams<DistributionStackParamList>;
   /** WB-1 (D-#701) — the unified work board. */
   WorkBoardTab: NavigatorScreenParams<WorkBoardStackParamList>;
   ClassNotesTab: NavigatorScreenParams<ClassNotesStackParamList>;
