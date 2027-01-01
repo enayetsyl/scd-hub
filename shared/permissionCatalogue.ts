@@ -1006,6 +1006,18 @@ export const FEATURE_CATALOGUE = {
       manage: { en: "Manage trips", bn: "ভ্রমণ পরিচালনা", desc: "Count any group, mark a person absent, see everything", teacher: false, office: true, flags: [] },
     },
   },
+  // Giving out books and supplies (docs/prd-distribution.md): rows are narrowed to own sections
+  // (responsible teacher or class teacher) unless view_all / edit_all.
+  distribution: { group: "school_operations", en: "Books & supplies", bn: "বই-খাতা বিতরণ", actions: {
+    view:      { en: "See the giving-out list", bn: "বিতরণের তালিকা দেখা", desc: "Own sections: what each child got and still misses", teacher: true, office: true, flags: [] },
+    view_all:  { en: "See every section's list", bn: "সব শাখার বিতরণ দেখা", desc: "Every section and the school totals", teacher: false, office: true, flags: [] },
+    give:      { en: "Record giving to a child", bn: "শিক্ষার্থীকে দেওয়ার হিসাব লেখা", desc: "Record items given to children; choose a child's Arabic book", teacher: true, office: true, flags: [] },
+    correct:   { en: "Correct a given number", bn: "দেওয়ার হিসাবের ভুল ঠিক করা", desc: "Add a correction with a reason; the old entry stays", teacher: true, office: true, flags: [] },
+    receive:   { en: "Receive from the office", bn: "অফিস থেকে জিনিস বুঝে নেওয়া", desc: "Confirm the counted number; send what is left back", teacher: true, office: true, flags: [] },
+    hand_over: { en: "Hand items to a teacher", bn: "শিক্ষককে জিনিস বুঝিয়ে দেওয়া", desc: "Hand items over for a section; accept what comes back", teacher: false, office: true, flags: [] },
+    edit_all:  { en: "Record for any section", bn: "সব শাখার বিতরণ লেখা", desc: "Give, correct and receive outside own sections", teacher: false, office: true, flags: [] },
+    manage:    { en: "Set up the plan", bn: "বিতরণের পরিকল্পনা ঠিক করা", desc: "Items, numbers per section, exceptions per child, responsible teacher", teacher: false, office: true, flags: [] },
+  } },
   // Activity sheets (AS-1..AS-6, D-#988/#989, docs/prd-activity-sheets.md): the 3,597-sheet bank —
   // trays of pre-printed sheets at the office, guardian-chosen sheets printed with the child's name.
   activity_sheets: {

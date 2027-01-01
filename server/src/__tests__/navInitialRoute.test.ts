@@ -42,6 +42,11 @@ const PARAM_REQUIRING_SCREENS = [
   "ExamRecheck",
   "ExamCustody",
   "ExamReportCard",
+  // Giving out books and supplies: each reads a required section or child.
+  "DistributionGive",
+  "DistributionHandover",
+  "DistributionChild",
+  "DistributionSetupSection",
 ];
 
 const APP_TABS = path.resolve(__dirname, "../../../app/src/navigation/AppTabs.tsx");
