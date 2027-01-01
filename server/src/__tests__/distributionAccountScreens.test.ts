@@ -110,6 +110,10 @@ describe("child's record", () => {
     expect(child).toMatch(/\{cells\.map\(\(c\) => \(\s*<Chip/);
   });
 
+  test("a switched-off item is marked on the child's page", () => {
+    expect(child).toContain('return item.active ? item.nameBn : STR.dstItemOff.replace("{item}", item.nameBn);');
+  });
+
   test("says when the child has left the school", () => {
     expect(child).toContain('{child.active ? null : <Badge text={STR.dstChildLeft} tone="warn" />}');
   });
