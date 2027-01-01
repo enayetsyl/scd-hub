@@ -55,6 +55,18 @@ Counts: 61 mutations (49 in (a), 12 in (e)), 76 queries (53 in (b), 23 in (e)), 
 | `server/src/modules/archive/resolvers/archive.ts:560` | createStorageBox | roster:manage | `archive:settings` |
 | `server/src/modules/archive/resolvers/archive.ts:580` | updateStorageBox | roster:manage | `archive:settings` |
 | `server/src/modules/archive/resolvers/archive.ts:604` | retireStorageBox | roster:manage | `archive:settings` |
+| `server/src/modules/distribution/resolvers/distribution.ts:348` | giveDistribution | new (distribution) | `distribution:give`; own section or `distribution:edit_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:362` | setDistributionArabicBook | new (distribution) | `distribution:give`; own section or `distribution:edit_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:371` | correctDistribution | new (distribution) | `distribution:correct`; own section or `distribution:edit_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:387` | handOverDistribution | new (distribution) | `distribution:hand_over`; every section |
+| `server/src/modules/distribution/resolvers/distribution.ts:401` | receiveDistribution | new (distribution) | `distribution:receive`; own section or `distribution:edit_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:410` | returnDistribution | new (distribution) | `distribution:receive`; own section or `distribution:edit_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:424` | acceptDistributionReturn | new (distribution) | `distribution:hand_over`; every section |
+| `server/src/modules/distribution/resolvers/distribution.ts:433` | cancelDistributionHandover | new (distribution) | `distribution:hand_over` or `distribution:receive` |
+| `server/src/modules/distribution/resolvers/distribution.ts:442` | saveDistributionItem | new (distribution) | `distribution:manage`; every section |
+| `server/src/modules/distribution/resolvers/distribution.ts:455` | setDistributionNumbers | new (distribution) | `distribution:manage`; every section |
+| `server/src/modules/distribution/resolvers/distribution.ts:464` | setDistributionTeacher | new (distribution) | `distribution:manage`; every section |
+| `server/src/modules/distribution/resolvers/distribution.ts:473` | setDistributionException | new (distribution) | `distribution:manage`; every section |
 
 ## (b) Queries
 | file:line | resolver | today's gate (authScopes + extra) | → new gate (permission, plus extra gates that stay) |
@@ -116,6 +128,12 @@ Counts: 61 mutations (49 in (a), 12 in (e)), 76 queries (53 in (b), 23 in (e)), 
 | `server/src/modules/archive/resolvers/archive.ts:326` | scriptBundlesPage | authenticated; assertStaffRead | `archive:view` |
 | `server/src/modules/archive/resolvers/archive.ts:361` | disposableScriptBundlesPage | roster:manage | `archive:delete` |
 | `server/src/modules/archive/resolvers/archive.ts:378` | disposableScriptBundles | roster:manage | `archive:delete` |
+| `server/src/modules/distribution/resolvers/distribution.ts:282` | distributionOverview | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:292` | distributionSection | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:301` | distributionAccount | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:310` | distributionMissingPage | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:324` | distributionHandoversPage | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:337` | distributionChild | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
 
 ## (c) REST routes / SSE topics
 | file:line | route / topic | today's gate | → new gate |

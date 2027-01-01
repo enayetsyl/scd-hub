@@ -981,7 +981,9 @@ const ROLE_CHECK_DEFAULTS = {
     // Plan beside the book (PB-1, D-#1653): everyone who can open a plan reads the matching book chapter.
     "lesson_plans:read_book",
     // Trip day mode (picnic planner): every teacher sees the plan and counts heads for a group she leads/helps.
-    "trip:view", "trip:count"],
+    "trip:view", "trip:count",
+    // Giving out books and supplies: own sections only (row rule in distributionScope).
+    "distribution:view", "distribution:give", "distribution:correct", "distribution:receive"],
   OFFICE: ["review_stats:view_all", "homework:view_all", "homework:undo_any",
     // Plan beside the book (PB-1, D-#1653): the Office reads the book chapter beside a plan too.
     "lesson_plans:read_book",
@@ -1050,7 +1052,10 @@ const ROLE_CHECK_DEFAULTS = {
     // D-#1435: exam_results:publish left the Office template — approving and publishing results is the Principal's.
     "exam_custody:view", "exam_custody:hand_over", "exam_custody:acknowledge",
     // Exam-day area (D-#1732): the Office records question papers handed out for any room.
-    "exam_custody:papers_out"],
+    "exam_custody:papers_out",
+    // Giving out books and supplies: the Office sets the plan, hands over and sees every section.
+    "distribution:view", "distribution:view_all", "distribution:give", "distribution:correct", "distribution:receive",
+    "distribution:hand_over", "distribution:edit_all", "distribution:manage"],
 };
 for (const role of ["TEACHER", "OFFICE"]) {
   const expanded = new Set();

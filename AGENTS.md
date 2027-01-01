@@ -142,6 +142,7 @@ auto-deploys (`.github/workflows`, `scripts/deploy.sh`). So:
   help-guides-app-findings.md ← what the whole-app guide walk saw wrong in the app (fix it and update its guide together)
   prd-permission-matrix.md ← every feature × every action as `feature:action`, editable per role (Teacher/Office) + per person; reach (view_all/edit_all), legacy expansion, the new-feature rule (D-#790–#801)
   permission-catalogue/    ← THE registry: every feature + action + defaults (README), per-area resolver/route/app-gate checklists, legacy-expansion, findings
+  prd-distribution.md ← giving out books and supplies: yearly plan, office hand-over, teacher records per child, corrections, returns, section account (D-#1755)
   prd-meeting-comments.md ← parents'-meeting comment chain (subject → class teacher → Principal/Office, Strengths + Concerns) + meeting-day brief & print, MC-1..4 (D-#752–#756)
   prd-work-board.md   ← Work board: manual tasks beside auto cards projected from routine/homework/class-test/review/print/leave, load grid, templates; slices WB-1..WB-3 built (D-#701)
   scholarship-eng-paper-structure.md ← OWNER-APPROVED C5 English paper shape: 14 items → 24 topic rows + marks.

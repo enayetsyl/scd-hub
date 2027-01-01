@@ -32,6 +32,8 @@ import type { AppContext } from "../context";
 export const EXPECTED_ERROR_NAMES: ReadonlySet<string> = new Set([
   // SCD Phonics staff study course (D-#1716): a Bangla refusal (empty or too-long note, unknown chapter).
   "StaffCourseError",
+  // Giving out books and supplies: a Bangla refusal for the person (no plan, record changed, bad number).
+  "DistributionError",
   // Telegram bot (TB-1, D-#1666): a Bangla refusal for the person (bot off, cap reached, guardian switch OFF), and an
   // outside service (Telegram / Gemini / GitHub) answering with an error status — both caught inside the bot, never a fault.
   "TelegramBotError",

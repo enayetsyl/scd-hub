@@ -1,0 +1,11 @@
+{"id":"distribution-office","kind":"read","category":"school_operations","order":41,
+"title":"বই-খাতা বিতরণ: অফিসের কাজ",
+"intro":"শাখা অনুযায়ী সংখ্যা ঠিক করা, শিক্ষককে জিনিস বুঝিয়ে দেওয়া আর ফেরত নেওয়ার নিয়ম।",
+"keywords":["বিতরণ","অফিস","বই","খাতা","ফেরত"],
+"perms":["distribution:hand_over","distribution:manage"],
+"screens":["DistributionTab/DistributionHandover","DistributionTab/DistributionSetup","DistributionTab/DistributionSetupSection","DistributionTab/DistributionMissing"],
+"goTo":{"route":"DistributionTab","screen":"DistributionHome"},
+"sections":[
+{"heading":"১. সংখ্যা ঠিক করা","blocks":[{"list":["<b>পরিকল্পনা ও সংখ্যা</b> খুলে শাখা বেছে নিন। প্রতি শিক্ষার্থী কয়টি পাবে, তা লিখুন।","কারও সংখ্যা আলাদা হলে নিচে তার নাম বেছে সংখ্যা লিখুন। একেবারে না দিলে ০ লিখুন।","নতুন শিক্ষার্থী এলে তার ব্যাগ ও পানির পটের সংখ্যা এখানেই লিখুন।"]}]},
+{"heading":"২. শিক্ষককে বুঝিয়ে দেওয়া","blocks":[{"list":["শাখার <b>অফিসের হিসাব</b> খুলে <b>শিক্ষককে জিনিস দিন</b> চাপুন। দরকারি সংখ্যা বসানো থাকে।","যা দিচ্ছেন, সেই সংখ্যা রেখে <b>শিক্ষককে দেওয়া হলো</b> চাপুন।","শিক্ষক গুনে বুঝে নিলে তাঁর নাম ও সময় দেখাবে। সংখ্যা না মিললে <b>গণনা মেলেনি</b> লেখা আসবে।"]}]},
+{"heading":"৩. ফেরত ও বাকি","blocks":[{"list":["শিক্ষক ফেরত পাঠালে একই পাতায় গুনে <b>বুঝে নিলাম</b> চাপুন।","<b>কে কী পায়নি</b> পাতায় শাখা বা জিনিস বেছে বাকির তালিকা দেখুন।"]}]}]}
