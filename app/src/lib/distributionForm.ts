@@ -1,23 +1,171 @@
-/** STUB (chunk B0): the signatures of chunk F1, which replaces this file. No imports. */
-export type Cell = { itemKey: string; planned: number; given: number; missing: number };
-export type Child = { studentId: string; name: string; cells: Cell[] };
-export type GiveRow = { studentId: string; qty: number; givenBefore: number };
-export type Pending = { v: 1; sectionId: string; itemKey: string; rows: GiveRow[]; clientKey: string };
-type Picks = Record<string, number>;
+type Cell = { itemKey: string; planned: number; given: number; missing: number };
+type Child = { studentId: string; name: string; cells: Cell[] };
+type GiveRow = { studentId: string; qty: number; givenBefore: number };
+type Pending = { v: 1; sectionId: string; itemKey: string; rows: GiveRow[]; clientKey: string };
 
-const notBuilt = (): never => {
-  throw new Error("not built");
+function parseCount(text: string, max: number): number | null {
+  const trimmed = text.trim();
+  if (trimmed === "") return null;
+  let value = 0;
+  for (const ch of trimmed) {
+    const code = ch.charCodeAt(0);
+    if (code >= 0x30 && code <= 0x39) {
+      value = value * 10 + (code - 0x30);
+    } else if (code >= 0x09e6 && code <= 0x09ef) {
+      value = value * 10 + (code - 0x09e6);
+    } else {
+      return null;
+    }
+    if (value > max) return null;
+  }
+  return value;
+}
+
+function cellFor(child: Child, itemKey: string): Cell {
+  const cell = child.cells.find((c) => c.itemKey === itemKey);
+  if (cell) return { ...cell };
+  return { itemKey, planned: 0, given: 0, missing: 0 };
+}
+
+function openChildren(children: Child[], itemKey: string): Child[] {
+  return children.filter((child) => cellFor(child, itemKey).missing > 0);
+}
+
+function isFirstRound(children: Child[], itemKey: string): boolean {
+  return children.every((child) => cellFor(child, itemKey).given === 0);
+}
+
+function startPicks(children: Child[], itemKey: string): Record<string, number> {
+  const first = isFirstRound(children, itemKey);
+  const picks: Record<string, number> = {};
+  for (const child of children) {
+    const cell = cellFor(child, itemKey);
+    picks[child.studentId] = first ? cell.missing : 0;
+  }
+  return picks;
+}
+
+function togglePick(
+  picks: Record<string, number>,
+  child: Child,
+  itemKey: string
+): Record<string, number> {
+  const cell = cellFor(child, itemKey);
+  const current = picks[child.studentId] ?? 0;
+  const next = current > 0 ? 0 : cell.missing;
+  return { ...picks, [child.studentId]: next };
+}
+
+function changePick(
+  picks: Record<string, number>,
+  child: Child,
+  itemKey: string,
+  delta: number
+): Record<string, number> {
+  const cell = cellFor(child, itemKey);
+  const current = picks[child.studentId] ?? 0;
+  const next = Math.max(0, Math.min(cell.missing, current + delta));
+  return { ...picks, [child.studentId]: next };
+}
+
+function buildRows(
+  children: Child[],
+  itemKey: string,
+  picks: Record<string, number>
+): GiveRow[] {
+  const rows: GiveRow[] = [];
+  for (const child of children) {
+    const cell = cellFor(child, itemKey);
+    const qty = picks[child.studentId] ?? 0;
+    if (qty > 0) {
+      rows.push({ studentId: child.studentId, qty, givenBefore: cell.given });
+    }
+  }
+  return rows;
+}
+
+function pickSummary(
+  children: Child[],
+  itemKey: string,
+  picks: Record<string, number>
+): { count: number; qty: number; leftOut: string[] } {
+  let count = 0;
+  let qty = 0;
+  const leftOut: string[] = [];
+  for (const child of children) {
+    const cell = cellFor(child, itemKey);
+    const pick = picks[child.studentId] ?? 0;
+    if (pick > 0) {
+      count += 1;
+      qty += pick;
+    } else if (cell.missing > 0) {
+      leftOut.push(child.name);
+    }
+  }
+  return { count, qty, leftOut };
+}
+
+function pendingKey(
+  userId: string,
+  sectionId: string,
+  itemKey: string
+): string {
+  return `dst_pending_${userId}_${sectionId}_${itemKey}`;
+}
+
+function encodePending(p: Pending): string {
+  return JSON.stringify(p);
+}
+
+function decodePending(raw: string | null): Pending | null {
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (
+    typeof parsed !== "object" ||
+    parsed === null ||
+    Array.isArray(parsed)
+  ) {
+    return null;
+  }
+  const p = parsed as Record<string, unknown>;
+  if (p.v !== 1) return null;
+  if (typeof p.sectionId !== "string" || p.sectionId === "") return null;
+  if (typeof p.itemKey !== "string" || p.itemKey === "") return null;
+  if (typeof p.clientKey !== "string" || p.clientKey === "") return null;
+  if (!Array.isArray(p.rows) || p.rows.length === 0) return null;
+  for (const row of p.rows) {
+    if (
+      typeof row !== "object" ||
+      row === null ||
+      Array.isArray(row)
+    ) {
+      return null;
+    }
+    const r = row as Record<string, unknown>;
+    if (typeof r.studentId !== "string" || r.studentId === "") return null;
+    if (typeof r.qty !== "number" || !Number.isInteger(r.qty) || r.qty < 1) return null;
+    if (typeof r.givenBefore !== "number" || !Number.isInteger(r.givenBefore) || r.givenBefore < 0) return null;
+  }
+  return p as Pending;
+}
+
+export {
+  parseCount,
+  cellFor,
+  openChildren,
+  isFirstRound,
+  startPicks,
+  togglePick,
+  changePick,
+  buildRows,
+  pickSummary,
+  pendingKey,
+  encodePending,
+  decodePending,
 };
-
-export function parseCount(_text: string, _max: number): number | null { return notBuilt(); }
-export function cellFor(_child: Child, _itemKey: string): Cell { return notBuilt(); }
-export function openChildren(_children: Child[], _itemKey: string): Child[] { return notBuilt(); }
-export function isFirstRound(_children: Child[], _itemKey: string): boolean { return notBuilt(); }
-export function startPicks(_children: Child[], _itemKey: string): Picks { return notBuilt(); }
-export function togglePick(_picks: Picks, _child: Child, _itemKey: string): Picks { return notBuilt(); }
-export function changePick(_picks: Picks, _child: Child, _itemKey: string, _delta: number): Picks { return notBuilt(); }
-export function buildRows(_children: Child[], _itemKey: string, _picks: Picks): GiveRow[] { return notBuilt(); }
-export function pickSummary(_children: Child[], _itemKey: string, _picks: Picks): { count: number; qty: number; leftOut: string[] } { return notBuilt(); }
-export function pendingKey(_userId: string, _sectionId: string, _itemKey: string): string { return notBuilt(); }
-export function encodePending(_p: Pending): string { return notBuilt(); }
-export function decodePending(_raw: string | null): Pending | null { return notBuilt(); }
+export type { Cell, Child, GiveRow, Pending };
