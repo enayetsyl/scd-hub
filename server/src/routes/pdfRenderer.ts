@@ -13,6 +13,7 @@
 import PDFDocument from "pdfkit";
 import MarkdownIt from "markdown-it";
 import * as path from "path";
+import { DRAWN_MARKS } from "./pdfMarks"; // importing it makes ✓ ✗ ⚠ drawable: no font here has them
 import type { Token } from "markdown-it";
 
 const FONT_PATH = path.resolve(__dirname, "../../assets/fonts/NotoSansBengali-Regular.ttf");
@@ -33,7 +34,9 @@ export function stripHtmlComments(markdownText: string): string {
  *  .notdef box that smudges over the adjacent text. (Web renders emoji via system
  *  fonts, so this strip is PDF-only.) */
 export function stripUnsupportedGlyphs(text: string): string {
-  return text.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE00}-\u{FE0F}\u{200D}]/gu, "").replace(/  +/g, " ");
+  return text
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE00}-\u{FE0F}\u{200D}]/gu, (c) => (DRAWN_MARKS.includes(c) ? c : ""))
+    .replace(/  +/g, " ");
 }
 
 /** Map math / arrow symbols outside the embedded fonts' coverage (Helvetica is

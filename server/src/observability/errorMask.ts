@@ -69,7 +69,11 @@ export function maskErrorExposingDomain(
 ): Error {
   const original = (error as { originalError?: unknown })?.originalError;
   if (original instanceof Error && isExposableDomainError(original)) {
-    return new GraphQLError(original.message);
+    // A permission refusal says so by code, so a screen can tell it from a failure without reading the message.
+    const refused =
+      original.constructor.name === "ForbiddenError" ||
+      (original as { extensions?: { code?: unknown } }).extensions?.code === "FORBIDDEN";
+    return new GraphQLError(original.message, refused ? { extensions: { code: "FORBIDDEN" } } : undefined);
   }
   return maskError(error, message, isDev);
 }

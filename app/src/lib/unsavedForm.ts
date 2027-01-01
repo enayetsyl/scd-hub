@@ -36,3 +36,9 @@ export interface HomeworkFormInput {
 
 export const homeworkFormDirty = (start: HomeworkFormInput, now: HomeworkFormInput): boolean =>
   (Object.keys(now) as (keyof HomeworkFormInput)[]).some((k) => JSON.stringify(start[k]) !== JSON.stringify(now[k]));
+
+/** The form's screen was navigated to again: the same press just updates it, a new one asks before replacing it. */
+export async function takeNewParams(samePress: boolean, ask: () => Promise<boolean>, show: () => void): Promise<void> {
+  if (samePress) show();
+  else await leaveUnlessKept(ask, show);
+}

@@ -94,3 +94,38 @@ const WHOLE_CLASS_SECTION_NAMES = new Set(["মূল", "সম্মিলি�
 export function isWholeClassSectionName(nameBn: string | null | undefined): boolean {
   return !nameBn || WHOLE_CLASS_SECTION_NAMES.has(nameBn);
 }
+
+interface LessonClass {
+  id: string;
+  level: number;
+  nameBn: string;
+  sections: { id: string; code: string; nameBn: string }[];
+}
+
+const pickOf = (classes: readonly LessonClass[], sectionId: string) => {
+  for (const c of classes) {
+    const s = c.sections.find((x) => x.id === sectionId);
+    if (s) return { classId: c.id, sectionId: s.id, classLevel: c.level, classNameBn: c.nameBn, sectionCode: s.code, sectionNameBn: s.nameBn };
+  }
+  return null;
+};
+
+/**
+ * The class × section of a class note. The note's day need not be in the school year picked in the app, so when the
+ * picked year has no such section the other years are read, the current one first; `yearId` is then the year to pick.
+ */
+export async function findLessonSection(
+  sectionId: string,
+  selected: { yearId: string | null; classes: readonly LessonClass[] },
+  years: () => Promise<readonly { id: string; current: boolean }[]>,
+  classesOf: (yearId: string) => Promise<readonly LessonClass[]>,
+) {
+  const here = pickOf(selected.classes, sectionId);
+  if (here) return { yearId: null, pick: here };
+  const others = (await years()).filter((y) => y.id !== selected.yearId).sort((a, b) => Number(b.current) - Number(a.current));
+  for (const y of others) {
+    const pick = pickOf(await classesOf(y.id), sectionId);
+    if (pick) return { yearId: y.id, pick };
+  }
+  return null;
+}

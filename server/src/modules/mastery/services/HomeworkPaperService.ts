@@ -49,6 +49,9 @@ import { reapplyExclusions } from "../exclusions";
 import { childTotals, isTrackerLinked, resultFromPct, roundHalf } from "../paperLink";
 import { MasteryWorkError, isSameOrEarlierClass, loadPaperFor, nextPaperId, sectionContext, studentItemsOf, type Auth } from "./MasteryWorkService";
 import { dateOnlyISO } from "../../trackers/assignmentCalendar";
+import { popActionGroup } from "../../trackers/lifecycle";
+import { acceptClaimsForRecords } from "../../trackers/services/WorkClaimService";
+import { emitWorkClaimResolved } from "../../notifications/services/emitters";
 
 const oid = (s: string | Types.ObjectId) => new Types.ObjectId(String(s));
 const bn = (n: number | string) => String(n).replace(/[0-9]/g, (d) => "০১২৩৪৫৬৭৮৯"[Number(d)]);
@@ -218,7 +221,11 @@ export async function syncPaperForItem(
   const qids = [...new Set((item.selectedQids ?? []).filter(Boolean))];
   const existing = item.paperId ? await MasteryPaper.findById(item.paperId) : null;
   if (opts.freeLines !== undefined && opts.freeLines !== null) {
-    item.freeLines = normalizeFreeLines(opts.freeLines);
+    const lines = normalizeFreeLines(opts.freeLines);
+    // A stale form (the sheet was sent from another device) must not change what is printed: lines are locked too.
+    const key = (ls: readonly IHomeworkFreeLine[]) => JSON.stringify(ls.map((l) => [l.kind, l.textBn, l.estMinutes]));
+    if (existing?.lockedAt && key(lines) !== key(item.freeLines ?? [])) throw new MasteryWorkError(PAPER_LOCKED_MESSAGE);
+    item.freeLines = lines;
   }
   // Teacher items: given → replace; omitted on an edit that only touches other fields → keep what the paper has.
   const teacher =
@@ -462,10 +469,14 @@ export async function onPaperStudents(paper: IMasteryPaper, rosterIds: string[])
 
 /**
  * Write the children's totals back to their tracker records (§3.1 cache): earned / available (HW:
- * `earnedMarks` / `availableMarks`; AS: `marks` / `availableMarks` on the child's own items, ½ marks), every
- * SUBMITTED record → CHECKED, and the internal `result` from the policy thresholds. Writes the records DIRECTLY —
- * never through `checkRecord`, so a derived WRONG does NOT spawn a resubmission (D-#43's spawn is the manual tick's).
- * A child who resolves to ABSENT / NOT_SUBMITTED / VOID has no total: their cache is cleared, the state untouched.
+ * `earnedMarks` / `availableMarks`; AS: `marks` / `availableMarks` on the child's own items, ½ marks) and the internal
+ * `result` from the policy thresholds. A PRESENT child counts as handed in (R25): SUBMITTED → CHECKED; CHASE / GIVEN /
+ * DUE / ABSENT_REDELIVER → SUBMITTED + CHECKED (one timestamp), settling an open guardian claim as accepted. PRESENT is
+ * only the default for a record already handed in, so a CHASE / absent child moves only when the teacher set PRESENT.
+ * Writes the records DIRECTLY — never through `checkRecord`, so a derived WRONG does NOT spawn a resubmission (D-#43's
+ * spawn is the manual tick's). A child who resolves to ABSENT / NOT_SUBMITTED / VOID has no total: their cache is
+ * cleared. On ABSENT / NOT_SUBMITTED the CHECKED move this paper made is also undone (`marksPaperId`, stamped since the
+ * confirm); any other state is left alone.
  */
 export async function writeBackTrackers(paper: IMasteryPaper, studentIds: string[], actorId: string, now: Date = appNow()): Promise<number> {
   if (studentIds.length === 0) return 0;
@@ -485,6 +496,21 @@ export async function writeBackTrackers(paper: IMasteryPaper, studentIds: string
     const Model = paper.links?.hwItemId ? HomeworkStudentRecord : AssignmentStudentRecord;
     const idFilter = { _id: { $in: own.map((x) => x._id) } };
     if (status !== "PRESENT") {
+      // A correction to "did not hand in" / "absent" takes back the move this paper made. Manual checks are refused on a
+      // linked sheet, so a CHECKED stamp since the confirm, on a record carrying this paper's marks, is the paper's.
+      if ((status === "NOT_SUBMITTED" || status === "ABSENT") && paper.confirmedAt) {
+        const moved = { ...idFilter, marksPaperId: paper._id, state: "CHECKED" };
+        const docs = paper.links?.hwItemId ? await HomeworkStudentRecord.find(moved) : await AssignmentStudentRecord.find(moved);
+        for (const d of docs) {
+          const last = d.stateDates[d.stateDates.length - 1];
+          if (last?.state !== "CHECKED" || last.at < paper.confirmedAt) continue;
+          const { popped, restored } = popActionGroup(d.stateDates, d.state);
+          d.state = restored.state;
+          d.stateDates.splice(d.stateDates.length - popped.length, popped.length);
+          d.result = undefined;
+          await d.save();
+        }
+      }
       // Clear only what this paper wrote (provenance), never a teacher's own figure.
       await (Model as typeof HomeworkStudentRecord).updateMany(
         { ...idFilter, marksPaperId: paper._id },
@@ -496,6 +522,7 @@ export async function writeBackTrackers(paper: IMasteryPaper, studentIds: string
     const { earned, available } = childTotals(paper.items, earnedBy, given?.get(sid));
     const result = resultFromPct(earned, available, Number(policy.masteredAtPct), Number(policy.weakBelowPct));
     const docs = paper.links?.hwItemId ? await HomeworkStudentRecord.find(idFilter) : await AssignmentStudentRecord.find(idFilter);
+    const handedInNow: Types.ObjectId[] = [];
     for (const d of docs) {
       if (paper.links?.hwItemId) {
         const h = d as InstanceType<typeof HomeworkStudentRecord>;
@@ -509,13 +536,22 @@ export async function writeBackTrackers(paper: IMasteryPaper, studentIds: string
         a.marksPaperId = paper._id as Types.ObjectId;
       }
       if (result) d.result = result;
-      if (d.state === "SUBMITTED") {
+      const stamp = (state: "SUBMITTED" | "CHECKED") => d.stateDates.push({ state, at: now, ...(by ? { by } : {}) } as never);
+      const notHandedIn = d.state === "CHASE" || d.state === "GIVEN" || d.state === "DUE" || d.state === "ABSENT_REDELIVER";
+      if (notHandedIn) {
+        stamp("SUBMITTED");
+        handedInNow.push(d._id as Types.ObjectId);
+      }
+      if (notHandedIn || d.state === "SUBMITTED") {
         d.state = "CHECKED";
-        d.stateDates.push({ state: "CHECKED", at: now, ...(by ? { by } : {}) } as never);
+        stamp("CHECKED");
       }
       await d.save();
       written += 1;
     }
+    // D-#552: the same hook the normal hand-in runs — an open guardian claim closes as ACCEPTED.
+    const accepted = await acceptClaimsForRecords(handedInNow, by ? actorId : undefined, now);
+    for (const claim of accepted) await emitWorkClaimResolved(claim);
   }
   return written;
 }

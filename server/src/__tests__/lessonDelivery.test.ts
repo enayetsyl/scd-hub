@@ -224,6 +224,18 @@ describe("class-note auto-fill: what the card gets from the plan (DB)", () => {
     expect((await lessonPlanForSlot(s, new Date("2027-03-07"))).sessions[0].topicCode).toBe("TOP-BAN-C3-07");
   });
 
+  it("teacher notes and bank numbers are left out; the minutes are still read from the plan's own text", async () => {
+    const withHomework = (homework: string) => ({
+      envelopeJson: { payload: { session_plan: { period_index: 1, period_of: 1, session_header: { homework, objective: "গল্পটি পড়া। সময় ডিফল্ট।" } } } },
+    });
+    await plan(8, 1, 1, "নোট", { subject: "BAN", ...withHomework("গল্পটি পড়বে। প্রশ্নভান্ডারের 11–14 নম্বর। মোট প্রায় ২০ মিনিট; সময় ডিফল্ট।") });
+    await plan(9, 1, 1, "শুধু নোট", { subject: "BAN", ...withHomework("প্রশ্নভান্ডারের 1–8 নম্বর; শিক্ষক প্রয়োজনে সময় বাড়াতে পারেন।") });
+    const view = await lessonPlanForSlot(await slot("BAN", 2), new Date("2027-03-07"));
+    const at = (chapter: string) => view.sessions.find((x) => x.chapter === chapter);
+    expect(at("8")).toMatchObject({ objectiveBn: "গল্পটি পড়া।", homeworkBn: "গল্পটি পড়বে। মোট প্রায় ২০ মিনিট।", homeworkMinutes: 20 });
+    expect(at("9")).toMatchObject({ homeworkBn: null });
+  });
+
   it("a plan without header texts gives nulls", async () => {
     const view = await lessonPlanForSlot(await slot("MATH", 6), new Date("2027-03-07"));
     expect(view.sessions[0]).toMatchObject({ objectiveBn: null, homeworkBn: null, homeworkMinutes: null, isDraft: false });

@@ -42,6 +42,7 @@ import { dateKeyOf } from "../../attendance/dates";
 import { isLoop2027On, recordUsesSafe, classTokenOfLevel } from "../../assessment/services/QuestionUseService";
 import { dhakaDayKey } from "../../../lib/dhakaDay";
 import { manualCheckRefusal } from "../../mastery/paperLink";
+import { MasteryPaper } from "../../mastery/models/MasteryPaper";
 import { Student } from "../../foundation/models/Student";
 import { assertTransition, isEntryState } from "../lifecycle";
 import { isSchoolDay } from "../calendar";
@@ -517,6 +518,7 @@ export async function updateHomeworkItem(input: UpdateHomeworkItemInput): Promis
     await assertKnownTopTags(item.subject, item.classLevel, input.topTags);
     item.topTags = [...new Set(input.topTags)];
   }
+  const oldDescription = item.description;
   if (input.description !== undefined) {
     const description = input.description.trim();
     if (!description) throw new Error("A brief homework description is required (D-#317)");
@@ -567,6 +569,14 @@ export async function updateHomeworkItem(input: UpdateHomeworkItemInput): Promis
     const sent = JSON.stringify((input.freeLines ?? []).map((l) => [l.kind, (l.textBn ?? "").trim(), l.estMinutes]));
     if (input.teacherItems !== undefined || keep !== sent) {
       throw new Error("Item is already issued — the homework lines are frozen (only description, topics and attachments stay editable)");
+    }
+  }
+  // A caller without the picker (a substitute) sends no lines: the printed line that repeats the description follows it,
+  // while the homework is only declared and its sheet is not locked.
+  if (input.freeLines === undefined && item.status === "declared" && item.description !== oldDescription) {
+    const line = item.freeLines?.find((l) => l.kind === "TEXTBOOK" && l.textBn === oldDescription);
+    if (line && item.description && !(item.paperId && (await MasteryPaper.exists({ _id: item.paperId, lockedAt: { $ne: null } })))) {
+      line.textBn = item.description;
     }
   }
   if (touchesPaper || input.freeLines !== undefined) {

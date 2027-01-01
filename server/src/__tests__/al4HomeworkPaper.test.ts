@@ -67,6 +67,11 @@ import {
   homeworkMinutes, isTodaySubstituteFor, liveEvidenceCount, voidConfirmedPaper, PAPER_LOCKED_MESSAGE,
 } from "../modules/mastery/services/HomeworkPaperService";
 import { childTotals, resultFromPct, SHEET_GUARD_MESSAGE } from "../modules/mastery/paperLink";
+import { homeworkItemTallies } from "../modules/trackers/services/HomeworkSummaryService";
+import { assignmentItemTallies, childAssignments } from "../modules/trackers/services/AssignmentSummaryService";
+import { childHomework } from "../modules/guardian/services/GuardianPortalService";
+import { GuardianWorkClaim } from "../modules/trackers/models/GuardianWorkClaim";
+import { AssignmentItem } from "../modules/trackers/models/AssignmentItem";
 import { restoreForClassTest, withdrawForClassTest, usesOfPaper } from "../modules/assessment/services/QuestionUseService";
 
 jest.setTimeout(240_000);
@@ -369,6 +374,53 @@ describe("print: items lock, rows at send, cancel unlocks", () => {
     expect((await paperOf(it.itemId))!.items.map((i) => i.qid)).toEqual([MQ(9)]);
   });
 
+  it("a sheet sent to print refuses a changed line from a stale form; the same lines still save", async () => {
+    const line = { kind: "TEXTBOOK", textBn: "পৃষ্ঠা ১২", estMinutes: 10 };
+    const it = await declare({ dateGiven: "2027-05-16", selectedQids: [MQ(15)], freeLines: [line] });
+    const paper = (await paperOf(it.itemId))!;
+    const pr = await createPrintRequest({
+      title: "বাড়ির কাজ", purpose: "HOMEWORK", sourceType: "MASTERY_PAPER", masteryPaperId: String(paper._id),
+      colour: "BW", sides: "SINGLE", copies: 1, copiesMode: "CLASS_PRESENT", neededByKey: "2027-05-17", requestedBy: TEACHER_ID,
+    });
+    for (const freeLines of [[{ ...line, textBn: "পৃষ্ঠা ১৪" }], []]) {
+      await expect(updateHomeworkItem({ itemId: it.itemId, description: "নতুন", freeLines, actorId: TEACHER_ID })).rejects.toThrow(PAPER_LOCKED_MESSAGE);
+    }
+    expect((await itemOf(it.itemId))!.freeLines!.map((l) => l.textBn)).toEqual([line.textBn]);
+    await updateHomeworkItem({ itemId: it.itemId, description: "নতুন", freeLines: [line], actorId: TEACHER_ID });
+    expect((await itemOf(it.itemId))!.description).toBe("নতুন");
+    await cancelPrintRequest(String(pr._id), TEACHER_ID, { isOffice: false });
+  });
+
+  it("a changed description with no lines sent moves the declared TEXTBOOK line that repeated it", async () => {
+    const line = (textBn: string) => ({ kind: "TEXTBOOK", textBn, estMinutes: 10 });
+    const texts = async (id: string) => (await itemOf(id))!.freeLines!.map((l) => l.textBn);
+    const edit = (id: string, over: Record<string, unknown>) => updateHomeworkItem({ itemId: id, actorId: TEACHER_ID, ...over });
+    const make = (dateGiven: string, freeLines: object[], over = {}) => declare({ dateGiven, description: "পুরোনো", freeLines, ...over });
+
+    const plain = await make("2027-05-23", [line("পুরোনো"), line("অন্য")]);
+    await edit(plain.itemId, { description: " নতুন " });
+    expect(await texts(plain.itemId)).toEqual(["নতুন", "অন্য"]);
+
+    const noMatch = await make("2027-05-24", [line("অন্য"), { ...line("পুরোনো"), kind: "READING" }]);
+    await edit(noMatch.itemId, { description: "নতুন" });
+    expect(await texts(noMatch.itemId)).toEqual(["অন্য", "পুরোনো"]);
+
+    const sent = await make("2027-05-25", [line("পুরোনো")]);
+    await edit(sent.itemId, { description: "নতুন", freeLines: [line("পুরোনো")] });
+    expect(await texts(sent.itemId)).toEqual(["পুরোনো"]);
+
+    const locked = await make("2027-05-26", [line("পুরোনো")], { selectedQids: [MQ(16)] });
+    await MasteryPaper.updateOne({ _id: (await paperOf(locked.itemId))!._id }, { $set: { lockedAt: new Date() } });
+    await edit(locked.itemId, { description: "নতুন" });
+    expect(await texts(locked.itemId)).toEqual(["পুরোনো"]);
+    expect((await itemOf(locked.itemId))!.description).toBe("নতুন");
+
+    const issued = await make("2027-05-27", [line("পুরোনো")]);
+    await issueHomeworkItem(issued.itemId, roster(sids), TEACHER_ID);
+    await edit(issued.itemId, { description: "নতুন" });
+    expect(await texts(issued.itemId)).toEqual(["পুরোনো"]);
+  });
+
   it("issue locks the paper and the PAPER writes the rows; a cancel after issue keeps them", async () => {
     const it = await declare({ dateGiven: "2027-03-22", selectedQids: [MQ(10)], qCount: 1 });
     const paper = (await paperOf(it.itemId))!;
@@ -488,6 +540,176 @@ describe("confirm guards, write-back, correction", () => {
 });
 
 // ---------------------------------------------------------------------------
+describe("R25: marks entered = handed in", () => {
+  beforeAll(async () => {
+    await setLoop(true);
+  });
+
+  const marked = [1, 2, 3].map((itemNo) => ({ itemNo, marks: 1 })); // 3/6
+  const present = (studentId: string) => ({ studentId, status: "PRESENT" as const, items: marked });
+
+  /** An issued 3-question homework: `chase` did not hand in, `absent` was away at issue, the rest handed in. */
+  async function issued(dateGiven: string, chase: string[] = [], absent: string[] = []) {
+    const it = await declare({ dateGiven, selectedQids: [MQ(1), MQ(2), MQ(3)], qCount: 3 });
+    await issueHomeworkItem(it.itemId, roster(sids, absent), TEACHER_ID);
+    await handIn(it.itemId, sids, chase);
+    return { itemId: it.itemId, paperId: (await paperOf(it.itemId))!.paperId };
+  }
+  const recOf = async (itemId: string, studentId: string) =>
+    (await HomeworkStudentRecord.findOne({ hwItemId: new Types.ObjectId(itemId), studentId: new Types.ObjectId(studentId), resubOf: null }).lean())!;
+  const trail = (r: { stateDates: { state: string }[] }) => r.stateDates.map((s) => s.state);
+  const tally = async (itemId: string) => (await homeworkItemTallies(sectionId)).find((t) => t.hwItemId === itemId)!;
+  const guardian = async (itemId: string, studentId: string) => {
+    const rec = await recOf(itemId, studentId);
+    const rows = await childHomework(studentId, new Date("2000-01-01"), new Date("2100-01-01"));
+    return rows.find((r) => r.recordId === String(rec._id))!;
+  };
+  const claimOn = (tracker: "HOMEWORK" | "ASSIGNMENT", recordId: Types.ObjectId, studentId: string) =>
+    GuardianWorkClaim.create({
+      tracker, recordId, workId: "W-1", studentId: new Types.ObjectId(studentId), sectionId: new Types.ObjectId(sectionId), classId,
+      subject: "MATH", teacherId: new Types.ObjectId(TEACHER_ID), claimedByGuardianId: new Types.ObjectId(), claimedByUserId: new Types.ObjectId(),
+      claimedAt: new Date(), actionDateKey: "2027-05-01",
+    });
+
+  it("a CHASE child set PRESENT with marks is handed in for the teacher and the guardian", async () => {
+    const x = kid(1);
+    const { itemId, paperId } = await issued("2027-05-02", [x]);
+    expect((await recOf(itemId, x)).state).toBe("CHASE");
+    await saveResults(paperId, [present(x)], TEACHER);
+    await confirmPaper(paperId, TEACHER);
+    expect(await recOf(itemId, x)).toMatchObject({ state: "CHECKED", earnedMarks: 3, availableMarks: 6 });
+  });
+
+  it("hand-in stamps: SUBMITTED + CHECKED at one time, the claim accepted, the counts agree; an already SUBMITTED child gets only CHECKED", async () => {
+    const [x, y] = [kid(1), kid(2)];
+    const { itemId, paperId } = await issued("2027-05-03", [x]);
+    const claim = await claimOn("HOMEWORK", (await recOf(itemId, x))._id, x);
+    expect(await tally(itemId)).toMatchObject({ submitted: 5, checked: 0, pendingSubmission: 1 });
+    await saveResults(paperId, [present(x)], TEACHER);
+    await confirmPaper(paperId, TEACHER);
+    const rec = await recOf(itemId, x);
+    expect(trail(rec)).toEqual(["GIVEN", "DUE", "CHASE", "SUBMITTED", "CHECKED"]);
+    expect(rec.stateDates[3]!.at).toEqual(rec.stateDates[4]!.at);
+    expect(rec.chaseCount).toBe(1); // the late history stays
+    expect(trail(await recOf(itemId, y))).toEqual(["GIVEN", "DUE", "SUBMITTED", "CHECKED"]);
+    expect(await tally(itemId)).toMatchObject({ submitted: 6, checked: 6, pendingSubmission: 0 });
+    const row = await guardian(itemId, x);
+    expect(row.state).toBe("CHECKED");
+    expect(row.submittedAt).not.toBeNull();
+    expect(await GuardianWorkClaim.findById(claim._id).lean()).toMatchObject({ status: "ACCEPTED", resolution: "AUTO" });
+  });
+
+  it("marks with no status, or nothing at all, leave a CHASE child not handed in", async () => {
+    const [x, y] = [kid(1), kid(2)];
+    const { itemId, paperId } = await issued("2027-05-04", [x, y]);
+    await saveResults(paperId, [{ studentId: x, items: marked }], TEACHER);
+    await confirmPaper(paperId, TEACHER);
+    for (const sid of [x, y]) {
+      const rec = await recOf(itemId, sid);
+      expect(trail(rec)).toEqual(["GIVEN", "DUE", "CHASE"]);
+      expect(rec.earnedMarks).toBeUndefined();
+    }
+    expect(await MasteryEvidence.countDocuments({ paperId: (await paperOf(itemId))!._id, studentId: new Types.ObjectId(x), supersededAt: null })).toBe(0);
+    expect(await tally(itemId)).toMatchObject({ submitted: 4, pendingSubmission: 2 });
+    expect((await guardian(itemId, x)).state).toBe("CHASE");
+  });
+
+  it("an absent child moves only with an explicit PRESENT", async () => {
+    const [x, y] = [kid(1), kid(2)];
+    const { itemId, paperId } = await issued("2027-05-05", [], [x, y]);
+    await saveResults(paperId, [present(x)], TEACHER);
+    await confirmPaper(paperId, TEACHER);
+    expect(trail(await recOf(itemId, x))).toEqual(["ABSENT_REDELIVER", "SUBMITTED", "CHECKED"]);
+    expect(trail(await recOf(itemId, y))).toEqual(["ABSENT_REDELIVER"]);
+    expect(await tally(itemId)).toMatchObject({ submitted: 5, checked: 5, absent: 1 });
+    expect((await guardian(itemId, x)).state).toBe("CHECKED");
+    expect((await guardian(itemId, y)).state).toBe("ABSENT_REDELIVER");
+  });
+
+  it("a correction to NOT_SUBMITTED / ABSENT takes back only what the paper did", async () => {
+    const [x, y, z, w] = [kid(1), kid(2), kid(3), kid(4)];
+    const { itemId, paperId } = await issued("2027-05-06", [x], [y]);
+    await setLoop(false); // a hand check from before the sheet took over
+    await checkRecord({ recordId: String((await recOf(itemId, w))._id), result: "CORRECT", actorId: TEACHER_ID });
+    await setLoop(true);
+    await saveResults(paperId, [present(x), present(y)], TEACHER);
+    await confirmPaper(paperId, TEACHER);
+    await transitionRecord({ recordId: String((await recOf(itemId, z))._id), toState: "RETURNED", actorId: TEACHER_ID });
+    await saveResults(paperId, [
+      { studentId: x, status: "NOT_SUBMITTED" }, { studentId: y, status: "ABSENT" },
+      { studentId: z, status: "NOT_SUBMITTED" }, { studentId: w, status: "NOT_SUBMITTED" },
+    ], TEACHER);
+    const rec = await recOf(itemId, x);
+    expect(trail(rec)).toEqual(["GIVEN", "DUE", "CHASE"]);
+    expect(rec.state).toBe("CHASE");
+    expect(rec.result).toBeUndefined();
+    expect(rec.earnedMarks).toBeUndefined();
+    expect(trail(await recOf(itemId, y))).toEqual(["ABSENT_REDELIVER"]);
+    expect((await recOf(itemId, z)).state).toBe("RETURNED"); // the teacher handed it back
+    expect((await recOf(itemId, w)).state).toBe("CHECKED"); // the teacher checked it
+    expect(await tally(itemId)).toMatchObject({ submitted: 4, checked: 4, pendingSubmission: 1, absent: 1 });
+    expect(await guardian(itemId, x)).toMatchObject({ state: "CHASE", submittedAt: null, checkedAt: null });
+
+    // A child the teacher marked handed in goes back to that, not further.
+    const v = kid(5);
+    await saveResults(paperId, [{ studentId: v, status: "NOT_SUBMITTED" }], TEACHER);
+    expect(trail(await recOf(itemId, v))).toEqual(["GIVEN", "DUE", "SUBMITTED"]);
+  });
+
+  it("correcting only the marks, or confirming twice, adds no stamp and no record", async () => {
+    const x = kid(1);
+    const { itemId, paperId } = await issued("2027-05-09", [x]);
+    await saveResults(paperId, [present(x)], TEACHER);
+    await confirmPaper(paperId, TEACHER);
+    const before = trail(await recOf(itemId, x));
+    await saveResults(paperId, [{ ...present(x), items: [{ itemNo: 1, marks: 2 }] }], TEACHER);
+    await expect(confirmPaper(paperId, TEACHER)).rejects.toThrow(MasteryWorkError);
+    const rec = await recOf(itemId, x);
+    expect(trail(rec)).toEqual(before);
+    expect(rec.earnedMarks).toBe(6);
+    expect(await records(itemId)).toHaveLength(sids.length);
+    expect(await HomeworkStudentRecord.countDocuments({ hwItemId: new Types.ObjectId(itemId) })).toBe(sids.length);
+  });
+
+  it("assignment: the overdue CHASE row clears for the guardian, and comes back on a correction", async () => {
+    const asItemId = new Types.ObjectId();
+    const [x, y] = [kid(1), kid(2)];
+    await AssignmentItem.collection.insertOne({ _id: asItemId, asId: "AS-C3-MATH-9025", subject: "MATH", weekNumber: 1, totalMarks: 2, deliveryDate: new Date("2026-11-01") });
+    const paper = await MasteryPaper.create({
+      paperId: "MP-C3-MATH-AS-R25", source: "AS", extra: false, sectionId: new Types.ObjectId(sectionId), classId, academicYearId: yearId, classToken: "C3",
+      subject: "MATH", date: new Date("2026-11-05T00:00:00Z"), links: { asItemId }, entryState: "OPEN", trackerLinked: true,
+      items: [{ itemNo: 1, origin: "TEACHER", textBn: "ক", loCodes: [A], chapterNumber: 7, questionTypeCode: "QT-SHORT", marks: 2 }],
+      perStudentItems: [x, y].map((studentId) => ({ studentId: new Types.ObjectId(studentId), itemNos: [1] })),
+    });
+    for (const studentId of [x, y]) {
+      await AssignmentStudentRecord.create({
+        asItemId, asId: "AS-C3-MATH-9025", studentId: new Types.ObjectId(studentId), sectionId: new Types.ObjectId(sectionId), classId, state: "CHASE",
+        stateDates: [{ state: "GIVEN", at: new Date("2026-11-01") }, { state: "DUE", at: new Date("2026-11-04") }, { state: "CHASE", at: new Date("2026-11-06") }],
+        dueDate: new Date("2026-11-05"), chaseCount: 1, issuedBy: new Types.ObjectId(TEACHER_ID),
+      });
+    }
+    const get = async (studentId: string) => (await AssignmentStudentRecord.findOne({ asItemId, studentId: new Types.ObjectId(studentId) }).lean())!;
+    const row = async (studentId: string) => (await childAssignments(studentId)).find((r) => r.asId === "AS-C3-MATH-9025")!;
+    const count = async () => (await assignmentItemTallies(sectionId)).find((t) => t.asItemId === String(asItemId))!;
+    const claim = await claimOn("ASSIGNMENT", (await get(x))._id, x);
+    expect((await row(x)).daysLate).toBeGreaterThan(0);
+
+    await saveResults(paper.paperId, [{ studentId: x, status: "PRESENT", items: [{ itemNo: 1, marks: 1 }] }], TEACHER);
+    await confirmPaper(paper.paperId, TEACHER);
+    expect(trail(await get(x))).toEqual(["GIVEN", "DUE", "CHASE", "SUBMITTED", "CHECKED"]);
+    expect(await row(x)).toMatchObject({ state: "CHECKED", daysLate: 0 });
+    expect(trail(await get(y))).toEqual(["GIVEN", "DUE", "CHASE"]);
+    expect(await count()).toMatchObject({ submitted: 1, checked: 1, pendingSubmission: 1 });
+    expect(await GuardianWorkClaim.findById(claim._id).lean()).toMatchObject({ status: "ACCEPTED" });
+
+    await saveResults(paper.paperId, [{ studentId: x, status: "NOT_SUBMITTED" }], TEACHER);
+    expect(trail(await get(x))).toEqual(["GIVEN", "DUE", "CHASE"]);
+    expect((await row(x)).daysLate).toBeGreaterThan(0);
+    expect(await count()).toMatchObject({ submitted: 0, checked: 0, pendingSubmission: 2 });
+  });
+});
+
+// ---------------------------------------------------------------------------
 describe("void / undo before results (AC-B11)", () => {
   beforeAll(async () => {
     await setLoop(true);
@@ -524,6 +746,7 @@ describe("AC-S1: today's substitute", () => {
     const it = await declare({ dateGiven: "2027-04-01", selectedQids: [MQ(1)], qCount: 1 });
     const paper = (await paperOf(it.itemId))!;
     await expect(paperDetail(paper.paperId, { userId: SUB, role: "TEACHER" as const })).rejects.toThrow(MasteryWorkError); // no substitution yet
+    await expect(paperDetail(paper.paperId, { userId: SUB, role: "TEACHER" as const })).rejects.toMatchObject({ extensions: { code: "FORBIDDEN" } }); // the app reads this code
     const [slot] = await RoutineSlot.create([{
       groupType: "section", groupId: new Types.ObjectId(sectionId), dayOfWeek: "SUN", periodNumber: 1, subject: "MATH", track: "general",
       teacherId: new Types.ObjectId(TEACHER_ID), effectiveFrom: new Date("2026-01-01"), active: true, createdBy: new Types.ObjectId(PRINCIPAL.userId),

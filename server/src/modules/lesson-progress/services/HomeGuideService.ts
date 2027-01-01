@@ -14,6 +14,7 @@ import { Types } from "mongoose";
 import { MASTERY_CLASS_TOKENS, MASTERY_SUBJECTS } from "@scd/shared";
 import { classTokenForLevel } from "../../mastery/services/MasteryWorkService";
 import { SessionHomeGuide, type ISessionHomeGuide } from "../models/SessionHomeGuide";
+import { guardianHomeworkText } from "../planHomework";
 
 export const HOME_GUIDE_MIN_STEPS = 5;
 export const HOME_GUIDE_MAX_STEPS = 7;
@@ -182,8 +183,12 @@ export async function guidesForSessions(
   const rows = await SessionHomeGuide.find({ classToken: token, subject, hiddenAt: null, $or: wanted }).lean();
   for (const r of rows) {
     out.set(`${r.chapter}:${r.sessionIndex}`, {
-      steps: r.steps.map((s) => s.textBn),
-      classworkItems: r.classworkItems.map((c) => ({ label: c.label, textBn: c.textBn })),
+      // Written from the lesson plan, so it can carry the plan's teacher notes; an emptied line is left out.
+      steps: r.steps.flatMap((s) => guardianHomeworkText(s.textBn) ?? []),
+      classworkItems: r.classworkItems.flatMap((c) => {
+        const textBn = guardianHomeworkText(c.textBn);
+        return textBn ? [{ label: c.label, textBn }] : [];
+      }),
       homeTimeMin: r.homeTimeMin,
     });
   }
