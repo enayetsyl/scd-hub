@@ -17,6 +17,7 @@ import { DistributionHandover, type IDistributionHandover } from "../models/Dist
 import type { IDistributionPlan } from "../models/DistributionPlan";
 import { DistributionError } from "../distributionText";
 import { MAX_HANDOVER_QTY, type DistributionHandoverRow, type DistributionNumber } from "../types";
+import { distributionAccountLines } from "./DistributionReadService";
 import {
   assertDistributionRead,
   assertDistributionWrite,
@@ -158,7 +159,12 @@ async function send(ctx: AppContext, kind: Kind, input: SendHandoverInput): Prom
 
   const keys = input.lines.map((l) => l.itemKey);
   if (new Set(keys).size !== keys.length) throw new DistributionError("BAD_ROWS");
-  if (keys.some((k) => !plan.items.some((i) => i.key === k && i.active))) throw new DistributionError("NO_ITEM");
+  const off = keys.filter((k) => !plan.items.some((i) => i.key === k && i.active));
+  if (off.length) {
+    // A switched-off item is never handed out, but what the teacher still holds can go back.
+    const stock = kind === "BACK" ? await distributionAccountLines(plan, String(section._id)) : [];
+    if (off.some((k) => !stock.some((l) => l.itemKey === k && l.left > 0))) throw new DistributionError("NO_ITEM");
+  }
   if (input.lines.some((l) => !isQty(l.qty))) throw new DistributionError("BAD_QTY");
   const lines = input.lines.filter((l) => l.qty > 0).map((l) => ({ itemKey: l.itemKey, qty: l.qty }));
   if (!lines.length) throw new DistributionError("NO_ROWS");

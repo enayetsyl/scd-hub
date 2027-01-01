@@ -41,8 +41,11 @@ type Run = (save: () => Promise<void>) => void;
 const MAX_QTY = 999;
 const NUMBER_PAD = "number-pad" as const;
 
-const itemName = (items: readonly DistributionItemT[], key: string): string =>
-  items.find((i) => i.key === key)?.nameBn ?? key;
+const itemName = (items: readonly DistributionItemT[], key: string): string => {
+  const item = items.find((i) => i.key === key);
+  if (!item) return key;
+  return item.active ? item.nameBn : STR.dstItemOff.replace("{item}", item.nameBn);
+};
 
 /** What is typed in one send form, with its request key. */
 interface SendDraft {
@@ -258,7 +261,7 @@ function SendForm({
       {shown.map((item) => (
         <Field
           key={item.key}
-          label={item.nameBn}
+          label={itemName(items, item.key)}
           value={counts[item.key] ?? ""}
           onChangeText={(text) => setCounts((c) => ({ ...c, [item.key]: text }))}
           keyboardType={NUMBER_PAD}

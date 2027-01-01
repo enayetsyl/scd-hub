@@ -182,6 +182,26 @@ describe("teacher to office", () => {
     expect((await Audit.find().lean()).map((a) => a.eventKind).sort()).toEqual(["DISTRIBUTION_RETURNED", "DISTRIBUTION_RETURN_ACCEPTED"]);
   });
 
+  test("a switched-off item goes back while the teacher holds some; it is never handed out", async () => {
+    const old = (qty: number) => [{ itemKey: "old", qty }];
+    const send = (qty: number, clientKey = key()) => returnDistribution(teacher, { sectionId: mine, lines: old(qty), clientKey });
+    expect(await code(send(1))).toBe("NO_ITEM");
+    const plan = (await DistributionPlan.findOne().lean())!;
+    await DistributionHandover.create({
+      planId: plan._id, sectionId: mine, kind: "OUT", status: "CONFIRMED", sentById: officeId, sentAt: new Date(), clientKey: key(),
+      lines: [{ itemKey: "old", qty: 4, confirmedQty: 4 }],
+    });
+    expect(await code(out({ lines: old(1) }))).toBe("NO_ITEM");
+    expect(await code(returnDistribution(office, { sectionId: foreign, lines: old(1), clientKey: key() }))).toBe("NO_ITEM");
+    const clientKey = key();
+    const sent = await send(4, clientKey);
+    expect(sent.lines).toEqual([{ itemKey: "old", qty: 4, confirmedQty: null }]);
+    // All on its way back: nothing more to send, but the same send again is still answered.
+    expect(await code(send(1))).toBe("NO_ITEM");
+    expect((await send(4, clientKey)).id).toBe(sent.id);
+    expect((await acceptDistributionReturn(office, { handoverId: sent.id, lines: old(4) })).status).toBe("CONFIRMED");
+  });
+
   test("another section is refused; the sender cancels their own", async () => {
     expect(await code(back(teacher, foreign))).toBe("FORBIDDEN");
     const sent = await back();
