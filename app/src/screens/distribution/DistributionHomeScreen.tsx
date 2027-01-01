@@ -81,6 +81,7 @@ export default function DistributionHomeScreen({ navigation }: Props): React.Rea
           <Muted>{STR.dstNoPlan}</Muted>
         ) : (
           <>
+            <H2>{STR.dstHomeTitle}</H2>
             <Muted>{STR.dstYear.replace("{year}", bnNum(plan.yearLabel))}</Muted>
             {can("distribution:manage") ? (
               <View style={{ marginVertical: space(3) }}>
