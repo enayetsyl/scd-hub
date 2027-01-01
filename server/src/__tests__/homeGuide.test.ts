@@ -125,6 +125,18 @@ describe("home guide import (DB)", () => {
     expect((await guidesForSessions(2, "BAN", [{ chapter: "13", sessionIndex: 1 }])).size).toBe(0); // another class level
     expect((await guidesForSessions(1, "MATH", [{ chapter: "13", sessionIndex: 1 }])).size).toBe(0); // another subject
   });
+
+  it("the guardian read leaves out teacher notes and bank numbers", async () => {
+    const steps = ["প্রশ্নভান্ডারের ১–৪ নম্বর।", "গল্পটি পড়বে ও প্রশ্নভান্ডারের ৫ নম্বর।", "তিন", "চার", "পাঁচ"];
+    const classworkItems = [
+      { label: "ক", textBn: "প্রশ্নভান্ডারের ১–৪ নম্বর" },
+      { label: "খ", textBn: "ছবি আঁকবে। সময় ডিফল্ট।" },
+    ];
+    await importSessionHomeGuides({ guides: [guide({ steps, classworkItems })] }, ACTOR, { dryRun: false });
+    const hit = (await guidesForSessions(1, "BAN", [{ chapter: "13", sessionIndex: 1 }])).get("13:1");
+    expect(hit?.steps).toEqual(["গল্পটি পড়বে।", "তিন", "চার", "পাঁচ"]);
+    expect(hit?.classworkItems).toEqual([{ label: "খ", textBn: "ছবি আঁকবে।" }]);
+  });
 });
 
 describe("home_guide:import permission", () => {

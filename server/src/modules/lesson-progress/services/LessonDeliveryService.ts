@@ -26,7 +26,7 @@ import { Student } from "../../foundation/models/Student";
 import { enrolmentsInUse } from "../../foundation/services/EnrolmentService";
 import { LessonDelivery, type ILessonDelivery } from "../models/LessonDelivery";
 import { isLessonPlanQuestionOn } from "./LessonPlanQuestionSwitch";
-import { parseHomeworkMinutes, planTopicCode } from "../planHomework";
+import { guardianHomeworkText, parseHomeworkMinutes, planTopicCode } from "../planHomework";
 import { listHomeworkTopics } from "../../trackers/services/HomeworkService";
 
 export class LessonProgressError extends Error {
@@ -48,7 +48,7 @@ export interface PlanSession {
   artifactId: string;
   /** OT-5 (prd-objective-tree §8.3): the objective codes the session teaches (`tags.lo_codes`); [] = none. */
   loCodes: string[];
-  /** Class-note auto-fill: the plan header's learning objective and homework; null = the plan has none. */
+  /** Class-note auto-fill: the plan header's learning objective and homework (without teacher notes and bank numbers: they fill the teacher's form); null = none. */
   objectiveBn: string | null;
   homeworkBn: string | null;
   /** The homework's stated total minutes; null = not clearly stated. */
@@ -145,8 +145,8 @@ export async function sessionPlansFor(classLevel: number, subject: string): Prom
       titleBn: sp.session_title?.trim() || chapterTitle || `${chapter}`,
       artifactId: String(r._id),
       loCodes: planLoCodes(r.tags),
-      objectiveBn: textOrNull(sp.session_header?.objective),
-      homeworkBn: textOrNull(sp.session_header?.homework),
+      objectiveBn: guardianHomeworkText(textOrNull(sp.session_header?.objective)),
+      homeworkBn: guardianHomeworkText(textOrNull(sp.session_header?.homework)),
       homeworkMinutes: parseHomeworkMinutes(textOrNull(sp.session_header?.homework)),
       homeworkTag: textOrNull(r.envelopeJson?.payload?.footer?.["Homework topic tag"] ?? r.envelopeJson?.payload?.footer?.["Topic tag"]),
       isDraft: r.reviewStatus === "draft",

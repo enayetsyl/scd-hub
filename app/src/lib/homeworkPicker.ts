@@ -76,6 +76,10 @@ export function ownTextLine(description: string | null | undefined, timeDecl: nu
   return { kind: "TEXTBOOK", textBn, estMinutes: Math.min(240, Math.max(0, Math.round(timeDecl) || 0)) };
 }
 
+/** R11: is this free line the description itself? (Then the screen shows the text once.) */
+export const sameAsDescription = (lineText: string, description: string | null | undefined): boolean =>
+  lineText.trim() === (description ?? "").trim();
+
 const bankItem = (c: PickerCandidate, loCode: string): PickerItem => ({
   key: c.qid,
   origin: "BANK",

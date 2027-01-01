@@ -29,6 +29,7 @@ import {
   draftToPicker,
   estMinutes,
   nextCandidate,
+  sameAsDescription,
   totalMarks,
   type PickerAction,
   type PickerCandidate,
@@ -55,6 +56,7 @@ export function HomeworkQuestionPicker({
   autoDraft,
   editPaperId,
   editFreeLines,
+  description,
   readOnly,
   locked,
 }: {
@@ -77,6 +79,8 @@ export function HomeworkQuestionPicker({
   /** Edit mode: the saved HW paper to load the picked questions from, and the item's free lines. */
   editPaperId?: string | null;
   editFreeLines?: PickerFreeLine[];
+  /** The form's brief description: a free line repeating it is named, not written out a second time. */
+  description?: string;
   /** Issued or locked: shown, not changeable. */
   readOnly: boolean;
   /** The sheet was sent to print / issued — the line the owner asked for is shown. */
@@ -280,7 +284,7 @@ export function HomeworkQuestionPicker({
           {state.freeLines.map((l, i) => (
             <View key={`${i}:${l.textBn}`} style={{ flexDirection: "row", gap: space(2), alignItems: "center", marginTop: space(1) }}>
               <Body style={{ flex: 1, minWidth: 0 }}>
-                {kindLabel(l.kind)} · {l.textBn} · {bnNum(l.estMinutes)} {STR.hwMinutes}
+                {kindLabel(l.kind)} · {sameAsDescription(l.textBn, description) ? STR.hwDescLabel : l.textBn} · {bnNum(l.estMinutes)} {STR.hwMinutes}
               </Body>
               {!readOnly ? <Button title={STR.remove} variant="ghost" onPress={() => dispatch({ type: "removeFreeLine", index: i })} /> : null}
             </View>

@@ -27,6 +27,7 @@ type Action =
 const picker = require("../../../app/src/lib/homeworkPicker") as {
   emptyPicker: (carry?: FreeLine | null) => PickerState;
   ownTextLine: (description: string | null, timeDecl: number) => FreeLine | null;
+  sameAsDescription: (lineText: string, description: string | null | undefined) => boolean;
   pickerReducer: (s: PickerState, a: Action) => PickerState;
   totalMarks: (items: PickerItem[]) => number;
   estMinutes: (s: Pick<PickerState, "items" | "freeLines">, rate: number) => number;
@@ -214,6 +215,15 @@ describe("picker reducer (B1/B2, AC-B16)", () => {
       teacherItems: [{ textBn: "নিজের", marks: 2 }],
       freeLines: [{ kind: "MEMORISE", textBn: "সূরা", estMinutes: 5 }],
     });
+  });
+});
+
+describe("R11: the description is written once on the homework form", () => {
+  it("only the free line that repeats the description is named instead", () => {
+    const line = picker.ownTextLine("  পৃষ্ঠা ৫ পড়বে। ", 15)!;
+    expect(picker.sameAsDescription(line.textBn, "পৃষ্ঠা ৫ পড়বে।")).toBe(true);
+    expect(picker.sameAsDescription("হাতের লেখা", "পৃষ্ঠা ৫ পড়বে।")).toBe(false);
+    expect(picker.sameAsDescription("হাতের লেখা", undefined)).toBe(false);
   });
 });
 

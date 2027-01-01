@@ -5,6 +5,8 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 
 ## Unreleased
 
+- 2027-01-01 | Fix | Homework text from a lesson plan no longer carries the teacher's notes or question-bank numbers: the class-note box, guardian screens and weekly message, and the homework sheet's other-work lines (also texts saved earlier); if no real task is left the box is empty. The homework form writes the description once
+- 2027-01-01 | Fix | PDFs: ✓ ✔ ✗ ✘ ⚠ are drawn (no bundled font has them), so "Tick (✓)" no longer prints as "Tick (' )" or an empty box
 - 2026-12-31 | Feature | Finance: fee and deficit projection, Principal only: the school year's fees against the expenses, month by month, with an estimate for months not marked complete, and marking a month complete or opening it again (server and app screen; one new collection, FinanceMonthClose; D-#1751).
 - 2026-12-30 | Fix | Two weekly assignments can no longer share one week: with the 2027 switch on, the assignment's week is the school week (Sun–Sat) of its hand-in day, so a holiday Sunday that moves the hand-in to Monday no longer collides with the next Sunday's, and a hand-in moved to Thursday no longer matches the next week's tracker item. Sunday hand-ins keep the same stored key (no migration); switch off unchanged. Server only. D-#1753.
 - 2026-12-30 | Fix | Weekly assignment paper made from a question set numbers 1, 2, 3 in basket order like the printed set (no ক/খ); locked or worked papers with the same questions are left as they are. [D-#1752]
@@ -2082,3 +2084,6 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 - 2026-12-30 | Fix | Exam papers for guardians, after a browser check: publish is no longer a red confirm, the hold reason is labelled, "not yet shown" count reads clearly, several pages sit as page buttons under the subject, publish guide names the real menu path (D-#1750)
 - 2026-12-30 | Feature | Activity sheets: a corrected edition of an existing bank can be loaded (sheets keep their history; import script `--edition`); the corner and morning batch print A5 two-a-page (default) or A4.
 - 2026-12-30 | Fix | Activity sheets: the copy QR and its code moved from the bottom right (over Crossword clues and Secret Code writing lines) to the top band under the Bismillah line.
+- 2027-01-01 | Fix | Cleaning of plan text keeps the real task beside a question-bank mention and cuts only the bank part (with its limits); more note spellings; class-note summaries and home guides are cleaned for guardians too
+- 2027-01-01 | Fix | Guardian homework text: a clause that names the question bank is now removed unless it holds a separate real task (measured on real plan texts); objectives and guide lines are cleaned too
+- 2027-01-01 | Fix | Question-bank cutting now runs only on lesson-plan text (form fill, objectives, home guide, plan homework); text a teacher saved reaches the guardian as typed. Plan texts: written-out word lists keep their task, science banks and unpicked geometry items are removed, empty headings dropped

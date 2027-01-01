@@ -593,6 +593,7 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
               autoDraft={route.params?.loadQuestions === true}
               editPaperId={editPaperId}
               editFreeLines={editItem?.freeLines}
+              description={description}
               readOnly={isEdit && (issued || paperLocked)}
               locked={paperLocked}
             />
