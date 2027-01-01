@@ -29,7 +29,7 @@ import { useToast } from "../../state/ToastContext";
 import { parseCount } from "../../lib/distributionForm";
 import { makeKeyKeeper, makeSubmitLock } from "../../lib/financeInput";
 import { PAGE_SIZE, usePageState } from "../../lib/paging";
-import { friendlyError } from "../../lib/errors";
+import { friendlyError, isUncertain } from "../../lib/errors";
 import { STR, bnNum, isoDateTimeLabel } from "../../lib/labels";
 import { space, useColors } from "../../theme";
 import type { DistributionStackParamList } from "../../navigation/types";
@@ -44,8 +44,32 @@ const NUMBER_PAD = "number-pad" as const;
 const itemName = (items: readonly DistributionItemT[], key: string): string =>
   items.find((i) => i.key === key)?.nameBn ?? key;
 
+/** What is typed in one send form, with its request key. */
+interface SendDraft {
+  /** null = closed. Filled once on opening, so a later refresh never changes a typed number. */
+  counts: Record<string, string> | null;
+  setCounts: React.Dispatch<React.SetStateAction<Record<string, string> | null>>;
+  note: string;
+  setNote: (note: string) => void;
+  /** The last send got no clear answer: it may already be in the list. */
+  unsure: boolean;
+  setUnsure: (unsure: boolean) => void;
+  keeper: ReturnType<typeof makeKeyKeeper>;
+}
+function useSendDraft(): SendDraft {
+  const [counts, setCounts] = useState<Record<string, string> | null>(null);
+  const [note, setNote] = useState("");
+  const [unsure, setUnsure] = useState(false);
+  const keeper = useRef(makeKeyKeeper()).current;
+  return { counts, setCounts, note, setNote, unsure, setUnsure, keeper };
+}
+
+/** One page per section, so nothing typed for one section is ever sent for another. */
 export default function DistributionHandoverScreen({ route }: Props): React.ReactElement {
-  const { sectionId } = route.params;
+  return <SectionAccount key={route.params.sectionId} sectionId={route.params.sectionId} />;
+}
+
+function SectionAccount({ sectionId }: { sectionId: string }): React.ReactElement {
   const { can } = useAuth();
   const canReturn = can("distribution:receive");
   const canHandOver = can("distribution:hand_over");
@@ -73,6 +97,11 @@ export default function DistributionHandoverScreen({ route }: Props): React.Reac
     variables: { sectionId },
     pause: !canReturn,
   });
+
+  // Kept here, above the QueryGate: a failed read takes the forms off the page, and a retry after
+  // that must still be the same send with the same key.
+  const outDraft = useSendDraft();
+  const backDraft = useSendDraft();
 
   const lock = useRef(makeSubmitLock()).current;
   const [busy, setBusy] = useState(false);
@@ -112,11 +141,11 @@ export default function DistributionHandoverScreen({ route }: Props): React.Reac
         ))}
 
         {canHandOver ? (
-          <SendForm kind="OUT" key={`OUT|${sectionId}`} sectionId={sectionId} items={items} lines={lines} run={run} busy={busy}
+          <SendForm kind="OUT" draft={outDraft} sectionId={sectionId} items={items} lines={lines} run={run} busy={busy}
             stale={account.fetching} reload={reload} />
         ) : null}
         {canSendBack ? (
-          <SendForm kind="BACK" key={`BACK|${sectionId}`} sectionId={sectionId} items={items} lines={lines} run={run} busy={busy}
+          <SendForm kind="BACK" draft={backDraft} sectionId={sectionId} items={items} lines={lines} run={run} busy={busy}
             stale={account.fetching} reload={reload} />
         ) : null}
 
@@ -154,9 +183,10 @@ function AccountCard({ name, line }: { name: string; line: DistributionAccountLi
 
 /** The office hands over (OUT, filled with what is needed) or the teacher sends back (BACK, filled with what is left). */
 function SendForm({
-  kind, sectionId, items, lines, run, busy, stale, reload,
+  kind, draft, sectionId, items, lines, run, busy, stale, reload,
 }: {
   kind: Kind;
+  draft: SendDraft;
   sectionId: string;
   items: DistributionItemT[];
   lines: DistributionAccountLineT[];
@@ -168,23 +198,24 @@ function SendForm({
   const toast = useToast();
   const [, handOver] = useMutation(HAND_OVER_DISTRIBUTION);
   const [, sendBack] = useMutation(RETURN_DISTRIBUTION);
-  /** null = closed. Filled once on opening, so a later refresh never changes a typed number. */
-  const [counts, setCounts] = useState<Record<string, string> | null>(null);
-  const [note, setNote] = useState("");
-  const keeper = useRef(makeKeyKeeper()).current;
+  const { counts, setCounts, note, setNote, unsure, setUnsure, keeper } = draft;
 
   const defaultOf = (key: string): number => {
     const line = lines.find((l) => l.itemKey === key);
     return Math.max(0, Math.min(MAX_QTY, (kind === "OUT" ? line?.needed : line?.left) ?? 0));
   };
   // An item taken off the list can still be sent back while the teacher holds some.
-  const shown = items.filter((i) => i.active || (kind === "BACK" && defaultOf(i.key) > 0));
+  // What was typed stays in the form, so a retry after the stock was read again is the same send.
+  const shown = items.filter((i) => i.active || (kind === "BACK" && (defaultOf(i.key) > 0 || !!counts?.[i.key])));
   const open = (): void => {
     setCounts(Object.fromEntries(shown.map((i) => [i.key, defaultOf(i.key) > 0 ? String(defaultOf(i.key)) : ""])));
   };
   const close = (): void => {
     setCounts(null);
     setNote("");
+    setUnsure(false);
+    // A form opened later is a new send, even with the same numbers.
+    keeper.saved();
   };
 
   const save = async (typed: Record<string, string>): Promise<void> => {
@@ -200,10 +231,14 @@ function SendForm({
     const clientKey = keeper.keyFor(form);
     const res = kind === "OUT" ? await handOver({ ...form, clientKey }) : await sendBack({ ...form, clientKey });
     if (res.error) {
-      toast.show(friendlyError(res.error), "danger");
+      const uncertain = isUncertain(res.error);
+      // Stays until the form is closed: a later refusal says nothing about the first send.
+      if (uncertain) setUnsure(true);
+      toast.show(uncertain ? STR.dstSendUnsure : friendlyError(res.error), "danger");
+      // It may have been saved all the same: show what the server has now.
+      if (uncertain) reload();
       return;
     }
-    keeper.saved();
     close();
     toast.show(kind === "OUT" ? STR.dstOutSaved : STR.dstBackSaved, "ok");
     reload();
@@ -231,8 +266,9 @@ function SendForm({
         />
       ))}
       <Field label={STR.dstNote} value={note} onChangeText={setNote} maxLength={300} multiline />
+      {unsure ? <Notice tone="warn" message={STR.dstSendUnsure} /> : null}
       <View style={{ gap: space(2) }}>
-        <Button title={kind === "OUT" ? STR.dstOutSave : STR.dstBackSave} loading={busy} onPress={() => run(() => save(counts))} />
+        <Button title={kind === "OUT" ? STR.dstOutSave : STR.dstBackSave} loading={busy} disabled={stale || items.length === 0} onPress={() => run(() => save(counts))} />
         <Button title={STR.cancel} variant="ghost" disabled={busy} onPress={close} />
       </View>
     </Card>
