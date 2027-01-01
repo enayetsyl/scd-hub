@@ -68,6 +68,14 @@ describe("giving", () => {
     expect(give.match(/conflictCount > 0/g)).toHaveLength(1);
   });
 
+  test("the confirm sheet names who gets nothing and who gets less; 'everyone' only when neither", () => {
+    const save = between("const save = async", "const drop = async");
+    expect(save).toContain("partPicks(open, itemKey, picks)");
+    expect(save).toMatch(/summary\.leftOut\.length \? STR\.dstGiveConfirmLeft/);
+    expect(save).toMatch(/part\.length \? STR\.dstGiveConfirmPart\b/);
+    expect(save).toContain('message: told.length ? told.join("\\n") : STR.dstGiveConfirmAll,');
+  });
+
   test("a kept list goes to its own section and is not overwritten from a second window", () => {
     expect(give).toContain("give({ sectionId: pending.sectionId,");
     expect(between("const save = async", "const drop = async")).toMatch(/const other = await readKept\(itemKey\);[\s\S]*return;[\s\S]*await setItem\(/);

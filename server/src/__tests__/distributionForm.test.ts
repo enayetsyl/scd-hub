@@ -12,6 +12,7 @@ const dist = require("../../../app/src/lib/distributionForm") as {
   changePick: (picks: Record<string, number>, child: any, itemKey: string, delta: number) => Record<string, number>;
   buildRows: (children: any[], itemKey: string, picks: Record<string, number>) => any[];
   pickSummary: (children: any[], itemKey: string, picks: Record<string, number>) => { count: number; qty: number; leftOut: string[] };
+  partPicks: (children: any[], itemKey: string, picks: Record<string, number>) => { name: string; qty: number; missing: number }[];
   pendingKey: (userId: string, sectionId: string, itemKey: string) => string;
   encodePending: (p: any) => string;
   decodePending: (raw: string | null) => any | null;
@@ -195,6 +196,22 @@ describe("pickSummary", () => {
     dist.pickSummary(children, BAG, picks);
     expect(JSON.stringify(picks)).toBe(beforeP);
     expect(JSON.stringify(children)).toBe(beforeC);
+  });
+});
+
+describe("partPicks", () => {
+  const kid = (studentId: string, given: number) => ({
+    studentId, name: `Syn ${studentId}`, cells: [{ itemKey: "book", planned: 3, given, missing: 3 - given }],
+  });
+  const kids = [kid("none", 0), kid("part", 0), kid("rest", 1), kid("full", 0), kid("half", 1)];
+  it("names only those who get some but not all of what they miss", () => {
+    expect(dist.partPicks(kids, "book", { none: 0, part: 1, rest: 2, full: 3, half: 1 })).toEqual([
+      { name: "Syn part", qty: 1, missing: 3 },
+      { name: "Syn half", qty: 1, missing: 2 },
+    ]);
+  });
+  it("empty when everyone gets all or nothing", () => {
+    expect(dist.partPicks(kids, "book", { full: 3, rest: 2 })).toEqual([]);
   });
 });
 
