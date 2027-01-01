@@ -86,6 +86,13 @@ describe("giving", () => {
   });
 });
 
+// A restored web page mounts home under the giving page: skipping that first focus left old numbers.
+test("the first focus is skipped only by a page that opened focused", () => {
+  for (const source of [home, give, read("Missing")]) {
+    expect(source).toContain("const firstFocus = useRef(navigation.isFocused());");
+  }
+});
+
 test("every text of these two pages is shown", () => {
   const both = home + give;
   const keys = [

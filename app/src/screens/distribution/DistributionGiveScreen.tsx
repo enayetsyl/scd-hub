@@ -73,7 +73,8 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
   const [bookSave, setBook] = useMutation(SET_DISTRIBUTION_ARABIC_BOOK);
   const reload = useCallback((): void => refetch({ requestPolicy: "network-only" }), [refetch]);
 
-  const firstFocus = useRef(true);
+  // Not when the page opened underneath another one (a restored web page): then read on first focus.
+  const firstFocus = useRef(navigation.isFocused());
   useFocusEffect(
     useCallback(() => {
       if (firstFocus.current) {
