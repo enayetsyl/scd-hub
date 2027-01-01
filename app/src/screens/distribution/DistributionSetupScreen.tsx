@@ -93,6 +93,7 @@ export default function DistributionSetupScreen({ navigation }: Props): React.Re
           <Muted>{STR.dstNoPlan}</Muted>
         ) : (
           <>
+            <H2>{STR.dstSetupTitle}</H2>
             <H2>{STR.dstSetSections}</H2>
             <View style={{ gap: space(2), marginBottom: space(4) }}>
               {plan.sections.map((s) => {

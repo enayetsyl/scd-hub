@@ -25,7 +25,8 @@ export default function DistributionHomeScreen({ navigation }: Props): React.Rea
   const reload = useCallback((): void => refetch({ requestPolicy: "network-only" }), [refetch]);
 
   // What was given or handed over on another page must show when coming back.
-  const firstFocus = useRef(true);
+  // Not when the page opened underneath another one (a restored web page): then read on first focus.
+  const firstFocus = useRef(navigation.isFocused());
   useFocusEffect(
     useCallback(() => {
       if (firstFocus.current) {
@@ -80,6 +81,7 @@ export default function DistributionHomeScreen({ navigation }: Props): React.Rea
           <Muted>{STR.dstNoPlan}</Muted>
         ) : (
           <>
+            <H2>{STR.dstHomeTitle}</H2>
             <Muted>{STR.dstYear.replace("{year}", bnNum(plan.yearLabel))}</Muted>
             {can("distribution:manage") ? (
               <View style={{ marginVertical: space(3) }}>

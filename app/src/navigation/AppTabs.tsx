@@ -2183,12 +2183,13 @@ function DistributionNavigator(): React.ReactElement {
   const stackOptions = useStackOptions();
   return (
     <DistributionStack.Navigator screenOptions={stackOptions}>
-      <DistributionStack.Screen name="DistributionHome" component={DistributionHomeScreen} options={{ title: STR.dstHomeTitle }} />
+      {/* The long titles are cut in the header at 360 px; the two pages show them in the body. */}
+      <DistributionStack.Screen name="DistributionHome" component={DistributionHomeScreen} options={{ title: STR.dstNav }} />
       <DistributionStack.Screen name="DistributionGive" component={DistributionGiveScreen} options={({ route }) => ({ title: route.params.title })} />
       <DistributionStack.Screen name="DistributionHandover" component={DistributionHandoverScreen} options={({ route }) => ({ title: route.params.title })} />
       <DistributionStack.Screen name="DistributionMissing" component={DistributionMissingScreen} options={{ title: STR.dstMissingTitle }} />
       <DistributionStack.Screen name="DistributionChild" component={DistributionChildScreen} options={({ route }) => ({ title: route.params.title })} />
-      <DistributionStack.Screen name="DistributionSetup" component={DistributionSetupScreen} options={{ title: STR.dstSetupTitle }} />
+      <DistributionStack.Screen name="DistributionSetup" component={DistributionSetupScreen} options={{ title: STR.dstNav }} />
       <DistributionStack.Screen name="DistributionSetupSection" component={DistributionSetupSectionScreen} options={({ route }) => ({ title: route.params.title })} />
     </DistributionStack.Navigator>
   );
