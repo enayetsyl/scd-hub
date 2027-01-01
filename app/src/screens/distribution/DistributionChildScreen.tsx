@@ -130,7 +130,8 @@ export default function DistributionChildScreen({ route }: Props): React.ReactEl
                   <H2>{STR.dstFixBtn}</H2>
                   <Muted>{STR.dstFixItem}</Muted>
                   <ChipRow>
-                    {cells.filter((c) => items.some((i) => i.key === c.itemKey && i.active)).map((c) => (
+                    {/* Also a switched-off item the child has: the server sends it only then, and lets it be put right. */}
+                    {cells.map((c) => (
                       <Chip
                         key={c.itemKey}
                         label={nameOf(c.itemKey)}

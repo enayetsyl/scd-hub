@@ -106,6 +106,10 @@ describe("child's record", () => {
     expect(child).toContain("keeper.keyFor(form)");
   });
 
+  test("a switched-off item the child has can be corrected too", () => {
+    expect(child).toMatch(/\{cells\.map\(\(c\) => \(\s*<Chip/);
+  });
+
   test("says when the child has left the school", () => {
     expect(child).toContain('{child.active ? null : <Badge text={STR.dstChildLeft} tone="warn" />}');
   });
