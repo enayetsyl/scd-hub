@@ -5,7 +5,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
-import { useMutation, useQuery, type CombinedError } from "urql";
+import { useMutation, useQuery } from "urql";
 import { useFocusEffect } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
@@ -36,7 +36,7 @@ import {
 } from "../../lib/distributionForm";
 import { makeKeyKeeper, makeSubmitLock } from "../../lib/financeInput";
 import { getItem, removeItem, setItem } from "../../lib/storage";
-import { friendlyError } from "../../lib/errors";
+import { friendlyError, isForbidden, isUncertain } from "../../lib/errors";
 import { STR, bnNum } from "../../lib/labels";
 import { space, useColors } from "../../theme";
 import type { DistributionStackParamList } from "../../navigation/types";
@@ -56,10 +56,6 @@ const bookOptions = (): { label: string; value: string }[] => [
   { label: STR.dstArabicQuranic, value: "QURANIC" },
   { label: STR.dstArabicQaida, value: "QAIDA" },
 ];
-
-/** No answer from the server, or it broke: the list may or may not be saved, so it is kept. */
-const notSent = (error: CombinedError): boolean =>
-  !!error.networkError || error.graphQLErrors.some((e) => e.extensions?.code === "INTERNAL_SERVER_ERROR");
 
 export default function DistributionGiveScreen({ route, navigation }: Props): React.ReactElement {
   const { sectionId } = route.params;
@@ -169,8 +165,12 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
       const rows = pending.rows.slice(at, at + ROWS_PER_CALL);
       const res = await give({ sectionId: pending.sectionId, itemKey: pending.itemKey, rows, clientKey: pending.clientKey });
       if (res.error) {
-        if (notSent(res.error)) {
+        if (isUncertain(res.error)) {
+          // It may or may not be saved, so the list is kept.
           toast.show(STR.dstNotSent, "danger");
+        } else if (isForbidden(res.error)) {
+          // An expired login is refused in the same words as a missing right: kept for after the next login.
+          toast.show(friendlyError(res.error), "danger");
         } else {
           await forget(pending);
           toast.show(friendlyError(res.error), "danger");

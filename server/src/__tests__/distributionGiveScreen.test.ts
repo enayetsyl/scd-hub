@@ -15,7 +15,8 @@ const between = (from: string, to: string) => give.slice(give.indexOf(from), giv
 
 describe("home", () => {
   test("each button and the totals sit behind their permission", () => {
-    expect(home).toMatch(/can\("distribution:give"\) \? \(\s*<Button title=\{STR\.dstBtnGive\}/);
+    expect(home).toContain('const canGive = can("distribution:give");');
+    expect(home).toMatch(/canGive \? \(\s*<Button title=\{STR\.dstBtnGive\}/);
     expect(home).toMatch(/can\("distribution:view"\) \? \(\s*<>\s*<Button title=\{STR\.dstBtnAccount\}/);
     expect(home).toMatch(/can\("distribution:manage"\) \? \(/);
     expect(home).toContain('can("distribution:view_all") && sections.length > 0');
@@ -24,6 +25,17 @@ describe("home", () => {
   test("reads again when the page gets the focus", () => {
     expect(home).toContain("useFocusEffect(");
     expect(home).toContain('refetch({ requestPolicy: "network-only" })');
+  });
+
+  test("a list not sent yet shows on its section's card and a tap opens the giving page", () => {
+    const load = home.slice(home.indexOf("const [pendings"), home.indexOf("const card ="));
+    expect(load).toContain("useFocusEffect(");
+    expect(load).toContain("if (!canGive || !userId");
+    expect(load).toContain("getItem(pendingKey(userId, sectionId, key))");
+    const card = home.slice(home.indexOf("const card ="), home.indexOf("return (\n    <Screen"));
+    expect(card).toMatch(
+      /pendings\.filter\(\(p\) => p\.sectionId === s\.sectionId\)[\s\S]*?<Pressable[^\n]*navigate\("DistributionGive", params\)[\s\S]*?STR\.dstPending\b/,
+    );
   });
 
   test("says when there is no plan or no section", () => {
@@ -55,10 +67,11 @@ describe("giving", () => {
     expect(load).not.toContain("send(");
   });
 
-  test("no connection keeps the list; a refusal removes it", () => {
+  test("no connection or a refused login keeps the list; any other refusal removes it", () => {
     const send = between("const send = async", "const save = async");
-    expect(send).toMatch(/if \(notSent\(res\.error\)\) \{\s*toast\.show\(STR\.dstNotSent, "danger"\);\s*\} else \{\s*await forget\(pending\);/);
-    expect(give).toContain("!!error.networkError");
+    const failed = send.slice(send.indexOf("if (res.error) {"), send.indexOf("const result ="));
+    expect(failed).toMatch(/if \(isUncertain\(res\.error\)\) \{[^}]*STR\.dstNotSent, "danger"\);\s*\} else if \(isForbidden\(res\.error\)\) \{[^}]*\} else \{\s*await forget\(pending\);/);
+    expect(failed.match(/forget\(/g)).toHaveLength(1);
   });
 
   test("a refused child is always told, also when others were saved, and the warning does not scroll away", () => {
