@@ -10,7 +10,7 @@ import { pageRef } from "../../../pageRef";
 import { assertGuardianOfStudent, ForbiddenError } from "../../../middleware/authz";
 import { writeAudit } from "../../platform/services/AuditService";
 import { isLessonPlanQuestionOn } from "../services/LessonPlanQuestionSwitch";
-import { childMissedLessonsPage, type MissedHomework, type MissedLesson } from "../services/GuardianLessonService";
+import { childMissedClassesPage, childMissedLessonsPage, type MissedHomework, type MissedLesson } from "../services/GuardianLessonService";
 import { importSessionHomeGuides, type HomeGuideImportResult, type SessionHomeGuideView } from "../services/HomeGuideService";
 
 const ClassworkItemRef = builder.objectRef<SessionHomeGuideView["classworkItems"][number]>("HomeGuideClassworkItem").implement({
@@ -37,6 +37,10 @@ const MissedSessionRef = builder.objectRef<MissedLesson["sessions"][number]>("Mi
     titleBn: t.exposeString("titleBn"),
     finished: t.exposeBoolean("finished"),
     guide: t.field({ type: HomeGuideRef, nullable: true, resolve: (s) => s.guide }),
+    chapterTitle: t.string({ nullable: true, resolve: (s) => s.chapterTitle }),
+    topics: t.stringList({ nullable: true, resolve: (s) => s.topics }),
+    objectives: t.stringList({ nullable: true, resolve: (s) => s.objectives }),
+    presentOtherDay: t.boolean({ nullable: true, resolve: (s) => s.presentOtherDay }),
   }),
 });
 
@@ -56,6 +60,9 @@ const MissedLessonRef = builder.objectRef<MissedLesson>("MissedLesson").implemen
     noteBn: t.string({ nullable: true, resolve: (m) => m.noteBn }),
     homework: t.field({ type: MissedHomeworkRef, nullable: true, resolve: (m) => m.homework }),
     onLeave: t.exposeBoolean("onLeave"),
+    periodNumber: t.int({ nullable: true, resolve: (m) => m.periodNumber }),
+    state: t.string({ nullable: true, resolve: (m) => m.state }),
+    groupNameBn: t.string({ nullable: true, resolve: (m) => m.groupNameBn }),
   }),
 });
 
@@ -67,12 +74,21 @@ builder.queryField("childMissedLessonsPage", (t) =>
     description:
       "LP-4 (D-#828) + GH-4 (D-#1528): the classes this academic year where the linked child was listed absent while a " +
       "lesson-plan session was taught — subject, the session(s), the teacher's class-note text, the linked homework and " +
-      "each session's home guide (steps + classwork items) when one is loaded; newest first. Link-gated.",
+      "each session's home guide (steps + classwork items) when one is loaded; newest first. Link-gated. " +
+      "With `dateKey` (one day) or `allClasses`, every missed class period, also those with no lesson or no note (D-#1758).",
     authScopes: { hasPermission: "guardian:read_child" },
-    args: { studentId: t.arg.string({ required: true }), page: t.arg.int({ required: false }), pageSize: t.arg.int({ required: false }) },
+    args: {
+      studentId: t.arg.string({ required: true }),
+      page: t.arg.int({ required: false }),
+      pageSize: t.arg.int({ required: false }),
+      dateKey: t.arg.string({ required: false }),
+      allClasses: t.arg.boolean({ required: false }),
+    },
     resolve: async (_r, args, ctx) => {
       await assertGuardianOfStudent(ctx, args.studentId);
-      return childMissedLessonsPage(args.studentId, { page: args.page, pageSize: args.pageSize });
+      const paging = { page: args.page, pageSize: args.pageSize };
+      if (args.dateKey || args.allClasses) return childMissedClassesPage(args.studentId, args.dateKey, paging);
+      return childMissedLessonsPage(args.studentId, paging);
     },
   }),
 );

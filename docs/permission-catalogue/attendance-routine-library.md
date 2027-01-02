@@ -438,6 +438,9 @@ Listed elsewhere: `server/src/modules/hr/resolvers/staffHub.ts:348` staffAttenda
 | server/src/modules/lesson-progress/resolvers/lessonProgress.ts | lessonSectionTracker (LP-2) | hasAnyPermission(`lesson_progress:view`, `lesson_progress:view_all`) + row rule (routine holder / class teacher; `view_all` lifts it) |
 | app DrawerContent | ক্লাস নোট → পাঠ পরিকল্পনার অগ্রগতি leaf | perms `lesson_progress:view` / `view_all` (inside the `class_note:view` route) |
 | server/src/modules/lesson-progress/resolvers/studentLessons.ts | studentLessons (LP-3) | hasAnyPermission(`lesson_progress:view`, `lesson_progress:view_all`) + row rule: `view_all` / class teacher of the child's শাখা see every subject; a subject teacher only the routine-held subjects (`narrowed`); anyone else refused |
+| server/src/modules/lesson-progress/resolvers/studentLessons.ts | studentMissedClassesPage (D-#1758) | hasAnyPermission(`lesson_progress:view`, `lesson_progress:view_all`) + row rule: `view_all` / the child's current class teacher see every row; others only rows of a শাখা they are class teacher of or a routine-held subject (`narrowed`); no tie to the child refused |
+| server/src/modules/lesson-progress/resolvers/lessonProgress.ts | lessonSessionAbsenteesPage (D-#1758) | the lessonSectionTracker gate: hasAnyPermission(`lesson_progress:view`, `lesson_progress:view_all`) + the same row rule |
+| app AttendanceTab / LessonTrackerScreen (D-#1758) | tap an absent day · open a student from the absentee list | `lesson_progress:view` / `view_all` · `student_profile:view` / `view_all` |
 | server/src/modules/mastery/resolvers/masteryDiagnosis.ts | MasteryOutcomeTrail.chapterLessons (LP-3) | rides `masteryOutcomeTrail`'s gate (routine holder / `mastery:edit_all`) |
 | server/src/modules/mastery/resolvers/masteryAction.ts | MasteryAction.lessonGap (LP-3) | rides `masteryAction`'s gate |
 | app StudentProfileScreen | পাঠ tab | `lesson_progress:view` / `view_all` |
@@ -463,4 +466,4 @@ Listed elsewhere: `server/src/modules/hr/resolvers/staffHub.ts:348` staffAttenda
 | app PopupNoticeListScreen / PopupReportScreen | New, edit, withdraw, copy · remind, add matches | send actions · `popup_notice:follow_up` |
 | server/src/modules/lesson-progress/resolvers/lessonProgress.ts | lessonCatchupSuggestion (LP-4) | `lesson_progress:view_all` |
 | server/src/modules/lesson-progress/resolvers/lessonProgress.ts | createLessonCatchup (LP-4) | `lesson_progress:view_all`; the task itself through createTask (`work_board:assign` to give it to another person) |
-| server/src/modules/lesson-progress/resolvers/guardianLessons.ts | childMissedLessonsPage (LP-4; GH-4 adds `homework` + per-session `guide`) | GUARDIAN `guardian:read_child` + assertGuardianOfStudent — the guide and homework ride the same link gate (content, no extra identity) |
+| server/src/modules/lesson-progress/resolvers/guardianLessons.ts | childMissedLessonsPage (LP-4; GH-4 adds `homework` + per-session `guide`; D-#1758 adds `dateKey` / `allClasses`, no teacher) | GUARDIAN `guardian:read_child` + assertGuardianOfStudent — the guide and homework ride the same link gate (content, no extra identity) |

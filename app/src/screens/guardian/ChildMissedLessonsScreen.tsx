@@ -1,25 +1,31 @@
 /**
- * ChildMissedLessonsScreen (LP-4, D-#828) — the classes this academic year where the guardian's
- * child was listed absent while a lesson-plan session was taught: the date, subject, the session(s)
- * and what the teacher wrote in the class note that day, newest first, so the family can go over it
- * at home. Server-paged (D-#761). The 13:00 LESSON_MISSED notice lands here (GH-4, D-#1528); each period also shows the class
- * homework and the session's home guide (steps + the classwork items done in class).
+ * ChildMissedLessonsScreen (LP-4, D-#828) — every class period the guardian's child missed this academic year
+ * (D-#1758: also those with no lesson chosen or no class note), newest first, so the family can go over it at
+ * home; `dateKey` shows one day. Server-paged (D-#761). The 13:00 LESSON_MISSED notice lands here (GH-4, D-#1528);
+ * each period also shows the class homework and the session's home guide (steps + the classwork items done in
+ * class). No teacher is shown (D-#69).
  */
 import React from "react";
 import { ScrollView, View } from "react-native";
 import { useQuery } from "urql";
-import { CHILD_MISSED_LESSONS_PAGE_QUERY } from "../../graphql/operations";
-import { Screen, Body, Muted, Card, Badge, Loader, EmptyState, Notice } from "../../components/ui";
+import { CHILD_MISSED_CLASSES_PAGE_QUERY } from "../../graphql/operations";
+import { Screen, Body, Muted, Button, Loader, EmptyState, Notice } from "../../components/ui";
 import { ChildSwitcher } from "../../components/ChildSwitcher";
 import { Pager } from "../../components/Pager";
+import { MissedClassCard } from "../../components/MissedClassCard";
 import { useGuardianChild } from "../../state/GuardianChildContext";
-import { STR, bnNum, routineSubjectLabel } from "../../lib/labels";
+import { STR, bnNum, dateHeaderLabel } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
 import { usePageState, PAGE_SIZE } from "../../lib/paging";
 import { space } from "../../theme/tokens";
-import { dayMonth } from "../lessonprogress/lessonProgressUi";
 
-export default function ChildMissedLessonsScreen({ route }: { route?: { params?: { studentId?: string } } }): React.ReactElement {
+export default function ChildMissedLessonsScreen({
+  route,
+  navigation,
+}: {
+  route?: { params?: { studentId?: string; dateKey?: string } };
+  navigation: { setParams: (params: { dateKey?: string }) => void };
+}): React.ReactElement {
   const { selected, selectChild } = useGuardianChild();
   // GH-4: the 13:00 notice names its own child (refs.studentId).
   const deepLinkedChild = route?.params?.studentId;
@@ -27,10 +33,11 @@ export default function ChildMissedLessonsScreen({ route }: { route?: { params?:
     if (deepLinkedChild) selectChild(deepLinkedChild);
   }, [deepLinkedChild, selectChild]);
   const sid = selected?.studentId ?? "";
-  const [page, setPage] = usePageState(sid);
+  const dateKey = route?.params?.dateKey;
+  const [page, setPage] = usePageState(`${sid}|${dateKey ?? ""}`);
   const [{ data, fetching, error }] = useQuery({
-    query: CHILD_MISSED_LESSONS_PAGE_QUERY,
-    variables: { studentId: sid, page, pageSize: PAGE_SIZE },
+    query: CHILD_MISSED_CLASSES_PAGE_QUERY,
+    variables: { studentId: sid, page, pageSize: PAGE_SIZE, dateKey },
     pause: !selected,
     requestPolicy: "cache-and-network",
   });
@@ -44,28 +51,17 @@ export default function ChildMissedLessonsScreen({ route }: { route?: { params?:
       </View>
       <ScrollView contentContainerStyle={{ flexGrow: 1, padding: space(4), gap: space(3) }}>
         <Muted>{STR.gpMissedHint}</Muted>
+        {dateKey ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: space(2) }}>
+            <Body style={{ fontWeight: "700" }}>{dateHeaderLabel(dateKey)}</Body>
+            <Button title={STR.mcSeeAll} variant="secondary" onPress={() => navigation.setParams({ dateKey: undefined })} />
+          </View>
+        ) : null}
         {!selected || (fetching && !pg) ? <Loader label={STR.loading} /> : null}
         {error ? <Notice message={friendlyError(error)} tone="danger" /> : null}
-        {pg && rows.length === 0 && !error ? <EmptyState message={STR.gpMissedNone} /> : null}
-        {rows.map((r) => (
-          <Card key={`${r.dateKey}|${r.subject}|${r.sessions.map((s) => `${s.chapter}.${s.sessionIndex}`).join(",")}`}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space(2) }}>
-              <Body style={{ fontWeight: "700", flex: 1 }}>
-                {dayMonth(r.dateKey)} · {routineSubjectLabel(r.subject)}
-              </Body>
-              {r.onLeave ? <Badge text={STR.lpOnLeave} tone="muted" /> : null}
-            </View>
-            {r.sessions.map((s) => (
-              <Body key={`${s.chapter}.${s.sessionIndex}`} style={{ marginTop: 2 }}>
-                {s.anchorWord} {bnNum(s.chapter)} · {STR.lpSession} {bnNum(s.sessionIndex)}/{bnNum(s.sessionOf)} · {s.titleBn}
-              </Body>
-            ))}
-            {r.noteBn ? (
-              <View style={{ marginTop: space(1) }}>
-                <Muted>{STR.gpMissedTaught}:</Muted>
-                <Body>{r.noteBn}</Body>
-              </View>
-            ) : null}
+        {pg && rows.length === 0 && !error ? <EmptyState message={dateKey ? STR.mcDayNone : STR.gpMissedNone} /> : null}
+        {rows.map((r, i) => (
+          <MissedClassCard key={`${r.dateKey}|${r.periodNumber}|${r.subject}|${i}`} row={r} audience="guardian">
             {/* GH-4 (D-#1528): that day's homework, then each session's home guide + classwork. */}
             {r.homework ? (
               <View style={{ marginTop: space(1) }}>
@@ -108,7 +104,7 @@ export default function ChildMissedLessonsScreen({ route }: { route?: { params?:
                 )}
               </View>
             ))}
-          </Card>
+          </MissedClassCard>
         ))}
         {pg && pg.total > pg.pageSize ? <Pager page={pg.page} pageSize={pg.pageSize} total={pg.total} onPage={setPage} /> : null}
       </ScrollView>

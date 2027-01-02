@@ -64,13 +64,14 @@ describe("pure helpers", () => {
     expect(deliveredCodes({ chapter: "7", sessionIndex: 2 }, plan)).toEqual([]);
   });
 
-  it("objectiveStatusOf: absent on a taught day → MISSED; present → TAUGHT; no attendance → UNKNOWN; none → NOT_TAUGHT", () => {
-    expect(objectiveStatusOf({ presence: "PARTIAL", absentOn: ["d1"] }, ["d1", "d2"])).toBe("MISSED");
-    expect(objectiveStatusOf({ presence: "ABSENT", absentOn: ["d1"] }, ["d1"])).toBe("MISSED");
-    expect(objectiveStatusOf({ presence: "PRESENT", absentOn: [] }, ["d1"])).toBe("TAUGHT");
-    expect(objectiveStatusOf({ presence: "PARTIAL", absentOn: [] }, ["d1", "d2"])).toBe("TAUGHT");
-    expect(objectiveStatusOf({ presence: "UNKNOWN", absentOn: [] }, ["d1"])).toBe("UNKNOWN");
-    expect(objectiveStatusOf({ presence: "UNKNOWN", absentOn: [] }, [])).toBe("NOT_TAUGHT");
+  it("objectiveStatusOf: MISSED only when absent every taught day (D-#1758); once present → TAUGHT; else UNKNOWN", () => {
+    expect(objectiveStatusOf({ absentOn: ["d1"], unknownOn: [] }, ["d1", "d2"])).toBe("TAUGHT");
+    expect(objectiveStatusOf({ absentOn: ["d1"], unknownOn: [] }, ["d1"])).toBe("MISSED");
+    expect(objectiveStatusOf({ absentOn: [], unknownOn: [] }, ["d1"])).toBe("TAUGHT");
+    expect(objectiveStatusOf({ absentOn: [], unknownOn: ["d2"] }, ["d1", "d2"])).toBe("TAUGHT");
+    expect(objectiveStatusOf({ absentOn: ["d1"], unknownOn: ["d2"] }, ["d1", "d2"])).toBe("UNKNOWN");
+    expect(objectiveStatusOf({ absentOn: [], unknownOn: ["d1"] }, ["d1"])).toBe("UNKNOWN");
+    expect(objectiveStatusOf({ absentOn: [], unknownOn: [] }, [])).toBe("NOT_TAUGHT");
   });
 });
 
@@ -215,7 +216,7 @@ describe("the শাখা view and the class-note card", () => {
       ["LO-C3-MATH-07-03", "খাতায় লম্বা ভাগ", ["2027-03-01"], ["7:1"], 1],
       ["LO-C3-MATH-07-04", "ভাগের কথার অঙ্ক", [], ["7:2"], 0],
     ]);
-    expect(rows[1].taught[0]).toEqual({ dateKey: "2027-03-01", attendanceTaken: true, absent: [{ studentId: sids[0], name: "Student 1" }] });
+    expect(rows[1].taught[0]).toEqual({ dateKey: "2027-03-01", attendanceTaken: true, absent: [{ studentId: sids[0], name: "Student 1" }], roster: expect.any(Array) });
   });
 
   it("lessonObjectiveStatus: the tracker's row rule — view_all passes, a teacher off the routine is refused", async () => {

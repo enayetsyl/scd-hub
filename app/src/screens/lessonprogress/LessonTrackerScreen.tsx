@@ -2,17 +2,19 @@
  * LessonTrackerScreen (LP-2, D-#824) — one শাখা × subject's lesson plan in book order: each session
  * finished (date, teacher), continuing, skipped (a later one is finished) or not yet. The header is
  * the overview row: progress, pace, projection, lag. Pages by chapter (D-#761: bounded by the book).
+ * D-#1758: the absent count opens the students behind it; a chip keeps only lessons someone missed.
  */
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { ScrollView, View } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
-import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { Pressable, ScrollView, View } from "react-native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp, NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useMutation, useQuery } from "urql";
 import type { TaskStatus } from "@scd/shared";
 import {
   CREATE_LESSON_CATCHUP,
   LESSON_CATCHUP_SUGGESTION_QUERY,
   LESSON_SECTION_TRACKER_QUERY,
+  LESSON_SESSION_ABSENTEES_QUERY,
   type LessonCatchupT,
   type LessonTrackerSessionT,
 } from "../../graphql/operations";
@@ -23,7 +25,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { useToast } from "../../state/ToastContext";
 import { STR, bnNum, taskStatusLabel } from "../../lib/labels";
 import { friendlyError } from "../../lib/errors";
-import { usePagedRows } from "../../lib/paging";
+import { usePagedRows, usePageState } from "../../lib/paging";
 import { space } from "../../theme/tokens";
 import type { ClassNotesStackParamList } from "../../navigation/types";
 import { dayMonth, lastLine, paceLine, progressLine, reasonsLine, targetLine } from "./lessonProgressUi";
@@ -37,7 +39,50 @@ const STATUS: Record<string, { label: () => string; tone: "ok" | "info" | "dange
   NOT_YET: { label: () => STR.lpNotYet, tone: "muted" },
 };
 
-function SessionLine({ s }: { s: LessonTrackerSessionT }): React.ReactElement {
+const ABSENTEE_PAGE_SIZE = 10;
+
+/** D-#1758: who the session's absent count is, by name, with the days each missed. */
+function Absentees({ sectionId, subject, sessionKey }: { sectionId: string; subject: string; sessionKey: string }): React.ReactElement {
+  const { can } = useAuth();
+  const nav = useNavigation<NativeStackNavigationProp<ClassNotesStackParamList>>();
+  const mayOpen = can("student_profile:view") || can("student_profile:view_all");
+  const [page, setPage] = usePageState();
+  const [q] = useQuery({
+    query: LESSON_SESSION_ABSENTEES_QUERY,
+    variables: { sectionId, subject, sessionKey, page, pageSize: ABSENTEE_PAGE_SIZE },
+    requestPolicy: "cache-and-network",
+  });
+  const pg = q.data?.lessonSessionAbsenteesPage;
+  if (q.error) return <Notice message={friendlyError(q.error)} tone="danger" />;
+  if (!pg) return <Loader label={STR.loading} />;
+  return (
+    <View style={{ gap: space(1), marginTop: space(1), paddingLeft: space(2) }}>
+      {(pg.rows ?? []).map((a) => {
+        const studentId = a.studentId;
+        const days = (a.absentOn ?? []).map((d) => `${dayMonth(d)}${a.leaveOn?.includes(d) ? ` (${STR.mcOnLeave})` : ""}`).join(", ");
+        return (
+          <View key={studentId ?? a.name}>
+            {mayOpen && studentId ? (
+              <Pressable
+                accessibilityRole="link"
+                onPress={() => nav.navigate("StudentProfile", { studentId, studentName: a.name ?? undefined, initialPanel: "lessons" })}
+              >
+                <Body style={{ textDecorationLine: "underline" }}>{a.name}</Body>
+              </Pressable>
+            ) : (
+              <Body>{a.name}</Body>
+            )}
+            <Muted>{days}</Muted>
+          </View>
+        );
+      })}
+      <Pager page={pg.page} pageSize={pg.pageSize} total={pg.total} onPage={setPage} />
+    </View>
+  );
+}
+
+function SessionLine({ s, sectionId, subject }: { s: LessonTrackerSessionT; sectionId: string; subject: string }): React.ReactElement {
+  const [open, setOpen] = useState(false);
   const st = STATUS[s.status] ?? STATUS.NOT_YET;
   const dates = s.status === "FINISHED" ? s.finishedOn : s.startedOn;
   const teachers = [...new Set(s.teacherNames.filter(Boolean))];
@@ -51,10 +96,18 @@ function SessionLine({ s }: { s: LessonTrackerSessionT }): React.ReactElement {
           <Muted>
             {dates.map(dayMonth).join(", ")}
             {teachers.length ? ` · ${teachers.join(", ")}` : ""}
-            {/* LP-4: how many on the roster missed it ("+" = some day had no attendance). */}
-            {s.absentCount > 0 ? ` · ${bnNum(s.absentCount)}${s.attendanceComplete ? "" : "+"} ${STR.lpAbsentN}` : ""}
           </Muted>
         ) : null}
+        {/* LP-4: how many on the roster missed it ("+" = some day had no attendance). Tap for the names. */}
+        {s.absentCount > 0 ? (
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen((o) => !o)}>
+            <Muted style={{ textDecorationLine: "underline" }}>
+              {bnNum(s.absentCount)}
+              {s.attendanceComplete ? "" : "+"} {STR.lpAbsentN} {open ? "▴" : "▾"}
+            </Muted>
+          </Pressable>
+        ) : null}
+        {open ? <Absentees sectionId={sectionId} subject={subject} sessionKey={s.key} /> : null}
       </View>
       <Badge text={st.label()} tone={st.tone} />
     </View>
@@ -204,9 +257,11 @@ export default function LessonTrackerScreen({ route, navigation }: Props): React
   );
 
   const t = q.data?.lessonSectionTracker;
+  const [onlyMissed, setOnlyMissed] = useState(false);
   const chapters = useMemo(() => {
     const out: Array<{ chapter: string; heading: string; sessions: LessonTrackerSessionT[] }> = [];
     for (const s of t?.sessions ?? []) {
+      if (onlyMissed && !(s.absentCount > 0)) continue;
       let c = out[out.length - 1];
       if (!c || c.chapter !== s.chapter) {
         c = { chapter: s.chapter, heading: `${s.anchorWord} ${bnNum(s.chapter)}${s.chapterTitle ? ` · ${s.chapterTitle}` : ""}`, sessions: [] };
@@ -215,8 +270,8 @@ export default function LessonTrackerScreen({ route, navigation }: Props): React
       c.sessions.push(s);
     }
     return out;
-  }, [t?.sessions]);
-  const { shown, pager } = usePagedRows(chapters, { pageSize: 10, resetKey: `${sectionId}|${subject}` });
+  }, [t?.sessions, onlyMissed]);
+  const { shown, pager } = usePagedRows(chapters, { pageSize: 10, resetKey: `${sectionId}|${subject}|${onlyMissed}` });
 
   if (q.error) {
     return (
@@ -256,11 +311,15 @@ export default function LessonTrackerScreen({ route, navigation }: Props): React
           ) : null}
         </Card>
         <CatchupCard sectionId={sectionId} subject={subject} catchups={t.catchups} onCreated={() => refetch({ requestPolicy: "network-only" })} />
+        <ChipRow>
+          <Chip label={STR.mcOnlyMissed} selected={onlyMissed} onPress={() => setOnlyMissed((v) => !v)} />
+        </ChipRow>
+        {onlyMissed && chapters.length === 0 ? <EmptyState message={STR.mcNobodyMissed} /> : null}
         {shown.map((c) => (
           <Card key={c.chapter}>
             <Body style={{ fontWeight: "700" }}>{c.heading}</Body>
             {c.sessions.map((s) => (
-              <SessionLine key={s.key} s={s} />
+              <SessionLine key={s.key} s={s} sectionId={sectionId} subject={subject} />
             ))}
           </Card>
         ))}

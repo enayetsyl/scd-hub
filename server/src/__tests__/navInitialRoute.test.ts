@@ -94,13 +94,13 @@ describe("AppTabs navigator registration", () => {
     }
   });
 
-  test("StudentProfile is registered in the five stacks that drill into a child", () => {
+  test("StudentProfile is registered in the six stacks that drill into a child", () => {
     const withProfile = navigators
       .filter((n) => n.screensInOrder.includes("StudentProfile"))
       .map((n) => n.stack)
       .sort();
     expect(withProfile).toEqual(
-      ["AdminStack", "AssignmentStack", "AttendanceStack", "ClassTestStack", "HomeworkStack"].sort(),
+      ["AdminStack", "AssignmentStack", "AttendanceStack", "ClassNotesStack", "ClassTestStack", "HomeworkStack"].sort(),
     );
   });
 

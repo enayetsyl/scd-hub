@@ -218,6 +218,11 @@ States are computed on tagged rows only (engine unchanged, D-#808). Views add:
 - LP-1 marking (`LessonDelivery`) snapshots the plan's codes. Views gain per tagged row: taught on / not yet
   taught; students absent that day. The student evidence trail splits WEAK into "taught, not yet learnt" and
   "missed that class" (mock 6).
+  **MISSED rule (D-#1758):** an objective reads MISSED only when the child was absent on EVERY day it was taught.
+  Absent on only some days keeps the normal status and shows how many classes were missed
+  ("{n}টি ক্লাসের মধ্যে {m}টি মিস"); absent on some days with no attendance on the rest is UNKNOWN. This replaces the
+  MISSED rule of D-#950 and point (3) of D-#943 only. The weekly assignment suggestion follows it; the extra-class
+  proposals (D-#825) are unchanged.
 - Re-importing existing session plans with codes is content work (OT-6), done by Claude per subject after lock.
 
 ## §9 — Permissions and screens

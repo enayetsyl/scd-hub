@@ -2,7 +2,7 @@
  * ObjectiveLessonNote (OT-5, D-#950) — one line under a mastery row: was this objective taught in
  * the child's শাখা, and was the child there? On a WEAK row it is the split the PRD asks for:
  *   TAUGHT     → "পড়ানো হয়েছে, এখনও শেখেনি" (taught, not yet learnt)
- *   MISSED     → "যেদিন পড়ানো হয় সেদিন অনুপস্থিত ছিল" (missed that class)
+ *   MISSED     → "যেদিন পড়ানো হয় সেদিন অনুপস্থিত ছিল" (absent every day it was taught; D-#1758)
  *   NOT_TAUGHT → "এখনও ক্লাসে পড়ানো হয়নি" (not taught yet)
  *   UNKNOWN    → taught, no attendance that day (never assumed present)
  * Self-contained so the mastery screens only mount it (OT-3 changes those screens in parallel).
@@ -11,7 +11,7 @@ import React from "react";
 import { View } from "react-native";
 import type { ObjectiveLessonT } from "../graphql/mastery";
 import { Muted, Badge } from "./ui";
-import { STR } from "../lib/labels";
+import { STR, bnNum } from "../lib/labels";
 import { dayMonth } from "../screens/lessonprogress/lessonProgressUi";
 
 type Tone = "ok" | "gold" | "danger" | "muted" | "info";
@@ -47,9 +47,12 @@ export function ObjectiveLessonNote({
   const dates = lesson.taughtOn
     .map((d) => `${dayMonth(d)}${lesson.absentOn.includes(d) ? ` (${STR.lpAbsent})` : ""}`)
     .join(", ");
+  // D-#1758: MISSED now means absent on every taught day, so say how many of them when it was only some.
+  const partly = lesson.absentOn.length > 0 && lesson.absentOn.length < lesson.taughtOn.length;
   return (
     <View style={{ gap: 2, alignItems: "flex-start" }}>
       <Badge text={w.text} tone={w.tone} />
+      {partly ? <Muted>{STR.otMissedCount.replace("{n}", bnNum(lesson.taughtOn.length)).replace("{m}", bnNum(lesson.absentOn.length))}</Muted> : null}
       {showDates && dates ? <Muted>{`${STR.otTaughtOn}: ${dates}`}</Muted> : null}
     </View>
   );

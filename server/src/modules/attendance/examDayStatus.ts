@@ -49,24 +49,51 @@ export async function examDayInfo(dateKey: string): Promise<ExamDayInfo> {
   const exams = await Exam.find({ startDateKey: { $lte: dateKey }, endDateKey: { $gte: dateKey } })
     .select("_id startDateKey endDateKey")
     .lean();
-  const info: ExamDayInfo = { inPeriod: false, examClassIds: new Set() };
-  if (exams.length > 0) {
-    const routines = await ExamRoutine.find({ examId: { $in: exams.map((e) => e._id) } })
-      .select("examId slots")
-      .lean();
-    const byExam = new Map(exams.map((e) => [String(e._id), e]));
-    for (const r of routines) {
-      const exam = byExam.get(String(r.examId));
-      if (!exam) continue;
-      for (const s of r.slots ?? []) {
-        // An exam whose routine has no slot inside its own period has no routine yet: ordinary days.
-        if (s.dateKey >= (exam.startDateKey ?? "") && s.dateKey <= (exam.endDateKey ?? "")) info.inPeriod = true;
-        if (s.dateKey === dateKey) info.examClassIds.add(String(s.classId));
-      }
-    }
-  }
+  const routines = exams.length
+    ? await ExamRoutine.find({ examId: { $in: exams.map((e) => e._id) } })
+        .select("examId slots")
+        .lean()
+    : [];
+  const info = infoOn(dateKey, exams, routines);
   cache.set(dateKey, { at: Date.now(), info });
   return info;
+}
+
+type ExamLite = { _id: unknown; startDateKey?: string | null; endDateKey?: string | null };
+type RoutineLite = { examId: unknown; slots?: Array<{ dateKey: string; classId: unknown }> | null };
+
+/** PURE: one day's facts from the exams covering it and their routines. */
+function infoOn(dateKey: string, exams: ExamLite[], routines: RoutineLite[]): ExamDayInfo {
+  const info: ExamDayInfo = { inPeriod: false, examClassIds: new Set() };
+  const byExam = new Map(exams.map((e) => [String(e._id), e]));
+  for (const r of routines) {
+    const exam = byExam.get(String(r.examId));
+    if (!exam) continue;
+    for (const s of r.slots ?? []) {
+      // An exam whose routine has no slot inside its own period has no routine yet: ordinary days.
+      if (s.dateKey >= (exam.startDateKey ?? "") && s.dateKey <= (exam.endDateKey ?? "")) info.inPeriod = true;
+      if (s.dateKey === dateKey) info.examClassIds.add(String(s.classId));
+    }
+  }
+  return info;
+}
+
+/** `examDayInfo` for every day of [fromKey, toKey] from at most two queries (not cached). */
+export async function examDayInfoRange(fromKey: string, toKey: string): Promise<(dateKey: string) => ExamDayInfo> {
+  const exams = await Exam.find({ startDateKey: { $lte: toKey }, endDateKey: { $gte: fromKey } })
+    .select("_id startDateKey endDateKey")
+    .lean();
+  const routines = exams.length
+    ? await ExamRoutine.find({ examId: { $in: exams.map((e) => e._id) } })
+        .select("examId slots")
+        .lean()
+    : [];
+  return (dateKey) =>
+    infoOn(
+      dateKey,
+      exams.filter((e) => (e.startDateKey ?? "") <= dateKey && dateKey <= (e.endDateKey ?? "")),
+      routines,
+    );
 }
 
 /** PURE: the status of a set of classes on a day. */

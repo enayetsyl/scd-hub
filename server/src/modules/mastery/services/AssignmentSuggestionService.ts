@@ -107,19 +107,21 @@ const keyOfLocal = (d: Date): string => `${d.getFullYear()}-${String(d.getMonth(
 export interface LessonFacts {
   chapters: TaughtChapter[];
   taughtCodes: Set<string>;
-  /** studentId → the objectives taught on a day they were absent. */
+  /** studentId → the objectives they were absent for on EVERY day taught to them, one entry per such day (D-#1758). */
   missedBy: Map<string, { loCode: string; missedOn: string }[]>;
 }
 
 /**
  * The classes the শাখা (and, merged, its source শাখা — §3.7) had: chapters with the last day a session of them was marked
- * taught, the taught objectives, and the children absent on a day an objective was taught (D-#950). Chapters come from the
+ * taught, the taught objectives, and the children absent on every day an objective was taught to them (D-#1758). Chapters come from the
  * class notes' lesson marks, never from anything a teacher ticks (R2).
  */
 export async function lessonFactsOf(sectionId: Types.ObjectId, subject: string, outcomes: Map<string, OutcomeInfo>): Promise<LessonFacts> {
   const out: LessonFacts = { chapters: [], taughtCodes: new Set(), missedBy: new Map() };
   const sections = await expandSections([sectionId]);
   const last = new Map<number, string>();
+  /** code → day → who was on that day's roster and who was listed absent, across the source শাখা together. */
+  const days = new Map<string, Map<string, { roster: Set<string>; absent: Set<string> }>>();
   for (const sid of sections) {
     let rows: Awaited<ReturnType<typeof sectionObjectiveRows>> = [];
     try {
@@ -135,10 +137,22 @@ export async function lessonFactsOf(sectionId: Types.ObjectId, subject: string, 
         const day = r.taught[r.taught.length - 1]!.dateKey;
         if (!last.has(info.chapterNumber) || last.get(info.chapterNumber)! < day) last.set(info.chapterNumber, day);
       }
+      const byDay = days.get(r.code) ?? new Map<string, { roster: Set<string>; absent: Set<string> }>();
+      days.set(r.code, byDay);
       for (const t of r.taught) {
-        for (const ab of t.absent) {
-          out.missedBy.set(ab.studentId, [...(out.missedBy.get(ab.studentId) ?? []), { loCode: r.code, missedOn: t.dateKey }]);
-        }
+        const day = byDay.get(t.dateKey) ?? { roster: new Set<string>(), absent: new Set<string>() };
+        for (const id of t.roster) day.roster.add(id);
+        for (const ab of t.absent) day.absent.add(ab.studentId);
+        byDay.set(t.dateKey, day);
+      }
+    }
+  }
+  for (const [loCode, byDay] of days) {
+    const wasThere = new Set<string>(); // on a day's roster and not listed absent (an unrecorded day is not an absence)
+    for (const d of byDay.values()) for (const id of d.roster) if (!d.absent.has(id)) wasThere.add(id);
+    for (const [missedOn, d] of byDay) {
+      for (const id of d.absent) {
+        if (!wasThere.has(id)) out.missedBy.set(id, [...(out.missedBy.get(id) ?? []), { loCode, missedOn }]);
       }
     }
   }

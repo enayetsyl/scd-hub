@@ -61,7 +61,7 @@ export interface SuggestChild {
   studentId: string;
   /** loCode → the child's state (WEAK / IMPROVING / REVISION_DUE / …) with the qids they have seen. */
   states: Map<string, StudentOutcomeState>;
-  /** Objectives taught on a day the child was absent (D-#950), any order. */
+  /** Objectives the child was absent for every day they were taught (D-#1758), any order. */
   missed: { loCode: string; missedOn: string }[];
   /** Every qid never to give this child: window ∪ homework of the year, whole-শাখা rows included. */
   avoid: Set<string>;

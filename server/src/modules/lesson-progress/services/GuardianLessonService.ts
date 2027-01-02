@@ -31,6 +31,7 @@ import { pageOf, type Page, type PageArgs } from "../../../lib/paging";
 import { LessonDelivery, type ILessonDelivery } from "../models/LessonDelivery";
 import { absencesByNote } from "../presence";
 import { guidesForSessions, type SessionHomeGuideView } from "./HomeGuideService";
+import { missedClassesPage } from "./MissedLessonService";
 import { isPausedNow } from "../../academic-pause/services/AcademicPauseService";
 
 const bn = (n: number | string) => String(n).replace(/[0-9]/g, (d) => "০১২৩৪৫৬৭৮৯"[Number(d)]);
@@ -65,12 +66,20 @@ export interface MissedLesson {
     finished: boolean;
     /** GH-4: the loaded home guide for this session (null until one is imported). */
     guide: SessionHomeGuideView | null;
+    chapterTitle?: string | null;
+    topics?: string[];
+    objectives?: string[];
+    presentOtherDay?: boolean;
   }>;
   /** What the teacher wrote in the class note that day (what to go over at home). */
   noteBn: string | null;
   /** GH-4: the homework the class note linked that day (null = none). */
   homework: MissedHomework | null;
   onLeave: boolean;
+  /** D-#1758: only on the `dateKey` / `allClasses` read. Never a teacher or a cover (D-#69). */
+  periodNumber?: number | null;
+  state?: string;
+  groupNameBn?: string | null;
 }
 
 async function yearStartKey(): Promise<string> {
@@ -84,6 +93,71 @@ function groupBy<T>(rows: T[], key: (r: T) => string): Map<string, T[]> {
   return m;
 }
 
+/** Each note's text and the homework it linked. */
+async function noteExtras(noteIds: Array<Types.ObjectId | string>): Promise<{ notes: Map<string, string>; homeworkOfNote: Map<string, MissedHomework | null> }> {
+  const noteRows = noteIds.length ? await ClassNote.find({ _id: { $in: noteIds } }).select("taughtSummaryBn homeworkItemId").lean() : [];
+  const hwIds = noteRows.map((n) => n.homeworkItemId).filter(Boolean);
+  const homeworks = new Map<string, MissedHomework>(
+    (hwIds.length ? await HomeworkItem.find({ _id: { $in: hwIds } }).select("description qCount timeDecl").lean() : []).map((h) => [
+      String(h._id),
+      { description: (h.description as string | undefined) ?? null, qCount: (h.qCount as number | null | undefined) ?? null, timeDecl: h.timeDecl as number },
+    ]),
+  );
+  return {
+    notes: new Map(noteRows.map((n) => [String(n._id), n.taughtSummaryBn as string])),
+    homeworkOfNote: new Map(noteRows.map((n) => [String(n._id), n.homeworkItemId ? (homeworks.get(String(n.homeworkItemId)) ?? null) : null])),
+  };
+}
+
+type GuideSessions = { classLevel: number; subject: string; sessions: Array<{ chapter: string; sessionIndex: number }> };
+
+/** Home guides: one read per class level x subject (bounded by the child's year of missed classes). */
+async function guidesOf(classes: GuideSessions[]) {
+  const sets = new Map<string, Map<string, SessionHomeGuideView>>();
+  for (const [k, group] of groupBy(classes, (d) => `${d.classLevel}|${d.subject}`)) {
+    const [level, subject] = k.split("|");
+    sets.set(k, await guidesForSessions(Number(level), subject, group.flatMap((d) => d.sessions)));
+  }
+  return (classLevel: number, subject: string, s: { chapter: string; sessionIndex: number }): SessionHomeGuideView | null =>
+    sets.get(`${classLevel}|${subject}`)?.get(`${Number(s.chapter)}:${s.sessionIndex}`) ?? null;
+}
+
+/**
+ * D-#1758: every missed class period (with or without a lesson or note), or one day's — the same homework and home
+ * guide beside each. Built field by field so no teacher name or cover reaches a guardian (D-#69). Link-gated by the resolver.
+ */
+export async function childMissedClassesPage(studentId: string, dateKey: string | null | undefined, args: PageArgs = {}): Promise<Page<MissedLesson>> {
+  const page = await missedClassesPage(studentId, { dateKey }, args);
+  const { homeworkOfNote } = await noteExtras(page.rows.flatMap((r) => (r.noteId ? [r.noteId] : [])));
+  const guides = await guidesOf(page.rows.flatMap((r) => (r.classLevel === null ? [] : [{ classLevel: r.classLevel, subject: r.subject, sessions: r.sessions }])));
+  return {
+    ...page,
+    rows: page.rows.map((r) => ({
+      dateKey: r.dateKey,
+      subject: r.subject,
+      periodNumber: r.periodNumber,
+      state: r.state,
+      groupNameBn: r.groupNameBn,
+      sessions: r.sessions.map((s) => ({
+        chapter: s.chapter,
+        chapterTitle: s.chapterTitle,
+        anchorWord: s.anchorWord,
+        sessionIndex: s.sessionIndex,
+        sessionOf: s.sessionOf,
+        titleBn: s.titleBn,
+        finished: s.finished,
+        topics: s.topics,
+        objectives: s.objectives,
+        presentOtherDay: s.presentOtherDay,
+        guide: r.classLevel === null ? null : guides(r.classLevel, r.subject, s),
+      })),
+      noteBn: r.noteBn,
+      homework: r.noteId ? (homeworkOfNote.get(r.noteId) ?? null) : null,
+      onLeave: r.onLeave,
+    })),
+  };
+}
+
 export async function childMissedLessonsPage(studentId: string, args: PageArgs = {}): Promise<Page<MissedLesson>> {
   if (!Types.ObjectId.isValid(studentId)) return pageOf([], args);
   const sid = new Types.ObjectId(studentId);
@@ -95,24 +169,8 @@ export async function childMissedLessonsPage(studentId: string, args: PageArgs =
   const absences = await absencesByNote(deliveries);
   const missed = deliveries.filter((d) => absences.get(String(d.noteId))?.absent.has(studentId));
   if (missed.length === 0) return pageOf([], args);
-  const noteRows = await ClassNote.find({ _id: { $in: missed.map((d) => d.noteId) } })
-    .select("taughtSummaryBn homeworkItemId")
-    .lean();
-  const notes = new Map(noteRows.map((n) => [String(n._id), n.taughtSummaryBn as string]));
-  const hwIds = noteRows.map((n) => n.homeworkItemId).filter(Boolean);
-  const homeworks = new Map<string, MissedHomework>(
-    (hwIds.length ? await HomeworkItem.find({ _id: { $in: hwIds } }).select("description qCount timeDecl").lean() : []).map((h) => [
-      String(h._id),
-      { description: (h.description as string | undefined) ?? null, qCount: (h.qCount as number | null | undefined) ?? null, timeDecl: h.timeDecl as number },
-    ]),
-  );
-  const hwOfNote = new Map(noteRows.map((n) => [String(n._id), n.homeworkItemId ? (homeworks.get(String(n.homeworkItemId)) ?? null) : null]));
-  // Home guides: one read per class level x subject (bounded by the child's year of missed classes).
-  const guideSets = new Map<string, Map<string, SessionHomeGuideView>>();
-  for (const [k, group] of groupBy(missed, (d) => `${d.classLevel}|${d.subject}`)) {
-    const [level, subject] = k.split("|");
-    guideSets.set(k, await guidesForSessions(Number(level), subject, group.flatMap((d) => d.sessions)));
-  }
+  const { notes, homeworkOfNote } = await noteExtras(missed.map((d) => d.noteId));
+  const guides = await guidesOf(missed);
   const keys = missed.map((d) => d.dateKey).sort();
   const apps = await StudentLeaveApplication.find({ studentId: sid, fromKey: { $lte: keys[keys.length - 1] }, toKey: { $gte: keys[0] } }).lean();
   const rows: MissedLesson[] = missed.map((d) => ({
@@ -125,10 +183,10 @@ export async function childMissedLessonsPage(studentId: string, args: PageArgs =
       sessionOf: s.sessionOf,
       titleBn: s.titleBn,
       finished: s.finished,
-      guide: guideSets.get(`${d.classLevel}|${d.subject}`)?.get(`${Number(s.chapter)}:${s.sessionIndex}`) ?? null,
+      guide: guides(d.classLevel, d.subject, s),
     })),
     noteBn: notes.get(String(d.noteId)) ?? null,
-    homework: hwOfNote.get(String(d.noteId)) ?? null,
+    homework: homeworkOfNote.get(String(d.noteId)) ?? null,
     onLeave: applicationCovers(apps as never, studentId, d.dateKey),
   }));
   return pageOf(rows, args);

@@ -960,6 +960,7 @@ function ClassNotesNavigator(): React.ReactElement {
       <ClassNotesStack.Screen name="AllClassNotes" component={AllClassNotesScreen} options={{ title: STR.cnAllNotesTitle }} />
       <ClassNotesStack.Screen name="LessonProgress" component={LessonProgressScreen} options={{ title: STR.lpNavTitle }} />
       <ClassNotesStack.Screen name="LessonTracker" component={LessonTrackerScreen} options={{ title: STR.lpNavTitle }} />
+      <ClassNotesStack.Screen name="StudentProfile" component={StudentProfileScreen} options={{ title: STR.spTitle }} />
       {/* AL-11 (D-#1675): the Office's term target dates. */}
       <ClassNotesStack.Screen name="SyllabusTargets" component={SyllabusTargetsScreen} options={{ title: STR.ltNavTitle }} />
     </ClassNotesStack.Navigator>

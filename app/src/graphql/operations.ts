@@ -5127,6 +5127,104 @@ export const CREATE_LESSON_CATCHUP = gql<
   }
 `;
 
+/** D-#1758: one class period an absent child missed. The server's new fields are nullable. */
+export interface MissedClassSessionT {
+  chapter: string | null;
+  chapterTitle?: string | null;
+  anchorWord: string | null;
+  sessionIndex: number | null;
+  sessionOf: number | null;
+  titleBn: string | null;
+  topics?: string[] | null;
+  objectives?: string[] | null;
+  presentOtherDay?: boolean | null;
+}
+export interface MissedClassT {
+  dateKey: string | null;
+  subject: string | null;
+  groupNameBn?: string | null;
+  periodNumber?: number | null;
+  /** Staff reads only: a guardian document never asks for a teacher (D-#69). */
+  teacherName?: string | null;
+  /** LESSON | NO_LESSON | NO_NOTE */
+  state?: string | null;
+  sessions: MissedClassSessionT[] | null;
+  noteBn?: string | null;
+  noneReason?: string | null;
+  onLeave: boolean | null;
+}
+
+const MISSED_SESSION_FIELDS = `chapter chapterTitle anchorWord sessionIndex sessionOf titleBn topics objectives presentOtherDay`;
+
+export const STUDENT_MISSED_CLASSES_QUERY = gql<
+  { studentMissedClassesPage: { rows: MissedClassT[] | null; total: number | null; page: number | null; pageSize: number | null; narrowed: boolean | null } | null },
+  { studentId: string; page?: number | null; pageSize?: number | null; dateKey?: string | null; subject?: string | null; fromKey?: string | null; toKey?: string | null }
+>`
+  query StudentMissedClassesPage($studentId: String!, $page: Int, $pageSize: Int, $dateKey: String, $subject: String, $fromKey: String, $toKey: String) {
+    studentMissedClassesPage(studentId: $studentId, page: $page, pageSize: $pageSize, dateKey: $dateKey, subject: $subject, fromKey: $fromKey, toKey: $toKey) {
+      total page pageSize narrowed
+      rows {
+        dateKey subject groupNameBn periodNumber teacherName state noteBn noneReason onLeave
+        sessions { ${MISSED_SESSION_FIELDS} }
+      }
+    }
+  }
+`;
+
+/** D-#1758: which subjects the child missed a class of (also with no lesson chosen), for the subject chips. */
+export const STUDENT_MISSED_SUBJECTS_QUERY = gql<
+  { studentMissedClassesPage: { subjects: string[] | null } | null },
+  { studentId: string; fromKey?: string | null; toKey?: string | null }
+>`
+  query StudentMissedSubjects($studentId: String!, $fromKey: String, $toKey: String) {
+    studentMissedClassesPage(studentId: $studentId, pageSize: 1, fromKey: $fromKey, toKey: $toKey) {
+      subjects
+    }
+  }
+`;
+
+/** D-#1758: the guardian's list of every missed class period, with homework and home guide. No teacher (D-#69). */
+export type GuardianMissedClassT = Omit<MissedClassT, "teacherName" | "noneReason" | "sessions"> & {
+  sessions: Array<MissedClassSessionT & { guide: MissedLessonT["sessions"][number]["guide"] }>;
+  homework: MissedLessonT["homework"];
+};
+
+export const CHILD_MISSED_CLASSES_PAGE_QUERY = gql<
+  { childMissedLessonsPage: { rows: GuardianMissedClassT[]; total: number; page: number; pageSize: number } },
+  { studentId: string; page?: number | null; pageSize?: number | null; dateKey?: string | null }
+>`
+  query ChildMissedClassesPage($studentId: String!, $page: Int, $pageSize: Int, $dateKey: String) {
+    childMissedLessonsPage(studentId: $studentId, page: $page, pageSize: $pageSize, dateKey: $dateKey, allClasses: true) {
+      total page pageSize
+      rows {
+        dateKey subject groupNameBn periodNumber state noteBn onLeave
+        homework { description qCount timeDecl }
+        sessions { ${MISSED_SESSION_FIELDS} guide { steps homeTimeMin classworkItems { label textBn } } }
+      }
+    }
+  }
+`;
+
+/** D-#1758: the students behind one tracker session's absentCount. */
+export const LESSON_SESSION_ABSENTEES_QUERY = gql<
+  {
+    lessonSessionAbsenteesPage: {
+      rows: Array<{ studentId: string | null; name: string | null; absentOn: string[] | null; leaveOn: string[] | null }>;
+      total: number;
+      page: number;
+      pageSize: number;
+    } | null;
+  },
+  { sectionId: string; subject: string; sessionKey: string; page?: number | null; pageSize?: number | null }
+>`
+  query LessonSessionAbsenteesPage($sectionId: String!, $subject: String!, $sessionKey: String!, $page: Int, $pageSize: Int) {
+    lessonSessionAbsenteesPage(sectionId: $sectionId, subject: $subject, sessionKey: $sessionKey, page: $page, pageSize: $pageSize) {
+      total page pageSize
+      rows { studentId name absentOn leaveOn }
+    }
+  }
+`;
+
 /** LP-4 (D-#828): one class the child missed while a lesson-plan session was taught. */
 export interface MissedLessonT {
   dateKey: string;

@@ -27,6 +27,8 @@ export type Presence = "PRESENT" | "PARTIAL" | "ABSENT" | "UNKNOWN";
 
 export interface StudentSession {
   subject: string;
+  /** A child who changed class keeps both years' "chapter 7" apart (D-#1758). */
+  classLevel: number;
   key: string;
   chapter: string;
   anchorWord: string;
@@ -50,7 +52,7 @@ export interface StudentLessons {
   }>;
 }
 
-type DeliveryLite = Pick<ILessonDelivery, "subject" | "dateKey" | "sessions">;
+type DeliveryLite = Pick<ILessonDelivery, "classLevel" | "subject" | "dateKey" | "sessions">;
 
 /** Group deliveries into sessions with their teaching days. Pure. */
 export function sessionsTaught(deliveries: DeliveryLite[]): Map<string, Omit<StudentSession, "absentOn" | "unknownOn" | "presence" | "onLeave">> {
@@ -58,9 +60,10 @@ export function sessionsTaught(deliveries: DeliveryLite[]): Map<string, Omit<Stu
   for (const d of deliveries) {
     for (const s of d.sessions) {
       const key = sessionKey(s.chapter, s.sessionIndex);
-      const k = `${d.subject}|${key}`;
+      const k = `${d.classLevel}|${d.subject}|${key}`;
       const row = out.get(k) ?? {
         subject: d.subject,
+        classLevel: d.classLevel,
         key,
         chapter: s.chapter,
         anchorWord: s.anchorWord ?? "",
@@ -169,7 +172,7 @@ export async function lessonsOfStudent(studentId: string, filter: { subjects?: s
   const q: Record<string, unknown> = { rosterStudentIds: new Types.ObjectId(studentId), "sessions.0": { $exists: true } };
   if (filter.subjects) q.subject = { $in: filter.subjects };
   if (filter.chapter) q["sessions.chapter"] = filter.chapter;
-  const deliveries = (await LessonDelivery.find(q).select("subject dateKey sessions attendanceUnits").lean()) as unknown as Array<
+  const deliveries = (await LessonDelivery.find(q).select("classLevel subject dateKey sessions attendanceUnits").lean()) as unknown as Array<
     DeliveryLite & { attendanceUnits?: string[] }
   >;
   const taught = [...sessionsTaught(deliveries).values()].filter((s) => !filter.chapter || s.chapter === filter.chapter);
@@ -188,7 +191,7 @@ export async function lessonsOfStudent(studentId: string, filter: { subjects?: s
     subjects: [...bySubject.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([subject, sessions]) => {
-        sessions.sort((a, b) => chapterOrder(a.chapter, b.chapter) || a.sessionIndex - b.sessionIndex);
+        sessions.sort((a, b) => a.classLevel - b.classLevel || chapterOrder(a.chapter, b.chapter) || a.sessionIndex - b.sessionIndex);
         const counts: Record<Presence, number> = { PRESENT: 0, PARTIAL: 0, ABSENT: 0, UNKNOWN: 0 };
         for (const s of sessions) counts[s.presence] += 1;
         return { subject, counts, sessions };

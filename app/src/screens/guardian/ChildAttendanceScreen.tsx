@@ -1,10 +1,14 @@
 /**
  * ChildAttendanceScreen (GP rider) — the selected child's attendance summary and
- * history over a date range.
+ * history over a date range. With lesson progress on, an absent day opens what was taught that day (D-#1758).
  */
 import React, { useState } from "react";
-import { ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { useQuery } from "urql";
+import { useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import type { GuardianHomeStackParamList } from "../../navigation/types";
+import { useLessonProgressOn } from "../../lib/guardianFeatures";
 import { CHILD_ATTENDANCE_HISTORY_QUERY } from "../../graphql/operations";
 import { Screen, Body, Muted, Card, Badge, Loader, EmptyState } from "../../components/ui";
 import { QueryGate } from "../../components/QueryGate";
@@ -33,16 +37,20 @@ function DayRow({
   dateKey,
   absent,
   leaveCovered,
+  onOpen,
 }: {
   dateKey: string;
   absent: boolean;
   leaveCovered: boolean;
+  /** Set on an absent day that can show what was taught. */
+  onOpen?: () => void;
 }): React.ReactElement {
-  return (
+  const row = (
     <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: space(2) }}>
       <View style={{ flexShrink: 1 }}>
         <Body>{dateHeaderLabel(dateKey)}</Body>
         {leaveCovered ? <Muted>{STR.attLeaveCovered}</Muted> : null}
+        {onOpen ? <Muted style={{ textDecorationLine: "underline" }}>{STR.mcSeeTaught} ›</Muted> : null}
       </View>
       <Badge
         text={absent ? STR.attAbsentWord : STR.attPresentWord}
@@ -50,11 +58,20 @@ function DayRow({
       />
     </View>
   );
+  return onOpen ? (
+    <Pressable accessibilityRole="button" onPress={onOpen}>
+      {row}
+    </Pressable>
+  ) : (
+    row
+  );
 }
 
 export default function ChildAttendanceScreen(): React.ReactElement {
   const { selected, fetching } = useGuardianChild();
   useRecordView("ATTENDANCE", selected?.studentId);
+  const navigation = useNavigation<NativeStackNavigationProp<GuardianHomeStackParamList>>();
+  const lessonProgressOn = useLessonProgressOn();
   const [fromKey, setFromKey] = useState(daysAgo(30));
   const [toKey, setToKey] = useState(isoDay(new Date()));
 
@@ -119,7 +136,18 @@ export default function ChildAttendanceScreen(): React.ReactElement {
             {history.days.length === 0 ? (
               <EmptyState message={STR.attNoAbsentees} />
             ) : (
-              history.days.map((d) => <Card key={d.dateKey}><DayRow {...d} /></Card>)
+              history.days.map((d) => (
+                <Card key={d.dateKey}>
+                  <DayRow
+                    {...d}
+                    onOpen={
+                      lessonProgressOn && d.absent
+                        ? () => navigation.navigate("ChildMissedLessons", { studentId: selected.studentId, dateKey: d.dateKey })
+                        : undefined
+                    }
+                  />
+                </Card>
+              ))
             )}
             <LoadOlder
               onPress={() => setFromKey((f) => addDaysKey(f, -STEP_DAYS))}

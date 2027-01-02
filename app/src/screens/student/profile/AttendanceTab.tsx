@@ -7,6 +7,9 @@
  * The data is one read of the year to date (`studentProfileAttendance`, which now
  * also lists the window's off days); moving between months is local.
  *
+ * D-#1758: for a caller who may read lesson progress, an absent day is tappable and
+ * lists the classes the child missed that day under the calendar.
+ *
  * The calendar paints on its own fixed "paper" colours, like the report tables, so
  * the day colours read the same in light and dark mode.
  */
@@ -15,7 +18,9 @@ import { Pressable, Text, View } from "react-native";
 import type { ProfileAttendanceT, ProfileClassAttendanceT } from "../../../graphql/studentProfile";
 import { Body, Card, Loader, Muted, Notice } from "../../../components/ui";
 import { PieChart, type PieSlice } from "../../../components/PieChart";
-import { STR, bnNum, monthLabel } from "../../../lib/labels";
+import { StudentMissedClasses } from "../../../components/StudentMissedClasses";
+import { useAuth } from "../../../auth/AuthContext";
+import { STR, bnNum, monthLabel, dateHeaderLabel } from "../../../lib/labels";
 import { radius, space, useColors } from "../../../theme";
 import { DataTable, SectionTitle, pctText } from "./parts";
 
@@ -85,12 +90,14 @@ function holidayRuns(off: ProfileAttendanceT["offDays"]): { name: string; from: 
 }
 
 export function AttendanceTab({
+  studentId,
   attendance,
   fetching,
   error,
   todayKey,
   classComparison,
 }: {
+  studentId: string;
   attendance: ProfileAttendanceT | null;
   fetching: boolean;
   error: string | null;
@@ -103,7 +110,15 @@ export function AttendanceTab({
   const lastMonth = (attendance?.toKey ?? todayKey).slice(0, 7);
   const firstMonth = (attendance?.fromKey ?? todayKey).slice(0, 7);
   const [month, setMonth] = useState<string | null>(null);
+  const { can } = useAuth();
+  const canMissed = can("lesson_progress:view") || can("lesson_progress:view_all");
+  // The absent day whose missed classes are open; a month change closes it.
+  const [openDay, setOpenDay] = useState<string | null>(null);
   const shownMonth = month && month >= firstMonth && month <= lastMonth ? month : lastMonth;
+  const goMonth = (by: number) => {
+    setOpenDay(null);
+    setMonth(shiftMonth(shownMonth, by));
+  };
 
   const byDay = useMemo(() => new Map((attendance?.days ?? []).map((d) => [d.dateKey, d])), [attendance]);
   const offByDay = useMemo(() => new Map((attendance?.offDays ?? []).map((d) => [d.dateKey, d])), [attendance]);
@@ -147,7 +162,7 @@ export function AttendanceTab({
           accessibilityRole="button"
           accessibilityLabel={STR.spPrevMonth}
           disabled={shownMonth <= firstMonth}
-          onPress={() => setMonth(shiftMonth(shownMonth, -1))}
+          onPress={() => goMonth(-1)}
           style={{ padding: space(2), opacity: shownMonth <= firstMonth ? 0.3 : 1 }}
         >
           <Body style={{ fontSize: 18 }}>‹</Body>
@@ -159,7 +174,7 @@ export function AttendanceTab({
           accessibilityRole="button"
           accessibilityLabel={STR.spNextMonth}
           disabled={shownMonth >= lastMonth}
-          onPress={() => setMonth(shiftMonth(shownMonth, 1))}
+          onPress={() => goMonth(1)}
           style={{ padding: space(2), opacity: shownMonth >= lastMonth ? 0.3 : 1 }}
         >
           <Body style={{ fontSize: 18 }}>›</Body>
@@ -192,9 +207,19 @@ export function AttendanceTab({
                   : key > todayKey
                     ? CAL.future
                     : CAL.notMarked;
+              const tappable = canMissed && !!rec?.absent;
+              const selected = tappable && openDay === key;
+              const Cell = tappable ? Pressable : View;
               return (
-                <View
+                <Cell
                   key={key}
+                  {...(tappable
+                    ? {
+                        accessibilityRole: "button" as const,
+                        accessibilityState: { selected },
+                        onPress: () => setOpenDay(selected ? null : key),
+                      }
+                    : {})}
                   accessibilityLabel={
                     rec
                       ? rec.absent
@@ -215,6 +240,7 @@ export function AttendanceTab({
                     borderTopWidth: 1,
                     borderLeftWidth: i ? 1 : 0,
                     borderColor: CAL.border,
+                    ...(selected ? { borderWidth: 2, borderTopWidth: 2, borderLeftWidth: 2, borderColor: colors.primary } : null),
                   }}
                 >
                   <Text style={{ color: key > todayKey && !off ? CAL.textFaint : CAL.text, fontSize: 13 }}>{bnNum(day)}</Text>
@@ -223,7 +249,7 @@ export function AttendanceTab({
                       {STR.spCalLeaveMark}
                     </Text>
                   ) : null}
-                </View>
+                </Cell>
               );
             })}
           </View>
@@ -324,7 +350,15 @@ export function AttendanceTab({
 
   return (
     <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ flexDirection: wide ? "row" : "column", gap: space(3), alignItems: "flex-start" }}>
-      <View style={{ width: wide ? undefined : "100%", flex: wide ? 1.2 : undefined }}>{calendar}</View>
+      <View style={{ width: wide ? undefined : "100%", flex: wide ? 1.2 : undefined, gap: space(3) }}>
+        {calendar}
+        {openDay ? (
+          <View style={{ gap: space(2) }}>
+            <Body style={{ fontWeight: "700" }}>{dateHeaderLabel(openDay)}</Body>
+            <StudentMissedClasses key={`${studentId}|${openDay}`} studentId={studentId} dateKey={openDay} emptyText={STR.mcDayNone} />
+          </View>
+        ) : null}
+      </View>
       <View style={{ width: wide ? undefined : "100%", flex: wide ? 1 : undefined }}>{stats}</View>
     </View>
   );

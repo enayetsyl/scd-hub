@@ -8,7 +8,7 @@
 import { gql } from "urql";
 
 /** LP-3 (D-#823/#825) — defined first: the trail query below interpolates it. */
-export const STUDENT_LESSON_SESSION_FIELDS = `subject key chapter anchorWord sessionIndex sessionOf titleBn taughtOn absentOn unknownOn presence onLeave`;
+export const STUDENT_LESSON_SESSION_FIELDS = `subject classLevel key chapter anchorWord sessionIndex sessionOf titleBn taughtOn absentOn unknownOn presence onLeave`;
 
 export const MASTERY_COVERAGE_QUERY = gql`
   query MasteryCoverage {
@@ -1082,6 +1082,7 @@ export type MasteryStudentDiagnosisData = {
 /** LP-3 (D-#823/#825): one session plan as taught to one child, with presence from day attendance. */
 export type StudentLessonSessionT = {
   subject: string;
+  classLevel?: number | null;
   key: string;
   chapter: string;
   anchorWord: string;
