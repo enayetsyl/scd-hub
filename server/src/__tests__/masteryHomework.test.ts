@@ -14,6 +14,8 @@
  *
  * In-memory MongoDB, real services; only the routine lookup is stubbed.
  */
+import { readFileSync } from "fs";
+import path from "path";
 import mongoose, { Types } from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 
@@ -28,12 +30,14 @@ import { Section } from "../modules/foundation/models/Section";
 import { Student } from "../modules/foundation/models/Student";
 import { ContentArtifact } from "../modules/content/models/ContentArtifact";
 import { HomeworkItem } from "../modules/trackers/models/HomeworkItem";
+import { AssignmentItem } from "../modules/trackers/models/AssignmentItem";
+import { MasteryPaper } from "../modules/mastery/models/MasteryPaper";
 import { LessonDelivery } from "../modules/lesson-progress/models/LessonDelivery";
 import { MasteryOutcome } from "../modules/mastery/models/MasteryOutcome";
 import { MasteryAction } from "../modules/mastery/models/MasteryAction";
 import { MasteryEvidence } from "../modules/mastery/models/MasteryEvidence";
 import { importCatalogue, savePolicy, setEnablement } from "../modules/mastery/services/MasteryCatalogueService";
-import { confirmPaper, createPaper, paperDetail, saveResults } from "../modules/mastery/services/MasteryWorkService";
+import { confirmPaper, createPaper, listPapersPage, paperDetail, saveResults } from "../modules/mastery/services/MasteryWorkService";
 import { createExtraHomework, extraHomeworkPreview, homeworkDraft } from "../modules/mastery/services/MasteryHomeworkService";
 import { actionsPage } from "../modules/mastery/services/MasteryActionService";
 
@@ -217,3 +221,30 @@ async function idOf(paperId: string): Promise<string> {
   const { MasteryPaper } = await import("../modules/mastery/models/MasteryPaper");
   return String((await MasteryPaper.findOne({ paperId }).select("_id").lean())!._id);
 }
+
+describe("the homework's / assignment's own number beside its sheet", () => {
+  it("the list and the marks page give it, from one read per kind", async () => {
+    const [hwItem, asItem] = [new Types.ObjectId(), new Types.ObjectId()];
+    await HomeworkItem.collection.insertOne({ _id: hwItem, hwId: "HW-C3-MATH-0092" });
+    await AssignmentItem.collection.insertOne({ _id: asItem, asId: "AS-C3-MATH-0007" });
+    const papers = await MasteryPaper.find({ sectionId: new Types.ObjectId(sectionId) }).sort({ date: 1 }).lean();
+    await MasteryPaper.updateOne({ _id: papers[0]._id }, { $set: { "links.hwItemId": hwItem } });
+    await MasteryPaper.updateOne({ _id: papers[1]._id }, { $set: { "links.asItemId": asItem } });
+
+    const homework = jest.spyOn(HomeworkItem, "find");
+    const assignments = jest.spyOn(AssignmentItem, "find");
+    const { rows } = await listPapersPage(sectionId, "MATH", {}, TEACHER);
+    expect([homework.mock.calls.length, assignments.mock.calls.length]).toEqual([1, 1]);
+    const noOf = new Map(rows.map((r) => [r.paperId, r.workNo]));
+    expect([noOf.get(papers[0].paperId), noOf.get(papers[1].paperId)]).toEqual(["HW-C3-MATH-0092", "AS-C3-MATH-0007"]);
+    expect((await paperDetail(papers[0].paperId, TEACHER)).paper.workNo).toBe("HW-C3-MATH-0092");
+    homework.mockRestore();
+    assignments.mockRestore();
+  });
+
+  it("both screens show it before the sheet's number", () => {
+    const read = (f: string) => readFileSync(path.resolve(__dirname, "../../../app/src/screens/mastery", f), "utf8");
+    expect(read("MasteryWorkHomeScreen.tsx")).toMatch(/\{p\.workNo \? `\$\{p\.workNo\} · ` : ""\}\s*\{p\.paperId\}/);
+    expect(read("MasteryEntryScreen.tsx")).toMatch(/text=\{paper\.workNo\}[^\n]*\n\s*<Badge text=\{paper\.paperId\}/);
+  });
+});

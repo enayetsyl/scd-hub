@@ -30,6 +30,7 @@ import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { HomeworkItem } from "../../trackers/models/HomeworkItem";
 import { HomeworkStudentRecord } from "../../trackers/models/HomeworkStudentRecord";
 import { AssignmentStudentRecord } from "../../trackers/models/AssignmentStudentRecord";
+import { AssignmentItem } from "../../trackers/models/AssignmentItem";
 import { resolveSubjectTeacher } from "../../trackers/subjectTeacher";
 import { writeAudit } from "../../platform/services/AuditService";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
@@ -422,6 +423,8 @@ export interface PaperView {
   subject: string;
   date: string;
   hwItemId: string | null;
+  /** The homework's or assignment's own number (HW-… / AS-…); filled by the sheet list and the marks page only. */
+  workNo?: string | null;
   /** PR-C: the class test this sheet owns the totals of (null when none). */
   classTestId: string | null;
   /** PR-D: an extra homework for weak children (per-student items). */
@@ -473,6 +476,22 @@ export function paperView(p: IMasteryPaper): PaperView {
   };
 }
 
+/** Each sheet with its homework's / assignment's own number: one read per kind for the whole list. */
+async function withWorkNos(docs: IMasteryPaper[]): Promise<PaperView[]> {
+  const ids = (key: "hwItemId" | "asItemId") => docs.flatMap((d) => d.links?.[key] ?? []);
+  const hwIds = ids("hwItemId");
+  const asIds = ids("asItemId");
+  const [homework, assignments] = await Promise.all([
+    hwIds.length ? HomeworkItem.find({ _id: { $in: hwIds } }).select("hwId").lean() : [],
+    asIds.length ? AssignmentItem.find({ _id: { $in: asIds } }).select("asId").lean() : [],
+  ]);
+  const noOf = new Map<string, string>([
+    ...homework.map((h) => [String(h._id), h.hwId] as const),
+    ...assignments.map((a) => [String(a._id), a.asId] as const),
+  ]);
+  return docs.map((d) => ({ ...paperView(d), workNo: noOf.get(String(d.links?.hwItemId ?? d.links?.asItemId)) ?? null }));
+}
+
 export async function listPapersPage(
   sectionId: string,
   subject: MasterySubject,
@@ -482,7 +501,7 @@ export async function listPapersPage(
   const ctx = await sectionContext(sectionId);
   await assertMayWork(auth, ctx.sectionId, subject, appNow());
   return queryPage(MasteryPaper, { sectionId: ctx.sectionId, subject }, { date: -1, _id: -1 }, args, (docs) =>
-    (docs as unknown as IMasteryPaper[]).map(paperView),
+    withWorkNos(docs as unknown as IMasteryPaper[]),
   );
 }
 
@@ -636,7 +655,7 @@ export async function paperDetail(paperId: string, auth: Auth): Promise<PaperDet
         }
       : null,
     classTestMismatches: mismatches.map((m) => ({ ...m, name: nameOf.get(m.studentId) ?? "" })),
-    paper: paperView(paper),
+    paper: (await withWorkNos([paper]))[0],
     freeLines: (hwFree?.freeLines ?? []).map((l) => ({ kind: l.kind, textBn: l.textBn, estMinutes: l.estMinutes })),
     roster: students.filter((s) => !given || given.has(String(s._id))).map((s) => {
       const r = byStudent.get(String(s._id));

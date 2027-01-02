@@ -76,6 +76,7 @@ PaperRef.implement({
     subject: t.exposeString("subject"),
     date: t.exposeString("date"),
     hwItemId: t.string({ nullable: true, resolve: (p) => p.hwItemId }),
+    workNo: t.string({ nullable: true, description: "The homework's / assignment's own number; on the sheet list and the marks page.", resolve: (p) => p.workNo ?? null }),
     classTestId: t.string({ nullable: true, description: "PR-C: the class test whose totals this sheet writes.", resolve: (p) => p.classTestId }),
     extra: t.boolean({ description: "PR-D: an extra homework for weak children (per-child items).", resolve: (p) => p.extra }),
     marksOnly: t.boolean({ description: "AL-4 (R20): marks per question, no outcomes — confirming writes no evidence.", resolve: (p) => p.marksOnly }),

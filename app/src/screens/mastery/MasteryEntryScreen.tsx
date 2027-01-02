@@ -201,6 +201,7 @@ export default function MasteryEntryScreen({ route }: Props): React.ReactElement
         {masteryClassLabel(paper.classToken)} · {hwSubjectLabel(paper.subject)} · {paper.date}
       </H2>
       <View style={{ flexDirection: "row", gap: space(1), flexWrap: "wrap" }}>
+        {paper.workNo ? <Badge text={paper.workNo} tone="muted" /> : null}
         <Badge text={paper.paperId} tone="muted" />
         <Badge text={confirmed ? STR.msConfirmed : STR.msOpen} tone={confirmed ? "ok" : "gold"} />
         {!isRubric ? <Badge text={`${bnNum(paper.items.length)} · ${bnNum(paper.totalMarks)}`} tone="brand" /> : null}
