@@ -40,6 +40,13 @@ function usedInSection(children: Child[], itemKey: string): boolean {
   });
 }
 
+type Line = { needed: number; taken: number; waiting: number; given: number; returned: number; returnWaiting: number; left: number };
+
+/** An account line with nothing on it: the section neither needs the item nor has ever had it. */
+function isIdleLine(l: Line): boolean {
+  return [l.needed, l.taken, l.waiting, l.given, l.returned, l.returnWaiting, l.left].every((n) => n === 0);
+}
+
 function isFirstRound(children: Child[], itemKey: string): boolean {
   return children.every((child) => cellFor(child, itemKey).given === 0);
 }
@@ -188,6 +195,7 @@ export {
   cellFor,
   openChildren,
   usedInSection,
+  isIdleLine,
   isFirstRound,
   startPicks,
   togglePick,

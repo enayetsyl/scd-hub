@@ -14,7 +14,7 @@ import {
   SET_DISTRIBUTION_ARABIC_BOOK,
   type DistributionChildRowT,
 } from "../../graphql/distribution";
-import { Body, Button, Card, Chip, ChipRow, H2, Muted, Notice, Screen, Select } from "../../components/ui";
+import { Body, Button, Card, H2, Muted, Notice, Screen, Select } from "../../components/ui";
 import { QueryGate } from "../../components/QueryGate";
 import { useAuth } from "../../auth/AuthContext";
 import { useConfirm } from "../../state/ConfirmContext";
@@ -93,7 +93,7 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
   const [chosen, setChosen] = useState<string | null>(null);
   const fallback = (items.find((i) => openChildren(children, i.key).length > 0) ?? items[0])?.key ?? "";
   const itemKey = items.some((i) => i.key === chosen) ? (chosen as string) : fallback;
-  // Fixed once known, so saving the last child of one item does not jump to the next.
+  // Fixed once known, so a refresh from someone else's saving does not change the item under the hand.
   useEffect(() => {
     if (chosen === null && fallback) setChosen(fallback);
   }, [chosen, fallback]);
@@ -159,6 +159,12 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
     setPendings((all) => (all ?? []).filter((p) => p.itemKey !== pending.itemKey));
   };
 
+  /** The next item after this one, going round, that somebody here still misses. */
+  const nextOpen = (key: string): string | undefined => {
+    const at = items.findIndex((i) => i.key === key);
+    return [...items.slice(at + 1), ...items.slice(0, at)].find((i) => openChildren(children, i.key).length > 0)?.key;
+  };
+
   const send = async (pending: Pending): Promise<void> => {
     let saved = 0;
     let refused = 0;
@@ -187,6 +193,9 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
     // Nobody stays ticked while the fresh list is on its way.
     if (pending.itemKey === itemKey) setDraft({ signature, picks: {} });
     setConflictCount(refused);
+    // Saved: on to the next item. After a refusal the person stays to look at this one.
+    const next = refused === 0 && pending.itemKey === itemKey ? nextOpen(itemKey) : undefined;
+    if (next) setChosen(next);
     // A refusal is never hidden behind "saved".
     if (refused > 0) toast.show(STR.dstGiveConflict.replace("{n}", bnNum(refused)), "danger");
     else if (saved > 0) toast.show(STR.dstGiveSaved.replace("{n}", bnNum(saved)), "ok");
@@ -304,24 +313,23 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
             </Card>
           ))}
 
+          {/* A list, not chips: with a book per subject the chips pushed the names off the screen. */}
           <H2>{STR.dstPickItem}</H2>
-          <ChipRow>
-            {items.map((i) => {
+          <Select
+            value={itemKey}
+            options={items.map((i) => {
               const missing = children.reduce((sum, c) => sum + cellFor(c, i.key).missing, 0);
-              return (
-                <Chip
-                  key={i.key}
-                  label={missing > 0 ? STR.dstItemLeft.replace("{item}", i.nameBn).replace("{n}", bnNum(missing)) : i.nameBn}
-                  selected={i.key === itemKey}
-                  onPress={() => {
-                    if (busy) return;
-                    setChosen(i.key);
-                    setConflictCount(0);
-                  }}
-                />
-              );
+              return {
+                value: i.key,
+                label: missing > 0 ? STR.dstItemLeft.replace("{item}", i.nameBn).replace("{n}", bnNum(missing)) : i.nameBn,
+              };
             })}
-          </ChipRow>
+            onChange={(key) => {
+              if (busy) return;
+              setChosen(key);
+              setConflictCount(0);
+            }}
+          />
 
           {children.length === 0 ? <Muted>{STR.dstNoChildren}</Muted> : null}
           {children.length > 0 && open.length === 0 ? <Muted>{STR.dstAllGiven}</Muted> : null}

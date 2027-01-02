@@ -26,7 +26,7 @@ import { QueryGate } from "../../components/QueryGate";
 import { useAuth } from "../../auth/AuthContext";
 import { useConfirm } from "../../state/ConfirmContext";
 import { useToast } from "../../state/ToastContext";
-import { parseCount } from "../../lib/distributionForm";
+import { isIdleLine, parseCount } from "../../lib/distributionForm";
 import { makeKeyKeeper, makeSubmitLock } from "../../lib/financeInput";
 import { PAGE_SIZE, usePageState } from "../../lib/paging";
 import { friendlyError, isUncertain } from "../../lib/errors";
@@ -58,13 +58,17 @@ interface SendDraft {
   unsure: boolean;
   setUnsure: (unsure: boolean) => void;
   keeper: ReturnType<typeof makeKeyKeeper>;
+  /** true = the folded-away items are shown too. */
+  every: boolean;
+  setEvery: (every: boolean) => void;
 }
 function useSendDraft(): SendDraft {
   const [counts, setCounts] = useState<Record<string, string> | null>(null);
   const [note, setNote] = useState("");
   const [unsure, setUnsure] = useState(false);
   const keeper = useRef(makeKeyKeeper()).current;
-  return { counts, setCounts, note, setNote, unsure, setUnsure, keeper };
+  const [every, setEvery] = useState(false);
+  return { counts, setCounts, note, setNote, unsure, setUnsure, keeper, every, setEvery };
 }
 
 /** One page per section, so nothing typed for one section is ever sent for another. */
@@ -139,7 +143,7 @@ function SectionAccount({ sectionId }: { sectionId: string }): React.ReactElemen
           <HandoverCard key={row.id} row={row} items={items} actions run={run} busy={busy} reload={reload} />
         ))}
 
-        {lines.map((line) => (
+        {lines.filter((line) => !isIdleLine(line)).map((line) => (
           <AccountCard key={line.itemKey} name={itemName(items, line.itemKey)} line={line} />
         ))}
 
@@ -201,7 +205,7 @@ function SendForm({
   const toast = useToast();
   const [, handOver] = useMutation(HAND_OVER_DISTRIBUTION);
   const [, sendBack] = useMutation(RETURN_DISTRIBUTION);
-  const { counts, setCounts, note, setNote, unsure, setUnsure, keeper } = draft;
+  const { counts, setCounts, note, setNote, unsure, setUnsure, keeper, every, setEvery } = draft;
 
   const defaultOf = (key: string): number => {
     const line = lines.find((l) => l.itemKey === key);
@@ -210,6 +214,9 @@ function SendForm({
   // An item taken off the list can still be sent back while the teacher holds some.
   // What was typed stays in the form, so a retry after the stock was read again is the same send.
   const shown = items.filter((i) => i.active || (kind === "BACK" && (defaultOf(i.key) > 0 || !!counts?.[i.key])));
+  // Items this section has nothing to do with stay folded away; they can still be opened and sent.
+  const idle = (key: string): boolean => lines.some((l) => l.itemKey === key && isIdleLine(l)) && !counts?.[key];
+  const visible = every ? shown : shown.filter((i) => !idle(i.key));
   const open = (): void => {
     setCounts(Object.fromEntries(shown.map((i) => [i.key, defaultOf(i.key) > 0 ? String(defaultOf(i.key)) : ""])));
   };
@@ -217,6 +224,7 @@ function SendForm({
     setCounts(null);
     setNote("");
     setUnsure(false);
+    setEvery(false);
     // A form opened later is a new send, even with the same numbers.
     keeper.saved();
   };
@@ -258,7 +266,7 @@ function SendForm({
     <Card>
       <H2>{kind === "OUT" ? STR.dstOutNew : STR.dstBackNew}</H2>
       {kind === "OUT" ? <Muted>{STR.dstOutHint}</Muted> : null}
-      {shown.map((item) => (
+      {visible.map((item) => (
         <Field
           key={item.key}
           label={itemName(items, item.key)}
@@ -268,6 +276,9 @@ function SendForm({
           maxLength={3}
         />
       ))}
+      {visible.length < shown.length ? (
+        <Button title={STR.dstAllItemsShow} variant="ghost" disabled={busy} onPress={() => setEvery(true)} />
+      ) : null}
       <Field label={STR.dstNote} value={note} onChangeText={setNote} maxLength={300} multiline />
       {unsure ? <Notice tone="warn" message={STR.dstSendUnsure} /> : null}
       <View style={{ gap: space(2) }}>

@@ -7,6 +7,7 @@ const dist = require("../../../app/src/lib/distributionForm") as {
   cellFor: (child: any, itemKey: string) => any;
   openChildren: (children: any[], itemKey: string) => any[];
   usedInSection: (children: any[], itemKey: string) => boolean;
+  isIdleLine: (line: Record<string, number>) => boolean;
   isFirstRound: (children: any[], itemKey: string) => boolean;
   startPicks: (children: any[], itemKey: string) => Record<string, number>;
   togglePick: (picks: Record<string, number>, child: any, itemKey: string) => Record<string, number>;
@@ -300,4 +301,10 @@ describe("usedInSection", () => {
     expect(dist.usedInSection([kid(0, 0), kid(0, 1)], BOOK)).toBe(true);
     expect(dist.usedInSection([], BOOK)).toBe(true);
   });
+});
+
+test("isIdleLine: idle only when every number of the account line is 0", () => {
+  const zero = { needed: 0, taken: 0, waiting: 0, given: 0, returned: 0, returnWaiting: 0, left: 0 };
+  expect(dist.isIdleLine(zero)).toBe(true);
+  for (const key of Object.keys(zero)) expect(dist.isIdleLine({ ...zero, [key]: 1 })).toBe(false);
 });

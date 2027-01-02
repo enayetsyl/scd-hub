@@ -14,7 +14,7 @@ const child = read("Child");
 
 describe("account with the office", () => {
   test("waiting counts come first, then the account, the forms and the history", () => {
-    const at = ["waiting.map(", "lines.map((line)", '<SendForm kind="OUT"', '<SendForm kind="BACK"', "STR.dstHistory}"]
+    const at = ["waiting.map(", "lines.filter((line) => !isIdleLine(line)).map(", '<SendForm kind="OUT"', '<SendForm kind="BACK"', "STR.dstHistory}"]
       .map((s) => account.indexOf(s));
     expect(at.every((i) => i > 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
