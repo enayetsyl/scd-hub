@@ -153,6 +153,7 @@ export default function MasteryWorkHomeScreen({ navigation }: Props): React.Reac
             </View>
           </View>
           <Muted>
+            {p.workNo ? `${p.workNo} · ` : ""}
             {p.paperId} · {p.source === "RUBRIC" ? `${levelFill(STR.msRubricLos, lv)}: ${bnNum(p.rubricLoCodes.length)}` : `${STR.msItems}: ${bnNum(p.items.length)} · ${bnNum(p.totalMarks)}`}
           </Muted>
           <View style={{ flexDirection: "row", gap: space(2), flexWrap: "wrap" }}>

@@ -4951,12 +4951,12 @@ export interface LessonPlanSessionT {
   artifactId: string;
   finishedOn: string[];
   startedOn: string[];
-  /** OT-5: the objective codes this session teaches ([] = none). */
-  loCodes: string[];
   /** Class-note auto-fill: from the plan header; null = the plan has none / not clearly stated. */
   objectiveBn: string | null;
   homeworkBn: string | null;
   homeworkMinutes: number | null;
+  /** A question-bank task was left out of the plan's homework: the teacher writes it. */
+  homeworkNeedsPick: boolean | null;
   topicCode: string | null;
   isDraft: boolean | null;
 }
@@ -4995,7 +4995,6 @@ export const LESSON_PLAN_FOR_SLOT_QUERY = gql<
       sessions: LessonPlanSessionT[];
       suggestedKey: string | null;
       delivery: LessonDeliveryT | null;
-      objectives: LessonObjectiveRowT[];
     };
   },
   { slotId: string; date: string }
@@ -5003,9 +5002,8 @@ export const LESSON_PLAN_FOR_SLOT_QUERY = gql<
   query LessonPlanForSlot($slotId: String!, $date: String!) {
     lessonPlanForSlot(slotId: $slotId, date: $date) {
       applies suggestedKey
-      sessions { key chapter anchorWord chapterTitle sessionIndex sessionOf titleBn artifactId finishedOn startedOn loCodes objectiveBn homeworkBn homeworkMinutes topicCode isDraft }
+      sessions { key chapter anchorWord chapterTitle sessionIndex sessionOf titleBn artifactId finishedOn startedOn objectiveBn homeworkBn homeworkMinutes homeworkNeedsPick topicCode isDraft }
       delivery { ${LESSON_DELIVERY_FIELDS} }
-      objectives { ${LESSON_OBJECTIVE_ROW_FIELDS} }
     }
   }
 `;

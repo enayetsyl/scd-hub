@@ -8,7 +8,7 @@
  * appears. The selection flows through SectionContext so Declare/Reconcile/Records/
  * Checking keep working unchanged. The date is a real calendar (DateField, web + phone).
  */
-import React, { useMemo, useState, useRef, useCallback } from "react";
+import React, { useEffect, useMemo, useState, useRef, useCallback } from "react";
 import { View, ScrollView, Pressable } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useFocusEffect } from "@react-navigation/native";
@@ -54,7 +54,7 @@ type Props = NativeStackScreenProps<HomeworkStackParamList, "HomeworkHome">;
 
 const today = (): string => dateKey();
 
-export default function HomeworkHomeScreen({ navigation }: Props): React.ReactElement {
+export default function HomeworkHomeScreen({ navigation, route }: Props): React.ReactElement {
   const colors = useColors();
   const { user, can } = useAuth();
   // D-#741: `homework:delete` (Principal/Office by default) may remove a never-issued
@@ -62,7 +62,11 @@ export default function HomeworkHomeScreen({ navigation }: Props): React.ReactEl
   const canVoid = can("homework:delete");
   const { selection } = useSectionContext();
 
-  const [date, setDate] = useState(today());
+  const [date, setDate] = useState(route.params?.date ?? today());
+  // Back from editing a homework: show that homework's day.
+  useEffect(() => {
+    if (route.params?.date) setDate(route.params.date);
+  }, [route.params]);
   const [summaryOpen, setSummaryOpen] = useState(false);
   // Owner 2026-08-11: the chase list folds, CLOSED by default — it runs to dozens of
   // rows and buried everything below it.

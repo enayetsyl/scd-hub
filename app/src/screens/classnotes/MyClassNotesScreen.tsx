@@ -42,6 +42,7 @@ import {
   applyPlanFill,
   keepsPlanText,
   planFill,
+  planHomeworkHints,
   refilledFields,
   refillFromPlan,
   refillReplacesTyped,
@@ -209,6 +210,7 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
   }, [open, dayItems.length]);
 
   const fill = planFill(picked as PlanFillSession[]);
+  const hwHints = planHomeworkHints(picked as PlanFillSession[]);
   const fillKey = JSON.stringify(fill);
   // Only on a note not yet published; homework only once the day is known to have no answer of its own.
   const mayFill = open && !awaitingNote && !!notesQ.data && !note && lpApplies;
@@ -542,6 +544,8 @@ function PeriodNoteCard({ slot, date }: { slot: RoutineSlotT; date: string }): R
           {!note && !awaitingNote && lpApplies && (refillSource.taught || refillSource.homework) ? (
             <Button title={STR.lpRefill} variant="ghost" onPress={() => void refill()} />
           ) : null}
+          {!note && !awaitingNote && lpApplies && homeworkFree && hwHints.pick ? <Notice message={STR.lpHwPickFromBank} tone="warn" /> : null}
+          {!note && !awaitingNote && lpApplies && homeworkFree && hwHints.none ? <Notice message={STR.lpHwNone} tone="warn" /> : null}
           <Field
             label={STR.rtTaughtSummary}
             value={taught}

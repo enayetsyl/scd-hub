@@ -409,7 +409,8 @@ function DeclareHomeworkForm({ navigation, route }: Props): React.ReactElement {
       }
       toast.show(`${res.data.updateHomeworkItem.hwId} — ${STR.hwUpdated}`, "ok");
       formDirty.current = false; // saved: leave without a question
-      navigation.goBack();
+      // Back to the list, on the edited homework's own day (the class stays in SectionContext).
+      navigation.navigate({ name: "HomeworkHome", params: { date }, merge: true });
       return;
     }
 

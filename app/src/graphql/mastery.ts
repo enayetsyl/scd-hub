@@ -397,6 +397,7 @@ const PAPER_FIELDS = `
   subject
   date
   hwItemId
+  workNo
   classTestId
   extra
   marksOnly
@@ -617,6 +618,8 @@ export type MasteryPaperRow = {
   subject: string;
   date: string;
   hwItemId: string | null;
+  /** The homework's / assignment's own number (HW-… / AS-…), beside the sheet's MP-…. */
+  workNo?: string | null;
   /** PR-C: the class test whose totals this sheet writes (null when none). */
   classTestId?: string | null;
   /** PR-D: an extra homework for weak children (per-child items). */

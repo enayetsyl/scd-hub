@@ -26,7 +26,8 @@ import { Student } from "../../foundation/models/Student";
 import { enrolmentsInUse } from "../../foundation/services/EnrolmentService";
 import { LessonDelivery, type ILessonDelivery } from "../models/LessonDelivery";
 import { isLessonPlanQuestionOn } from "./LessonPlanQuestionSwitch";
-import { guardianHomeworkText, parseHomeworkMinutes, planTopicCode } from "../planHomework";
+import { planHomeworkText, type GuardianQuestions, type PlanBank } from "../planBankHomework";
+import { guardianHomeworkText, parseHomeworkMinutes, planTopicCode, withoutTotalTime } from "../planHomework";
 import { listHomeworkTopics } from "../../trackers/services/HomeworkService";
 
 export class LessonProgressError extends Error {
@@ -51,6 +52,8 @@ export interface PlanSession {
   /** Class-note auto-fill: the plan header's learning objective and homework (without teacher notes and bank numbers: they fill the teacher's form); null = none. */
   objectiveBn: string | null;
   homeworkBn: string | null;
+  /** Teacher only: a question-bank task was left out of `homeworkBn`, the teacher has to write it. */
+  homeworkNeedsPick: boolean;
   /** The homework's stated total minutes; null = not clearly stated. */
   homeworkMinutes: number | null;
   /** The plan footer's homework topic tag, as written (mapped to the catalog in `lessonPlanForSlot`). */
@@ -84,6 +87,7 @@ interface PlanRow {
   importedAt?: Date;
   tags?: { lo_codes?: unknown };
   reviewStatus?: string;
+  guardianQuestions?: GuardianQuestions;
   envelopeJson?: {
     payload?: {
       footer?: Record<string, unknown>;
@@ -92,6 +96,7 @@ interface PlanRow {
         period_of?: number;
         session_title?: string;
         session_header?: { objective?: unknown; homework?: unknown };
+        flex_zone?: { example_banks?: PlanBank[] };
       };
     };
   };
@@ -99,8 +104,12 @@ interface PlanRow {
 
 const textOrNull = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
-/** The current session plans of one class level × subject, in book order (chapter, session). */
-export async function sessionPlansFor(classLevel: number, subject: string): Promise<PlanSession[]> {
+/**
+ * The current session plans of one class level × subject, in book order (chapter, session).
+ * `bankHomework` (the class-note card only): load the plans' question banks and write the questions into
+ * the homework; without it the banks are not read and `homeworkNeedsPick` stays false.
+ */
+export async function sessionPlansFor(classLevel: number, subject: string, opts: { bankHomework?: boolean } = {}): Promise<PlanSession[]> {
   const rows = (await ContentArtifact.find({
     docType: "session_plan",
     classLevel,
@@ -117,6 +126,7 @@ export async function sessionPlansFor(classLevel: number, subject: string): Prom
       "envelopeJson.payload.session_plan.session_title": 1,
       "envelopeJson.payload.session_plan.session_header.objective": 1,
       "envelopeJson.payload.session_plan.session_header.homework": 1,
+      ...(opts.bankHomework ? { "envelopeJson.payload.session_plan.flex_zone.example_banks": 1, guardianQuestions: 1 } : {}),
       "envelopeJson.payload.footer": 1,
       reviewStatus: 1,
     })
@@ -135,6 +145,11 @@ export async function sessionPlansFor(classLevel: number, subject: string): Prom
     const prev = byKey.get(key);
     if (prev && prev.importedAt >= importedAt) continue;
     const chapterTitle = r.address?.title?.trim() || null;
+    const homeworkRaw = textOrNull(sp.session_header?.homework);
+    const homework = opts.bankHomework
+      ? planHomeworkText(homeworkRaw, sp.flex_zone?.example_banks, r.guardianQuestions)
+      : { text: guardianHomeworkText(homeworkRaw), needsPick: false };
+    const homeworkMinutes = parseHomeworkMinutes(homeworkRaw);
     byKey.set(key, {
       key,
       chapter,
@@ -146,8 +161,9 @@ export async function sessionPlansFor(classLevel: number, subject: string): Prom
       artifactId: String(r._id),
       loCodes: planLoCodes(r.tags),
       objectiveBn: guardianHomeworkText(textOrNull(sp.session_header?.objective)),
-      homeworkBn: guardianHomeworkText(textOrNull(sp.session_header?.homework)),
-      homeworkMinutes: parseHomeworkMinutes(textOrNull(sp.session_header?.homework)),
+      homeworkBn: withoutTotalTime(homework.text, homeworkMinutes),
+      homeworkNeedsPick: homework.needsPick,
+      homeworkMinutes,
       homeworkTag: textOrNull(r.envelopeJson?.payload?.footer?.["Homework topic tag"] ?? r.envelopeJson?.payload?.footer?.["Topic tag"]),
       isDraft: r.reviewStatus === "draft",
       importedAt,
@@ -271,7 +287,7 @@ export async function lessonPlanForSlot(slot: IRoutineSlot, date: Date): Promise
   if (!(await isLessonPlanQuestionOn())) return none;
   const level = await classLevelOf(slot);
   if (level == null) return none;
-  const plan = await sessionPlansFor(level, slot.subject);
+  const plan = await sessionPlansFor(level, slot.subject, { bankHomework: true });
   if (plan.length === 0) return none;
 
   const dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());

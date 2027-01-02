@@ -11,23 +11,105 @@ const nfc = (s: string): string => s.normalize("NFC");
 const re = (source: string, flags = "g"): RegExp =>
   new RegExp(nfc(source).replace(/\u09AF\u09BC/g, "(?:\u09AF\u09BC|\u09DF)").replace(/\u09A1\u09BC/g, "(?:\u09A1\u09BC|\u09DC)"), flags);
 
-/** A number that is not the tail of a range ("১০–১৫") or of a longer number. */
-const NUM = "(?<![0-9–—\\-.])([0-9]{1,3})";
+/** The numbers the plans write in words. */
+const WORD_MINUTES = new Map(Object.entries({ পনেরো: 15, কুড়ি: 20, পঁচিশ: 25, ত্রিশ: 30, পঁয়ত্রিশ: 35, ছত্রিশ: 36 }).map(([w, n]) => [nfc(w), n]));
+/** A number word only as a whole word: "পঁয়ত্রিশ" is not "ত্রিশ". */
+const COUNT = `(?:[0-9০-৯]{1,3}|(?<![\\u0980-\\u09FF])(?:${[...WORD_MINUTES.keys()].join("|")}))`;
+/** "৩০" or "২৫–৩০". */
+const SPAN = `${COUNT}(?:\\s*[–—-]\\s*${COUNT})?`;
+/** "প্রায় ২৫ মিনিট — মুখের ৫, …", "খাতায় ও মুখে — প্রায় পনেরো মিনিট:". */
+const ABOUT_HEAD = "(?<=^(?:খাতায় ও মুখে — )?)";
+/** A time stated at the head of the text without "মোট": "২৫ মিনিটের মতো, তিন ভাগে", "খাতায়, প্রায় ১৮ মিনিট:". */
+const HEAD_TIME =
+  `(?:(?<=^(?:খাতায়,\\s*)?)(?:প্রায়\\s*)?${SPAN}\\s*মিনিটের মতো|(?<=^খাতায়,\\s*)(?:প্রায়\\s*)?${SPAN}\\s*মিনিট(?=\\s*:)|${ABOUT_HEAD}প্রায়\\s*${SPAN}\\s*মিনিট(?=\\s*[—:]))`;
+
+/** The higher end of "২৫–৩০" / "কুড়ি". */
+const higher = (span: string): number =>
+  Math.max(...span.split(/\s*[–—-]\s*/).map((n) => WORD_MINUTES.get(nfc(n)) ?? Number(n)));
+
+/** "প্রতি রাতে …" / "প্রতিদিন" after a time in its sentence: that time is per day, not the homework's total. */
+const NOT_PER_DAY = "(?![^।?!\\n]{0,40}প্রতি\\s*(?:রাত|দিন))";
+/** Where a total without "মোট" may stand when other times are written too: the head of the text. */
+const AT_HEAD =
+  `^(?:(?:খাতায় ও মুখে —\\s*)?প্রায়\\s*(${SPAN})\\s*মিনিট(?:ের\\s*কাজ|(?=\\s*[—:]))` +
+  `|(?:খাতায়,\\s*)?(?:প্রায়\\s*)?(${SPAN})\\s*মিনিটের মতো` +
+  `|খাতায়,\\s*(?:প্রায়\\s*)?(${SPAN})\\s*মিনিট(?=\\s*:)` +
+  `|খাতায় ও মুখে —\\s*প্রায়\\s*(${SPAN})\\s*মিনিটের\\s*কাজ)`;
 
 /**
- * The homework's total minutes, only when the text clearly states a total; else null.
- *  - "মোট প্রায় ২৪ মিনিট" (one distinct total), or
- *  - "প্রায় ২৫ মিনিটের কাজ" when it is the only time the text mentions.
+ * The homework's total minutes, only when the text clearly states a total; else null. A range gives its higher end.
+ *  - "মোট প্রায় ২৪ মিনিট" (one distinct total), else
+ *  - a time at the head of the text, if it is the only time or at least the sum of the others, else
+ *  - "২৫ মিনিটের কাজ" when it is the only time the text mentions.
+ * A per-night / per-day time is never a total.
  */
 export function parseHomeworkMinutes(text: string | null | undefined): number | null {
   if (!text) return null;
-  const t = latin(nfc(text));
+  const t = latin(nfc(text)).trim();
   const ok = (n: number): number | null => (n >= 1 && n <= 120 ? n : null);
-  const totals = [...t.matchAll(re(`মোট\\s*(?:প্রায়\\s*)?([0-9]{1,3})\\s*মিনিট`))].map((m) => Number(m[1]));
-  if (totals.length > 0) return new Set(totals).size === 1 ? ok(totals[0]) : null;
-  if ([...t.matchAll(re("মিনিট|\\bmin(?:ute)?s?\\b", "gi"))].length !== 1) return null;
-  const whole = re(`${NUM}\\s*মিনিটের\\s*কাজ`, "").exec(t);
-  return whole ? ok(Number(whole[1])) : null;
+  const perDay = (m: RegExpMatchArray): boolean => !re(`^${NOT_PER_DAY}`, "").test(t.slice(m.index! + m[0].length));
+  // "এ সময় মোট ৩০ মিনিটের ভেতরেই ধরা" is a note inside a part, not the total.
+  const totals = [...t.matchAll(re(`মোট\\s*(?:প্রায়\\s*)?(${SPAN})\\s*মিনিট(?!ের\\s*ভেতর)`))];
+  if (totals.length > 0) {
+    const values = new Set(totals.map((m) => higher(m[1])));
+    return values.size === 1 && !totals.some(perDay) ? ok([...values][0]) : null;
+  }
+  // Every time written, without limits ("৪০ মিনিটের বেশি নয়").
+  const written = re(`(?:(${SPAN})\\s*)?(?:মিনিট(?!ের\\s*(?:বেশি|ভেতর))|\\bmin(?:ute)?s?\\b)`, "gi");
+  const times = [...t.matchAll(written)];
+  const head = re(AT_HEAD, "").exec(t);
+  if (head) {
+    const minutes = higher(head.slice(1).find(Boolean)!);
+    // The total cannot be less than the parts. In a numbered list a part's time is the one in its heading (the
+    // rest of the part splits that time or is its subject matter); else every other time is a part.
+    const [, ...numbered] = t.slice(head[0].length).split(/\([0-9]{1,2}\)/);
+    const parts = numbered.length
+      ? numbered.flatMap((p) => [...p.split(":")[0].matchAll(written)].slice(0, 1))
+      : times.filter((m) => m.index! >= head[0].length);
+    const sum = parts.reduce((n, m) => n + (m[1] ? higher(m[1]) : 0), 0);
+    return !perDay(head) && minutes >= sum ? ok(minutes) : null;
+  }
+  if (times.length !== 1) return null;
+  const whole = re(`(?<![0-9])(${SPAN})\\s*মিনিটের\\s*কাজ`, "").exec(t);
+  return whole && !perDay(whole) ? ok(higher(whole[1])) : null;
+}
+
+/** A total-time phrase: "মোট প্রায় ২৪ মিনিট", "প্রায় ২৫ মিনিটের কাজ, তিন ভাগে", with a limit on it in brackets. */
+const TOTAL_TIME =
+  `(?:(?:মুখের কাজসহ\\s*)?মোট\\s*(?:প্রায়\\s*)?${SPAN}\\s*মিনিট(?:ের মতো)?|প্রায়\\s*${SPAN}\\s*মিনিটের\\s*কাজ(?:,\\s*[^\\s।;:,]+ ভাগে)?|${HEAD_TIME}(?:,\\s*[^\\s।;:,]+ ভাগে)?)` +
+  `(?![\\u0980-\\u09FF])${NOT_PER_DAY}(?:\\s*\\([^()]*মিনিটের বেশি নয়\\))?`;
+/** A sentence or label of its own, with its stop. */
+const TOTAL_ALONE = re(`(?<=^|[।?!]\\s*|[^0-9০-৯]\\.\\s+)${TOTAL_TIME}(?:\\s*[।.;:]\\s*|\\s*$)`);
+/** The end of a heading: "পড়া, মোট …", "খাতায় ও মুখে — মোট …"; what follows it stays. */
+const TOTAL_IN_HEADING = re(`(?:,| —)\\s*${TOTAL_TIME}(?=\\s*(?:[(।.;:]|$))`);
+/** "খাতায়, ৩০ মিনিটের মতো, প্রতিটি …": the heading goes on after the time. */
+const TOTAL_MID_HEADING = re(`(?<=^খাতায়),\\s*${HEAD_TIME}(?=\\s*,)`);
+
+/** "প্রায় ২৫ মিনিট — মুখের ৫, …": the split after the dash stays. */
+const TOTAL_BEFORE_DASH = re(`^প্রায়\\s*${SPAN}\\s*মিনিট\\s*—\\s*`);
+
+/**
+ * The app shows the homework's minutes in their own field, so the text's total-time words are left out;
+ * the times of single parts stay. A total the field was not filled from (`minutes` null) stays too.
+ */
+export function withoutTotalTime(text: string | null, minutes: number | null): string | null {
+  if (text === null || minutes === null) return text;
+  let changed = false;
+  const lines = nfc(text)
+    .split("\n")
+    .flatMap((line) => {
+      // A bank question is kept whole.
+      if (line.startsWith("• ")) return line;
+      const cut = [TOTAL_ALONE, TOTAL_MID_HEADING, TOTAL_IN_HEADING, TOTAL_BEFORE_DASH].reduce(
+        // Only the total the field was filled with is left out.
+        (l, pattern) => l.replace(pattern, (phrase) => (higher(latin(re(SPAN, "").exec(phrase)![0])) === minutes ? "" : phrase)),
+        line,
+      );
+      if (cut === line) return line;
+      changed = true;
+      return cut.trimEnd() || [];
+    });
+  return changed ? lines.join("\n") || null : text;
 }
 
 /**
@@ -65,7 +147,7 @@ export function planTopicCode(input: {
 const Q_NUMBER = "[0-9০-৯]+(?![0-9০-৯]|\\s*(?:টি|টা|মিনিট|বার|দিন))";
 /** "প্রশ্নভান্ডার"; "ভান্ডার" alone only when a question number follows (শব্দভান্ডার, "প্রকল্প-৪ ভাণ্ডার" stay). */
 const BANK_NAME = `(?:(?:বিজ্ঞান|প্রকল্প\\s*-\\s*[0-9০-৯]+)[\\s-]*ভা[নণ]্ডার(?=(?:ের)?\\s*থেকে)|প্রশ্ন\\s*-?\\s*ভা[নণ]্ডার|(?<![\\u0980-\\u09FF])(?<!শব্দ )ভা[নণ]্ডার(?=(?:ের)?\\s*(?:থেকে\\s*)?${Q_NUMBER}))`;
-const BANK = re(BANK_NAME, "");
+export const BANK = re(BANK_NAME, "");
 const NUMBER = "[0-9০-৯]+(?:\\s*(?:টি|টা))?";
 /** The whole mention: name, its number list (with its own commas / ও), "নম্বর", and a bracket after it. */
 const BANK_MENTION =
@@ -126,10 +208,10 @@ const TRAILING_TIME = re("\\s*\\(প্রায়[^()]*মিনিট\\)$", "
 /** A bracket after the bank numbers that holds a task of its own: the task stays, without the brackets. */
 const FALLBACK = re(`${BANK_MENTION}\\s*\\(([^()]*বাকি থাকলে আগে[^()]*)\\)`);
 /** "প্রশ্নভান্ডারের ১–৩ নম্বরের মতো": the example goes, the task it was an example for stays. */
-const LIKE_THE_BANK = re(`${BANK_MENTION}\\s*মতো\\s*[:ঃ]?\\s*`);
+export const LIKE_THE_BANK = re(`${BANK_MENTION}\\s*মতো\\s*[:ঃ]?\\s*`);
 
 /** "[bank] ৫–৯ নম্বর (শব্দ, শব্দ) …": the words are written out, so the task stands without the bank. */
-const WRITTEN_OUT = re(
+export const WRITTEN_OUT = re(
   `${BANK_MENTION}\\s*((?:শব্দ(?:ের)?\\s*)?)(?=\\((?![^()]*(?:আগে|তারপর|প্রথমে|শুধু|দেখে))[\\u0980-\\u09FF ]+(?:,[\\u0980-\\u09FF ]+)+\\))`,
 );
 /** "… — ৫টি (…); শিক্ষক … প্রশ্নভান্ডার থেকে ৫টি বেছে নেবেন": the teacher has yet to pick, so there is no task. */
