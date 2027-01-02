@@ -377,6 +377,12 @@ export type TripStackParamList = {
   TripPrint: { tripId: string; title: string };
   TripMessages: { tripId: string; title: string };
 };
+/** The read-only student list. StudentListHome stays first: the initial route takes no params. */
+export type StudentListStackParamList = {
+  StudentListHome: undefined;
+  StudentProfile: StudentProfileParams;
+};
+
 /** Giving out books and supplies. DistributionHome stays first: the initial route takes no params. */
 export type DistributionStackParamList = {
   DistributionHome: undefined;
@@ -1056,6 +1062,7 @@ export type TabParamList = {
   PrintTab: NavigatorScreenParams<PrintStackParamList>;
   /** Giving out books and supplies (distribution:view). */
   DistributionTab: NavigatorScreenParams<DistributionStackParamList>;
+  StudentListTab: NavigatorScreenParams<StudentListStackParamList>;
   /** WB-1 (D-#701) — the unified work board. */
   WorkBoardTab: NavigatorScreenParams<WorkBoardStackParamList>;
   ClassNotesTab: NavigatorScreenParams<ClassNotesStackParamList>;
