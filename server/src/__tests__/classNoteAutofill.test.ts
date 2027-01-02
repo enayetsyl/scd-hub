@@ -8,6 +8,7 @@ type Session = { finished: boolean; objectiveBn?: string | null; homeworkBn?: st
 type Item = { topTags: string[]; description: string; qCount: number | null; timeDecl: number };
 type Fill = { taught: string; homework: string; minutes: number | null; topics: string[] };
 const lib = require("../../../app/src/lib/lessonAutofill") as {
+  planHomeworkHints: (s: Array<Session & { homeworkNeedsPick?: boolean }>) => { pick: boolean; none: boolean };
   planFill: (s: Session[]) => Fill;
   applyPlanFill: (f: Form, fill: Fill, touched: ReadonlySet<keyof Form>, homeworkToo: boolean) => Form;
   refillFromPlan: (f: Form, fill: Fill) => Form;
@@ -215,5 +216,14 @@ describe("lines addressed to the teacher (R1)", () => {
 describe("question count not given (R3)", () => {
   test("still counts as homework; only a stated 0 is zeroed", () => {
     expect([undefined, null, 3, 0].map(hasQuestions)).toEqual([true, true, true, false]);
+  });
+});
+
+describe("planHomeworkHints", () => {
+  it("speaks only for finished sessions", () => {
+    const pick = { ...s1, homeworkNeedsPick: true, homeworkBn: null };
+    expect(lib.planHomeworkHints([s1, pick])).toEqual({ pick: true, none: false });
+    expect(lib.planHomeworkHints([{ ...s1, homeworkBn: null }])).toEqual({ pick: false, none: true });
+    expect(lib.planHomeworkHints([{ ...pick, finished: false }])).toEqual({ pick: false, none: false });
   });
 });

@@ -10,6 +10,7 @@ export interface PlanFillSession {
   objectiveBn?: string | null;
   homeworkBn?: string | null;
   homeworkMinutes?: number | null;
+  homeworkNeedsPick?: boolean | null;
   topicCode?: string | null;
 }
 
@@ -19,6 +20,12 @@ export interface PlanFill {
   /** null = some homework states no clear total. */
   minutes: number | null;
   topics: string[];
+}
+
+/** Why the teacher has to write (part of) the homework, over the finished picked sessions. */
+export function planHomeworkHints(sessions: readonly PlanFillSession[]): { pick: boolean; none: boolean } {
+  const done = sessions.filter((s) => s.finished);
+  return { pick: done.some((s) => s.homeworkNeedsPick), none: done.some((s) => !s.homeworkBn && !s.homeworkNeedsPick) };
 }
 
 export interface NoteForm {

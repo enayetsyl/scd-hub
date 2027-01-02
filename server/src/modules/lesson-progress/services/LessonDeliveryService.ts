@@ -26,6 +26,7 @@ import { Student } from "../../foundation/models/Student";
 import { enrolmentsInUse } from "../../foundation/services/EnrolmentService";
 import { LessonDelivery, type ILessonDelivery } from "../models/LessonDelivery";
 import { isLessonPlanQuestionOn } from "./LessonPlanQuestionSwitch";
+import { planHomeworkText, type PlanBank } from "../planBankHomework";
 import { guardianHomeworkText, parseHomeworkMinutes, planTopicCode } from "../planHomework";
 import { listHomeworkTopics } from "../../trackers/services/HomeworkService";
 
@@ -51,6 +52,8 @@ export interface PlanSession {
   /** Class-note auto-fill: the plan header's learning objective and homework (without teacher notes and bank numbers: they fill the teacher's form); null = none. */
   objectiveBn: string | null;
   homeworkBn: string | null;
+  /** Teacher only: a question-bank task was left out of `homeworkBn`, the teacher has to write it. */
+  homeworkNeedsPick: boolean;
   /** The homework's stated total minutes; null = not clearly stated. */
   homeworkMinutes: number | null;
   /** The plan footer's homework topic tag, as written (mapped to the catalog in `lessonPlanForSlot`). */
@@ -92,6 +95,7 @@ interface PlanRow {
         period_of?: number;
         session_title?: string;
         session_header?: { objective?: unknown; homework?: unknown };
+        flex_zone?: { example_banks?: PlanBank[] };
       };
     };
   };
@@ -117,6 +121,7 @@ export async function sessionPlansFor(classLevel: number, subject: string): Prom
       "envelopeJson.payload.session_plan.session_title": 1,
       "envelopeJson.payload.session_plan.session_header.objective": 1,
       "envelopeJson.payload.session_plan.session_header.homework": 1,
+      "envelopeJson.payload.session_plan.flex_zone.example_banks": 1,
       "envelopeJson.payload.footer": 1,
       reviewStatus: 1,
     })
@@ -135,6 +140,7 @@ export async function sessionPlansFor(classLevel: number, subject: string): Prom
     const prev = byKey.get(key);
     if (prev && prev.importedAt >= importedAt) continue;
     const chapterTitle = r.address?.title?.trim() || null;
+    const homework = planHomeworkText(textOrNull(sp.session_header?.homework), sp.flex_zone?.example_banks);
     byKey.set(key, {
       key,
       chapter,
@@ -146,7 +152,8 @@ export async function sessionPlansFor(classLevel: number, subject: string): Prom
       artifactId: String(r._id),
       loCodes: planLoCodes(r.tags),
       objectiveBn: guardianHomeworkText(textOrNull(sp.session_header?.objective)),
-      homeworkBn: guardianHomeworkText(textOrNull(sp.session_header?.homework)),
+      homeworkBn: homework.text,
+      homeworkNeedsPick: homework.needsPick,
       homeworkMinutes: parseHomeworkMinutes(textOrNull(sp.session_header?.homework)),
       homeworkTag: textOrNull(r.envelopeJson?.payload?.footer?.["Homework topic tag"] ?? r.envelopeJson?.payload?.footer?.["Topic tag"]),
       isDraft: r.reviewStatus === "draft",

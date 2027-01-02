@@ -65,7 +65,7 @@ export function planTopicCode(input: {
 const Q_NUMBER = "[0-9০-৯]+(?![0-9০-৯]|\\s*(?:টি|টা|মিনিট|বার|দিন))";
 /** "প্রশ্নভান্ডার"; "ভান্ডার" alone only when a question number follows (শব্দভান্ডার, "প্রকল্প-৪ ভাণ্ডার" stay). */
 const BANK_NAME = `(?:(?:বিজ্ঞান|প্রকল্প\\s*-\\s*[0-9০-৯]+)[\\s-]*ভা[নণ]্ডার(?=(?:ের)?\\s*থেকে)|প্রশ্ন\\s*-?\\s*ভা[নণ]্ডার|(?<![\\u0980-\\u09FF])(?<!শব্দ )ভা[নণ]্ডার(?=(?:ের)?\\s*(?:থেকে\\s*)?${Q_NUMBER}))`;
-const BANK = re(BANK_NAME, "");
+export const BANK = re(BANK_NAME, "");
 const NUMBER = "[0-9০-৯]+(?:\\s*(?:টি|টা))?";
 /** The whole mention: name, its number list (with its own commas / ও), "নম্বর", and a bracket after it. */
 const BANK_MENTION =
@@ -126,10 +126,10 @@ const TRAILING_TIME = re("\\s*\\(প্রায়[^()]*মিনিট\\)$", "
 /** A bracket after the bank numbers that holds a task of its own: the task stays, without the brackets. */
 const FALLBACK = re(`${BANK_MENTION}\\s*\\(([^()]*বাকি থাকলে আগে[^()]*)\\)`);
 /** "প্রশ্নভান্ডারের ১–৩ নম্বরের মতো": the example goes, the task it was an example for stays. */
-const LIKE_THE_BANK = re(`${BANK_MENTION}\\s*মতো\\s*[:ঃ]?\\s*`);
+export const LIKE_THE_BANK = re(`${BANK_MENTION}\\s*মতো\\s*[:ঃ]?\\s*`);
 
 /** "[bank] ৫–৯ নম্বর (শব্দ, শব্দ) …": the words are written out, so the task stands without the bank. */
-const WRITTEN_OUT = re(
+export const WRITTEN_OUT = re(
   `${BANK_MENTION}\\s*((?:শব্দ(?:ের)?\\s*)?)(?=\\((?![^()]*(?:আগে|তারপর|প্রথমে|শুধু|দেখে))[\\u0980-\\u09FF ]+(?:,[\\u0980-\\u09FF ]+)+\\))`,
 );
 /** "… — ৫টি (…); শিক্ষক … প্রশ্নভান্ডার থেকে ৫টি বেছে নেবেন": the teacher has yet to pick, so there is no task. */
@@ -245,6 +245,8 @@ interface Section {
   lost: boolean;
   /** The clause just before was removed. */
   justRemoved: boolean;
+  /** A limit right after a removed task goes with it, even when other tasks are left. */
+  dropLimit: boolean;
 }
 
 function cleanSentence(sentence: string, section: Section): { text: string; tick: string } {
@@ -276,7 +278,8 @@ function cleanSentence(sentence: string, section: Section): { text: string; tick
       (section.justRemoved && GOES_WITH_THE_BANK.test(body)) ||
       (section.lost && !section.hasTask && (NUMBERS_ONLY.test(body) || LIMIT.test(body) || IDLE.test(body) || onlyFiller(body))) ||
       (section.lost && MORE_BANK_NUMBERS.test(body)) ||
-      (section.justRemoved && ABOUT_REMOVED.test(body))
+      (section.justRemoved && ABOUT_REMOVED.test(body)) ||
+      (section.dropLimit && section.justRemoved && LIMIT.test(body))
     ) {
       continue;
     }
@@ -302,7 +305,7 @@ function cleanSentence(sentence: string, section: Section): { text: string; tick
  * A lesson plan's text as it may be shown: teacher notes and question-bank tasks removed. null = no real
  * task is left, the teacher has to write it. A text with neither is returned as it is.
  */
-export function guardianHomeworkText(text: string | null | undefined): string | null {
+export function guardianHomeworkText(text: string | null | undefined, dropLimit = false): string | null {
   if (!text?.trim()) return null;
   if (!BANK.test(text) && !TIME_NOTE.test(text)) return text;
   const lines = text.split("\n").map((line) => {
@@ -317,7 +320,7 @@ export function guardianHomeworkText(text: string | null | undefined): string | 
       .replace(OR_THE_EXERCISE, "");
     // A full stop ends a sentence only after a non-digit ("১. খাতায় …" is a list number).
     const parts = splitOutsideBrackets(usable, /[।?!]+(?!\s*;)|(?<![0-9০-৯])\.(?=\s|$)/);
-    const section: Section = { heading: "", hasTask: false, lost: false, justRemoved: false };
+    const section: Section = { heading: "", hasTask: false, lost: false, justRemoved: false, dropLimit };
     let out = "";
     let end = ""; // the stop of the last kept sentence, held back so a tick can join it
     for (let i = 0; i < parts.length; i += 2) {
