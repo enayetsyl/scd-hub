@@ -70,6 +70,12 @@ export default function DistributionHomeScreen({ navigation }: Props): React.Rea
     }, [canGive, userId, sectionIds, itemKeys]),
   );
 
+  const priceButton = can("distribution:view") ? (
+    <View style={{ marginVertical: space(2) }}>
+      <Button title={STR.dstPriceTitle} variant="secondary" onPress={() => navigation.navigate("DistributionPrices")} />
+    </View>
+  ) : null;
+
   const card = (s: DistributionSectionSummaryT): React.ReactElement => {
     const params = { sectionId: s.sectionId, title: `${classLevelLabel(s.classLevel)} · ${s.sectionNameBn}` };
     return (
@@ -116,7 +122,10 @@ export default function DistributionHomeScreen({ navigation }: Props): React.Rea
     <Screen scroll>
       <QueryGate results={[q]} onRetry={reload} loaderLabel={STR.loading}>
         {!plan ? (
-          <Muted>{STR.dstNoPlan}</Muted>
+          <>
+            <Muted>{STR.dstNoPlan}</Muted>
+            {priceButton}
+          </>
         ) : (
           <>
             <H2>{STR.dstHomeTitle}</H2>
@@ -126,6 +135,7 @@ export default function DistributionHomeScreen({ navigation }: Props): React.Rea
                 <Button title={STR.dstBtnSetup} variant="secondary" onPress={() => navigation.navigate("DistributionSetup")} />
               </View>
             ) : null}
+            {priceButton}
             {sections.length === 0 ? <Muted>{STR.dstNoSection}</Muted> : null}
             {sections.map(card)}
             {can("distribution:view_all") && sections.length > 0 ? (

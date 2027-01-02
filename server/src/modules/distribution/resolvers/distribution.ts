@@ -35,6 +35,7 @@ import type {
   DistributionGiveConflict,
   DistributionGiveResult,
 } from "../types";
+import { DistributionAmountRef } from "./distributionAmount";
 
 // --- Output types -----------------------------------------------------------
 
@@ -164,6 +165,7 @@ DistributionAccountRef.implement({
     sectionId: t.exposeString("sectionId"),
     items: t.field({ type: [DistributionItemRef], resolve: (p) => p.items }),
     lines: t.field({ type: [DistributionAccountLineRef], resolve: (p) => p.lines }),
+    amount: t.field({ type: DistributionAmountRef, nullable: true, resolve: (p) => p.amount }),
   }),
 });
 
@@ -215,6 +217,7 @@ DistributionChildRef.implement({
     entries: t.field({ type: [DistributionEntryRef], resolve: (p) => p.entries }),
     active: t.exposeBoolean("active"),
     canWrite: t.exposeBoolean("canWrite"),
+    amount: t.field({ type: DistributionAmountRef, nullable: true, resolve: (p) => p.amount }),
   }),
 });
 

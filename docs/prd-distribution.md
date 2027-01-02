@@ -38,8 +38,26 @@ replaces the paper; there is no paper fallback and no child signature.
   its key while the form is open.
 - Guardians see nothing in this version.
 
+## Book prices (D-#1757)
+One list per school year and class: name, price, optional link to an item of the plan, tick, order, on/off.
+- **Price** is whole Taka. Empty means "not decided yet" and is never treated as 0; the class total then
+  says how many prices are missing.
+- **Class total** is the plain sum of the active rows. A row "খাতা ৫টি" is the price of all 5.
+- **Hand-over:** every linked item, ticked or not, saves the price row and the price of that moment with the
+  entry (empty stays empty). Later price changes never touch it. Entries from before have neither field.
+- **Child amount:** items whose row is ticked ("শিশুর হিসাবে ধরা হবে"). Given = saved price × number; still to get =
+  missing × today's price; what has no price is counted under "দাম বাকি". The tick is preset for the eight
+  built-in সহায়ক items and for items named "সহায়ক বই…". The tick as it is now decides, also for what was given.
+- **Corrections:** more = today's price; fewer = the newest pieces go back at their own saved price.
+- **Section amount** = the sum over the section's current children, only with `view_all`.
+- Information only: nothing is posted to fees or finance.
+- **Who:** see = `view` (own classes, current year) or `view_all`; change = `manage`. Guardians see nothing.
+- Each change is saved with who, when, old and new price in the same write. A used row cannot be
+  deleted or moved to another item; switch it off and add a new one.
+- **Next year** starts with a copy, by a button. It is refused when that year has any price.
+
 ## Data
-`DistributionPlan`, `DistributionSectionPlan`, `DistributionChildRecord`, `DistributionHandover`.
+`DistributionPlan`, `DistributionSectionPlan`, `DistributionChildRecord`, `DistributionHandover`, `DistributionPrice`.
 All new collections; no migration.
 
 ## First fill and release

@@ -61,6 +61,7 @@ import type {
   WinterTaskStackParamList,
   TripStackParamList,
   DistributionStackParamList,
+  StudentListStackParamList,
   GamesStackParamList,
   ExamPapersStackParamList,
   StorybooksStackParamList,
@@ -221,6 +222,7 @@ import DistributionMissingScreen from "../screens/distribution/DistributionMissi
 import DistributionChildScreen from "../screens/distribution/DistributionChildScreen";
 import DistributionSetupScreen from "../screens/distribution/DistributionSetupScreen";
 import DistributionSetupSectionScreen from "../screens/distribution/DistributionSetupSectionScreen";
+import DistributionPricesScreen from "../screens/distribution/DistributionPricesScreen";
 import TripScreen from "../screens/trips/TripScreen";
 import TripProgramScreen from "../screens/trips/TripProgramScreen";
 import GamesScreen from "../screens/games/GamesScreen";
@@ -482,6 +484,7 @@ import ScopeGrantScreen from "../screens/admin/ScopeGrantScreen";
 import SupervisoryGrantScreen from "../screens/admin/SupervisoryGrantScreen";
 import RosterScreen from "../screens/admin/RosterScreen";
 import StudentProfileScreen from "../screens/student/StudentProfileScreen";
+import StudentListScreen from "../screens/student/StudentListScreen";
 import BookImportScreen from "../screens/supportbook/BookImportScreen";
 import BookPolicyScreen from "../screens/supportbook/BookPolicyScreen";
 import BookImageQueueScreen from "../screens/supportbook/BookImageQueueScreen";
@@ -2193,6 +2196,18 @@ function WinterTaskNavigator(): React.ReactElement {
   );
 }
 
+// The read-only student list — the list first (no params).
+const StudentListStack = createNativeStackNavigator<StudentListStackParamList>();
+function StudentListNavigator(): React.ReactElement {
+  const stackOptions = useStackOptions();
+  return (
+    <StudentListStack.Navigator screenOptions={stackOptions}>
+      <StudentListStack.Screen name="StudentListHome" component={StudentListScreen} options={{ title: STR.stlNav }} />
+      <StudentListStack.Screen name="StudentProfile" component={StudentProfileScreen} options={{ title: STR.spTitle }} />
+    </StudentListStack.Navigator>
+  );
+}
+
 // Giving out books and supplies — the section list first (no params).
 const DistributionStack = createNativeStackNavigator<DistributionStackParamList>();
 function DistributionNavigator(): React.ReactElement {
@@ -2205,6 +2220,7 @@ function DistributionNavigator(): React.ReactElement {
       <DistributionStack.Screen name="DistributionHandover" component={DistributionHandoverScreen} options={({ route }) => ({ title: route.params.title })} />
       <DistributionStack.Screen name="DistributionMissing" component={DistributionMissingScreen} options={{ title: STR.dstMissingTitle }} />
       <DistributionStack.Screen name="DistributionChild" component={DistributionChildScreen} options={({ route }) => ({ title: route.params.title })} />
+      <DistributionStack.Screen name="DistributionPrices" component={DistributionPricesScreen} options={{ title: STR.dstPriceTitle }} />
       <DistributionStack.Screen name="DistributionSetup" component={DistributionSetupScreen} options={{ title: STR.dstNav }} />
       <DistributionStack.Screen name="DistributionSetupSection" component={DistributionSetupSectionScreen} options={({ route }) => ({ title: route.params.title })} />
     </DistributionStack.Navigator>
@@ -2534,6 +2550,7 @@ export function AppTabs(): React.ReactElement {
   // Trip day mode (picnic planner) — trip:view for every teacher/office.
   const canTrip = any("trip:view");
   const canDistribution = can("distribution:view");
+  const canStudentList = can("students:directory");
   // Games page: the data is open to every trip:view holder, but for now the owner shows
   // the page to the main admin only.
   const canGames = can("trip:view") && isRole("PRINCIPAL");
@@ -2560,7 +2577,7 @@ export function AppTabs(): React.ReactElement {
     canAssignment || canReview || canRoutine || canClassNotes || canAttendance || canPrint || canLibrary ||
     canChat || canPopup || canVocab || canClassTest || canComments || canObservation || canFreeMixing ||
     canPhonics || canTeachingNotes || canRevision || canFinance || canHr || canReports ||
-    canSupportBook || canBookLc || canBookLcTeacher || canAdmin || canGuardian || canSyllabus || canScholarship || canMastery || canClassBooks || canWinterTask || canTrip || canQuranExam || canViva || canAiAssist || canAiWorkspace || canDataAssistant || canExamPapers || canStaffCourse || canDistribution;
+    canSupportBook || canBookLc || canBookLcTeacher || canAdmin || canGuardian || canSyllabus || canScholarship || canMastery || canClassBooks || canWinterTask || canTrip || canQuranExam || canViva || canAiAssist || canAiWorkspace || canDataAssistant || canExamPapers || canStaffCourse || canDistribution || canStudentList;
   if (!hasAnyTab) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: space(6), backgroundColor: colors.bg }}>
@@ -2628,6 +2645,7 @@ export function AppTabs(): React.ReactElement {
         {canClassNotes ? <Drawer.Screen name="ClassNotesTab" component={ClassNotesNavigator} /> : null}
         {canPrint ? <Drawer.Screen name="PrintTab" component={PrintNavigator} /> : null}
         {canDistribution ? <Drawer.Screen name="DistributionTab" component={DistributionNavigator} /> : null}
+        {canStudentList ? <Drawer.Screen name="StudentListTab" component={StudentListNavigator} /> : null}
         {/* WB-1 (D-#701): every staff login has a board; GUARDIAN never. */}
         {canHome ? <Drawer.Screen name="WorkBoardTab" component={WorkBoardNavigator} /> : null}
         {canLibrary ? <Drawer.Screen name="LibraryTab" component={LibraryNavigator} /> : null}

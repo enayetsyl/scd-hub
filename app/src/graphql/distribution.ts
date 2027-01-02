@@ -40,7 +40,14 @@ export interface DistributionAccountLineT {
   itemKey: string; needed: number; taken: number; waiting: number;
   given: number; returned: number; returnWaiting: number; left: number;
 }
-export interface DistributionAccountT { sectionId: string; items: DistributionItemT[]; lines: DistributionAccountLineT[] }
+/** Information only: nothing of it reaches fees. */
+export interface DistributionAmountT {
+  givenCount: number; givenTaka: number; toGetCount: number; toGetTaka: number; noPriceCount: number;
+}
+export interface DistributionAccountT {
+  sectionId: string; items: DistributionItemT[]; lines: DistributionAccountLineT[];
+  amount: DistributionAmountT | null;
+}
 export interface DistributionMissingRowT {
   studentId: string; schoolId: string; name: string; sectionId: string;
   classLevel: number; sectionNameBn: string; itemKey: string; planned: number; given: number; missing: number;
@@ -57,6 +64,7 @@ export interface DistributionChildT {
   entries: DistributionEntryT[]; // newest first, at most 200 by the write rule
   active: boolean; // false = has left the school
   canWrite: boolean;
+  amount: DistributionAmountT | null;
 }
 export interface DistributionHandoverLineT { itemKey: string; qty: number; confirmedQty: number | null }
 export interface DistributionHandoverT {
@@ -71,6 +79,27 @@ export interface DistributionGiveConflictT {
 }
 export interface DistributionGiveResultT { savedCount: number; alreadyCount: number; conflicts: DistributionGiveConflictT[] }
 
+export interface DistributionPriceClassT { classLevel: number; total: number; missingCount: number; rowCount: number }
+export interface DistributionPriceItemT { key: string; nameBn: string; countByDefault: boolean }
+export interface DistributionPriceHomeT {
+  yearId: string; yearLabel: string;
+  years: { id: string; label: string; current: boolean }[];
+  classes: DistributionPriceClassT[]; items: DistributionPriceItemT[];
+  nextYear: { id: string; label: string; hasPrices: boolean } | null;
+}
+export interface DistributionPriceRowT {
+  id: string; classLevel: number; nameBn: string; price: number | null; itemKey: string | null;
+  itemNameBn: string | null; countForChild: boolean; order: number; active: boolean; used: boolean; version: number;
+}
+export interface DistributionPriceChangeT {
+  id: string; at: string; byName: string; what: string[]; priceFrom: number | null; priceTo: number | null;
+  nameFrom: string | null; nameTo: string | null;
+}
+export interface DistributionPriceSaveT {
+  id?: string | null; academicYearId: string; classLevel: number; nameBn: string; price: number | null;
+  itemKey: string | null; countForChild: boolean; active: boolean; version?: number | null;
+}
+
 export interface DistributionPageT<T> { rows: T[]; total: number; page: number; pageSize: number }
 export interface DistributionNumberInputT { itemKey: string; qty: number }
 export interface DistributionGiveRowInputT { studentId: string; qty: number; givenBefore: number }
@@ -79,6 +108,7 @@ const ITEM = `key nameBn order active`;
 const TOTAL = `itemKey planned given missing`;
 const CELL = `itemKey planned given missing exception`;
 const ENTRY = `id itemKey kind qty totalAfter byName at classLevel sectionNameBn arabicBook reasonBn`;
+const AMOUNT = `givenCount givenTaka toGetCount toGetTaka noPriceCount`;
 const HANDOVER = `id sectionId classLevel sectionNameBn kind status lines { itemKey qty confirmedQty }
   sentByName sentAt noteBn confirmedByName confirmedAt cancelledByName cancelledAt cancelReasonBn
   hasDifference canConfirm canCancel`;
@@ -120,6 +150,7 @@ export const DISTRIBUTION_ACCOUNT = gql<{ distributionAccount: DistributionAccou
       sectionId
       items { ${ITEM} }
       lines { itemKey needed taken waiting given returned returnWaiting left }
+      amount { ${AMOUNT} }
     }
   }
 `;
@@ -155,6 +186,46 @@ export const DISTRIBUTION_CHILD = gql<{ distributionChild: DistributionChildT },
       items { ${ITEM} }
       cells { ${CELL} }
       entries { ${ENTRY} }
+      amount { ${AMOUNT} }
+    }
+  }
+`;
+
+export const DISTRIBUTION_PRICE_HOME = gql<
+  { distributionPriceHome: DistributionPriceHomeT | null },
+  { academicYearId?: string | null }
+>`
+  query DistributionPriceHome($academicYearId: String) {
+    distributionPriceHome(academicYearId: $academicYearId) {
+      yearId yearLabel
+      years { id label current }
+      classes { classLevel total missingCount rowCount }
+      items { key nameBn countByDefault }
+      nextYear { id label hasPrices }
+    }
+  }
+`;
+
+export const DISTRIBUTION_PRICES_PAGE = gql<
+  { distributionPricesPage: DistributionPageT<DistributionPriceRowT> },
+  { academicYearId: string; classLevel: number; page?: number | null; pageSize?: number | null }
+>`
+  query DistributionPricesPage($academicYearId: String!, $classLevel: Int!, $page: Int, $pageSize: Int) {
+    distributionPricesPage(academicYearId: $academicYearId, classLevel: $classLevel, page: $page, pageSize: $pageSize) {
+      rows { id classLevel nameBn price itemKey itemNameBn countForChild order active used version }
+      total page pageSize
+    }
+  }
+`;
+
+export const DISTRIBUTION_PRICE_HISTORY_PAGE = gql<
+  { distributionPriceHistoryPage: DistributionPageT<DistributionPriceChangeT> },
+  { priceId: string; page?: number | null; pageSize?: number | null }
+>`
+  query DistributionPriceHistoryPage($priceId: String!, $page: Int, $pageSize: Int) {
+    distributionPriceHistoryPage(priceId: $priceId, page: $page, pageSize: $pageSize) {
+      rows { id at byName what priceFrom priceTo nameFrom nameTo }
+      total page pageSize
     }
   }
 `;
@@ -162,6 +233,30 @@ export const DISTRIBUTION_CHILD = gql<{ distributionChild: DistributionChildT },
 // ---------------------------------------------------------------------------
 // Mutations
 // ---------------------------------------------------------------------------
+
+export const SAVE_DISTRIBUTION_PRICE = gql<{ saveDistributionPrice: boolean }, DistributionPriceSaveT>`
+  mutation SaveDistributionPrice($id: String, $academicYearId: String!, $classLevel: Int!, $nameBn: String!, $price: Int, $itemKey: String, $countForChild: Boolean, $active: Boolean!, $version: Int) {
+    saveDistributionPrice(id: $id, academicYearId: $academicYearId, classLevel: $classLevel, nameBn: $nameBn, price: $price, itemKey: $itemKey, countForChild: $countForChild, active: $active, version: $version)
+  }
+`;
+
+export const MOVE_DISTRIBUTION_PRICE = gql<{ moveDistributionPrice: boolean }, { id: string; up: boolean }>`
+  mutation MoveDistributionPrice($id: String!, $up: Boolean!) {
+    moveDistributionPrice(id: $id, up: $up)
+  }
+`;
+
+export const DELETE_DISTRIBUTION_PRICE = gql<{ deleteDistributionPrice: boolean }, { id: string }>`
+  mutation DeleteDistributionPrice($id: String!) {
+    deleteDistributionPrice(id: $id)
+  }
+`;
+
+export const COPY_DISTRIBUTION_PRICES = gql<{ copyDistributionPrices: string }, { fromYearId: string }>`
+  mutation CopyDistributionPrices($fromYearId: String!) {
+    copyDistributionPrices(fromYearId: $fromYearId)
+  }
+`;
 
 export const GIVE_DISTRIBUTION = gql<
   { giveDistribution: DistributionGiveResultT },
