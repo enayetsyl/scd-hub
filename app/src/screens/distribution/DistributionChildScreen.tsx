@@ -15,6 +15,7 @@ import {
 import { Badge, Body, Button, Card, Chip, ChipRow, Field, H2, Muted, Screen } from "../../components/ui";
 import { Pager } from "../../components/Pager";
 import { QueryGate } from "../../components/QueryGate";
+import { DistributionAmountCard } from "./DistributionAmountCard";
 import { useAuth } from "../../auth/AuthContext";
 import { useToast } from "../../state/ToastContext";
 import { parseCount, usedInSection } from "../../lib/distributionForm";
@@ -138,6 +139,8 @@ export default function DistributionChildScreen({ route }: Props): React.ReactEl
                 </Card>
               ))}
             </View>
+
+            {child.amount ? <DistributionAmountCard amount={child.amount} /> : null}
 
             {can("distribution:correct") && child.canWrite ? (
               open ? (

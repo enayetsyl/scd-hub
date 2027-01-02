@@ -221,6 +221,7 @@ import DistributionMissingScreen from "../screens/distribution/DistributionMissi
 import DistributionChildScreen from "../screens/distribution/DistributionChildScreen";
 import DistributionSetupScreen from "../screens/distribution/DistributionSetupScreen";
 import DistributionSetupSectionScreen from "../screens/distribution/DistributionSetupSectionScreen";
+import DistributionPricesScreen from "../screens/distribution/DistributionPricesScreen";
 import TripScreen from "../screens/trips/TripScreen";
 import TripProgramScreen from "../screens/trips/TripProgramScreen";
 import GamesScreen from "../screens/games/GamesScreen";
@@ -2204,6 +2205,7 @@ function DistributionNavigator(): React.ReactElement {
       <DistributionStack.Screen name="DistributionHandover" component={DistributionHandoverScreen} options={({ route }) => ({ title: route.params.title })} />
       <DistributionStack.Screen name="DistributionMissing" component={DistributionMissingScreen} options={{ title: STR.dstMissingTitle }} />
       <DistributionStack.Screen name="DistributionChild" component={DistributionChildScreen} options={({ route }) => ({ title: route.params.title })} />
+      <DistributionStack.Screen name="DistributionPrices" component={DistributionPricesScreen} options={{ title: STR.dstPriceTitle }} />
       <DistributionStack.Screen name="DistributionSetup" component={DistributionSetupScreen} options={{ title: STR.dstNav }} />
       <DistributionStack.Screen name="DistributionSetupSection" component={DistributionSetupSectionScreen} options={({ route }) => ({ title: route.params.title })} />
     </DistributionStack.Navigator>
