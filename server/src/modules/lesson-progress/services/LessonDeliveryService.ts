@@ -27,7 +27,7 @@ import { enrolmentsInUse } from "../../foundation/services/EnrolmentService";
 import { LessonDelivery, type ILessonDelivery } from "../models/LessonDelivery";
 import { isLessonPlanQuestionOn } from "./LessonPlanQuestionSwitch";
 import { planHomeworkText, type PlanBank } from "../planBankHomework";
-import { guardianHomeworkText, parseHomeworkMinutes, planTopicCode } from "../planHomework";
+import { guardianHomeworkText, parseHomeworkMinutes, planTopicCode, withoutTotalTime } from "../planHomework";
 import { listHomeworkTopics } from "../../trackers/services/HomeworkService";
 
 export class LessonProgressError extends Error {
@@ -148,6 +148,7 @@ export async function sessionPlansFor(classLevel: number, subject: string, opts:
     const homework = opts.bankHomework
       ? planHomeworkText(homeworkRaw, sp.flex_zone?.example_banks)
       : { text: guardianHomeworkText(homeworkRaw), needsPick: false };
+    const homeworkMinutes = parseHomeworkMinutes(homeworkRaw);
     byKey.set(key, {
       key,
       chapter,
@@ -159,9 +160,9 @@ export async function sessionPlansFor(classLevel: number, subject: string, opts:
       artifactId: String(r._id),
       loCodes: planLoCodes(r.tags),
       objectiveBn: guardianHomeworkText(textOrNull(sp.session_header?.objective)),
-      homeworkBn: homework.text,
+      homeworkBn: withoutTotalTime(homework.text, homeworkMinutes),
       homeworkNeedsPick: homework.needsPick,
-      homeworkMinutes: parseHomeworkMinutes(textOrNull(sp.session_header?.homework)),
+      homeworkMinutes,
       homeworkTag: textOrNull(r.envelopeJson?.payload?.footer?.["Homework topic tag"] ?? r.envelopeJson?.payload?.footer?.["Topic tag"]),
       isDraft: r.reviewStatus === "draft",
       importedAt,

@@ -30,6 +30,35 @@ export function parseHomeworkMinutes(text: string | null | undefined): number | 
   return whole ? ok(Number(whole[1])) : null;
 }
 
+/** A total-time phrase: "মোট প্রায় ২৪ মিনিট", "প্রায় ২৫ মিনিটের কাজ, তিন ভাগে", with a limit on it in brackets. */
+const TOTAL_TIME =
+  "(?:(?:মুখের কাজসহ\\s*)?মোট\\s*(?:প্রায়\\s*)?[0-9০-৯]{1,3}\\s*মিনিট(?:ের মতো)?|প্রায়\\s*[0-9০-৯]{1,3}\\s*মিনিটের\\s*কাজ(?:,\\s*[^\\s।;:,]+ ভাগে)?)" +
+  "(?![\\u0980-\\u09FF])(?:\\s*\\([^()]*মিনিটের বেশি নয়\\))?";
+/** A sentence or label of its own, with its stop. */
+const TOTAL_ALONE = re(`(?<=^|[।?!]\\s*|[^0-9০-৯]\\.\\s+)${TOTAL_TIME}(?:\\s*[।.;:]\\s*|\\s*$)`);
+/** The end of a heading: "পড়া, মোট …", "খাতায় ও মুখে — মোট …"; what follows it stays. */
+const TOTAL_IN_HEADING = re(`(?:,| —)\\s*${TOTAL_TIME}(?=\\s*(?:[(।.;:]|$))`);
+
+/**
+ * The app shows the homework's minutes in their own field, so the text's total-time words are left out;
+ * the times of single parts stay. A total the field was not filled from (`minutes` null) stays too.
+ */
+export function withoutTotalTime(text: string | null, minutes: number | null): string | null {
+  if (text === null || minutes === null) return text;
+  let changed = false;
+  const lines = nfc(text)
+    .split("\n")
+    .flatMap((line) => {
+      // A bank question is kept whole.
+      if (line.startsWith("• ")) return line;
+      const cut = line.replace(TOTAL_ALONE, "").replace(TOTAL_IN_HEADING, "");
+      if (cut === line) return line;
+      changed = true;
+      return cut.trimEnd() || [];
+    });
+  return changed ? lines.join("\n") || null : text;
+}
+
 /**
  * The homework topic for a plan, always a code from `catalog` (the active picker list) or null:
  * the footer tag as written → its number in the catalog's spelling (no tag: the chapter number)

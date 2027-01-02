@@ -215,7 +215,7 @@ describe("class-note auto-fill: what the card gets from the plan (DB)", () => {
     const view = await lessonPlanForSlot(s, new Date("2027-03-07"));
     expect(view.sessions[0]).toMatchObject({
       objectiveBn: "শিশুরা গল্পটি পড়বে।",
-      homeworkBn: "প্রায় ১৫ মিনিটের কাজ: গল্পটি পড়বে।",
+      homeworkBn: "গল্পটি পড়বে।",
       homeworkMinutes: 15,
       isDraft: true,
       topicCode: "TOP-BAN-C3-GEN",
@@ -232,7 +232,7 @@ describe("class-note auto-fill: what the card gets from the plan (DB)", () => {
     await plan(9, 1, 1, "শুধু নোট", { subject: "BAN", ...withHomework("প্রশ্নভান্ডারের 1–8 নম্বর; শিক্ষক প্রয়োজনে সময় বাড়াতে পারেন।") });
     const view = await lessonPlanForSlot(await slot("BAN", 2), new Date("2027-03-07"));
     const at = (chapter: string) => view.sessions.find((x) => x.chapter === chapter);
-    expect(at("8")).toMatchObject({ objectiveBn: "গল্পটি পড়া।", homeworkBn: "গল্পটি পড়বে। মোট প্রায় ২০ মিনিট।", homeworkMinutes: 20 });
+    expect(at("8")).toMatchObject({ objectiveBn: "গল্পটি পড়া।", homeworkBn: "গল্পটি পড়বে।", homeworkMinutes: 20 });
     expect(at("9")).toMatchObject({ homeworkBn: null });
   });
 

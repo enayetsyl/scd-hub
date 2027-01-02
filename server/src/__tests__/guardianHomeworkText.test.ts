@@ -1,7 +1,7 @@
 /**
  * Teacher notes and question-bank tasks are removed from a lesson plan's text. Made-up texts only.
  */
-import { guardianHomeworkText } from "../modules/lesson-progress/planHomework";
+import { guardianHomeworkText, parseHomeworkMinutes, withoutTotalTime } from "../modules/lesson-progress/planHomework";
 
 const NOTE = "সময় ডিফল্ট; শিক্ষক প্রয়োজনে সময় বাড়াতে পারেন";
 
@@ -112,5 +112,37 @@ describe("guardianHomeworkText", () => {
   it("matches য় typed as one character or two", () => {
     expect(guardianHomeworkText(NOTE.normalize("NFC"))).toBeNull();
     expect(guardianHomeworkText(NOTE.replace(/য়/g, "য়"))).toBeNull();
+  });
+});
+
+describe("withoutTotalTime: the total goes, the minutes field keeps it", () => {
+  it.each([
+    ["গল্পটি পড়বে। মোট প্রায় ৩৩ মিনিট।", "গল্পটি পড়বে।", 33],
+    ["গল্পটি পড়বে। মোট প্রায় 33 মিনিট.", "গল্পটি পড়বে।", 33],
+    ["মোট প্রায় ১০ মিনিট। (১) বলা, প্রায় ৪ মিনিট: নাম বলবে।", "(১) বলা, প্রায় ৪ মিনিট: নাম বলবে।", 10],
+    ["মোট প্রায় ১০ মিনিট; লেখা নেই।", "লেখা নেই।", 10],
+    ["মোট ৩০ মিনিট: (ক) অঙ্ক — ১২ মিনিট।", "(ক) অঙ্ক — ১২ মিনিট।", 30],
+    ["মুখের কাজসহ মোট ৩০ মিনিটের মতো। খাতায় লিখবে।", "খাতায় লিখবে।", 30],
+    ["মুখে, খাতায় ও পড়া, মোট প্রায় ৪৪ মিনিট। (১) পড়বে।", "মুখে, খাতায় ও পড়া। (১) পড়বে।", 44],
+    ["লিখিত ও পড়া — মোট প্রায় ৩৫ মিনিট। (১) লিখবে।", "লিখিত ও পড়া। (১) লিখবে।", 35],
+    ["খাতায় ও মুখে — মোট প্রায় ৩০ মিনিট (লেখা প্রায় ২৫ + মুখে প্রায় ৫)।", "খাতায় ও মুখে (লেখা প্রায় ২৫ + মুখে প্রায় ৫)।", 30],
+    ["খাতায় — মোট প্রায় ৩০ মিনিট (৪০ মিনিটের বেশি নয়)। লিখবে।", "খাতায়। লিখবে।", 30],
+    ["প্রায় ২১ মিনিটের কাজ, ৪ ভাগে।\nগল্পটি পড়বে।", "গল্পটি পড়বে।", 21],
+    ["খাতায় — প্রায় ২০ মিনিটের কাজ: গল্পটি লিখবে।", "খাতায়: গল্পটি লিখবে।", 20],
+    ["মোট প্রায় ২০ মিনিট।", null, 20],
+  ])("%j → %j", (raw, clean, minutes) => {
+    expect(parseHomeworkMinutes(raw)).toBe(minutes);
+    expect(withoutTotalTime(raw, minutes)).toBe(clean);
+  });
+
+  it("keeps what is not a total, and a total the field was not filled from", () => {
+    for (const t of [
+      "পড়া (৬ মিনিট): গল্পটি পড়বে।",
+      "নামতা (এ সময় মোট ৩০ মিনিটের ভেতরেই ধরা) বলবে।",
+      "খাতায় — মোট প্রায় ৩০–৩৫ মিনিট। লিখবে।",
+      "প্রায় ২৫ মিনিটের কাজ, তিন ভাগে। পড়া ১০ মিনিট।",
+    ]) {
+      expect(withoutTotalTime(t, parseHomeworkMinutes(t))).toBe(t);
+    }
   });
 });

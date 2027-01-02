@@ -174,7 +174,8 @@ export type ReviewStackParamList = {
 
 export type HomeworkStackParamList = {
   StudentProfile: StudentProfileParams;
-  HomeworkHome: undefined;
+  /** `date` = the day to show: the homework just edited. */
+  HomeworkHome: { date?: string } | undefined;
   /** `date` carries Homework home's calendar pick downstream (UX-5 R-Context). */
   /** `fromLesson` = opened from a class note: that শাখা and subject are picked. `at` makes every press a fresh form. */
   /** `loadQuestions` = opened from the "already exists" notice: the lesson's questions are fetched on arrival. */
