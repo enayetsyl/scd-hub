@@ -1,6 +1,6 @@
 /** Bank numbers in a homework text → the questions from the same plan's bank. All sample texts are made up. */
 import { guardianHomeworkText } from "../modules/lesson-progress/planHomework";
-import { bankLineHash, bankQuestion, planHomeworkText, type GuardianQuestions } from "../modules/lesson-progress/planBankHomework";
+import { bankLineHash, bankQuestion, planHomeworkText, planSourceHash, type GuardianQuestions } from "../modules/lesson-progress/planBankHomework";
 
 const bank = (items: string[], heading = "বাড়তি অনুশীলন — প্রশ্নভান্ডার (উত্তর শুধু আপনার জন্য)") => [{ heading, items }];
 const BANK = bank([
@@ -168,10 +168,11 @@ describe("reviewed guardian questions", () => {
     expect(planHomeworkText(text, changed, ready(1, 2))).toEqual({ text: null, needsPick: true });
   });
 
-  it("TEACHER forces the flag", () => {
-    expect(planHomeworkText("গল্পটি পড়বে। প্রশ্নভান্ডারের ২ নম্বর লিখবে।", banks, { status: "TEACHER" })).toEqual({
-      text: "গল্পটি পড়বে।",
-      needsPick: true,
-    });
+  it("TEACHER forces the flag, until the homework or the bank is corrected", () => {
+    const hw = "গল্পটি পড়বে। প্রশ্নভান্ডারের ২ নম্বর লিখবে।";
+    const teacher: GuardianQuestions = { status: "TEACHER", sourceHash: planSourceHash(hw, banks) };
+    expect(planHomeworkText(hw, banks, teacher)).toEqual({ text: "গল্পটি পড়বে।", needsPick: true });
+    expect(planHomeworkText(`${hw} নাম লিখবে।`, banks, teacher).needsPick).toBe(false);
+    expect(planHomeworkText(hw, bank([lines[0], "২. আকাশ কেমন? — উত্তর: নীল", lines[2]]), teacher).needsPick).toBe(false);
   });
 });

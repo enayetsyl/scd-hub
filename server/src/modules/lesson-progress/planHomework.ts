@@ -12,8 +12,9 @@ const re = (source: string, flags = "g"): RegExp =>
   new RegExp(nfc(source).replace(/\u09AF\u09BC/g, "(?:\u09AF\u09BC|\u09DF)").replace(/\u09A1\u09BC/g, "(?:\u09A1\u09BC|\u09DC)"), flags);
 
 /** The numbers the plans write in words. */
-const WORD_MINUTES = new Map(Object.entries({ পনেরো: 15, কুড়ি: 20, পঁচিশ: 25, ত্রিশ: 30 }).map(([w, n]) => [nfc(w), n]));
-const COUNT = `(?:[0-9০-৯]{1,3}|${[...WORD_MINUTES.keys()].join("|")})`;
+const WORD_MINUTES = new Map(Object.entries({ পনেরো: 15, কুড়ি: 20, পঁচিশ: 25, ত্রিশ: 30, পঁয়ত্রিশ: 35, ছত্রিশ: 36 }).map(([w, n]) => [nfc(w), n]));
+/** A number word only as a whole word: "পঁয়ত্রিশ" is not "ত্রিশ". */
+const COUNT = `(?:[0-9০-৯]{1,3}|(?<![\\u0980-\\u09FF])(?:${[...WORD_MINUTES.keys()].join("|")}))`;
 /** "৩০" or "২৫–৩০". */
 const SPAN = `${COUNT}(?:\\s*[–—-]\\s*${COUNT})?`;
 /** "প্রায় ২৫ মিনিট — মুখের ৫, …", "খাতায় ও মুখে — প্রায় পনেরো মিনিট:". */
@@ -26,37 +27,57 @@ const HEAD_TIME =
 const higher = (span: string): number =>
   Math.max(...span.split(/\s*[–—-]\s*/).map((n) => WORD_MINUTES.get(nfc(n)) ?? Number(n)));
 
+/** "প্রতি রাতে …" / "প্রতিদিন" after a time in its sentence: that time is per day, not the homework's total. */
+const NOT_PER_DAY = "(?![^।?!\\n]{0,40}প্রতি\\s*(?:রাত|দিন))";
+/** Where a total without "মোট" may stand when other times are written too: the head of the text. */
+const AT_HEAD =
+  `^(?:(?:খাতায় ও মুখে —\\s*)?প্রায়\\s*(${SPAN})\\s*মিনিট(?:ের\\s*কাজ|(?=\\s*[—:]))` +
+  `|(?:খাতায়,\\s*)?(?:প্রায়\\s*)?(${SPAN})\\s*মিনিটের মতো` +
+  `|খাতায়,\\s*(?:প্রায়\\s*)?(${SPAN})\\s*মিনিট(?=\\s*:)` +
+  `|খাতায় ও মুখে —\\s*প্রায়\\s*(${SPAN})\\s*মিনিটের\\s*কাজ)`;
+
 /**
  * The homework's total minutes, only when the text clearly states a total; else null. A range gives its higher end.
  *  - "মোট প্রায় ২৪ মিনিট" (one distinct total), else
- *  - "প্রায় ২৫ মিনিটের কাজ" or a time at the head of the text (one distinct value), else
+ *  - a time at the head of the text, if it is the only time or at least the sum of the others, else
  *  - "২৫ মিনিটের কাজ" when it is the only time the text mentions.
+ * A per-night / per-day time is never a total.
  */
 export function parseHomeworkMinutes(text: string | null | undefined): number | null {
   if (!text) return null;
   const t = latin(nfc(text)).trim();
   const ok = (n: number): number | null => (n >= 1 && n <= 120 ? n : null);
-  const stated = (...sources: string[]): number[] => sources.flatMap((s) => [...t.matchAll(re(s))].map((m) => higher(m[1])));
-  const only = (list: number[]): number | null => (new Set(list).size === 1 ? ok(list[0]) : null);
+  const perDay = (m: RegExpMatchArray): boolean => !re(`^${NOT_PER_DAY}`, "").test(t.slice(m.index! + m[0].length));
   // "এ সময় মোট ৩০ মিনিটের ভেতরেই ধরা" is a note inside a part, not the total.
-  const totals = stated(`মোট\\s*(?:প্রায়\\s*)?(${SPAN})\\s*মিনিট(?!ের\\s*ভেতর)`);
-  if (totals.length > 0) return only(totals);
-  const headed = stated(
-    `প্রায়\\s*(${SPAN})\\s*মিনিটের\\s*কাজ`,
-    `^(?:খাতায়,\\s*)?(?:প্রায়\\s*)?(${SPAN})\\s*মিনিটের মতো`,
-    `^খাতায়,\\s*(?:প্রায়\\s*)?(${SPAN})\\s*মিনিট\\s*:`,
-    `${ABOUT_HEAD}প্রায়\\s*(${SPAN})\\s*মিনিট\\s*[—:]`,
-  );
-  if (headed.length > 0) return only(headed);
-  if ([...t.matchAll(re("মিনিট|\\bmin(?:ute)?s?\\b", "gi"))].length !== 1) return null;
+  const totals = [...t.matchAll(re(`মোট\\s*(?:প্রায়\\s*)?(${SPAN})\\s*মিনিট(?!ের\\s*ভেতর)`))];
+  if (totals.length > 0) {
+    const values = new Set(totals.map((m) => higher(m[1])));
+    return values.size === 1 && !totals.some(perDay) ? ok([...values][0]) : null;
+  }
+  // Every time written, without limits ("৪০ মিনিটের বেশি নয়").
+  const written = re(`(?:(${SPAN})\\s*)?(?:মিনিট(?!ের\\s*(?:বেশি|ভেতর))|\\bmin(?:ute)?s?\\b)`, "gi");
+  const times = [...t.matchAll(written)];
+  const head = re(AT_HEAD, "").exec(t);
+  if (head) {
+    const minutes = higher(head.slice(1).find(Boolean)!);
+    // The total cannot be less than the parts. In a numbered list a part's time is the one in its heading (the
+    // rest of the part splits that time or is its subject matter); else every other time is a part.
+    const [, ...numbered] = t.slice(head[0].length).split(/\([0-9]{1,2}\)/);
+    const parts = numbered.length
+      ? numbered.flatMap((p) => [...p.split(":")[0].matchAll(written)].slice(0, 1))
+      : times.filter((m) => m.index! >= head[0].length);
+    const sum = parts.reduce((n, m) => n + (m[1] ? higher(m[1]) : 0), 0);
+    return !perDay(head) && minutes >= sum ? ok(minutes) : null;
+  }
+  if (times.length !== 1) return null;
   const whole = re(`(?<![0-9])(${SPAN})\\s*মিনিটের\\s*কাজ`, "").exec(t);
-  return whole ? ok(higher(whole[1])) : null;
+  return whole && !perDay(whole) ? ok(higher(whole[1])) : null;
 }
 
 /** A total-time phrase: "মোট প্রায় ২৪ মিনিট", "প্রায় ২৫ মিনিটের কাজ, তিন ভাগে", with a limit on it in brackets. */
 const TOTAL_TIME =
   `(?:(?:মুখের কাজসহ\\s*)?মোট\\s*(?:প্রায়\\s*)?${SPAN}\\s*মিনিট(?:ের মতো)?|প্রায়\\s*${SPAN}\\s*মিনিটের\\s*কাজ(?:,\\s*[^\\s।;:,]+ ভাগে)?|${HEAD_TIME}(?:,\\s*[^\\s।;:,]+ ভাগে)?)` +
-  "(?![\\u0980-\\u09FF])(?:\\s*\\([^()]*মিনিটের বেশি নয়\\))?";
+  `(?![\\u0980-\\u09FF])${NOT_PER_DAY}(?:\\s*\\([^()]*মিনিটের বেশি নয়\\))?`;
 /** A sentence or label of its own, with its stop. */
 const TOTAL_ALONE = re(`(?<=^|[।?!]\\s*|[^0-9০-৯]\\.\\s+)${TOTAL_TIME}(?:\\s*[।.;:]\\s*|\\s*$)`);
 /** The end of a heading: "পড়া, মোট …", "খাতায় ও মুখে — মোট …"; what follows it stays. */
@@ -79,7 +100,11 @@ export function withoutTotalTime(text: string | null, minutes: number | null): s
     .flatMap((line) => {
       // A bank question is kept whole.
       if (line.startsWith("• ")) return line;
-      const cut = line.replace(TOTAL_ALONE, "").replace(TOTAL_MID_HEADING, "").replace(TOTAL_IN_HEADING, "").replace(TOTAL_BEFORE_DASH, "");
+      const cut = [TOTAL_ALONE, TOTAL_MID_HEADING, TOTAL_IN_HEADING, TOTAL_BEFORE_DASH].reduce(
+        // Only the total the field was filled with is left out.
+        (l, pattern) => l.replace(pattern, (phrase) => (higher(latin(re(SPAN, "").exec(phrase)![0])) === minutes ? "" : phrase)),
+        line,
+      );
       if (cut === line) return line;
       changed = true;
       return cut.trimEnd() || [];

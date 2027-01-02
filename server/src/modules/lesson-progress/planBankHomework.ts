@@ -162,10 +162,15 @@ export function bankQuestion(line: string): string | null {
 export interface GuardianQuestions {
   /** "TEACHER" = the teacher has to choose the task, whatever else could be written. */
   status: "READY" | "TEACHER";
+  /** `planSourceHash` of the homework and banks a TEACHER ruling was made on; after a correction it no longer holds. */
+  sourceHash?: string;
   questions?: Record<string, { text: string; lineHash: string }>;
 }
 
 export const bankLineHash = (line: string): string => createHash("sha256").update(nfc(line)).digest("hex").slice(0, 16);
+
+export const planSourceHash = (homework: string, banks: readonly PlanBank[]): string =>
+  bankLineHash(JSON.stringify([homework.trim(), banks.map((b) => [b.heading, b.items])]));
 
 /** The reviewed text for a number, only while its bank line is still the one it was written for. */
 const reviewedQuestion = (reviewed: GuardianQuestions, n: number, line: string): string | null => {
@@ -276,14 +281,14 @@ export function planHomeworkText(
 ): PlanHomework {
   const plain = guardianHomeworkText(text);
   if (!text?.trim()) return { text: plain, needsPick: false };
-  if (reviewed?.status === "TEACHER") return { text: plain, needsPick: true };
+  const list = Array.isArray(banks) ? banks : [];
+  if (reviewed?.status === "TEACHER" && reviewed.sourceHash === planSourceHash(text, list)) return { text: plain, needsPick: true };
   // A mention that only gives an example, or whose words are written out, takes no task with it.
   const rest = nfc(text)
     .replace(/\s*\([^()]*\)/g, (b) => (BANK.test(b) && /মতো\s*\)$/.test(b) ? "" : b))
     .replace(LIKE_THE_BANK, "")
     .replace(WRITTEN_OUT, "$1");
   if (!BANK.test(rest)) return { text: plain, needsPick: false };
-  const list = Array.isArray(banks) ? banks : [];
   // Reviewed texts when they cover every number of the sentence, else the questions cut from the bank lines.
   const full =
     (reviewed && withQuestions(rest, list, (n, line) => reviewedQuestion(reviewed, n, line))) ||

@@ -145,11 +145,19 @@ describe("withoutTotalTime: the total goes, the minutes field keeps it", () => {
     expect(withoutTotalTime(raw, minutes)).toBe(clean);
   });
 
+  it("removes only the total the field was filled with", () => {
+    const t = "মোট প্রায় ২০ মিনিট। প্রায় ১৫ মিনিটের কাজ: লিখবে।";
+    expect(withoutTotalTime(t, 20)).toBe("প্রায় ১৫ মিনিটের কাজ: লিখবে।");
+    expect(withoutTotalTime(t, 25)).toBe(t);
+  });
+
   it("keeps what is not a total, and a total the field was not filled from", () => {
     for (const t of [
       "পড়া (৬ মিনিট): গল্পটি পড়বে।",
       "নামতা (এ সময় মোট ৩০ মিনিটের ভেতরেই ধরা) বলবে।",
       "প্রায় ২৫ মিনিটের কাজ — তিন রাত, প্রতি রাতে প্রায় ২৫ মিনিট।",
+      "মোট প্রায় ২৫ মিনিট, প্রতি রাতে।",
+      "পড়া, প্রায় ৫ মিনিটের কাজ: পড়বে। লেখা (১৫ মিনিট): লিখবে।",
       "লিখিত কাজ, প্রায় ১২ মিনিট: লিখবে। পড়া ১০ মিনিট।",
     ]) {
       expect(withoutTotalTime(t, parseHomeworkMinutes(t))).toBe(t);
