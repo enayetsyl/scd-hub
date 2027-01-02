@@ -1,4 +1,6 @@
 /** শিক্ষার্থী তালিকা: the three reads behind `students:directory`. In-memory MongoDB; invented names and IDs only. */
+import { readFileSync } from "fs";
+import path from "path";
 import mongoose, { Types } from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { graphql, type ExecutionResult } from "graphql";
@@ -242,9 +244,15 @@ describe("list", () => {
       await page(args);
       return reads;
     };
-    const few = await count({ pageSize: 1 });
+    const few = await count({ pageSize: 50 });
+    const extra = Array.from({ length: 20 }, (_, i) => `extra${i}`);
+    for (const [i, key] of extra.entries()) await addChild(key, String(900 + i), `Syn Extra ${i}`, two);
     const many = await count({ pageSize: 50 });
     mongoose.set("debug", false);
+    const added = await page();
+    await Student.collection.deleteMany({ _id: { $in: extra.map((k) => new Types.ObjectId(kid[k])) } });
+    for (const k of extra) delete kid[k];
+    expect(added.rows).toHaveLength(26);
     expect(few).toBeGreaterThan(0);
     expect(many).toBe(few);
   });
@@ -269,5 +277,22 @@ describe("card", () => {
     const revoked = authOf("TEACHER", teacherId, { revokedPermissions: ["student_profile:view"] });
     expect((await card(kid.ten, revoked)).canOpenProfile).toBe(false);
     expect((await card(kid.noSec, office)).canOpenProfile).toBe(false);
+  });
+});
+
+// The app has no test runner: static reads of the screen, like navGroups.test.ts.
+describe("the screen", () => {
+  const screen = readFileSync(path.resolve(__dirname, "../../../app/src/screens/student/StudentListScreen.tsx"), "utf8");
+
+  test("coming back keeps class, section, search and page: nothing resets on focus, and the profile opens on top", () => {
+    expect(screen).not.toMatch(/useFocusEffect|useIsFocused|addListener/);
+    expect(screen).toContain('navigation.navigate("StudentProfile"');
+  });
+
+  test("an empty section, class teacher or group shows a dash", () => {
+    expect(screen).toContain('const DASH = "—"');
+    expect(screen.match(/sectionNameBn \?\? DASH/g)).toHaveLength(2);
+    expect(screen).toContain("classTeacherName ?? DASH");
+    expect(screen).toContain("if (!nameBn) return DASH");
   });
 });

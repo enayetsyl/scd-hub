@@ -3,7 +3,7 @@
  * Read only: class chips → list → a small card; the card opens the profile when the caller may read it.
  * The screen stays mounted under the profile, so class, section, search words and page are still there on the way back.
  */
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Modal, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -59,7 +59,8 @@ export default function StudentListScreen({ navigation }: Props): React.ReactEle
   });
   const classes = classesQ.data?.studentListClasses ?? [];
   const sections = classes.find((c) => c.classId === classId)?.sections ?? [];
-  const list = listQ.data?.studentListPage;
+  // urql keeps the last answer while the next one loads (or fails) — never show it under another class or search.
+  const list = listQ.fetching || listQ.error ? null : listQ.data?.studentListPage;
   const rows = list?.rows ?? [];
   const error = listQ.error ?? classesQ.error;
   const reload = (): void => {
@@ -78,7 +79,7 @@ export default function StudentListScreen({ navigation }: Props): React.ReactEle
   };
 
   return (
-    <Screen scroll refreshControl={<RefreshControl refreshing={listQ.fetching && !!list} onRefresh={reload} />}>
+    <Screen scroll refreshControl={<RefreshControl refreshing={listQ.fetching && !!listQ.data} onRefresh={reload} />}>
       <Card>
         <ChipRow>
           <Chip label={classes.length > 0 ? `${STR.stlAll} (${bnNum(classes.reduce((n, c) => n + (c.count ?? 0), 0))})` : STR.stlAll} selected={!classId} onPress={() => pickClass(null)} />
@@ -167,21 +168,25 @@ function StudentCardSheet({
 }): React.ReactElement {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  // The sheet fades out after `studentId` is cleared: keep drawing the same child until it is gone.
+  const lastId = useRef(studentId);
+  if (studentId) lastId.current = studentId;
+  const shownId = lastId.current;
   const [q, reload] = useQuery({
     query: STUDENT_LIST_CARD_QUERY,
-    variables: { studentId: studentId ?? "" },
+    variables: { studentId: shownId ?? "" },
     pause: !studentId,
     requestPolicy: "cache-and-network",
   });
   // urql keeps the last answer while the next child's loads — never show it as this child's.
-  const card: StudentListCardT | null = q.data?.studentListCard?.id === studentId ? q.data.studentListCard : null;
+  const card: StudentListCardT | null = q.data?.studentListCard?.id === shownId ? q.data.studentListCard : null;
 
   return (
     <Modal visible={!!studentId} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdropWrap}>
         <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel={STR.close} />
         <View style={[styles.sheet, { paddingBottom: insets.bottom + space(4) }]}>
-          {q.error ? (
+          {q.error && !q.fetching ? (
             <ErrorBanner message={friendlyError(q.error)} onRetry={() => reload({ requestPolicy: "network-only" })} />
           ) : card ? (
             <ScrollView style={styles.scroll}>
