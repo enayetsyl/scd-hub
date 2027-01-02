@@ -3,11 +3,14 @@
  * one শাখা × subject's tracker. Read-only.
  */
 import { builder } from "../../../schema";
+import { pageRef } from "../../../pageRef";
 import { catchupSuggestion, createCatchup, type CatchupSuggestion } from "../services/LessonCatchupService";
 import {
   myProgressRows,
   progressOverview,
   sectionTracker,
+  sessionAbsenteesPage,
+  type SessionAbsentee,
   type ProgressRow,
   type CatchupView,
   type SectionTracker,
@@ -162,6 +165,34 @@ builder.queryField("lessonSectionTracker", (t) =>
     authScopes: { hasAnyPermission: ["lesson_progress:view", "lesson_progress:view_all"] },
     args: { sectionId: t.arg.string({ required: true }), subject: t.arg.string({ required: true }) },
     resolve: (_r, args, ctx) => sectionTracker(args.sectionId, args.subject, ctx.auth!),
+  }),
+);
+
+const AbsenteeRef = builder.objectRef<SessionAbsentee>("LessonSessionAbsentee").implement({
+  fields: (t) => ({
+    studentId: t.string({ nullable: true, resolve: (a) => a.studentId }),
+    name: t.string({ nullable: true, resolve: (a) => a.name }),
+    absentOn: t.stringList({ nullable: true, resolve: (a) => a.absentOn }),
+    leaveOn: t.stringList({ nullable: true, resolve: (a) => a.leaveOn }),
+    presentOtherDay: t.boolean({ nullable: true, resolve: (a) => a.presentOtherDay }),
+  }),
+});
+const AbsenteePageRef = pageRef("LessonSessionAbsenteePage", AbsenteeRef);
+
+builder.queryField("lessonSessionAbsenteesPage", (t) =>
+  t.field({
+    type: AbsenteePageRef,
+    description: "D-#1758: the students behind one tracker session's absentCount, by name, with the days each missed. Same gate as the tracker.",
+    authScopes: { hasAnyPermission: ["lesson_progress:view", "lesson_progress:view_all"] },
+    args: {
+      sectionId: t.arg.string({ required: true }),
+      subject: t.arg.string({ required: true }),
+      sessionKey: t.arg.string({ required: true }),
+      page: t.arg.int({ required: false }),
+      pageSize: t.arg.int({ required: false }),
+    },
+    resolve: (_r, args, ctx) =>
+      sessionAbsenteesPage(args.sectionId, args.subject, args.sessionKey, { page: args.page, pageSize: args.pageSize }, ctx.auth!),
   }),
 );
 

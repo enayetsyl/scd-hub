@@ -334,6 +334,8 @@ export default function StudentProfileScreen(): React.ReactElement {
       case "attendance":
         return (
           <AttendanceTab
+            key={`${studentId}|${yearId ?? ""}`}
+            studentId={studentId}
             classComparison={classAttQ.data?.studentProfileClassAttendance ?? null}
             attendance={attQ.data?.studentProfileAttendance ?? null}
             fetching={attQ.fetching || !headerReady}
@@ -375,7 +377,7 @@ export default function StudentProfileScreen(): React.ReactElement {
           />
         );
       case "lessons":
-        return canLessons ? <LessonsTab studentId={studentId} /> : null;
+        return canLessons ? <LessonsTab studentId={studentId} fromKey={pastYear ? year?.fromKey : undefined} toKey={pastYear ? year?.toKey : undefined} /> : null;
       case "complain":
         return (
           <ComplainTab

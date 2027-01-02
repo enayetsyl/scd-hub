@@ -61,7 +61,7 @@ export const SectionObjectiveRowRef = builder.objectRef<SectionObjectiveRow>("Le
 export const StudentObjectiveLessonRef = builder.objectRef<StudentObjectiveLesson & { classMissed?: boolean }>("StudentObjectiveLesson").implement({
   description:
     "OT-5 (D-#950): was this objective taught in the child's শাখা, and was the child there? " +
-    "status TAUGHT | MISSED (absent on a day it was taught) | UNKNOWN (no attendance those days) | NOT_TAUGHT.",
+    "status TAUGHT | MISSED (absent on every day it was taught) | UNKNOWN (no day recorded present, not all absent) | NOT_TAUGHT.",
   fields: (t) => ({
     loCode: t.exposeString("loCode"),
     status: t.exposeString("status"),

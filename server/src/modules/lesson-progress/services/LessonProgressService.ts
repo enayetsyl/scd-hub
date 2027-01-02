@@ -16,6 +16,11 @@ import { Class } from "../../foundation/models/Class";
 import { Section } from "../../foundation/models/Section";
 import { SectionMerge } from "../../foundation/models/SectionMerge";
 import { User } from "../../foundation/models/User";
+import { Student } from "../../foundation/models/Student";
+import { StudentLeaveApplication } from "../../attendance/models/StudentLeaveApplication";
+import { applicationCovers } from "../../attendance/services/LeaveApplicationService";
+import { personName } from "../../../lib/personName";
+import { pageOf, type Page, type PageArgs } from "../../../lib/paging";
 import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { ClassNote } from "../../routine/models/ClassNote";
 import { RoutineSlot } from "../../routine/models/RoutineSlot";
@@ -420,6 +425,69 @@ async function mergeSourcesOf(ids: string[]): Promise<Map<string, string[]>> {
   return out;
 }
 
+/** What the tracker reads for one শাখা × subject: its own marks and, when combined, its source শাখা's. */
+async function trackerDeliveries(sectionId: string, subject: string) {
+  const srcIds = (await mergeSourcesOf([sectionId])).get(sectionId) ?? [];
+  return (await LessonDelivery.find({ sectionId: { $in: [sectionId, ...srcIds].map((id) => new Types.ObjectId(id)) }, subject })
+    .select("noteId dateKey sessions noneReason teacherId rosterStudentIds attendanceUnits")
+    .lean()) as unknown as Array<DeliveryLite & { rosterStudentIds: Types.ObjectId[]; attendanceUnits?: string[] }>;
+}
+
+export interface SessionAbsentee {
+  studentId: string;
+  name: string;
+  /** Days of this session the child was listed absent, oldest first; `leaveOn` = those covered by a recorded leave. */
+  absentOn: string[];
+  leaveOn: string[];
+  /** Recorded present on another day this session was taught. */
+  presentOtherDay: boolean;
+}
+
+/** Who is behind one session's `absentCount` (D-#1758): the same deliveries, so `total` equals it. */
+export async function sessionAbsenteesPage(
+  sectionId: string,
+  subject: string,
+  key: string,
+  args: PageArgs,
+  auth: Auth,
+): Promise<Page<SessionAbsentee>> {
+  if (!Types.ObjectId.isValid(sectionId)) throw new LessonProgressError("শাখা পাওয়া যায়নি।");
+  await assertMayViewSection(auth, sectionId, subject);
+  const deliveries = (await trackerDeliveries(sectionId, subject)).filter((d) => d.sessions.some((s) => sessionKey(s.chapter, s.sessionIndex) === key));
+  const absences = await absencesByNote(deliveries);
+  const absentOn = new Map<string, Set<string>>();
+  const presentOn = new Map<string, Set<string>>();
+  for (const d of deliveries) {
+    const a = absences.get(String(d.noteId))!;
+    for (const id of a.absent) absentOn.set(id, (absentOn.get(id) ?? new Set()).add(d.dateKey));
+    if (!a.recorded) continue;
+    for (const id of d.rosterStudentIds.map(String)) if (!a.absent.has(id)) presentOn.set(id, (presentOn.get(id) ?? new Set()).add(d.dateKey));
+  }
+  const ids = [...absentOn.keys()];
+  if (ids.length === 0) return pageOf([], args);
+  const students = (await Student.find({ _id: { $in: ids } }).select("name nameBn").lean()) as unknown as Array<{ _id: Types.ObjectId; name?: string; nameBn?: string }>;
+  const names = new Map(students.map((s) => [String(s._id), personName(s)]));
+  const page = pageOf(
+    ids.map((id) => ({ studentId: id, name: names.get(id) ?? "" })).sort((a, b) => a.name.localeCompare(b.name) || a.studentId.localeCompare(b.studentId)),
+    args,
+  );
+  const apps = page.rows.length
+    ? await StudentLeaveApplication.find({ studentId: { $in: page.rows.map((r) => new Types.ObjectId(r.studentId)) } }).lean()
+    : [];
+  return {
+    ...page,
+    rows: page.rows.map((r) => {
+      const days = [...absentOn.get(r.studentId)!].sort();
+      return {
+        ...r,
+        absentOn: days,
+        leaveOn: days.filter((k) => applicationCovers(apps as never, r.studentId, k)),
+        presentOtherDay: [...(presentOn.get(r.studentId) ?? [])].some((k) => !days.includes(k)),
+      };
+    }),
+  };
+}
+
 /** One শাখা × subject in book order, with its summary row. */
 export async function sectionTracker(sectionId: string, subject: string, auth: Auth, today = new Date()): Promise<SectionTracker> {
   if (!Types.ObjectId.isValid(sectionId)) throw new LessonProgressError("শাখা পাওয়া যায়নি।");
@@ -438,10 +506,7 @@ export async function sectionTracker(sectionId: string, subject: string, auth: A
   const pair = { sectionId, subject };
   const [row] = await rowsFor([pair], sections, [...all, pair], dateKeyOf(today));
   const plan = await sessionPlansFor(info.classLevel, subject);
-  const srcIds = (await mergeSourcesOf([sectionId])).get(sectionId) ?? [];
-  const deliveries = (await LessonDelivery.find({ sectionId: { $in: [sectionId, ...srcIds].map((id) => new Types.ObjectId(id)) }, subject })
-    .select("noteId dateKey sessions noneReason teacherId rosterStudentIds attendanceUnits")
-    .lean()) as unknown as Array<DeliveryLite & { rosterStudentIds: Types.ObjectId[]; attendanceUnits?: string[] }>;
+  const deliveries = await trackerDeliveries(sectionId, subject);
   const states = sessionStates(plan, deliveries);
   const absences = await absencesByNote(deliveries);
   const absentBySession = new Map<string, { ids: Set<string>; complete: boolean }>();

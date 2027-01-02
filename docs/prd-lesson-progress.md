@@ -153,3 +153,60 @@ missed (one per guardian × child × day; only real absences — no attendance, 
 7. Correcting a mark via `updateClassNote` re-writes the `LessonDelivery` row and sends no guardian notice; deleting the
    note deletes its row.
 8. Overview lag is computed only between শাখা of the same class level and subject.
+
+## §8 — Missed classes (D-#1758, owner approval 2 Jan 2027)
+
+Built on branch `feature/missed-classes`. No new permission, menu item, model or vocab.
+
+**What a row is.** One class period (date × routine slot) the child missed. **Absent** = the whole-day attendance;
+**ছুটি** = that absence covered by a recorded leave (a recorded leave on a day marked present means nothing was missed).
+Section and Quran/Arabic groups are those of the **absent day**; where there is no enrolment row, that day's delivery
+roster snapshot says where the child was. Rows are newest date first, then period, then subject; 10 a page (staff).
+Default range: the current academic year to today.
+
+| State | Meaning | Text on the row |
+|---|---|---|
+| `LESSON` | the class note chose session plan(s) | chapter, session, বিষয়বস্তু, যা শেখার কথা |
+| `NO_LESSON` | a class note with no session chosen | teacher asked (a reason given): staff পাঠ বাছাই করা হয়নি + the reason, guardian the reason alone. Not asked (Quran/Arabic group, no plan, no answer stored): no line, only the note text |
+| `NO_NOTE` | a live routine period with no class note | ক্লাস নোট এখনো আসেনি |
+
+`NO_NOTE` is **not** shown for: a break; an off day or holiday (on a Quran-only day only Quran-group periods count); an
+exam day or exam period of the class; a `CLASS_NOTE_CHASE` pause; a day after today; a period with neither a slot
+teacher nor a cover; a period of today that has not ended (the period grid and day start of the child's class, Dhaka time;
+unknown times count as not ended). A note that exists is always shown, whatever the day type.
+
+A session taught over two days shows only the absent day; "এই পাঠের অন্য দিন উপস্থিত ছিল" appears when the same
+session was taught on another day on which the child was recorded present (unknown is not present).
+
+**Staff views** (`studentMissedClassesPage`)
+- Profile **উপস্থিতি** tab: an absent day on the calendar is tappable and lists that day's rows under the calendar;
+  tapping again or changing month closes it.
+- Profile **পাঠ** tab: **তারিখ অনুযায়ী** (default, every missed class) or **বিষয় অনুযায়ী** (subject chips: that
+  subject's missed classes, then the §4 presence list).
+- A row shows the teacher (a cover counts). `view_all` and the child's current class teacher see every row; others see
+  only the rows of a শাখা they are class teacher of or a subject the routine gives them ("শুধু আপনার বিষয়গুলো দেখানো
+  হচ্ছে।"); a caller with no tie to the child is refused. Only a routine slot in force today counts (`liveWindow`).
+- `studentLessons` now keeps sessions of two class levels apart for a child who changed class.
+
+**Tracker.** The per-session "N জন অনুপস্থিত" count opens the students behind it (`lessonSessionAbsenteesPage`: name,
+dates, ছুটি; 10 a page; `total` equals the count); a name opens the profile's পাঠ tab for a holder of
+`student_profile:view` / `view_all`. A chip **শুধু যেসব পাঠ কেউ মিস করেছে** keeps only sessions with an absent child.
+
+**Guardian rows** (`childMissedLessonsPage` with `dateKey` or `allClasses`). The যে পাঠ মিস হয়েছে screen lists every
+missed class in all three states (the `NO_LESSON` text as in the table), the group name, the ছুটি and other-day badges, the
+class-note text, that day's homework and each session's home guide. **No teacher name or cover** (D-#69). An absent row
+on the guardian উপস্থিতি screen opens that day ("কী পড়ানো হয়েছে দেখুন"; "সব দেখুন" returns to all). Called without
+the two new arguments, the query answers as before (older app builds). The 13:00 notice (§7) is unchanged.
+
+**School switch.** The class-note lesson question (D-#952) is ON on the live app since 2 Jan 2027, so the guardian's
+attendance link, Home tile and menu item show (same switch).
+
+**Objective wording** from the catalogue shows only for a `LOCKED` outcome; the plan's own objective line and the session
+title show regardless.
+
+**Acceptance**
+1. Absent on a day with two marked lessons → exactly those two rows; a present day's lesson is not listed.
+2. A class change between two absent days shows each day's own section and group lessons only.
+3. A subject teacher sees only their subject, and `total` counts only that.
+4. A guardian payload carries no teacher; another child's guardian is refused.
+

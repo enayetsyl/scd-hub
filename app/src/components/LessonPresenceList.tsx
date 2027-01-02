@@ -22,7 +22,7 @@ export function LessonPresenceList({ sessions, showChapter = true }: { sessions:
   return (
     <View style={{ gap: space(1) }}>
       {sessions.map((s) => (
-        <View key={`${s.subject}|${s.key}`} style={{ flexDirection: "row", alignItems: "flex-start", gap: space(2) }}>
+        <View key={`${s.classLevel}|${s.subject}|${s.key}`} style={{ flexDirection: "row", alignItems: "flex-start", gap: space(2) }}>
           <View style={{ flex: 1 }}>
             <Body>
               {showChapter ? `${s.anchorWord} ${bnNum(s.chapter)} · ` : ""}

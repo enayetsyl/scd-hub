@@ -50,7 +50,7 @@ export type HomeStackParamList = {
 };
 
 /** Which panel the Student Profile opens on (SP-3, prd-student-profile §8.1). */
-export type StudentProfilePanelKey = "attendance" | "homework" | "assignment" | "classTest" | "comments";
+export type StudentProfilePanelKey = "attendance" | "homework" | "assignment" | "classTest" | "lessons" | "comments";
 
 /**
  * Student Profile route params. The screen is registered in EVERY stack that can
@@ -79,6 +79,8 @@ export type ClassNotesStackParamList = {
   LessonProgress: undefined;
   /** LP-2: one শাখা × subject's sessions in book order. Never the stack's first screen (it needs params). */
   LessonTracker: { sectionId: string; subject: string; title?: string };
+  /** D-#1758: a tracker absentee's profile. Never the stack's first screen (it needs params). */
+  StudentProfile: StudentProfileParams;
   /** AL-11 (D-#1675): the Office's term target dates (lesson_progress:set_targets). */
   SyllabusTargets: undefined;
 };
@@ -318,7 +320,7 @@ export type GuardianHomeStackParamList = {
   MyPopups: undefined;
   /** LP-4 (D-#828): the classes the child missed while a lesson-plan session was taught. */
   /** GH-4: `studentId` = the notice's own child (optional only: this stack's param-less entry stays valid). */
-  ChildMissedLessons: { studentId?: string } | undefined;
+  ChildMissedLessons: { studentId?: string; dateKey?: string } | undefined;
   /** Published results (owner 23 Dec 2026). `studentId`/`examId`: the result notice opens that child and exam. */
   ChildResults: { studentId?: string; examId?: string } | undefined;
 };

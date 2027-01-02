@@ -57,6 +57,8 @@ export interface ObjectiveDay {
   /** false = some attendance unit had no record that day — nobody beyond the listed names is known absent. */
   attendanceTaken: boolean;
   absent: Array<{ studentId: string; name: string }>;
+  /** Internal (not on the wire): the children on that day's roster(s). */
+  roster: string[];
 }
 
 export interface SectionObjectiveRow {
@@ -211,10 +213,11 @@ export async function sectionObjectiveRows(
 
   const rows: SectionObjectiveRow[] = [...universe].map((code) => {
     const cat = catBy.get(code);
-    const byDay = new Map<string, { absent: Set<string>; recorded: boolean }>();
+    const byDay = new Map<string, { absent: Set<string>; recorded: boolean; roster: Set<string> }>();
     for (const d of rowDeliveries.get(code) ?? []) {
       const a = absences.get(String(d.noteId)) ?? { absent: new Set<string>(), recorded: false };
-      const day = byDay.get(d.dateKey) ?? { absent: new Set<string>(), recorded: true };
+      const day = byDay.get(d.dateKey) ?? { absent: new Set<string>(), recorded: true, roster: new Set<string>() };
+      for (const s of d.rosterStudentIds) day.roster.add(String(s));
       for (const s of a.absent) day.absent.add(s);
       day.recorded = day.recorded && a.recorded;
       byDay.set(d.dateKey, day);
@@ -224,6 +227,7 @@ export async function sectionObjectiveRows(
       .map(([dateKey, v]) => ({
         dateKey,
         attendanceTaken: v.recorded,
+        roster: [...v.roster],
         absent: [...v.absent].map((id) => ({ studentId: id, name: names.get(id) ?? "" })).sort((x, y) => x.name.localeCompare(y.name)),
       }));
     return {
@@ -253,9 +257,9 @@ export async function sectionObjectiveRows(
 // ---------------------------------------------------------------------------
 
 /**
- * TAUGHT     taught while the child was on the roster, present (no recorded absence on those days)
- * MISSED     absent on at least one day it was taught (D-#950 — mirrors D-#825's "missed a session")
- * UNKNOWN    taught, but attendance was not taken on any of those days — never assumed present
+ * TAUGHT     taught while the child was on the roster and recorded present on at least one of those days
+ * MISSED     absent on EVERY day it was taught (D-#1758); absent on only some → TAUGHT with `absentOn`
+ * UNKNOWN    taught, never recorded present, and not absent every time (no attendance) — never assumed present
  * NOT_TAUGHT no marked class of the child's শাখা taught it (while they were on its roster)
  */
 export type ObjectiveLessonStatus = "TAUGHT" | "MISSED" | "UNKNOWN" | "NOT_TAUGHT";
@@ -270,10 +274,10 @@ export interface StudentObjectiveLesson {
 }
 
 /** Status from the presence of the taught days. Pure. */
-export function objectiveStatusOf(p: { presence: string; absentOn: string[] }, taughtOn: string[]): ObjectiveLessonStatus {
+export function objectiveStatusOf(p: { absentOn: string[]; unknownOn: string[] }, taughtOn: string[]): ObjectiveLessonStatus {
   if (taughtOn.length === 0) return "NOT_TAUGHT";
-  if (p.absentOn.length > 0) return "MISSED";
-  return p.presence === "UNKNOWN" ? "UNKNOWN" : "TAUGHT";
+  if (p.absentOn.length === taughtOn.length) return "MISSED";
+  return p.absentOn.length + p.unknownOn.length < taughtOn.length ? "TAUGHT" : "UNKNOWN";
 }
 
 /**

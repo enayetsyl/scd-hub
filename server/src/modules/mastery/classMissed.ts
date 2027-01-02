@@ -1,7 +1,7 @@
 /**
  * "ক্লাস মিস" (AL-10, PRD §5 E3, R11, AC-E1) — a display over D-#950's missed lessons.
  *
- * An objective the child was ABSENT for on a day it was taught (`ObjectiveLessonStatus` MISSED) and that has no
+ * An objective the child was ABSENT for on every day it was taught (D-#1758) (`ObjectiveLessonStatus` MISSED) and that has no
  * evidence since the first missed day reads "ক্লাস মিস" — not WEAK, not "not assessed". After the child's first
  * live evidence row on it (confirmed homework / assignment / class-test / in-class item, on or after the missed day)
  * the normal state shows. A DISPLAY rule only: it changes no mastery state, no suggestion and no policy.
@@ -25,7 +25,7 @@ export interface MissedLessonLike {
 
 /**
  * Pure rule. `evidenceDays` = the Dhaka day keys of the child's live evidence on the objective (own code or its
- * sub-objectives). True when the child missed a taught day and no evidence is dated on / after the FIRST missed day.
+ * sub-objectives). True when the child missed every taught day and no evidence is dated on / after the FIRST of them.
  */
 export function isClassMissed(lesson: Pick<MissedLessonLike, "status" | "absentOn">, evidenceDays: readonly string[]): boolean {
   if (lesson.status !== "MISSED" || lesson.absentOn.length === 0) return false;

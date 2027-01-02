@@ -627,11 +627,11 @@ NEW behaviour assumes `academicLoop2027On` = true unless the AC says otherwise.
 |---|---|---|---|
 | E1 | System | Lesson marks + attendance → missed sessions per child | REUSE `StudentLessonService`, `ObjectiveLessonService` |
 | E2 | Guardian | 13:00 notice + home guide + classwork items | REUSE GH-4 (`ChildMissedLessonsScreen`) |
-| E3 | Staff + guardian | A missed objective with no evidence after the missed day shows "ক্লাস মিস", not WEAK / not assessed | NEW AL-10 (display over D-#950) |
+| E3 | Staff + guardian | A missed objective (absent on **every** day it was taught, D-#1758) with no evidence after the first missed day shows "ক্লাস মিস", not WEAK / not assessed; the weekly suggestion uses the same rule | NEW AL-10 (display over D-#950) |
 | E4 | System | The next assignment gives 1–2 easy questions on it | NEW AL-7 |
 | E5 | Office | Catch-up task | REUSE LP-4 |
 
-- **AC-E1** Given a child absent on the day LO-Y was taught and no evidence on LO-Y since, Then staff and guardian views
+- **AC-E1** Given a child absent on every day LO-Y was taught and no evidence on LO-Y since the first of them, Then staff and guardian views
   show "ক্লাস মিস"; after the child's first confirmed item on LO-Y the normal state shows.
 - **AC-E2** The next draft gives that child `suggestMissedEasyQuestions` easy items on LO-Y in Part B; given 5 missed
   objectives in one subject, Then only the 3 most recent get items this week and the other 2 come next week (R24).

@@ -298,7 +298,7 @@ async function groupsOf(studentId: string, date: Date): Promise<ISubjectGroup[]>
  *  window → season + day-start, grid by (classLevels ∋ level, season), then
  *  computePeriodTimes. Returns a periodNumber → {startHHMM,endHHMM} map (empty
  *  when no grid exists — slots then render without times, never throw). */
-async function periodTimesFor(
+export async function periodTimesFor(
   classLevel: number,
   date: Date,
 ): Promise<Map<number, { startHHMM: string; endHHMM: string }>> {
