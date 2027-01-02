@@ -9103,8 +9103,6 @@ const STR_BN = {
   lpGapNone: "দুর্বল কেউ এই অধ্যায়ের ক্লাস মিস করেনি।",
   lpUnknownHint: "অজানা = সেদিন হাজিরা নেওয়া হয়নি",
   // OT-5 — lesson plans carry objective codes (D-#949/#950)
-  otTeaches: "এই পাঠে পড়ানো হয়:",
-  otSectionState: "শাখার অবস্থা",
   otSectionCardTitle: "{level} অনুযায়ী শাখার অবস্থা",
   otTaughtOn: "পড়ানো হয়েছে",
   otNotTaughtYet: "এখনও পড়ানো হয়নি",
@@ -20456,8 +20454,6 @@ const STR_EN: StrTable = {
   lpGapNone: "None of the weak students missed a class of this chapter.",
   lpUnknownHint: "Unknown = attendance not taken that day",
   // OT-5 — lesson plans carry objective codes (D-#949/#950)
-  otTeaches: "This lesson teaches:",
-  otSectionState: "Section status",
   otSectionCardTitle: "Section status by {level}",
   otTaughtOn: "Taught",
   otNotTaughtYet: "Not taught yet",
