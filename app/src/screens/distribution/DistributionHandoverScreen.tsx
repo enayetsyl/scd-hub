@@ -23,6 +23,7 @@ import {
 import { Badge, Body, Button, Card, Field, H2, Muted, Notice, Row, Screen } from "../../components/ui";
 import { Pager } from "../../components/Pager";
 import { QueryGate } from "../../components/QueryGate";
+import { DistributionAmountCard } from "./DistributionAmountCard";
 import { useAuth } from "../../auth/AuthContext";
 import { useConfirm } from "../../state/ConfirmContext";
 import { useToast } from "../../state/ToastContext";
@@ -134,6 +135,7 @@ function SectionAccount({ sectionId }: { sectionId: string }): React.ReactElemen
   const waiting = (latest.data?.distributionHandoversPage?.rows ?? []).filter((r) => r.status === "SENT");
   const waitingIds = new Set(waiting.map((r) => r.id));
   const rows = history.data?.distributionHandoversPage?.rows ?? [];
+  const amount = account.data?.distributionAccount?.amount;
   const canSendBack = canReturn && section.data?.distributionSection?.canWrite === true;
 
   return (
@@ -146,6 +148,7 @@ function SectionAccount({ sectionId }: { sectionId: string }): React.ReactElemen
         {lines.filter((line) => !isIdleLine(line)).map((line) => (
           <AccountCard key={line.itemKey} name={itemName(items, line.itemKey)} line={line} />
         ))}
+        {amount ? <DistributionAmountCard amount={amount} /> : null}
 
         {canHandOver ? (
           <SendForm kind="OUT" draft={outDraft} sectionId={sectionId} items={items} lines={lines} run={run} busy={busy}

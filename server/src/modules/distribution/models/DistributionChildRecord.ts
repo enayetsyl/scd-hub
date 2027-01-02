@@ -15,6 +15,10 @@ export interface IDistributionEntry {
   clientKey: string;
   arabicBook?: string;
   reasonBn?: string;
+  /** The price row in force at hand-over; absent = none linked. */
+  priceRowId?: Types.ObjectId;
+  /** null = the row had no price then. Never 0 for "unknown", never changed later. */
+  price?: number | null;
 }
 
 export interface IDistributionChildRecord {
@@ -44,6 +48,8 @@ const EntrySchema = new Schema<IDistributionEntry>({
   clientKey: { type: String, required: true },
   arabicBook: { type: String },
   reasonBn: { type: String },
+  priceRowId: { type: Schema.Types.ObjectId, ref: "DistributionPrice" },
+  price: { type: Number },
 });
 
 const DistributionChildRecordSchema = new Schema<IDistributionChildRecord>(

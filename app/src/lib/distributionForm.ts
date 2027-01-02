@@ -21,6 +21,13 @@ function parseCount(text: string, max: number): number | null {
   return value;
 }
 
+const MAX_PRICE = 100000;
+
+/** null = the price is left for later; undefined = not a whole number of Taka. */
+function parsePrice(text: string): number | null | undefined {
+  return text.trim() === "" ? null : parseCount(text, MAX_PRICE) ?? undefined;
+}
+
 function cellFor(child: Child, itemKey: string): Cell {
   const cell = child.cells.find((c) => c.itemKey === itemKey);
   if (cell) return { ...cell };
@@ -192,6 +199,7 @@ function decodePending(raw: string | null): Pending | null {
 
 export {
   parseCount,
+  parsePrice,
   cellFor,
   openChildren,
   usedInSection,

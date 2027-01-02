@@ -4,6 +4,7 @@
  */
 const dist = require("../../../app/src/lib/distributionForm") as {
   parseCount: (text: string, max: number) => number | null;
+  parsePrice: (text: string) => number | null | undefined;
   cellFor: (child: any, itemKey: string) => any;
   openChildren: (children: any[], itemKey: string) => any[];
   usedInSection: (children: any[], itemKey: string) => boolean;
@@ -46,6 +47,24 @@ describe("parseCount", () => {
     expect(dist.parseCount("12\u09e7", 99)).toBeNull();
     expect(dist.parseCount("13", 12)).toBeNull();
     expect(dist.parseCount("-1", 10)).toBeNull();
+  });
+});
+
+describe("parsePrice", () => {
+  it("empty means the price is left for later, never 0", () => {
+    expect(dist.parsePrice("")).toBeNull();
+    expect(dist.parsePrice("   ")).toBeNull();
+    expect(dist.parsePrice("0")).toBe(0);
+  });
+  it("takes whole Taka in Latin or Bangla digits up to 100000", () => {
+    expect(dist.parsePrice("830")).toBe(830);
+    expect(dist.parsePrice("\u09ee\u09e9\u09e6")).toBe(830); // ৮৩০
+    expect(dist.parsePrice("100000")).toBe(100000);
+  });
+  it("refuses fractions, signs, text and too much", () => {
+    for (const text of ["10.5", "-1", "10a", "\u09f3 10", "1,000", "100001"]) {
+      expect(dist.parsePrice(text)).toBeUndefined();
+    }
   });
 });
 

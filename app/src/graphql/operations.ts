@@ -11089,3 +11089,102 @@ export const SET_EXAM_SCRIPT_RECEIVER = gql<
     setExamScriptReceiver(examId: $examId, userId: $userId) { id scriptReceiverUserId }
   }
 `;
+
+// --- Student list (students:directory) --------------------------------------
+
+export interface StudentListClassT {
+  classId: string;
+  level: number | null;
+  count: number | null;
+  sections: { sectionId: string; nameBn: string | null }[] | null;
+}
+
+export interface StudentListRowT {
+  id: string;
+  schoolId: string | null;
+  name: string | null;
+  nameBn: string | null;
+  classId: string | null;
+  classLevel: number | null;
+  classNameBn: string | null;
+  sectionId: string | null;
+  sectionCode: string | null;
+  sectionNameBn: string | null;
+}
+
+export interface StudentListCardT extends StudentListRowT {
+  gender: string | null;
+  classTeacherName: string | null;
+  quranGroupNameBn: string | null;
+  quranGroupLevel: string | null;
+  quranGroupGender: string | null;
+  arabicGroupNameBn: string | null;
+  arabicGroupLevel: string | null;
+  arabicGroupGender: string | null;
+  canOpenProfile: boolean | null;
+}
+
+export const STUDENT_LIST_CLASSES_QUERY = gql<{ studentListClasses: StudentListClassT[] | null }, Record<string, never>>`
+  query StudentListClasses {
+    studentListClasses {
+      classId
+      level
+      count
+      sections {
+        sectionId
+        nameBn
+      }
+    }
+  }
+`;
+
+export const STUDENT_LIST_PAGE_QUERY = gql<
+  { studentListPage: { rows: StudentListRowT[]; total: number; page: number; pageSize: number } | null },
+  { classId: string | null; sectionId: string | null; search: string | null; page: number }
+>`
+  query StudentListPage($classId: String, $sectionId: String, $search: String, $page: Int) {
+    studentListPage(classId: $classId, sectionId: $sectionId, search: $search, page: $page) {
+      total
+      page
+      pageSize
+      rows {
+        id
+        schoolId
+        name
+        nameBn
+        classId
+        classLevel
+        classNameBn
+        sectionId
+        sectionCode
+        sectionNameBn
+      }
+    }
+  }
+`;
+
+export const STUDENT_LIST_CARD_QUERY = gql<{ studentListCard: StudentListCardT | null }, { studentId: string }>`
+  query StudentListCard($studentId: String!) {
+    studentListCard(studentId: $studentId) {
+      id
+      schoolId
+      name
+      nameBn
+      classId
+      classLevel
+      classNameBn
+      sectionId
+      sectionCode
+      sectionNameBn
+      gender
+      classTeacherName
+      quranGroupNameBn
+      quranGroupLevel
+      quranGroupGender
+      arabicGroupNameBn
+      arabicGroupLevel
+      arabicGroupGender
+      canOpenProfile
+    }
+  }
+`;

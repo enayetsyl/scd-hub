@@ -447,6 +447,7 @@ export type AuditEventKind =
   | "DISTRIBUTION_RETURNED"
   | "DISTRIBUTION_RETURN_ACCEPTED"
   | "DISTRIBUTION_HANDOVER_CANCELLED"
+  | "DISTRIBUTION_PRICE_CHANGED"
   | "WINTER_CHANGE_DELETED"    // reviewer deleted her own open suggestion (D-#1620)
   | "WINTER_CHANGE_DECIDED"    // Principal accepted / rejected a suggestion (D-#1620) — meta accepted
   | "WINTER_BOOKLET_PDF_ATTACHED" // the printed PDF attached / replaced on a winter booklet (D-#1620) — meta code/fileId/previousFileId/bytes

@@ -3,7 +3,7 @@
 export const FILL_YEAR = 2027;
 
 /** Subjects that have a board book and a সহায়ক book of their own, in page order. */
-const SUBJECTS = [
+export const SUBJECTS = [
   ["ban", "বাংলা"],
   ["eng", "ইংরেজি"],
   ["mat", "গণিত"],

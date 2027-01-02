@@ -13,7 +13,7 @@ import { DistributionPlan, type IDistributionPlan } from "../models/Distribution
 import { DistributionSectionPlan } from "../models/DistributionSectionPlan";
 import { DistributionError } from "../distributionText";
 
-const holds = (ctx: AppContext, perm: Permission): boolean =>
+export const holds = (ctx: AppContext, perm: Permission): boolean =>
   !!ctx.auth && ctx.auth.role !== "GUARDIAN" && callerHasPermission(ctx.auth, perm);
 
 /** The current academic year's plan, or null (also when no year is current). */

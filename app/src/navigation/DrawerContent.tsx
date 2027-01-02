@@ -474,6 +474,8 @@ const STAFF_NAV: NavSection[] = [
       { route: "PrintTab", labelKey: "tabPrint", icon: "🖨️" },
       // Giving out books and supplies.
       { route: "DistributionTab", labelKey: "dstNav", icon: "🎒", perms: ["distribution:view"] },
+      // The read-only list of every child, for all staff.
+      { route: "StudentListTab", labelKey: "stlNav", icon: "🧒", perms: ["students:directory"] },
       // Trip day mode (picnic planner) — trip:view for every teacher/office.
       { route: "TripTab", labelKey: "tripNav", icon: "🚌", perms: ["trip:view"] },
       // The game list (lessons and trips). Registered for the main admin only (AppTabs canGames).

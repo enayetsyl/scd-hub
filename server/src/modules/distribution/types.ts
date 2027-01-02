@@ -39,7 +39,14 @@ export interface DistributionAccountLine {
   itemKey: string; needed: number; taken: number; waiting: number;
   given: number; returned: number; returnWaiting: number; left: number;
 }
-export interface DistributionAccount { sectionId: string; items: DistributionItem[]; lines: DistributionAccountLine[] }
+export interface DistributionAmount {
+  givenCount: number; givenTaka: number; toGetCount: number; toGetTaka: number;
+  noPriceCount: number; // pieces (given or to get) whose price is not known
+}
+export interface DistributionAccount {
+  sectionId: string; items: DistributionItem[]; lines: DistributionAccountLine[];
+  amount: DistributionAmount | null; // the section's active children; null without view_all
+}
 export interface DistributionMissingRow {
   studentId: string; schoolId: string; name: string; sectionId: string;
   classLevel: number; sectionNameBn: string; itemKey: string; planned: number; given: number; missing: number;
@@ -56,6 +63,7 @@ export interface DistributionChild {
   entries: DistributionEntryRow[]; // newest first, at most 200 by the write rule
   active: boolean; // false = has left the school
   canWrite: boolean;
+  amount: DistributionAmount | null;
 }
 export interface DistributionHandoverLine { itemKey: string; qty: number; confirmedQty: number | null }
 export interface DistributionHandoverRow {
