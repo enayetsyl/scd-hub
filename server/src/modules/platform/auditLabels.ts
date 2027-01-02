@@ -558,6 +558,7 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   TRIP_PLAN_CHANGED: { bn: "ভ্রমণের পরিকল্পনা পরিবর্তন করেছেন", en: "Changed the trip plan", group: "ROSTER" },
   TRIP_DAY_CHANGED: { bn: "ভ্রমণের দিনে দল / গাড়ি / চলে যাওয়ার পরিবর্তন করেছেন", en: "Changed groups, vehicles or a leaving on the trip day", group: "ATTENDANCE" },
   TRIP_PROGRAM_CHANGED: { bn: "ভ্রমণের অনুষ্ঠানসূচি (সময়, দায়িত্ব, খেলা, সরঞ্জাম) বদলেছেন", en: "Changed the trip program", group: "ROSTER" },
+  DISTRIBUTION_PRICE_CHANGED: { bn: "বইয়ের দামের তালিকা বদলেছেন", en: "Changed the book price list", group: "ROSTER" },
   DISTRIBUTION_PLAN_CHANGED: { bn: "বিতরণের পরিকল্পনা বদলেছেন", en: "Changed the giving-out plan", group: "ROSTER" },
   DISTRIBUTION_GIVEN: { bn: "শিক্ষার্থীদের জিনিস দেওয়ার হিসাব লিখেছেন", en: "Recorded items given to children", group: "ROSTER" },
   DISTRIBUTION_CORRECTED: { bn: "দেওয়ার হিসাবের ভুল ঠিক করেছেন", en: "Corrected a given number", group: "ROSTER" },

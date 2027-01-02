@@ -23,6 +23,7 @@ import {
   loadDistributionSection,
   requireDistributionPlan,
 } from "./distributionScope";
+import { takePriceForGiving } from "./DistributionPriceService";
 
 export interface GiveDistributionInput {
   sectionId: string;
@@ -105,7 +106,7 @@ async function pushEntry(
 export async function giveDistribution(ctx: AppContext, input: GiveDistributionInput): Promise<DistributionGiveResult> {
   const writer = distributionWriter(ctx);
   const plan = await requireDistributionPlan();
-  const { section } = await loadDistributionSection(plan, input.sectionId);
+  const { section, classLevel } = await loadDistributionSection(plan, input.sectionId);
   const sectionId = String(section._id);
   await assertDistributionWrite(ctx, plan, sectionId);
 
@@ -134,6 +135,8 @@ export async function giveDistribution(ctx: AppContext, input: GiveDistributionI
   let savedQty = 0;
   let alreadyCount = 0;
   const conflicts: DistributionGiveConflict[] = [];
+  // Read once, only when something is about to be written: the read marks the price row as used.
+  let priced: Awaited<ReturnType<typeof takePriceForGiving>> | undefined;
   try {
     for (const [i, row] of rows.entries()) {
       const studentId = ids[i];
@@ -156,6 +159,7 @@ export async function giveDistribution(ctx: AppContext, input: GiveDistributionI
         conflicts.push({ studentId, reason: "OVER", givenNow, planned });
         continue;
       }
+      if (priced === undefined) priced = await takePriceForGiving(plan.academicYearId, classLevel, itemKey);
       const outcome = await pushEntry(plan, studentId, row.givenBefore, {
         _id: new Types.ObjectId(),
         itemKey,
@@ -167,6 +171,7 @@ export async function giveDistribution(ctx: AppContext, input: GiveDistributionI
         at: new Date(),
         clientKey,
         ...(itemKey === "arabic" && rec?.arabicBook ? { arabicBook: rec.arabicBook } : {}),
+        ...(priced ? { priceRowId: priced._id, price: priced.price } : {}),
       });
       if (outcome === "SAVED") {
         savedCount++;
@@ -195,15 +200,15 @@ async function writableChild(ctx: AppContext, plan: IDistributionPlan, studentId
   if (!isValidObjectId(studentId)) throw new DistributionError("BAD_ID");
   const student = await Student.findById(studentId).select("sectionId active").lean();
   if (!student) throw new DistributionError("NO_STUDENT");
-  const { section } = await loadDistributionSection(plan, String(student.sectionId));
+  const { section, classLevel } = await loadDistributionSection(plan, String(student.sectionId));
   await assertDistributionWrite(ctx, plan, String(section._id));
-  return { student, section };
+  return { student, section, classLevel };
 }
 
 export async function correctDistribution(ctx: AppContext, input: CorrectDistributionInput): Promise<boolean> {
   const writer = distributionWriter(ctx);
   const plan = await requireDistributionPlan();
-  const { student, section } = await writableChild(ctx, plan, input.studentId);
+  const { student, section, classLevel } = await writableChild(ctx, plan, input.studentId);
   const studentId = String(student._id);
 
   const { itemKey, newTotal, givenBefore, clientKey } = input;
@@ -227,6 +232,8 @@ export async function correctDistribution(ctx: AppContext, input: CorrectDistrib
   await ensureRecords(plan, [studentId]);
   // The correction belongs to the account of the section that gave, even if the child has moved since.
   const lastGive = [...(rec?.entries ?? [])].reverse().find((e) => e.kind === "GIVE" && e.itemKey === itemKey);
+  // Only what is added gets a price; taking back removes units that already carry theirs.
+  const priced = newTotal > given ? await takePriceForGiving(plan.academicYearId, classLevel, itemKey) : null;
   const outcome = await pushEntry(plan, studentId, givenBefore, {
     _id: new Types.ObjectId(),
     itemKey,
@@ -239,6 +246,7 @@ export async function correctDistribution(ctx: AppContext, input: CorrectDistrib
     clientKey,
     reasonBn,
     ...(itemKey === "arabic" && rec?.arabicBook ? { arabicBook: rec.arabicBook } : {}),
+    ...(priced ? { priceRowId: priced._id, price: priced.price } : {}),
   });
   if (outcome === "CHANGED") throw new DistributionError("CHANGED");
   if (outcome === "SAVED") {

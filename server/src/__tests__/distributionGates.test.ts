@@ -9,15 +9,18 @@ import type { Permission } from "@scd/shared";
 jest.mock("../modules/distribution/services/DistributionGiveService");
 jest.mock("../modules/distribution/services/DistributionHandoverService");
 jest.mock("../modules/distribution/services/DistributionPlanService");
+jest.mock("../modules/distribution/services/DistributionPriceService");
 
 import { builder } from "../schema";
 import "../modules/distribution/resolvers/distribution";
+import "../modules/distribution/resolvers/distributionPrices";
+import * as prices from "../modules/distribution/services/DistributionPriceService";
 import * as giving from "../modules/distribution/services/DistributionGiveService";
 import * as handovers from "../modules/distribution/services/DistributionHandoverService";
 import * as plans from "../modules/distribution/services/DistributionPlanService";
 
 const schema = builder.toSchema();
-const services = { ...giving, ...handovers, ...plans } as unknown as Record<string, jest.Mock>;
+const services = { ...giving, ...handovers, ...plans, ...prices } as unknown as Record<string, jest.Mock>;
 const LINES = `lines: [{ itemKey: "book", qty: 1 }]`;
 
 const CALLS: [string, string[], string][] = [
@@ -33,6 +36,10 @@ const CALLS: [string, string[], string][] = [
   ["setDistributionNumbers", ["manage"], `(sectionId: "s", ${LINES})`],
   ["setDistributionTeacher", ["manage"], `(sectionId: "s")`],
   ["setDistributionException", ["manage"], `(studentId: "c", itemKey: "book", qty: 1)`],
+  ["saveDistributionPrice", ["manage"], `(academicYearId: "y", classLevel: 1, nameBn: "x", active: true)`],
+  ["moveDistributionPrice", ["manage"], `(id: "p", up: true)`],
+  ["deleteDistributionPrice", ["manage"], `(id: "p")`],
+  ["copyDistributionPrices", ["manage"], `(fromYearId: "y")`],
 ];
 
 const call = (name: string, args: string, without: string[]) =>

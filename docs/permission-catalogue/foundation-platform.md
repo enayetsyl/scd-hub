@@ -55,18 +55,22 @@ Counts: 61 mutations (49 in (a), 12 in (e)), 76 queries (53 in (b), 23 in (e)), 
 | `server/src/modules/archive/resolvers/archive.ts:560` | createStorageBox | roster:manage | `archive:settings` |
 | `server/src/modules/archive/resolvers/archive.ts:580` | updateStorageBox | roster:manage | `archive:settings` |
 | `server/src/modules/archive/resolvers/archive.ts:604` | retireStorageBox | roster:manage | `archive:settings` |
-| `server/src/modules/distribution/resolvers/distribution.ts:348` | giveDistribution | new (distribution) | `distribution:give`; own section or `distribution:edit_all` |
-| `server/src/modules/distribution/resolvers/distribution.ts:362` | setDistributionArabicBook | new (distribution) | `distribution:give`; own section or `distribution:edit_all` |
-| `server/src/modules/distribution/resolvers/distribution.ts:371` | correctDistribution | new (distribution) | `distribution:correct`; own section or `distribution:edit_all` |
-| `server/src/modules/distribution/resolvers/distribution.ts:387` | handOverDistribution | new (distribution) | `distribution:hand_over`; every section |
-| `server/src/modules/distribution/resolvers/distribution.ts:401` | receiveDistribution | new (distribution) | `distribution:receive`; own section or `distribution:edit_all` |
-| `server/src/modules/distribution/resolvers/distribution.ts:410` | returnDistribution | new (distribution) | `distribution:receive`; own section or `distribution:edit_all` |
-| `server/src/modules/distribution/resolvers/distribution.ts:424` | acceptDistributionReturn | new (distribution) | `distribution:hand_over`; every section |
-| `server/src/modules/distribution/resolvers/distribution.ts:433` | cancelDistributionHandover | new (distribution) | `distribution:hand_over` or `distribution:receive` |
-| `server/src/modules/distribution/resolvers/distribution.ts:442` | saveDistributionItem | new (distribution) | `distribution:manage`; every section |
-| `server/src/modules/distribution/resolvers/distribution.ts:455` | setDistributionNumbers | new (distribution) | `distribution:manage`; every section |
-| `server/src/modules/distribution/resolvers/distribution.ts:464` | setDistributionTeacher | new (distribution) | `distribution:manage`; every section |
-| `server/src/modules/distribution/resolvers/distribution.ts:473` | setDistributionException | new (distribution) | `distribution:manage`; every section |
+| `server/src/modules/distribution/resolvers/distribution.ts:363` | giveDistribution | new (distribution) | `distribution:give`; own section or `distribution:edit_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:377` | setDistributionArabicBook | new (distribution) | `distribution:give`; own section or `distribution:edit_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:386` | correctDistribution | new (distribution) | `distribution:correct`; own section or `distribution:edit_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:402` | handOverDistribution | new (distribution) | `distribution:hand_over`; every section |
+| `server/src/modules/distribution/resolvers/distribution.ts:416` | receiveDistribution | new (distribution) | `distribution:receive`; own section or `distribution:edit_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:425` | returnDistribution | new (distribution) | `distribution:receive`; own section or `distribution:edit_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:439` | acceptDistributionReturn | new (distribution) | `distribution:hand_over`; every section |
+| `server/src/modules/distribution/resolvers/distribution.ts:448` | cancelDistributionHandover | new (distribution) | `distribution:hand_over` or `distribution:receive` |
+| `server/src/modules/distribution/resolvers/distribution.ts:457` | saveDistributionItem | new (distribution) | `distribution:manage`; every section |
+| `server/src/modules/distribution/resolvers/distribution.ts:470` | setDistributionNumbers | new (distribution) | `distribution:manage`; every section |
+| `server/src/modules/distribution/resolvers/distribution.ts:479` | setDistributionTeacher | new (distribution) | `distribution:manage`; every section |
+| `server/src/modules/distribution/resolvers/distribution.ts:488` | setDistributionException | new (distribution) | `distribution:manage`; every section |
+| `server/src/modules/distribution/resolvers/distributionPrices.ts:126` | saveDistributionPrice | new (distribution) | `distribution:manage`; every class |
+| `server/src/modules/distribution/resolvers/distributionPrices.ts:145` | moveDistributionPrice | new (distribution) | `distribution:manage`; every class |
+| `server/src/modules/distribution/resolvers/distributionPrices.ts:154` | deleteDistributionPrice | new (distribution) | `distribution:manage`; every class |
+| `server/src/modules/distribution/resolvers/distributionPrices.ts:163` | copyDistributionPrices | new (distribution) | `distribution:manage`; every class |
 
 ## (b) Queries
 | file:line | resolver | today's gate (authScopes + extra) | → new gate (permission, plus extra gates that stay) |
@@ -131,12 +135,15 @@ Counts: 61 mutations (49 in (a), 12 in (e)), 76 queries (53 in (b), 23 in (e)), 
 | `server/src/modules/archive/resolvers/archive.ts:326` | scriptBundlesPage | authenticated; assertStaffRead | `archive:view` |
 | `server/src/modules/archive/resolvers/archive.ts:361` | disposableScriptBundlesPage | roster:manage | `archive:delete` |
 | `server/src/modules/archive/resolvers/archive.ts:378` | disposableScriptBundles | roster:manage | `archive:delete` |
-| `server/src/modules/distribution/resolvers/distribution.ts:282` | distributionOverview | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
-| `server/src/modules/distribution/resolvers/distribution.ts:292` | distributionSection | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
-| `server/src/modules/distribution/resolvers/distribution.ts:301` | distributionAccount | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
-| `server/src/modules/distribution/resolvers/distribution.ts:310` | distributionMissingPage | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
-| `server/src/modules/distribution/resolvers/distribution.ts:324` | distributionHandoversPage | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
-| `server/src/modules/distribution/resolvers/distribution.ts:337` | distributionChild | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:297` | distributionOverview | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:307` | distributionSection | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:316` | distributionAccount | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:325` | distributionMissingPage | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:339` | distributionHandoversPage | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
+| `server/src/modules/distribution/resolvers/distribution.ts:352` | distributionChild | new (distribution) | `distribution:view`; own sections or `distribution:view_all` |
+| `server/src/modules/distribution/resolvers/distributionPrices.ts:88` | distributionPriceHome | new (distribution) | `distribution:view`; classes of own sections, or every class with `distribution:view_all` / `distribution:manage` |
+| `server/src/modules/distribution/resolvers/distributionPrices.ts:99` | distributionPricesPage | new (distribution) | `distribution:view`; classes of own sections, or every class with `distribution:view_all` / `distribution:manage` |
+| `server/src/modules/distribution/resolvers/distributionPrices.ts:113` | distributionPriceHistoryPage | new (distribution) | `distribution:view`; classes of own sections, or every class with `distribution:view_all` / `distribution:manage` |
 
 ## (c) REST routes / SSE topics
 | file:line | route / topic | today's gate | → new gate |

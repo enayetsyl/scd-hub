@@ -392,6 +392,7 @@ export type DistributionStackParamList = {
   DistributionChild: { studentId: string; title: string };
   DistributionSetup: undefined;
   DistributionSetupSection: { sectionId: string; title: string };
+  DistributionPrices: undefined;
 };
 /** The school's games — used in lessons as well as on trips. */
 export type GamesStackParamList = {

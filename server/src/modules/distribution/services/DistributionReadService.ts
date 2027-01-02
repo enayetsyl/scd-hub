@@ -15,15 +15,16 @@ import { DistributionChildRecord, type IDistributionChildRecord } from "../model
 import { DistributionHandover } from "../models/DistributionHandover";
 import type { IDistributionPlan } from "../models/DistributionPlan";
 import { DistributionSectionPlan } from "../models/DistributionSectionPlan";
-import { cellOf, compareSchoolId } from "../distributionMath";
+import { DistributionPrice } from "../models/DistributionPrice";
+import { amountOf, cellOf, compareSchoolId, sumAmounts, type AmountRow } from "../distributionMath";
 import { DistributionError } from "../distributionText";
 import type {
-  DistributionAccount, DistributionAccountLine, DistributionCell, DistributionChild, DistributionItem,
+  DistributionAccount, DistributionAccountLine, DistributionAmount, DistributionCell, DistributionChild, DistributionItem,
   DistributionLeftChild,
   DistributionItemTotal, DistributionMissingRow, DistributionOverview, DistributionSectionView,
 } from "../types";
 import {
-  assertDistributionRead, assertDistributionWrite, currentDistributionPlan, distributionSectionIds,
+  assertDistributionRead, assertDistributionWrite, currentDistributionPlan, distributionSectionIds, holds,
   loadDistributionSection, requireDistributionPlan,
 } from "./distributionScope";
 
@@ -140,6 +141,24 @@ function totalsOf(items: DistributionItem[], children: ChildInfo[]): Distributio
 
 const sum = (rows: DistributionItemTotal[], field: "planned" | "given" | "missing"): number =>
   rows.reduce((n, r) => n + r[field], 0);
+
+/** The price rows of the plan's year, every class (a moved child keeps rows of the old one). */
+const priceRows = (plan: IDistributionPlan) =>
+  DistributionPrice.find({ academicYearId: plan.academicYearId })
+    .select("classLevel itemKey price countForChild active")
+    .lean<AmountRow[]>();
+
+/** The sum of the child pages of the section's active children. */
+async function sectionAmount(plan: IDistributionPlan, id: string, classLevel: number): Promise<DistributionAmount | null> {
+  const rows = await priceRows(plan);
+  if (!rows.length) return null;
+  const { children } = await loadChildren(plan, [id]);
+  const records = await DistributionChildRecord.find({ planId: plan._id, studentId: { $in: children.map((c) => c.studentId) } })
+    .select("studentId entries")
+    .lean();
+  const entriesOf = new Map(records.map((r) => [String(r.studentId), r.entries]));
+  return sumAmounts(children.map((c) => amountOf(entriesOf.get(c.studentId) ?? [], c.cells, rows, classLevel)));
+}
 
 // --- Reads ------------------------------------------------------------------
 
@@ -284,11 +303,14 @@ export async function distributionAccountLines(plan: IDistributionPlan, id: stri
 }
 
 export async function distributionAccount(ctx: AppContext, sectionId: string): Promise<DistributionAccount> {
-  const { plan, id } = await readableSection(ctx, sectionId);
-  const lines = await distributionAccountLines(plan, id);
+  const { plan, id, classLevel } = await readableSection(ctx, sectionId);
+  const [lines, amount] = await Promise.all([
+    distributionAccountLines(plan, id),
+    holds(ctx, "distribution:view_all") ? sectionAmount(plan, id, classLevel) : null,
+  ]);
 
   // All item names: the hand-over history may name an item that has since been taken off the list.
-  return { sectionId: id, items: itemsOf(plan), lines };
+  return { sectionId: id, items: itemsOf(plan), lines, amount };
 }
 
 export async function distributionMissingPage(
@@ -335,10 +357,11 @@ export async function distributionChild(ctx: AppContext, studentId: string): Pro
   // Access follows the child's current section.
   const { classLevel, section, id } = await readableSection(ctx, String(student.sectionId));
 
-  const [record, sectionPlan, canWrite] = await Promise.all([
+  const [record, sectionPlan, canWrite, rows] = await Promise.all([
     DistributionChildRecord.findOne({ planId: plan._id, studentId: student._id }).lean<IDistributionChildRecord>(),
     DistributionSectionPlan.findOne({ planId: plan._id, sectionId: id }).lean(),
     canWriteSection(ctx, plan, id),
+    priceRows(plan),
   ]);
   const entries = record?.entries ?? [];
   const [names, entrySections] = await Promise.all([
@@ -386,5 +409,6 @@ export async function distributionChild(ctx: AppContext, studentId: string): Pro
       };
     }),
     canWrite,
+    amount: amountOf(entries, cells, rows, classLevel),
   };
 }
