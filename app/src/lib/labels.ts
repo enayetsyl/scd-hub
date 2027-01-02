@@ -2957,7 +2957,7 @@ const STR_BN = {
   mySections: "আমার শ্রেণি",
 
   // Roster (read-only student list)
-  roster: "শিক্ষার্থী তালিকা",
+  roster: "শিক্ষার্থী ও অভিভাবকের তথ্য",
   rosterCount: "শিক্ষার্থী",
   studentId: "আইডি",
   gender: "লিঙ্গ",
@@ -12732,6 +12732,21 @@ const STR_BN = {
   espCommentReopen: "আবার খুলুন",
   espCommentResolved: "মিটেছে — {name}",
   espCommentOpenBadge: "মন্তব্য {n}",
+  // The read-only student list for all staff (students:directory).
+  stlNav: "শিক্ষার্থী তালিকা",
+  stlAll: "সব",
+  stlAllSections: "সব শাখা",
+  stlSearch: "খুঁজুন",
+  stlSearchHint: "নাম বা আইডি লিখুন",
+  stlCount: "শিক্ষার্থী: {n} জন",
+  stlNone: "কোনো শিক্ষার্থী পাওয়া যায়নি।",
+  stlClass: "শ্রেণি",
+  stlSection: "শাখা",
+  stlGender: "ছেলে / মেয়ে",
+  stlClassTeacher: "শ্রেণি শিক্ষক",
+  stlQuranGroup: "কুরআন গ্রুপ",
+  stlArabicGroup: "আরবি গ্রুপ",
+  stlOpenProfile: "প্রোফাইল দেখুন",
   // Giving out books and supplies
   dstNav: "বই-খাতা বিতরণ",
   dstHomeTitle: "বই-খাতা ও উপকরণ বিতরণ",
@@ -14352,7 +14367,7 @@ const STR_EN: StrTable = {
   mySections: "My classes",
 
   // Roster (read-only student list)
-  roster: "Student list",
+  roster: "Students and guardians",
   rosterCount: "Students",
   studentId: "ID",
   gender: "Gender",
@@ -24073,6 +24088,21 @@ const STR_EN: StrTable = {
   espCommentReopen: "Reopen",
   espCommentResolved: "Done — {name}",
   espCommentOpenBadge: "Comments {n}",
+  // The read-only student list for all staff (students:directory).
+  stlNav: "Student list",
+  stlAll: "All",
+  stlAllSections: "All sections",
+  stlSearch: "Search",
+  stlSearchHint: "Type a name or ID",
+  stlCount: "Students: {n}",
+  stlNone: "No student found.",
+  stlClass: "Class",
+  stlSection: "Section",
+  stlGender: "Boy / girl",
+  stlClassTeacher: "Class teacher",
+  stlQuranGroup: "Quran group",
+  stlArabicGroup: "Arabic group",
+  stlOpenProfile: "View profile",
   // Giving out books and supplies
   dstNav: "Books & supplies",
   dstHomeTitle: "Giving out books & supplies",

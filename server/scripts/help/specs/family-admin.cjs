@@ -44,7 +44,7 @@ exports.run = async (h0) => {
   const O = (await session(h, "office@help.test")).page;
 
   // ── Students ──
-  await adminCard(h, O, "family-student-list", "শিক্ষার্থী তালিকা");
+  await adminCard(h, O, "family-student-list", "শিক্ষার্থী ও অভিভাবকের তথ্য");
   await h.shot(O, "family-student-list", 2, [{ text: "সব শ্রেণি" }, { placeholder: "নাম, আইডি বা ফোন" }, { text: "আরিফ হোসেন" }]);
   await h.shot(O, "family-student-profile", 0, [{ text: "আরিফ হোসেন" }]);
   await h.tap(O, "আরিফ হোসেন", 5000);
