@@ -47,12 +47,12 @@ beforeEach(async () => {
 
 // Written out here on purpose: a slip in the rules file must not pass by agreeing with itself.
 const SUBJECTS = ["ban", "eng", "mat", "bgs", "sci", "isl", "ban2", "eng2"];
-const KEYS = [...SUBJECTS.map((s) => `b${s}`), ...SUBJECTS.map((s) => `s${s}`), "own", "islam", "cw", "hw", "bag", "pot", "arabic", "qaida"];
+const KEYS = [...SUBJECTS.map((s) => `b${s}`), ...SUBJECTS.map((s) => `s${s}`), "oban", "oeng", "omat", "islam", "cw", "hw", "bag", "pot", "arabic", "qaida"];
 /** Every item, 0 unless given. */
 const all = (given: Record<string, number>) => ({ ...Object.fromEntries(KEYS.map((k) => [k, 0])), ...given });
 const books = (n: number, each = 1) =>
   Object.fromEntries(SUBJECTS.slice(0, n).flatMap((s) => [[`b${s}`, each], [`s${s}`, each]]));
-const TOTALS = all({ ...books(3, 2), own: 6, islam: 2, cw: 18, hw: 18, bag: 2, pot: 2, arabic: 4, qaida: 2 });
+const TOTALS = all({ ...books(3, 2), oban: 2, oeng: 2, omat: 2, islam: 2, cw: 18, hw: 18, bag: 2, pot: 2, arabic: 4, qaida: 2 });
 
 describe("fill", () => {
   test("a dry run counts and writes nothing", async () => {
@@ -90,8 +90,8 @@ describe("fill", () => {
 
   test("every class gets its own numbers", async () => {
     const EXPECTED: Record<string, Record<string, number>> = {
-      "-1": all({ own: 4, cw: 4, hw: 4, arabic: 1 }),
-      "0": all({ own: 3, cw: 4, hw: 4, arabic: 1, qaida: 1 }),
+      "-1": all({ oban: 2, omat: 2, cw: 4, hw: 4, arabic: 1 }),
+      "0": all({ oban: 1, oeng: 1, omat: 1, cw: 4, hw: 4, arabic: 1, qaida: 1 }),
       "1": all({ ...books(3), islam: 2, cw: 5, hw: 5, arabic: 1 }),
       "2": all({ ...books(3), cw: 5, hw: 5, arabic: 1 }),
       "3": all({ ...books(6), cw: 7, hw: 7, arabic: 1 }),
