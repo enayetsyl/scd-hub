@@ -569,7 +569,8 @@ describe("leaving the homework form by a back button asks first", () => {
   it("the back arrow and the phone's back go through the unsaved-form guard", () => {
     expect(src).toContain("usePreventRemove(dirty,");
     expect(src).toContain("leaveUnlessKept(ask, leave)");
-    expect(src).toMatch(/formDirty\.current = false;[^\n]*\n\s*navigation\.goBack\(\);/);
+    // A save marks the form clean before it leaves for the list (on the edited homework's day).
+    expect(src).toMatch(/formDirty\.current = false;[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*navigation\.navigate\(\{ name: "HomeworkHome", params: \{ date \}, merge: true \}\);/);
   });
   it("the browser's back / reload / close warns only while something is unsaved", () => {
     expect(src).toContain('if (!dirty || Platform.OS !== "web") return;');
