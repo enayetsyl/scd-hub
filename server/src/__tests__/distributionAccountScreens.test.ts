@@ -14,7 +14,7 @@ const child = read("Child");
 
 describe("account with the office", () => {
   test("waiting counts come first, then the account, the forms and the history", () => {
-    const at = ["waiting.map(", "lines.map((line)", '<SendForm kind="OUT"', '<SendForm kind="BACK"', "STR.dstHistory}"]
+    const at = ["waiting.map(", "lines.filter((line) => !isIdleLine(line)).map(", '<SendForm kind="OUT"', '<SendForm kind="BACK"', "STR.dstHistory}"]
       .map((s) => account.indexOf(s));
     expect(at.every((i) => i > 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
@@ -107,7 +107,14 @@ describe("child's record", () => {
   });
 
   test("a switched-off item the child has can be corrected too", () => {
-    expect(child).toMatch(/\{cells\.map\(\(c\) => \(\s*<Chip/);
+    expect(child).toMatch(/\{fixable\.map\(\(c\) => \(\s*<Chip/);
+    // An item the child has is never filtered out; who hands out keeps every item.
+    expect(child).toContain("cells.filter((c) => c.planned > 0 || c.given > 0 || usedInSection(mates, c.itemKey))");
+    expect(child).toContain('const fixable = can("distribution:hand_over") ? cells : shown;');
+  });
+
+  test("a switched-off item is marked on the child's page", () => {
+    expect(child).toContain('return item.active ? item.nameBn : STR.dstItemOff.replace("{item}", item.nameBn);');
   });
 
   test("says when the child has left the school", () => {

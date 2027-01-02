@@ -101,7 +101,8 @@ describe("setting a plan", () => {
   });
 
   it("the Principal sets it directly and the latest version counts", async () => {
-    const first = await gql(SET, principal, { studentId: rider, heads: HEADS });
+    // A fixed start day: with no date the plan starts today, which is after 1 January 2027 from 2 January on.
+    const first = await gql(SET, principal, { studentId: rider, heads: HEADS, effectiveDate: "2026-12-01" });
     expect(first.errors).toBeUndefined();
     await plan(rider, [head("TUITION", 4000)], "2027-01-01");
     expect((await studentFeeHeads(rider, d("2027-01-05"))).heads.map((h) => [h.head, h.amount])).toEqual([["TUITION", 4000]]);

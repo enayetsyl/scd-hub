@@ -4,7 +4,7 @@ import { useQuery } from "urql";
 import { useFocusEffect } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { DISTRIBUTION_MISSING_PAGE, DISTRIBUTION_OVERVIEW } from "../../graphql/distribution";
-import { Body, Card, Chip, ChipRow, Muted, Screen, Select } from "../../components/ui";
+import { Body, Card, Muted, Screen, Select } from "../../components/ui";
 import { Pager } from "../../components/Pager";
 import { QueryGate } from "../../components/QueryGate";
 import { PAGE_SIZE, usePageState } from "../../lib/paging";
@@ -47,6 +47,10 @@ export default function DistributionMissingScreen({ route, navigation }: Props):
   );
 
   const items = plan?.items ?? [];
+  // Only what the chosen section (or any section shown here) is to get or has.
+  const inView = (plan?.sections ?? []).filter((s) => !sectionId || s.sectionId === sectionId);
+  const offered = items.filter((i) => i.active && (i.key === itemKey || inView.length === 0 ||
+    inView.some((s) => s.totals.some((t) => t.itemKey === i.key && (t.planned > 0 || t.given > 0)))));
   const sectionOptions = [
     { label: STR.dstAllSections, value: "" },
     ...(plan?.sections ?? []).map((s) => ({
@@ -64,12 +68,11 @@ export default function DistributionMissingScreen({ route, navigation }: Props):
         ) : (
           <>
             <Select value={sectionId} options={sectionOptions} onChange={setSectionId} searchable />
-            <ChipRow>
-              <Chip label={STR.dstAllItems} selected={itemKey === ""} onPress={() => setItemKey("")} />
-              {items.filter((i) => i.active).map((i) => (
-                <Chip key={i.key} label={i.nameBn} selected={itemKey === i.key} onPress={() => setItemKey(i.key)} />
-              ))}
-            </ChipRow>
+            <Select
+              value={itemKey}
+              options={[{ label: STR.dstAllItems, value: "" }, ...offered.map((i) => ({ label: i.nameBn, value: i.key }))]}
+              onChange={setItemKey}
+            />
             <QueryGate results={[missing]} onRetry={reload} loaderLabel={STR.loading}>
               {rows.length === 0 && !missing.fetching ? <Muted>{STR.dstMissingNone}</Muted> : null}
               {rows.map((r) => (
