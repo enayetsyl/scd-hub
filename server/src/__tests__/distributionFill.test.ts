@@ -45,7 +45,14 @@ beforeEach(async () => {
   }
 });
 
-const TOTALS = { book: 12, support: 6, islam: 2, cw: 18, hw: 18, bag: 2, pot: 2, arabic: 4, qaida: 2 };
+// Written out here on purpose: a slip in the rules file must not pass by agreeing with itself.
+const SUBJECTS = ["ban", "eng", "mat", "bgs", "sci", "isl", "ban2", "eng2"];
+const KEYS = [...SUBJECTS.map((s) => `b${s}`), ...SUBJECTS.map((s) => `s${s}`), "oban", "oeng", "omth", "omat", "islam", "cw", "hw", "bag", "pot", "arabic", "qaida"];
+/** Every item, 0 unless given. */
+const all = (given: Record<string, number>) => ({ ...Object.fromEntries(KEYS.map((k) => [k, 0])), ...given });
+const books = (n: number, each = 1) =>
+  Object.fromEntries(SUBJECTS.slice(0, n).flatMap((s) => [[`b${s}`, each], [`s${s}`, each]]));
+const TOTALS = all({ ...books(3, 2), oban: 2, oeng: 2, omat: 2, islam: 2, cw: 18, hw: 18, bag: 2, pot: 2, arabic: 4, qaida: 2 });
 
 describe("fill", () => {
   test("a dry run counts and writes nothing", async () => {
@@ -64,7 +71,7 @@ describe("fill", () => {
     expect(r).toMatchObject({ status: "applied", totals: TOTALS, problems: [] });
     expect(await counts()).toEqual([1, 2, 2]);
     const plan = (await DistributionPlan.findOne().lean())!;
-    expect(plan.items.map((i) => i.key)).toEqual(["book", "support", "islam", "cw", "hw", "bag", "pot", "arabic", "qaida"]);
+    expect(plan.items.map((i) => i.key)).toEqual(KEYS);
     expect(plan.fillRunId).toBe(r.runId);
     const records = await DistributionChildRecord.find().lean();
     expect(records.map((c) => c.overrides)).toEqual(
@@ -81,29 +88,26 @@ describe("fill", () => {
     expect(await DistributionSectionPlan.countDocuments({ "numbers.cw": 9 })).toBe(1);
   });
 
-  // Written out here on purpose: a slip in the rules file must not pass by agreeing with itself.
   test("every class gets its own numbers", async () => {
-    const KEYS = ["book", "support", "islam", "cw", "hw", "bag", "pot", "arabic", "qaida"];
-    const EXPECTED: Record<string, number[]> = {
-      "-1": [4, 0, 0, 4, 4, 0, 0, 1, 0],
-      "0": [3, 0, 0, 4, 4, 0, 0, 1, 1],
-      "1": [3, 3, 2, 5, 5, 0, 0, 1, 0],
-      "2": [3, 3, 0, 5, 5, 0, 0, 1, 0],
-      "3": [6, 6, 0, 7, 7, 0, 0, 1, 0],
-      "4": [6, 6, 0, 7, 7, 0, 0, 1, 0],
-      "5": [6, 6, 0, 7, 7, 0, 0, 1, 0],
-      "6": [8, 8, 0, 7, 7, 0, 0, 1, 0],
+    const EXPECTED: Record<string, Record<string, number>> = {
+      "-1": all({ oban: 1, oeng: 1, omth: 1, omat: 1, cw: 4, hw: 4, arabic: 1 }),
+      "0": all({ oban: 1, oeng: 1, omat: 1, cw: 4, hw: 4, arabic: 1, qaida: 1 }),
+      "1": all({ ...books(3), islam: 2, cw: 5, hw: 5, arabic: 1 }),
+      "2": all({ ...books(3), cw: 5, hw: 5, arabic: 1 }),
+      "3": all({ ...books(6), cw: 7, hw: 7, arabic: 1 }),
+      "4": all({ ...books(6), cw: 7, hw: 7, arabic: 1 }),
+      "5": all({ ...books(6), cw: 7, hw: 7, arabic: 1 }),
+      "6": all({ ...books(8), cw: 7, hw: 7, arabic: 1 }),
     };
     for (const level of [-1, 1, 3, 4, 5, 6]) {
       const cls = await Class.create({ level, nameBn: String(level), academicYearId: yearId });
       await Section.create({ classId: cls._id, code: "A", nameBn: "ক" });
     }
     await fill(true);
-    const written: Record<string, number[]> = {};
+    const written: Record<string, Record<string, number>> = {};
     for (const row of await DistributionSectionPlan.find().lean()) {
       const section = (await Section.findById(row.sectionId).lean())!;
-      const numbers = row.numbers as Record<string, number>;
-      written[String((await Class.findById(section.classId).lean())!.level)] = KEYS.map((k) => numbers[k] ?? 0);
+      written[String((await Class.findById(section.classId).lean())!.level)] = row.numbers as Record<string, number>;
     }
     expect(written).toEqual(EXPECTED);
   });
@@ -151,7 +155,7 @@ describe("undo", () => {
     const { runId } = await fill(true);
     const record = (await DistributionChildRecord.findOne())!;
     record.entries.push({
-      _id: new Types.ObjectId(), itemKey: "book", kind: "GIVE", qty: 1, totalAfter: 1,
+      _id: new Types.ObjectId(), itemKey: "bban", kind: "GIVE", qty: 1, totalAfter: 1,
       sectionId: new Types.ObjectId(), byUserId: new Types.ObjectId(), at: new Date(), clientKey: "syn-key-1",
     });
     await record.save();
@@ -163,7 +167,7 @@ describe("undo", () => {
     const { runId } = await fill(true);
     const plan = (await DistributionPlan.findOne().lean())!;
     await DistributionHandover.create({
-      planId: plan._id, sectionId: new Types.ObjectId(), kind: "OUT", lines: [{ itemKey: "book", qty: 1 }],
+      planId: plan._id, sectionId: new Types.ObjectId(), kind: "OUT", lines: [{ itemKey: "bban", qty: 1 }],
       sentById: new Types.ObjectId(), sentAt: new Date(), clientKey: "syn-key-2",
     });
     await expect(undoDistribution2027({ runId: runId!, apply: true })).rejects.toThrow(/refused/);

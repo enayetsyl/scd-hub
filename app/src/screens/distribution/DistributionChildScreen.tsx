@@ -9,6 +9,7 @@ import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
   CORRECT_DISTRIBUTION,
   DISTRIBUTION_CHILD,
+  DISTRIBUTION_SECTION,
   type DistributionCellT,
 } from "../../graphql/distribution";
 import { Badge, Body, Button, Card, Chip, ChipRow, Field, H2, Muted, Screen } from "../../components/ui";
@@ -16,7 +17,7 @@ import { Pager } from "../../components/Pager";
 import { QueryGate } from "../../components/QueryGate";
 import { useAuth } from "../../auth/AuthContext";
 import { useToast } from "../../state/ToastContext";
-import { parseCount } from "../../lib/distributionForm";
+import { parseCount, usedInSection } from "../../lib/distributionForm";
 import { makeKeyKeeper, makeSubmitLock } from "../../lib/financeInput";
 import { usePagedRows } from "../../lib/paging";
 import { friendlyError } from "../../lib/errors";
@@ -47,6 +48,12 @@ export default function DistributionChildScreen({ route }: Props): React.ReactEl
   const [q, refetch] = useQuery({ query: DISTRIBUTION_CHILD, variables: { studentId }, requestPolicy: "cache-and-network" });
   const [, correct] = useMutation(CORRECT_DISTRIBUTION);
   const child = q.data?.distributionChild;
+  // Only to know which items this section uses at all.
+  const [section] = useQuery({
+    query: DISTRIBUTION_SECTION,
+    variables: { sectionId: child?.sectionId ?? "" },
+    pause: !child,
+  });
   const reload = (): void => refetch({ requestPolicy: "network-only" });
 
   const [open, setOpen] = useState(false);
@@ -61,7 +68,15 @@ export default function DistributionChildScreen({ route }: Props): React.ReactEl
   const { shown: entries, pager } = usePagedRows(child?.entries ?? [], { resetKey: studentId });
   const items = child?.items ?? [];
   const cells = child?.cells ?? [];
-  const nameOf = (key: string): string => items.find((i) => i.key === key)?.nameBn ?? key;
+  const mates = section.data?.distributionSection?.children ?? [];
+  const shown = cells.filter((c) => c.planned > 0 || c.given > 0 || usedInSection(mates, c.itemKey));
+  // Who hands out keeps every item: a correction is the way to record one that was not planned.
+  const fixable = can("distribution:hand_over") ? cells : shown;
+  const nameOf = (key: string): string => {
+    const item = items.find((i) => i.key === key);
+    if (!item) return key;
+    return item.active ? item.nameBn : STR.dstItemOff.replace("{item}", item.nameBn);
+  };
 
   const close = (): void => {
     setOpen(false);
@@ -115,7 +130,7 @@ export default function DistributionChildScreen({ route }: Props): React.ReactEl
             <Muted>{`${STR.dstArabicBook}: ${child.arabicBook ? bookLabel(child.arabicBook) : STR.dstArabicNone}`}</Muted>
 
             <View style={{ marginTop: space(3) }}>
-              {cells.map((c) => (
+              {shown.map((c) => (
                 <Card key={c.itemKey}>
                   <H2>{nameOf(c.itemKey)}</H2>
                   <Body>{c.planned === 0 && c.given === 0 ? STR.dstNotFor : cellLine(c)}</Body>
@@ -131,7 +146,7 @@ export default function DistributionChildScreen({ route }: Props): React.ReactEl
                   <Muted>{STR.dstFixItem}</Muted>
                   <ChipRow>
                     {/* Also a switched-off item the child has: the server sends it only then, and lets it be put right. */}
-                    {cells.map((c) => (
+                    {fixable.map((c) => (
                       <Chip
                         key={c.itemKey}
                         label={nameOf(c.itemKey)}

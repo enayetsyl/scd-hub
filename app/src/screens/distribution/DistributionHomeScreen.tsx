@@ -133,6 +133,7 @@ export default function DistributionHomeScreen({ navigation }: Props): React.Rea
                 <H2>{STR.dstSchoolTotals}</H2>
                 {items.map((item) => {
                   const total = totals.find((t) => t.itemKey === item.key);
+                  if (total && total.planned === 0 && total.given === 0) return null;
                   return (
                     <View key={item.key} style={{ marginBottom: space(2) }}>
                       <Body>{item.nameBn}</Body>
