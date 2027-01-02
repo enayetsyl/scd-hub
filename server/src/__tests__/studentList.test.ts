@@ -236,9 +236,9 @@ describe("list", () => {
   });
 
   test("the number of reads does not grow with the rows", async () => {
-    await page(); // first use of a model also logs its index builds
+    await page();
     let reads = 0;
-    mongoose.set("debug", () => reads++);
+    mongoose.set("debug", (_collection: string, method: string) => { if (/^(find|aggregate|count)/.test(method)) reads++; });
     const count = async (args: Record<string, unknown>) => {
       reads = 0;
       await page(args);
