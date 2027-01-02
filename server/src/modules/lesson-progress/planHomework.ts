@@ -245,8 +245,6 @@ interface Section {
   lost: boolean;
   /** The clause just before was removed. */
   justRemoved: boolean;
-  /** A limit right after a removed task goes with it, even when other tasks are left. */
-  dropLimit: boolean;
 }
 
 function cleanSentence(sentence: string, section: Section): { text: string; tick: string } {
@@ -278,8 +276,7 @@ function cleanSentence(sentence: string, section: Section): { text: string; tick
       (section.justRemoved && GOES_WITH_THE_BANK.test(body)) ||
       (section.lost && !section.hasTask && (NUMBERS_ONLY.test(body) || LIMIT.test(body) || IDLE.test(body) || onlyFiller(body))) ||
       (section.lost && MORE_BANK_NUMBERS.test(body)) ||
-      (section.justRemoved && ABOUT_REMOVED.test(body)) ||
-      (section.dropLimit && section.justRemoved && LIMIT.test(body))
+      (section.justRemoved && ABOUT_REMOVED.test(body))
     ) {
       continue;
     }
@@ -305,7 +302,7 @@ function cleanSentence(sentence: string, section: Section): { text: string; tick
  * A lesson plan's text as it may be shown: teacher notes and question-bank tasks removed. null = no real
  * task is left, the teacher has to write it. A text with neither is returned as it is.
  */
-export function guardianHomeworkText(text: string | null | undefined, dropLimit = false): string | null {
+export function guardianHomeworkText(text: string | null | undefined): string | null {
   if (!text?.trim()) return null;
   if (!BANK.test(text) && !TIME_NOTE.test(text)) return text;
   const lines = text.split("\n").map((line) => {
@@ -320,7 +317,7 @@ export function guardianHomeworkText(text: string | null | undefined, dropLimit 
       .replace(OR_THE_EXERCISE, "");
     // A full stop ends a sentence only after a non-digit ("১. খাতায় …" is a list number).
     const parts = splitOutsideBrackets(usable, /[।?!]+(?!\s*;)|(?<![0-9০-৯])\.(?=\s|$)/);
-    const section: Section = { heading: "", hasTask: false, lost: false, justRemoved: false, dropLimit };
+    const section: Section = { heading: "", hasTask: false, lost: false, justRemoved: false };
     let out = "";
     let end = ""; // the stop of the last kept sentence, held back so a tick can join it
     for (let i = 0; i < parts.length; i += 2) {

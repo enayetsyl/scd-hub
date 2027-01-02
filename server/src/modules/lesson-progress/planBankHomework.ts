@@ -35,14 +35,35 @@ const ADJECTIVE = "(?:নতুন|সংক্ষিপ্ত|বিস্ত�
 const TAIL =
   "(?:\\s*(?:নম্বর|নং)(ের|গুলোর|গুলো)?)?" +
   `(?:((?:\\s*${ADJECTIVE})*)\\s*(প্রশ্নগুলোর|প্রশ্নগুলোতে|প্রশ্নগুলো|প্রশ্নটির|প্রশ্নটি|প্রশ্নের|প্রশ্নে|প্রশ্ন)(?![\\u0980-\\u09FF]))?`;
-/** Name, its numbers, "নম্বর" and "প্রশ্ন…". A bracket without numbers may stand after the name. */
-const REFERENCE = `${NAME}(?:ের|ে)?(?:\\s*থেকে)?(?:\\s*\\([^()0-9০-৯]*\\))?(?:\\s*(?:বাকি|অবশিষ্ট))?\\s*(${LIST})${TAIL}`;
+/** Name, what stands before the numbers ([1]), the numbers ([2]), "নম্বর" and "প্রশ্ন…". */
+const REFERENCE = `${NAME}(?:ের|ে)?(?:\\s*থেকে)?((?:\\s*\\([^()0-9০-৯]*\\))?(?:\\s*(?:বাকি|অবশিষ্ট))?)\\s*(${LIST})${TAIL}`;
+/** Words before the numbers that are a condition of the task: they must not vanish with the name. */
+const CONDITION = re("থাকলে|হলে|শুধু|যদি|বাকি|অবশিষ্ট", "");
 /** "আর ১৯ নম্বর …": one more reference to the same bank, without its name. */
-const FOLLOW_ON = `(?<=(?<![\\u0980-\\u09FF])(?:আর|ও|এবং|তারপর)\\s+(?:${ADJECTIVE}\\s+)?)(${LIST})(?=\\s*(?:নম্বর|নং))${TAIL}`;
+const FOLLOW_ON = `()(?<=(?<![\\u0980-\\u09FF])(?:আর|ও|এবং|তারপর)\\s+(?:${ADJECTIVE}\\s+)?)(${LIST})(?=\\s*(?:নম্বর|নং))${TAIL}`;
 /** A bank of another session or lesson: its numbers are not this plan's. */
-const OTHER_PLAN = re("(?:আগের|গত|অন্য|পূর্বের|পরের|(?<!(?:এই|আজকের) )(?:পাঠের|পিরিয়ডের|অধ্যায়ের)|[0-9০-৯]+(?:-এর)?)\\s*$", "");
-/** Numbers that are not question numbers of the bank: a sheet, a page, an exercise. */
-const OTHER_SOURCE = re("(?:শিট|অনুশীলনী|Exercise|Question|পৃষ্ঠা|পৃ\\.|ছাপা|পাতা|Unit|Lesson|ক্রম|Q[0-9]|(?<![A-Za-z])[A-H](?![A-Za-z]))[^।;]{0,25}$", "i");
+const OTHER_PLAN = re("(?:আগের|গত|গতকালের|অন্য|পূর্বের|পরের|(?<!(?:এই|আজকের) )(?:পাঠের|পিরিয়ডের|অধ্যায়ের|দিনের|সেশনের|ক্লাসের)|[0-9০-৯]+(?:-এর)?)(?:\\s*\\([^()]*\\))?\\s*$", "");
+/** Words that say a number belongs to something else than the bank: a sheet, a page, an exercise, the book. */
+const OTHER_SOURCE = re("শিট|অনুশীলনী|Exercise|Question|পৃষ্ঠা|পৃ\\.|ছাপা|পাতা|Unit|Lesson|ক্রম|বইয়ের|Q(?=[0-9])|(?<![A-Za-z])[A-H](?![A-Za-z])", "gi");
+const NUMBER_FOLLOWS = /^(?:ের|-?এর|-?র)?[\s\-–]*[0-9০-৯]/;
+
+/**
+ * Whose number starts at `at`: "numbered" = the nearest such word has its own number right after it (this
+ * one, or one earlier in its list), "bare" = the word has none, so it is not certain; "none" = no such word.
+ */
+function sourceOf(text: string, at: number): "numbered" | "bare" | "none" {
+  const clause = text.slice(0, at + 1).split(/[।;]/).pop()!;
+  const word = [...clause.matchAll(OTHER_SOURCE)].pop();
+  if (!word || clause.length - word.index > 30) return "none";
+  return NUMBER_FOLLOWS.test(clause.slice(word.index + word[0].length)) ? "numbered" : "bare";
+}
+
+/** A number joined to the replaced words ("১৪ ও নিচের…"): a bank number that was not inserted. */
+const LOOSE_NUMBER = re(
+  "[0-9০-৯]\\s*(?:(?:নম্বর|নং)\\s*)?(?:,|ও|এবং|আর|থেকে|[–—\\-])\\s*নিচের|(?:প্রশ্নগুলো|প্রশ্নটি)(?:র|তে)?\\s*(?:,|ও|এবং|আর|থেকে)\\s*[0-9০-৯]+(?![0-9০-৯]|\\s*(?:টি|টা|মিনিট|বার|দিন|বাক্য|লাইন))",
+  "",
+);
+
 /** After the numbers were replaced, these would still be numbers of questions. */
 const STRAY = re(
   "[0-9০-৯]+\\s*(?:নম্বর|নং)|[0-9০-৯]+\\s*[–—\\-]\\s*[0-9০-৯]+(?![0-9০-৯]|\\s*(?:টি|টা|মিনিট|বার|দিন|বাক্য|লাইন))|(?<![\\u0980-\\u09FF])(?:আর|ও|এবং)\\s+[0-9০-৯]+(?![0-9০-৯]|\\s*(?:টি|টা|মিনিট|বার|দিন|বাক্য|লাইন))",
@@ -58,10 +79,42 @@ const MARKER = re(
 );
 /** "প্রশ্ন? — উত্তর": the first dash after a finished sentence (a bracket of "/" choices may stand between). */
 const ANSWER_DASH = /(?<=[।?!.]["'’”]?(?:\s*\([^()]*\/[^()]*\))?)\s+—\s+/;
+/** Two option labels at least: "ক) … খ) …", "(ক) …", "A) …". */
+const OPTIONS = /^(?:\(?ক\)[\s\S]*খ\)|\(?[Aa]\)[\s\S]*[Bb]\))/;
+/** What may stand after the first "?" of a question without being its answer. */
+const AFTER_QUESTION = [
+  re("^(?:\\([^()=✓]* / [^()=✓]*\\)|\\(\\s*শব্দ-?\\s*বাক্স\\s*[:ঃ][^()]*\\))[।.]?$", ""),
+  /_{2,}|-{3,}/,
+  /^\(?Answer (?:in|with)\b[^.?!]*[.:]?\)?$/,
+  /^Fill in\s*:/,
+  re("^[^।?!]*লেখো[।.]?$", ""),
+];
+/** A type label of the teacher's ("ঠিক না ভুল (জ্ঞান-যাচাই):"): it tells the child nothing. */
+const LABEL = re("\\s*[(\\[]\\s*(?:জ্ঞান-যাচাই|অনুধাবন|প্রয়োগ)\\s*[)\\]]");
+
+/** Is there text after the first "?" that could be the answer? */
+function mayHoldAnswer(head: string): boolean {
+  const at = head.indexOf("?");
+  const rest = at < 0 ? "" : head.slice(at + 1).trim();
+  if (!rest) return false;
+  // "True or false? …" and a dialogue are themselves the question.
+  if (/^True or false\?/i.test(head) || (/^[A-Z][a-z]+\s*:/.test(head) && /^[A-Z][a-z]+\s*:/.test(rest))) return false;
+  const options = rest.replace(/^[—–:]\s*/, "");
+  if (OPTIONS.test(options) && !options.includes("—")) return false;
+  return !AFTER_QUESTION.some((form) => form.test(rest));
+}
+
+/** A "(a / b)" choice whose right word already stands in the question ("Two windows: window or windows?"). */
+function answersItself(head: string, answer: string): boolean {
+  const word = answer.replace(/^[\s:—–]+|[\s.।)\]]+$/g, "").toLowerCase();
+  if (word.length < 4 || !/\([^()]* \/ [^()]*\)/.test(head)) return false;
+  const stem = ` ${head.replace(/\([^()]* \/ [^()]*\)/g, " ").toLowerCase().split(/[\s.,:;?!।'"‘’“”]+/).join(" ")} `;
+  return stem.includes(` ${word} `);
+}
 /** Brackets that hold no answer: an option letter, a tag, choices, the word box, a length. */
 const HARMLESS_BRACKETS = [
   re("(?<=^|\\s)\\(?(?:[ক-ঙ]|[a-eA-E]|[0-9০-৯]{1,2})\\)"),
-  re("[(\\[]\\s*(?:টিক|সত্য\\s*/\\s*মিথ্যা|শূন্যস্থান|মিল|এক বাক্যে|সংক্ষিপ্ত|বর্ণনামূলক|বিস্তৃত|জ্ঞান-যাচাই)\\s*[)\\]]"),
+  re("[(\\[]\\s*(?:টিক|সত্য\\s*/\\s*মিথ্যা|শূন্যস্থান|মিল|এক বাক্যে|সংক্ষিপ্ত|বর্ণনামূলক|বিস্তৃত)\\s*[)\\]]"),
   re("\\(\\s*(?:সা|আ|রা|রহ)\\.\\s*\\)"),
   re("\\(\\s*শব্দ-?\\s*বাক্স\\s*[:ঃ][^()]*\\)"),
   re("\\[[^\\[\\]:=✓]*,[^\\[\\]:=✓]*,[^\\[\\]:=✓]*\\]"),
@@ -70,20 +123,26 @@ const HARMLESS_BRACKETS = [
 ];
 /** Marking, teacher's words, example answers, or a question that needs what is not printed here. */
 const NOT_FOR_GUARDIAN = re(
-  "উত্তর\\s*[—–=\\-]|(?<!(?:full|right)\\s)\\bAnswer\\b(?!\\s+(?:in|the|these|this|each|with))|[✓✔☑→*|]|=(?!\\s*(?:\\?|_|…|-{2,}))|শিক্ষক|নোট|নম্বর|নং(?![\\u0980-\\u09FF])|\\bmarks?\\b|যেমন|e\\.g\\.|গ্রহণযোগ্য|সংকেত|পয়েন্ট\\s*[:ঃ]|ঠিক হলে|বলবেন|দেবেন|ধরবেন|করবেন|উপরের|ওপরের|—\\s*(?:কাজ\\s*[:ঃ]|শিশুর নিজের)|তালিকা\\s*[0-9০-৯]|\\babove\\b|short text",
+  "উত্তর\\s*[—–=\\-]|(?<!(?:full|right)\\s)\\bAnswer\\b(?!\\s+(?:in|the|these|this|each|with))|[✓✔☑→*|]|=(?!\\s*(?:\\?|_|…|-{2,}))|শিক্ষক|নোট|নম্বর|নং(?![\\u0980-\\u09FF])|\\bmarks?\\b|যেমন|e\\.g\\.|গ্রহণযোগ্য|সংকেত|পয়েন্ট\\s*[:ঃ]|ঠিক হলে|বলবেন|দেবেন|ধরবেন|করবেন|উপরের|ওপরের|—\\s*(?:কাজ\\s*[:ঃ]|শিশুর নিজের)|তালিকা\\s*[0-9০-৯]|\\babove\\b|short text|(?<![\\u0980-\\u09FF])উ\\s*[:ঃ]|সমাধান|সঠিক\\s*[:ঃ]|\\bAns\\b|মূল কথা|মূল্যায়ন",
   "i",
 );
 
 export function bankQuestion(line: string): string | null {
-  const body = nfc(line).replace(ITEM_NUMBER, "").trim();
+  const body = nfc(line).replace(ITEM_NUMBER, "").replace(LABEL, "").replace(/^\s*[:ঃ]/, "").trim();
   const markers = [...body.matchAll(MARKER)];
   let head: string;
+  let answer: string;
   if (markers.length === 1) {
     head = body.slice(0, markers[0].index);
+    answer = body.slice(markers[0].index + markers[0][0].length);
+    // A finished sentence and a dash before the marker: what follows the dash may be the answer itself.
+    for (const dash of head.matchAll(new RegExp(ANSWER_DASH, "g"))) {
+      if (!OPTIONS.test(head.slice(dash.index + dash[0].length))) return null;
+    }
   } else if (markers.length === 0) {
     const dash = ANSWER_DASH.exec(body);
     if (!dash) return null;
-    const answer = body.slice(dash.index + dash[0].length);
+    answer = body.slice(dash.index + dash[0].length);
     // A second dash or a question after the dash: where the answer starts is not certain.
     if (!answer.trim() || answer.includes("—") || answer.trim().endsWith("?")) return null;
     head = body.slice(0, dash.index);
@@ -91,7 +150,7 @@ export function bankQuestion(line: string): string | null {
     return null;
   }
   head = head.replace(/[\s—–:ঃ\-]+$/, "").trim();
-  if (head.length < 5 || NOT_FOR_GUARDIAN.test(head) || BANK.test(head)) return null;
+  if (head.length < 5 || NOT_FOR_GUARDIAN.test(head) || BANK.test(head) || mayHoldAnswer(head) || answersItself(head, answer)) return null;
   const bare = HARMLESS_BRACKETS.reduce((s, b) => s.replace(b, " "), head);
   return /[()[\]{}]/.test(bare) ? null : head;
 }
@@ -144,8 +203,10 @@ function withQuestions(text: string, banks: readonly PlanBank[]): string | null 
   if (!first) return null;
   for (const m of source.matchAll(re(FOLLOW_ON))) {
     const inside = refs.some((r) => m.index >= r.index && m.index < r.index + r[0].length);
-    const clause = source.slice(0, m.index);
-    if (!inside && m.index > first.index && !OTHER_SOURCE.test(clause)) refs.push(m);
+    if (inside || m.index < first.index) continue;
+    const whose = sourceOf(source, m.index);
+    if (whose === "bare") return null;
+    if (whose === "none") refs.push(m);
   }
   refs.sort((a, b) => a.index - b.index);
   if (refs.length > ORDINALS.length) return null;
@@ -157,7 +218,8 @@ function withQuestions(text: string, banks: readonly PlanBank[]): string | null 
   let firstPointer = 0;
   for (const [i, m] of refs.entries()) {
     if (OTHER_PLAN.test(source.slice(0, m.index)) && new RegExp(`^${NAME}`).test(m[0])) return null;
-    const numbers = numbersOf(m[1]);
+    if (CONDITION.test(m[1])) return null;
+    const numbers = numbersOf(m[2]);
     if (!numbers) return null;
     const questions: string[] = [];
     for (const n of numbers) {
@@ -169,13 +231,15 @@ function withQuestions(text: string, banks: readonly PlanBank[]): string | null 
     lists.push(questions);
     const label = refs.length > 1 ? `${ORDINALS[i]} তালিকার ` : "";
     if (i === 0) firstPointer = out.length + m.index - last;
-    out += source.slice(last, m.index) + pointer(label, numbers.length, m[2], m[3], m[4]);
+    out += source.slice(last, m.index) + pointer(label, numbers.length, m[3], m[4], m[5]);
     last = m.index + m[0].length;
   }
   out += source.slice(last);
-  if (BANK.test(out)) return null;
+  if (BANK.test(out) || LOOSE_NUMBER.test(out)) return null;
   for (const s of out.matchAll(re(STRAY.source))) {
-    if (s.index > firstPointer && !OTHER_SOURCE.test(out.slice(0, s.index))) return null;
+    // A "নম্বর" anywhere has to be explained; a bare range or "ও ৫" only after the first replaced reference.
+    if (!/নম্বর|নং/.test(s[0]) && s.index <= firstPointer) continue;
+    if (sourceOf(out, s.index + s[0].search(/[0-9০-৯]/)) !== "numbered") return null;
   }
 
   const cleaned = guardianHomeworkText(out);
@@ -197,5 +261,5 @@ export function planHomeworkText(text: string | null | undefined, banks: readonl
     .replace(WRITTEN_OUT, "$1");
   if (!BANK.test(rest)) return { text: plain, needsPick: false };
   const full = withQuestions(rest, Array.isArray(banks) ? banks : []);
-  return full ? { text: full, needsPick: false } : { text: guardianHomeworkText(text, true), needsPick: true };
+  return full ? { text: full, needsPick: false } : { text: plain, needsPick: true };
 }

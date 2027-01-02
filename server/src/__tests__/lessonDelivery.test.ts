@@ -236,6 +236,32 @@ describe("class-note auto-fill: what the card gets from the plan (DB)", () => {
     expect(at("9")).toMatchObject({ homeworkBn: null });
   });
 
+  it("only the class-note card loads the question banks and writes the questions in", async () => {
+    await plan(11, 1, 1, "ভান্ডার", {
+      subject: "BAN",
+      envelopeJson: {
+        payload: {
+          session_plan: {
+            period_index: 1,
+            period_of: 1,
+            session_header: { homework: "গল্পটি পড়বে। প্রশ্নভান্ডারের ১ নম্বর লিখবে।" },
+            flex_zone: { example_banks: [{ heading: "প্রশ্নভান্ডার", items: ["১. গল্পের নাম কী? উত্তর: নদী"] }] },
+          },
+        },
+      },
+    });
+    const select = jest.spyOn(mongoose.Query.prototype, "select");
+    const loaded = () => select.mock.calls.some((c) => String(JSON.stringify(c[0])).includes("example_banks"));
+    const other = (await sessionPlansFor(3, "BAN")).find((x) => x.chapter === "11");
+    expect(loaded()).toBe(false);
+    expect(other).toMatchObject({ homeworkBn: "গল্পটি পড়বে।", homeworkNeedsPick: false });
+
+    const view = await lessonPlanForSlot(await slot("BAN", 3), new Date("2027-03-07"));
+    expect(loaded()).toBe(true);
+    expect(view.sessions.find((x) => x.chapter === "11")?.homeworkBn).toBe("গল্পটি পড়বে। নিচের প্রশ্নটি লিখবে।\nপ্রশ্ন:\n• গল্পের নাম কী?");
+    select.mockRestore();
+  });
+
   it("a plan without header texts gives nulls", async () => {
     const view = await lessonPlanForSlot(await slot("MATH", 6), new Date("2027-03-07"));
     expect(view.sessions[0]).toMatchObject({ objectiveBn: null, homeworkBn: null, homeworkMinutes: null, isDraft: false });

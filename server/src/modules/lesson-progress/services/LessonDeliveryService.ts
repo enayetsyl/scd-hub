@@ -103,8 +103,12 @@ interface PlanRow {
 
 const textOrNull = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
-/** The current session plans of one class level × subject, in book order (chapter, session). */
-export async function sessionPlansFor(classLevel: number, subject: string): Promise<PlanSession[]> {
+/**
+ * The current session plans of one class level × subject, in book order (chapter, session).
+ * `bankHomework` (the class-note card only): load the plans' question banks and write the questions into
+ * the homework; without it the banks are not read and `homeworkNeedsPick` stays false.
+ */
+export async function sessionPlansFor(classLevel: number, subject: string, opts: { bankHomework?: boolean } = {}): Promise<PlanSession[]> {
   const rows = (await ContentArtifact.find({
     docType: "session_plan",
     classLevel,
@@ -121,7 +125,7 @@ export async function sessionPlansFor(classLevel: number, subject: string): Prom
       "envelopeJson.payload.session_plan.session_title": 1,
       "envelopeJson.payload.session_plan.session_header.objective": 1,
       "envelopeJson.payload.session_plan.session_header.homework": 1,
-      "envelopeJson.payload.session_plan.flex_zone.example_banks": 1,
+      ...(opts.bankHomework ? { "envelopeJson.payload.session_plan.flex_zone.example_banks": 1 } : {}),
       "envelopeJson.payload.footer": 1,
       reviewStatus: 1,
     })
@@ -140,7 +144,10 @@ export async function sessionPlansFor(classLevel: number, subject: string): Prom
     const prev = byKey.get(key);
     if (prev && prev.importedAt >= importedAt) continue;
     const chapterTitle = r.address?.title?.trim() || null;
-    const homework = planHomeworkText(textOrNull(sp.session_header?.homework), sp.flex_zone?.example_banks);
+    const homeworkRaw = textOrNull(sp.session_header?.homework);
+    const homework = opts.bankHomework
+      ? planHomeworkText(homeworkRaw, sp.flex_zone?.example_banks)
+      : { text: guardianHomeworkText(homeworkRaw), needsPick: false };
     byKey.set(key, {
       key,
       chapter,
@@ -278,7 +285,7 @@ export async function lessonPlanForSlot(slot: IRoutineSlot, date: Date): Promise
   if (!(await isLessonPlanQuestionOn())) return none;
   const level = await classLevelOf(slot);
   if (level == null) return none;
-  const plan = await sessionPlansFor(level, slot.subject);
+  const plan = await sessionPlansFor(level, slot.subject, { bankHomework: true });
   if (plan.length === 0) return none;
 
   const dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());
