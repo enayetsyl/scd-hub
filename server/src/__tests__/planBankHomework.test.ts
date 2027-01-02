@@ -1,6 +1,6 @@
 /** Bank numbers in a homework text → the questions from the same plan's bank. All sample texts are made up. */
 import { guardianHomeworkText } from "../modules/lesson-progress/planHomework";
-import { bankQuestion, planHomeworkText } from "../modules/lesson-progress/planBankHomework";
+import { bankLineHash, bankQuestion, planHomeworkText, type GuardianQuestions } from "../modules/lesson-progress/planBankHomework";
 
 const bank = (items: string[], heading = "বাড়তি অনুশীলন — প্রশ্নভান্ডার (উত্তর শুধু আপনার জন্য)") => [{ heading, items }];
 const BANK = bank([
@@ -137,5 +137,41 @@ describe("planHomeworkText", () => {
     expect(run("আজকের পাঠ পড়বে।")).toEqual({ text: "আজকের পাঠ পড়বে।", needsPick: false });
     expect(run("প্রশ্নভান্ডারের ১ নম্বরের মতো তিনটি বাক্য লিখবে।")).toEqual({ text: "তিনটি বাক্য লিখবে।", needsPick: false });
     expect(run("শব্দভান্ডার থেকে দুটি শব্দ লিখবে।").needsPick).toBe(false);
+  });
+});
+
+describe("reviewed guardian questions", () => {
+  const lines = ["১. রঙের নাম বলো। (শিক্ষক দেখবেন)", "২. আকাশের রং কী? — উত্তর: নীল", "৩. নিজের নাম লেখো"];
+  const banks = bank(lines);
+  const ready = (...nums: number[]): GuardianQuestions => ({
+    status: "READY",
+    questions: Object.fromEntries(nums.map((n) => [String(n), { text: `যাচাই করা প্রশ্ন ${n}`, lineHash: bankLineHash(lines[n - 1]) }])),
+  });
+  const text = "প্রশ্নভান্ডারের ১–২ নম্বর লিখবে।";
+
+  it("are used first, also for lines the rules cannot cut", () => {
+    expect(planHomeworkText(text, banks)).toEqual({ text: null, needsPick: true });
+    expect(planHomeworkText(text, banks, ready(1, 2))).toEqual({
+      text: "নিচের প্রশ্নগুলো লিখবে।\nপ্রশ্ন:\n• যাচাই করা প্রশ্ন 1\n• যাচাই করা প্রশ্ন 2",
+      needsPick: false,
+    });
+  });
+
+  it("leave the present rules in place unless they cover every number", () => {
+    const two = "প্রশ্নভান্ডারের ২ নম্বর লিখবে।";
+    expect(planHomeworkText(two, banks, ready(1)).text).toBe("নিচের প্রশ্নটি লিখবে।\nপ্রশ্ন:\n• আকাশের রং কী?");
+    expect(planHomeworkText(text, banks, ready(1))).toEqual({ text: null, needsPick: true });
+  });
+
+  it("are ignored once their bank line changed", () => {
+    const changed = bank(["১. ফলের নাম বলো। (শিক্ষক দেখবেন)", ...lines.slice(1)]);
+    expect(planHomeworkText(text, changed, ready(1, 2))).toEqual({ text: null, needsPick: true });
+  });
+
+  it("TEACHER forces the flag", () => {
+    expect(planHomeworkText("গল্পটি পড়বে। প্রশ্নভান্ডারের ২ নম্বর লিখবে।", banks, { status: "TEACHER" })).toEqual({
+      text: "গল্পটি পড়বে।",
+      needsPick: true,
+    });
   });
 });

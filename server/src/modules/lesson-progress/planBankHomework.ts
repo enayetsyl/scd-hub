@@ -5,7 +5,10 @@
  * All or nothing per text, and strict: an answer, marking point or teacher note must never reach a
  * guardian. Anything not recognised with certainty → the text is treated as before (bank tasks removed)
  * and `needsPick` tells the teacher (never the guardian) to choose the task.
+ *
+ * REVIEWED guardian questions stored beside the plan (`ContentArtifact.guardianQuestions`) are used first.
  */
+import { createHash } from "crypto";
 import { BANK, guardianHomeworkText, LIKE_THE_BANK, WRITTEN_OUT } from "./planHomework";
 
 export interface PlanBank {
@@ -155,6 +158,21 @@ export function bankQuestion(line: string): string | null {
   return /[()[\]{}]/.test(bare) ? null : head;
 }
 
+/** Reviewed guardian wording of bank questions, by bank number; `lineHash` = the bank line it was written for. */
+export interface GuardianQuestions {
+  /** "TEACHER" = the teacher has to choose the task, whatever else could be written. */
+  status: "READY" | "TEACHER";
+  questions?: Record<string, { text: string; lineHash: string }>;
+}
+
+export const bankLineHash = (line: string): string => createHash("sha256").update(nfc(line)).digest("hex").slice(0, 16);
+
+/** The reviewed text for a number, only while its bank line is still the one it was written for. */
+const reviewedQuestion = (reviewed: GuardianQuestions, n: number, line: string): string | null => {
+  const q = reviewed.questions?.[String(n)];
+  return q && q.lineHash === bankLineHash(line) && q.text.trim() ? q.text.trim() : null;
+};
+
 /** Every numbered line of the plan's question banks, by its number. */
 function bankLines(banks: readonly PlanBank[]): Map<number, string[]> {
   const out = new Map<number, string[]>();
@@ -196,7 +214,7 @@ function pointer(list: string, count: number, numberEnd = "", adjectives = "", n
 }
 
 /** The text with its bank numbers replaced and the questions listed below it; null = not surely safe. */
-function withQuestions(text: string, banks: readonly PlanBank[]): string | null {
+function withQuestions(text: string, banks: readonly PlanBank[], questionOf: (n: number, line: string) => string | null): string | null {
   const source = nfc(text);
   const refs = [...source.matchAll(re(REFERENCE))];
   const first = refs[0];
@@ -224,7 +242,7 @@ function withQuestions(text: string, banks: readonly PlanBank[]): string | null 
     const questions: string[] = [];
     for (const n of numbers) {
       const found = lines.get(n);
-      const q = found?.length === 1 ? bankQuestion(found[0]) : null;
+      const q = found?.length === 1 ? questionOf(n, found[0]) : null;
       if (!q) return null;
       questions.push(q);
     }
@@ -251,15 +269,24 @@ function withQuestions(text: string, banks: readonly PlanBank[]): string | null 
 }
 
 /** A lesson plan's homework as it may be shown to a guardian, and whether the teacher must add a bank task. */
-export function planHomeworkText(text: string | null | undefined, banks: readonly PlanBank[] | null | undefined): PlanHomework {
+export function planHomeworkText(
+  text: string | null | undefined,
+  banks: readonly PlanBank[] | null | undefined,
+  reviewed?: GuardianQuestions | null,
+): PlanHomework {
   const plain = guardianHomeworkText(text);
   if (!text?.trim()) return { text: plain, needsPick: false };
+  if (reviewed?.status === "TEACHER") return { text: plain, needsPick: true };
   // A mention that only gives an example, or whose words are written out, takes no task with it.
   const rest = nfc(text)
     .replace(/\s*\([^()]*\)/g, (b) => (BANK.test(b) && /মতো\s*\)$/.test(b) ? "" : b))
     .replace(LIKE_THE_BANK, "")
     .replace(WRITTEN_OUT, "$1");
   if (!BANK.test(rest)) return { text: plain, needsPick: false };
-  const full = withQuestions(rest, Array.isArray(banks) ? banks : []);
+  const list = Array.isArray(banks) ? banks : [];
+  // Reviewed texts when they cover every number of the sentence, else the questions cut from the bank lines.
+  const full =
+    (reviewed && withQuestions(rest, list, (n, line) => reviewedQuestion(reviewed, n, line))) ||
+    withQuestions(rest, list, (_, line) => bankQuestion(line));
   return full ? { text: full, needsPick: false } : { text: plain, needsPick: true };
 }

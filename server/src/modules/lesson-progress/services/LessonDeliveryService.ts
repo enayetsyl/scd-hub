@@ -26,7 +26,7 @@ import { Student } from "../../foundation/models/Student";
 import { enrolmentsInUse } from "../../foundation/services/EnrolmentService";
 import { LessonDelivery, type ILessonDelivery } from "../models/LessonDelivery";
 import { isLessonPlanQuestionOn } from "./LessonPlanQuestionSwitch";
-import { planHomeworkText, type PlanBank } from "../planBankHomework";
+import { planHomeworkText, type GuardianQuestions, type PlanBank } from "../planBankHomework";
 import { guardianHomeworkText, parseHomeworkMinutes, planTopicCode, withoutTotalTime } from "../planHomework";
 import { listHomeworkTopics } from "../../trackers/services/HomeworkService";
 
@@ -87,6 +87,7 @@ interface PlanRow {
   importedAt?: Date;
   tags?: { lo_codes?: unknown };
   reviewStatus?: string;
+  guardianQuestions?: GuardianQuestions;
   envelopeJson?: {
     payload?: {
       footer?: Record<string, unknown>;
@@ -125,7 +126,7 @@ export async function sessionPlansFor(classLevel: number, subject: string, opts:
       "envelopeJson.payload.session_plan.session_title": 1,
       "envelopeJson.payload.session_plan.session_header.objective": 1,
       "envelopeJson.payload.session_plan.session_header.homework": 1,
-      ...(opts.bankHomework ? { "envelopeJson.payload.session_plan.flex_zone.example_banks": 1 } : {}),
+      ...(opts.bankHomework ? { "envelopeJson.payload.session_plan.flex_zone.example_banks": 1, guardianQuestions: 1 } : {}),
       "envelopeJson.payload.footer": 1,
       reviewStatus: 1,
     })
@@ -146,7 +147,7 @@ export async function sessionPlansFor(classLevel: number, subject: string, opts:
     const chapterTitle = r.address?.title?.trim() || null;
     const homeworkRaw = textOrNull(sp.session_header?.homework);
     const homework = opts.bankHomework
-      ? planHomeworkText(homeworkRaw, sp.flex_zone?.example_banks)
+      ? planHomeworkText(homeworkRaw, sp.flex_zone?.example_banks, r.guardianQuestions)
       : { text: guardianHomeworkText(homeworkRaw), needsPick: false };
     const homeworkMinutes = parseHomeworkMinutes(homeworkRaw);
     byKey.set(key, {

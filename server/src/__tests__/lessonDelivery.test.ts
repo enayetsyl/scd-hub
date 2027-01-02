@@ -13,6 +13,7 @@
 import mongoose, { Types } from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { LessonProgressConfig } from "../modules/lesson-progress/models/LessonProgressConfig";
+import { bankLineHash } from "../modules/lesson-progress/planBankHomework";
 
 jest.mock("../modules/notifications/services/emitters", () => ({
   emitClassNotePublished: jest.fn(async () => undefined),
@@ -260,6 +261,14 @@ describe("class-note auto-fill: what the card gets from the plan (DB)", () => {
     expect(loaded()).toBe(true);
     expect(view.sessions.find((x) => x.chapter === "11")?.homeworkBn).toBe("গল্পটি পড়বে। নিচের প্রশ্নটি লিখবে।\nপ্রশ্ন:\n• গল্পের নাম কী?");
     select.mockRestore();
+
+    // reviewed guardian questions stored beside the plan are read with it
+    await ContentArtifact.updateOne(
+      { subject: "BAN", "address.number": 11 },
+      { $set: { guardianQuestions: { status: "READY", questions: { "1": { text: "গল্পটির নাম বলো।", lineHash: bankLineHash("১. গল্পের নাম কী? উত্তর: নদী") } } } } },
+    );
+    const after = await lessonPlanForSlot(await slot("BAN", 4), new Date("2027-03-07"));
+    expect(after.sessions.find((x) => x.chapter === "11")?.homeworkBn).toBe("গল্পটি পড়বে। নিচের প্রশ্নটি লিখবে।\nপ্রশ্ন:\n• গল্পটির নাম বলো।");
   });
 
   it("a plan without header texts gives nulls", async () => {

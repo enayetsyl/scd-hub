@@ -373,6 +373,15 @@ describe("session plans — each period is its own plan", () => {
     expect(q.anchorWord).toBeUndefined(); // NOT the chapter-wide address key
   });
 
+  test("re-importing a session carries its reviewed guardian questions over", async () => {
+    const guardianQuestions = { status: "TEACHER" };
+    mockArtifactFindOneResult.mockResolvedValueOnce({ _id: new mongoose.Types.ObjectId(), current: true, guardianQuestions });
+    mockArtifactCreate.mockResolvedValueOnce(makeArtifactDoc({}));
+    mockHarnessPass();
+    await importEnvelope(session(1), ACTOR_ID);
+    expect(mockArtifactCreate).toHaveBeenCalledWith(expect.objectContaining({ guardianQuestions }));
+  });
+
   test("a chapter plan still supersedes by address alone", async () => {
     mockArtifactFindOneResult.mockResolvedValueOnce(null);
     mockHarnessPass();
