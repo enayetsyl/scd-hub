@@ -14,7 +14,7 @@ This catalogue is the build checklist for the permission matrix. It names every 
 |---|---|
 | [`trackers-homework-assignment.md`](trackers-homework-assignment.md) | homework, assignment, assignment_gift, mark_submission, work_claim (+ reconciliation report) |
 | [`trackers-classtest.md`](trackers-classtest.md) | class_test, class_test_question, class_test_script, set_tracker, student_profile (+ cross-refs to work_claim, question_sets, printing) |
-| [`foundation-platform.md`](foundation-platform.md) | students, guardians, classes_sections, teaching_assignments, staff_logins, view_as, access_control, audit_log, system_health, ai_assist, data_assistant, guardian_engagement, message_templates, admin_dashboard, archive, notifications, my_account |
+| [`foundation-platform.md`](foundation-platform.md) | students, guardians, classes_sections, teaching_assignments, staff_logins, view_as, access_control, audit_log, system_health, ai_assist, data_assistant, guardian_engagement, message_templates, admin_dashboard, archive, notifications, my_account, distribution |
 | [`hr-finance.md`](hr-finance.md) | staff_records, hr_policy, leave, cover, payroll, salary_advance, appraisal, conduct, grievance, staff_letters, staff_mistakes, offboarding, finance_*, budget, fee_support, qard, reconciliation, work_board, printing |
 | [`attendance-routine-library.md`](attendance-routine-library.md) | attendance, staff_attendance, routine, class_note, lesson_progress, library, chat, saturday_revision, vocab_test |
 | [`observation-comments-reports.md`](observation-comments-reports.md) | classroom_observation, free_mixing_review, student_comments, parents_meeting, monthly_report, improvement_plan, teaching_notes, english_drive, worksheets |
@@ -193,6 +193,7 @@ Several of today's bypasses are template-aware (`isAdminStaff`, `actsAsRole`), w
 | School operations | `admin_dashboard` | Admin Today dashboard | অ্যাডমিন ড্যাশবোর্ড | 1 | foundation-platform |
 | School operations | `classes_sections` | Classes & sections | শ্রেণি ও শাখা | 3 | foundation-platform |
 | School operations | `teaching_assignments` | Teaching assignments | শিক্ষক বরাদ্দ | 4 | foundation-platform |
+| School operations | `distribution` | Books & supplies | বই-খাতা বিতরণ | 8 | foundation-platform |
 | Reports | `reports` | Reports | রিপোর্ট | 50 | trackers-homework-assignment |
 | Admin & access | `access_control` | Access control | অনুমতি নিয়ন্ত্রণ | 2 | foundation-platform |
 | Admin & access | `view_as` | View as another account | অন্যের অ্যাকাউন্ট দেখা | 1 | foundation-platform |
@@ -947,6 +948,18 @@ Guardians read the books of their own children's classes through `guardian:read_
 | `teaching_assignments:assign_homework_checker` | Assign homework confirmers | বাড়ির কাজ চূড়ান্ত করার দায়িত্ব বরাদ্দ | Confirm delegate per শাখা; school-wide supervisor flag | — | on | | roster:manage |
 | `teaching_assignments:assign_subject_teacher` | Assign subject teacher | বিষয় শিক্ষক বরাদ্দ | Grant/revoke teaching scope; routine teacher read | — | — | ESCALATION | user:manage |
 | `teaching_assignments:assign_supervisor` | Assign oversight | তদারকি (দেখার) দায়িত্ব বরাদ্দ | Grant/revoke supervisory read scope | — | — | ESCALATION | user:manage |
+
+#### `distribution` — বই-খাতা বিতরণ
+| permission | EN | BN | what it allows | T | O | flags | replaces |
+|---|---|---|---|---|---|---|---|
+| `distribution:view` | See the giving-out list | বিতরণের তালিকা দেখা | Own sections: what each child got and still misses | on | on | | new |
+| `distribution:view_all` | See every section's list | সব শাখার বিতরণ দেখা | Every section and the school totals | — | on | | new |
+| `distribution:give` | Record giving to a child | শিক্ষার্থীকে দেওয়ার হিসাব লেখা | Record items given to children; choose a child's Arabic book | on | on | | new |
+| `distribution:correct` | Correct a given number | দেওয়ার হিসাবের ভুল ঠিক করা | Add a correction with a reason; the old entry stays | on | on | | new |
+| `distribution:receive` | Receive from the office | অফিস থেকে জিনিস বুঝে নেওয়া | Confirm the counted number; send what is left back | on | on | | new |
+| `distribution:hand_over` | Hand items to a teacher | শিক্ষককে জিনিস বুঝিয়ে দেওয়া | Hand items over for a section; accept what comes back | — | on | | new |
+| `distribution:edit_all` | Record for any section | সব শাখার বিতরণ লেখা | Give, correct and receive outside own sections | — | on | | new |
+| `distribution:manage` | Set up the plan | বিতরণের পরিকল্পনা ঠিক করা | Items, numbers per section, exceptions per child, responsible teacher | — | on | | new |
 
 ### Reports
 

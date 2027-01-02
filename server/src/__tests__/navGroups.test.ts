@@ -210,6 +210,7 @@ const NEW_STAFF_LEAVES = [
   "ExamsTab:ExamSeatPlan", // owner 29 Nov 2026: the exam seat plan in the sidebar (exam_routine:manage)
   "ExamsTab:MyExamScriptBatches", // MK-2: a teacher's own script batches (exam_custody:acknowledge)
   "ReviewTab:ReviewCoverage", // owner 2 Dec 2026: the per-book review coverage board
+  "DistributionTab:", // giving out books and supplies — distribution:view
   "TripTab:", // trip day mode (picnic planner) — trip:view
   "GamesTab:", // owner 26 Dec 2026: the game list as its own page — main admin only for now
   "PhonicsTab:", // owner 24 Dec 2026: phonics sound buttons in English Drive's old slot — phonics:view
@@ -275,7 +276,7 @@ describe("sidebar groups (D-#1654): staff", () => {
     expect(keys("navGComms")).toEqual(["ChatTab:", "CommentsTab:", "PopupNoticesTab:", "HomeTab:MyPopups", "AdminTab:MessageTemplates"]);
     expect(keys("navGAi")).toEqual(["AiAssistTab:", "AiWorkspaceTab:", "AdminTab:AiSettings", "AdminTab:AiRules", "AdminTab:AiExchanges"]);
     expect(keys("navGOffice")).toEqual([
-      "FinanceTab:", "ReportsTab:FinanceDashboard", "ReportsTab:DailySnapshot", "HrTab:", "PrintTab:",
+      "FinanceTab:", "ReportsTab:FinanceDashboard", "ReportsTab:DailySnapshot", "HrTab:", "PrintTab:", "DistributionTab:",
       "TripTab:", "GamesTab:", "AdminTab:AdminPeople", "AdminTab:AdminClasses", "AdminTab:AdminYear", "AdminTab:AdminWatch",
     ]);
   });

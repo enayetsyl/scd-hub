@@ -434,6 +434,15 @@ export type AuditEventKind =
   | "TRIP_PLAN_CHANGED"        // a trip planner write (create/update/copy, checkpoints, groups, people) — meta tripId/action/ids
   | "TRIP_DAY_CHANGED"         // a change on the trip day (move people, hand over a group, vehicle, left part-way) — meta tripId/action/summaryBn
   | "TRIP_PROGRAM_CHANGED"     // trip program (schedule/duties/rounds/equipment) changed — meta tripId/action
+  // Giving out books and supplies — meta holds ids and counts only, never names.
+  | "DISTRIBUTION_PLAN_CHANGED"
+  | "DISTRIBUTION_GIVEN"
+  | "DISTRIBUTION_CORRECTED"
+  | "DISTRIBUTION_HANDED_OVER"
+  | "DISTRIBUTION_RECEIVED"
+  | "DISTRIBUTION_RETURNED"
+  | "DISTRIBUTION_RETURN_ACCEPTED"
+  | "DISTRIBUTION_HANDOVER_CANCELLED"
   | "WINTER_CHANGE_DELETED"    // reviewer deleted her own open suggestion (D-#1620)
   | "WINTER_CHANGE_DECIDED"    // Principal accepted / rejected a suggestion (D-#1620) — meta accepted
   | "WINTER_BOOKLET_PDF_ATTACHED" // the printed PDF attached / replaced on a winter booklet (D-#1620) — meta code/fileId/previousFileId/bytes
