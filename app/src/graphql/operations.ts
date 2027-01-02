@@ -5184,7 +5184,7 @@ export const STUDENT_MISSED_SUBJECTS_QUERY = gql<
 `;
 
 /** D-#1758: the guardian's list of every missed class period, with homework and home guide. No teacher (D-#69). */
-export type GuardianMissedClassT = Omit<MissedClassT, "teacherName" | "noneReason" | "sessions"> & {
+export type GuardianMissedClassT = Omit<MissedClassT, "teacherName" | "sessions"> & {
   sessions: Array<MissedClassSessionT & { guide: MissedLessonT["sessions"][number]["guide"] }>;
   homework: MissedLessonT["homework"];
 };
@@ -5197,7 +5197,7 @@ export const CHILD_MISSED_CLASSES_PAGE_QUERY = gql<
     childMissedLessonsPage(studentId: $studentId, page: $page, pageSize: $pageSize, dateKey: $dateKey, allClasses: true) {
       total page pageSize
       rows {
-        dateKey subject groupNameBn periodNumber state noteBn onLeave
+        dateKey subject groupNameBn periodNumber state noteBn noneReason onLeave
         homework { description qCount timeDecl }
         sessions { ${MISSED_SESSION_FIELDS} guide { steps homeTimeMin classworkItems { label textBn } } }
       }

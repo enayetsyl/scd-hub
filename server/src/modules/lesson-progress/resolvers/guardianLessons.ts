@@ -63,6 +63,7 @@ const MissedLessonRef = builder.objectRef<MissedLesson>("MissedLesson").implemen
     periodNumber: t.int({ nullable: true, resolve: (m) => m.periodNumber }),
     state: t.string({ nullable: true, resolve: (m) => m.state }),
     groupNameBn: t.string({ nullable: true, resolve: (m) => m.groupNameBn }),
+    noneReason: t.string({ nullable: true, resolve: (m) => m.noneReason }),
   }),
 });
 

@@ -5,7 +5,8 @@
  *  - Section and Quran/Arabic groups are those of the ABSENT day. A placement without an enrolment row (today's
  *    pointer) is overruled by a delivery's roster snapshot.
  *  - LESSON = the class note chose lesson-plan sessions; NO_LESSON = a note with none; NO_NOTE = a live routine
- *    period with no note (never on a break, an off day / holiday, an exam day, a paused day or a future day).
+ *    period with no note (never on a break, an off day / holiday, an exam day, a paused day, a future day, or
+ *    today before the period has ended).
  *
  * The base list is a FIXED number of queries; names and plans are read for the page's rows only, batched.
  * Operational plane (names students and teachers); no corpus path (ADR-005).
@@ -13,24 +14,27 @@
 import { Types } from "mongoose";
 import { callerHasPermission, DAYS_OF_WEEK, type AccessProfile } from "@scd/shared";
 import { appNow } from "../../../lib/devClock";
-import { dhakaDayKey } from "../../../lib/dhakaDay";
+import { dhakaDayKey, dhakaDayStart } from "../../../lib/dhakaDay";
 import { pageOf, type Page, type PageArgs } from "../../../lib/paging";
 import { loadPausePredicate } from "../../academic-pause/services/AcademicPauseService";
 import { dateKeyOf, dateKeysBetween, isValidDateKey, parseDateKey } from "../../attendance/dates";
 import { examDayInfoRange, statusOfClasses } from "../../attendance/examDayStatus";
 import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { AcademicYear } from "../../foundation/models/AcademicYear";
+import { Class } from "../../foundation/models/Class";
 import { Section } from "../../foundation/models/Section";
 import { Student } from "../../foundation/models/Student";
 import { User } from "../../foundation/models/User";
 import { placementSpans, spanOn, type PlacementSpan } from "../../foundation/services/EnrolmentService";
+import { periodTimesFor } from "../../guardian/services/GuardianPortalService";
 import { movedAliases } from "../../mastery/bank";
 import { MasteryOutcome } from "../../mastery/models/MasteryOutcome";
 import { buildDayTypeResolver, dayTypeAdmitsTrack } from "../../routine/calendar";
-import { isLiveOn } from "../../routine/liveWindow";
+import { isLiveOn, liveWindow } from "../../routine/liveWindow";
 import { ClassNote } from "../../routine/models/ClassNote";
 import { RoutineSlot } from "../../routine/models/RoutineSlot";
 import { RoutineSubstitution } from "../../routine/models/RoutineSubstitution";
+import { hhmmToMinutes } from "../../routine/schedule";
 import { SubjectGroup } from "../../routine/models/SubjectGroup";
 import { membershipTimeline, type MembershipTimeline } from "../../routine/services/GroupMembershipService";
 import { LessonDelivery, type ILessonDelivery, type ILessonDeliverySession } from "../models/LessonDelivery";
@@ -95,10 +99,12 @@ interface Range {
   from: string;
   to: string;
   today: string;
+  now: Date;
 }
 
 async function rangeOf(filter: MissedFilter): Promise<Range> {
-  const today = dhakaDayKey(filter.today ?? appNow());
+  const now = filter.today ?? appNow();
+  const today = dhakaDayKey(now);
   const given = (v: string | null | undefined): string | null => {
     const key = v?.trim();
     if (!key) return null;
@@ -106,13 +112,13 @@ async function rangeOf(filter: MissedFilter): Promise<Range> {
     return key;
   };
   const day = given(filter.dateKey);
-  if (day) return { from: day, to: day, today };
+  if (day) return { from: day, to: day, today, now };
   let from = given(filter.fromKey);
   if (!from) {
     const year = await AcademicYear.findOne({ current: true }).select("startDate").lean();
     from = year ? dateKeyOf(new Date(year.startDate)) : `${today.slice(0, 4)}-01-01`;
   }
-  return { from, to: given(filter.toKey) ?? today, today };
+  return { from, to: given(filter.toKey) ?? today, today, now };
 }
 
 const daysOf = (r: Range): string[] => (r.from > r.to ? [] : dateKeysBetween(r.from, r.to, 800));
@@ -273,10 +279,13 @@ async function missedBase(studentId: string, range: Range, placement: Placement)
     if (span && statusOfClasses(examOn(dateKey), [span.classId]) !== "NONE") continue;
     const date = parseDateKey(dateKey);
     const dayType = dayTypeOf(date);
+    // Today a period owes a note only once it has ended, by the timetable's own times for the child's class.
+    const endedPeriods = dateKey === range.today ? await periodsEnded(span?.classId, date, range.now) : null;
     for (const s of live) {
       const groupId = String(s.groupId);
       if (s.groupType === "section" ? !sections.has(groupId) : !dayGroups.has(groupId)) continue;
       if (s.dayOfWeek !== DAYS_OF_WEEK[date.getDay()] || !isLiveOn(s, date) || !dayTypeAdmitsTrack(dayType, s.track)) continue;
+      if (endedPeriods && !endedPeriods.has(s.periodNumber)) continue;
       if (noted.has(`${s._id}|${dateKey}`) || noted.has(`${groupId}|${s.periodNumber}|${dateKey}`)) continue;
       const teacherId = coverOf.get(`${s._id}|${dateKey}`) ?? (s.teacherId ? String(s.teacherId) : null);
       if (!teacherId) continue; // nobody owes this note (the same rule as the note reminders)
@@ -298,6 +307,15 @@ async function missedBase(studentId: string, range: Range, placement: Placement)
     }
   }
   return out;
+}
+
+/** The period numbers over by `now`; none when the class or its period times are unknown. */
+async function periodsEnded(classId: string | undefined, date: Date, now: Date): Promise<Set<number>> {
+  const cls = classId ? await Class.findById(classId).select("level").lean() : null;
+  if (!cls) return new Set();
+  const minutes = (now.getTime() - dhakaDayStart(now).getTime()) / 60_000;
+  const times = await periodTimesFor(cls.level, date);
+  return new Set([...times].filter(([, t]) => hhmmToMinutes(t.endHHMM) <= minutes).map(([n]) => n));
 }
 
 type PlanDoc = {
@@ -337,7 +355,7 @@ async function sessionsOf(studentId: string, rows: Base[]): Promise<MissedSessio
   const alias = await movedAliases(marked.flatMap(({ row, s }) => codesOf(row, s)));
   const codes = [...new Set(marked.flatMap(({ row, s }) => codesOf(row, s).map(alias.canon)))];
   const outcomes = codes.length
-    ? ((await MasteryOutcome.find({ code: { $in: codes }, reviewState: { $ne: "REJECTED" } })
+    ? ((await MasteryOutcome.find({ code: { $in: codes }, status: "LOCKED" })
         .select("code labelBn")
         .lean()) as unknown as Array<{ code: string; labelBn: string }>)
     : [];
@@ -462,7 +480,7 @@ export async function studentMissedClassesPage(
   const current = String(child.sectionId);
   const [classSections, slots] = await Promise.all([
     Section.find({ classTeacherId: new Types.ObjectId(auth.userId) }).select("_id").lean(),
-    RoutineSlot.find({ teacherId: new Types.ObjectId(auth.userId), active: true, isBreak: { $ne: true } })
+    RoutineSlot.find({ teacherId: new Types.ObjectId(auth.userId), active: true, isBreak: { $ne: true }, ...liveWindow(args.today ?? appNow()) })
       .select("groupType groupId subject")
       .lean(),
   ]);

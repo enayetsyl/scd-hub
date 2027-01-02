@@ -1,6 +1,7 @@
 /**
  * MissedClassCard (D-#1758) — one class period an absent child missed: the day, period and subject, the chapter and
- * session with its বিষয়বস্তু and objectives, or that no lesson / no class note was recorded. A guardian never sees a
+ * session with its বিষয়বস্তু and objectives, or why no session was taught / that no class note was recorded. The
+ * "no lesson chosen" line needs a reason, i.e. a teacher who was asked; a guardian sees the reason alone, and never a
  * teacher (D-#69). `children` goes under it (the guardian's homework and home guide).
  */
 import React from "react";
@@ -37,10 +38,10 @@ export function MissedClassCard({
         </Muted>
       ) : null}
       {row.state === "NO_NOTE" ? <Muted style={{ marginTop: space(1) }}>{STR.mcNoNote}</Muted> : null}
-      {row.state === "NO_LESSON" ? (
+      {row.state === "NO_LESSON" && row.noneReason ? (
         <Muted style={{ marginTop: space(1) }}>
-          {STR.mcNoLesson}
-          {row.noneReason ? ` · ${lessonNoneReasonLabel(row.noneReason)}` : ""}
+          {audience === "staff" ? `${STR.mcNoLesson} · ` : ""}
+          {lessonNoneReasonLabel(row.noneReason)}
         </Muted>
       ) : null}
       {(row.sessions ?? []).map((s) => (

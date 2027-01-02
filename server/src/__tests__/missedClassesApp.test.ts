@@ -24,6 +24,12 @@ describe("missed classes in the app", () => {
     expect(screen).not.toMatch(/teacherName|audience="staff"/);
     expect(read("components/MissedClassCard.tsx")).toContain('audience === "staff" && row.teacherName');
   });
+  it("only a class with the teacher's reason gets the no-lesson line; a guardian gets the reason alone", () => {
+    expect(print(CHILD_MISSED_CLASSES_PAGE_QUERY)).toContain("noneReason");
+    const card = read("components/MissedClassCard.tsx");
+    expect(card).toContain('row.state === "NO_LESSON" && row.noneReason ?');
+    expect(card).toContain('audience === "staff" ? `${STR.mcNoLesson} · ` : ""');
+  });
   it("the staff lists pass pageSize 10", () => {
     const list = read("components/StudentMissedClasses.tsx");
     expect(list).toContain("const MISSED_PAGE_SIZE = 10;");

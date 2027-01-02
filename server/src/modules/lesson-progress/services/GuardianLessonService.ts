@@ -80,6 +80,8 @@ export interface MissedLesson {
   periodNumber?: number | null;
   state?: string;
   groupNameBn?: string | null;
+  /** Why the teacher chose no session; null also when the teacher was never asked. */
+  noneReason?: string | null;
 }
 
 async function yearStartKey(): Promise<string> {
@@ -152,6 +154,7 @@ export async function childMissedClassesPage(studentId: string, dateKey: string 
         guide: r.classLevel === null ? null : guides(r.classLevel, r.subject, s),
       })),
       noteBn: r.noteBn,
+      noneReason: r.noneReason,
       homework: r.noteId ? (homeworkOfNote.get(r.noteId) ?? null) : null,
       onLeave: r.onLeave,
     })),

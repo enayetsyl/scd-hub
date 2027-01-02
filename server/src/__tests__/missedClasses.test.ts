@@ -28,6 +28,7 @@ import { GuardianLink } from "../modules/foundation/models/GuardianLink";
 import { ContentArtifact } from "../modules/content/models/ContentArtifact";
 import { MasteryOutcome } from "../modules/mastery/models/MasteryOutcome";
 import { RoutineSlot } from "../modules/routine/models/RoutineSlot";
+import { PeriodGrid } from "../modules/routine/models/PeriodGrid";
 import { RoutineSubstitution } from "../modules/routine/models/RoutineSubstitution";
 import { HolidayException } from "../modules/routine/models/HolidayException";
 import { SubjectGroup } from "../modules/routine/models/SubjectGroup";
@@ -148,7 +149,7 @@ beforeAll(async () => {
   await plan("MATH", 4, 3, 5, 5);
   await plan("SCI", 3, 1, 1, 2, {}, ["LO-C3-SCI-01-01"]);
   await plan("SCI", 3, 1, 2, 2, {}, ["LO-C3-SCI-01-02"]);
-  await MasteryOutcome.collection.insertOne({ code: LO, labelBn: "ভাগফল বলতে পারে", classToken: "C3", subject: "MATH" });
+  await MasteryOutcome.collection.insertOne({ code: LO, labelBn: "ভাগফল বলতে পারে", classToken: "C3", subject: "MATH", status: "LOCKED" });
 
   await makeSlot("aSunEng", "A", "SUN", 1, "ENG", T.eng);
   await makeSlot("aSunMath", "A", "SUN", 2, "MATH", T.math);
@@ -205,6 +206,14 @@ describe("missed rows", () => {
       expect.objectContaining({ chapter: "2", chapterTitle: "ENG অধ্যায় 2", sessionIndex: 2, sessionOf: 2, titleBn: "ENG 2:2", topics: ["নতুন শব্দ"], objectives: ["শিশু ছবি দেখে বলবে।"], presentOtherDay: false }),
     ]);
     expect(rows[1].sessions[0]).toMatchObject({ key: "3:5", chapter: "3", topics: ["ভাগের নিয়ম"], objectives: ["শিশু ভাগ করবে।", "ভাগফল বলতে পারে"] });
+  });
+
+  it("a: catalogue wording shows only when LOCKED; otherwise the plan's own lines and title stay", async () => {
+    for (const status of ["DRAFT", "RETIRED"]) {
+      await MasteryOutcome.collection.updateOne({ code: LO }, { $set: { status } });
+      expect((await missed("ali"))[1].sessions[0]).toMatchObject({ titleBn: "MATH 3:5", objectives: ["শিশু ভাগ করবে।"] });
+    }
+    await MasteryOutcome.collection.updateOne({ code: LO }, { $set: { status: "LOCKED" } });
   });
 
   it("b: leave + absent → onLeave; leave recorded but marked present → nothing", async () => {
@@ -292,6 +301,25 @@ describe("missed rows", () => {
   });
 });
 
+describe("today's periods", () => {
+  it("a period with no note is listed only once it has ended, by the grid's times in Dhaka", async () => {
+    await makeKid("today", "A");
+    await attend("A", "2026-12-27", [kid.today]); // Sunday: ENG is period 1, MATH period 2
+    const period = (number: number) => ({ number, durationMin: 40, isBreak: false, track: "general" as const, nameBn: `পিরিয়ড ${number}` });
+    const at = async (hhmm: string) =>
+      (await missedClassesPage(kid.today, { today: new Date(`2026-12-27T${hhmm}:00+06:00`) })).rows.map((r) => r.periodNumber);
+    expect(await at("12:00")).toEqual([]); // no period times known: nothing is claimed today
+    await PeriodGrid.create([{ audienceKey: "t", classLevels: [3], season: "regular", periods: [period(1), period(2)] }]);
+    // Default day start 07:00: period 1 ends 07:40, period 2 ends 08:20.
+    expect(await at("06:30")).toEqual([]);
+    expect(await at("07:39")).toEqual([]);
+    expect(await at("07:40")).toEqual([1]);
+    expect(await at("08:00")).toEqual([1]);
+    expect(await at("08:20")).toEqual([1, 2]);
+    await PeriodGrid.deleteMany({});
+  });
+});
+
 describe("gates", () => {
   it("h: another section's teacher is refused; a subject teacher sees and counts only their subject", async () => {
     await expect(studentMissedClassesPage(kid.ali, { today: TODAY }, TEACHER(T.other))).rejects.toThrow(/অনুমতি/);
@@ -312,6 +340,14 @@ describe("gates", () => {
     expect((ok.data as any).studentMissedClassesPage.total).toBe(1);
     const no = await run(Q, { userId: id(), role: "GUARDIAN" }, { s: kid.ali });
     expect(no.errors?.length).toBeGreaterThan(0);
+  });
+
+  it("h: a teacher whose slot has ended is refused", async () => {
+    await makeSlot("ended", "A", "SAT", 6, "ENG", T.cover, { effectiveTo: new Date("2026-12-15") });
+    await expect(studentMissedClassesPage(kid.ali, { today: TODAY }, TEACHER(T.cover))).rejects.toThrow(/অনুমতি/);
+    const before = await studentMissedClassesPage(kid.ali, { today: new Date("2026-12-15T06:00:00Z") }, TEACHER(T.cover));
+    expect(before.subjects).toEqual(["ENG"]);
+    await RoutineSlot.deleteOne({ _id: slot.ended });
   });
 
   it("i: guardians — only a linked child, no teacher anywhere, and the old call is unchanged", async () => {
@@ -351,6 +387,9 @@ describe("gates", () => {
     }
     const other = await run(ALL, auth, { s: kid.beli });
     expect(other.errors?.[0]?.message).toMatch(/অনুমতি/);
+    // The teacher's reason reaches the guardian; a note that was never asked carries none.
+    const reasons = (await page(`query($s: String!) { childMissedLessonsPage(studentId: $s, dateKey: "2026-11-05") { rows { subject noneReason } } }`, kid.dola)).rows;
+    expect(reasons.map((r: any) => [r.subject, r.noneReason])).toEqual([["BAN", "REVISION"], ["MATH", null], ["ENG", null]]);
     const types = await run(`{ a: __type(name: "MissedLesson") { fields { name } } b: __type(name: "MissedLessonSession") { fields { name } } }`, auth);
     const names = [...(types.data as any).a.fields, ...(types.data as any).b.fields].map((f: any) => f.name);
     expect(names.filter((n: string) => /teacher|cover/i.test(n))).toEqual([]);
