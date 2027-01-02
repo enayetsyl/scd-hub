@@ -238,6 +238,41 @@ describe("lines addressed to the teacher (R1)", () => {
   });
 });
 
+describe("a grown-up at home as the doer (R1)", () => {
+  test.each([
+    "রং চেনার খেলাটি একজন বড়কে দেখাবে; বড় টিক দেবেন।",
+    "বাড়ির একজন বড় গল্পটি শুনবেন।",
+    "বাড়ির একজন কয়েকটি শব্দ বলবেন।",
+    "বড়ো কেউ কাঁচি ধরবেন।",
+    "বাড়ির বড়োরা শুনবেন।",
+    "মা বা বাবা খাতায় সই করবেন।",
+    "মা-বাবা তিনটি ফলের নাম বলবেন।",
+    "দাদি একটি ছড়া শোনাবেন।",
+    "তিনি শুনে টিক দেবেন।",
+    "আপনি শুধু পাশে বসে দেখবেন।",
+  ])("not marked: %s", (line) => {
+    expect(lib.teacherLines(line)).toEqual([]);
+  });
+  test.each([
+    "বোর্ডে বড় করে লিখবেন।",
+    "বড় অক্ষরে নাম লিখে দেবেন।",
+    "ছোট থেকে বড় সাজিয়ে দেখাবেন।",
+    "মাকে জানিয়ে দেবেন।",
+    "মা-বাবার সই দেখবেন।",
+    "বাড়ির একজনকে বলতে দেবেন।",
+    "নানা রকম ছবি দেখাবেন।",
+    "শিক্ষক মা-বাবাকে ডাকবেন।",
+  ])("marked: %s", (line) => {
+    expect(lib.teacherLines(line)).toEqual([line]);
+  });
+  test("both in one text: only the teacher's lines", () => {
+    expect(lib.teacherLines("বড় টিক দেবেন। পরদিন ক্লাসে দেখবেন। মা শুনবেন; শিক্ষক খাতা দেখবেন।")).toEqual([
+      "পরদিন ক্লাসে দেখবেন।",
+      "শিক্ষক খাতা দেখবেন।",
+    ]);
+  });
+});
+
 describe("question count not given (R3)", () => {
   test("still counts as homework; only a stated 0 is zeroed", () => {
     expect([undefined, null, 3, 0].map(hasQuestions)).toEqual([true, true, true, false]);
