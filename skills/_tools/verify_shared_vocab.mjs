@@ -1006,7 +1006,9 @@ const ROLE_CHECK_DEFAULTS = {
     // Trip day mode (picnic planner): every teacher sees the plan and counts heads for a group she leads/helps.
     "trip:view", "trip:count",
     // Giving out books and supplies: own sections only (row rule in distributionScope).
-    "distribution:view", "distribution:give", "distribution:correct", "distribution:receive"],
+    "distribution:view", "distribution:give", "distribution:correct", "distribution:receive",
+    // Student list of every class, basic facts only (owner 2 Jan 2027).
+    "students:directory"],
   OFFICE: ["review_stats:view_all", "homework:view_all", "homework:undo_any",
     // 2027 academic loop (docs/prd-academic-loop-2027.md §6, AL-0): declared ahead of AL-7/8/11/12/13.
     "assignment:suggest", "assignment:accept_swap", "assignment:finalise_on_leave", "assignment:comment",
@@ -1081,7 +1083,9 @@ const ROLE_CHECK_DEFAULTS = {
     "exam_custody:papers_out",
     // Giving out books and supplies: the Office sets the plan, hands over and sees every section.
     "distribution:view", "distribution:view_all", "distribution:give", "distribution:correct", "distribution:receive",
-    "distribution:hand_over", "distribution:edit_all", "distribution:manage"],
+    "distribution:hand_over", "distribution:edit_all", "distribution:manage",
+    // Student list of every class, basic facts only (owner 2 Jan 2027).
+    "students:directory"],
 };
 for (const role of ["TEACHER", "OFFICE"]) {
   const expanded = new Set();

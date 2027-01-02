@@ -137,7 +137,7 @@ Several of today's bypasses are template-aware (`isAdminStaff`, `actsAsRole`), w
 | Assessment & exams | `exam_results` | Exam marks & report cards | পরীক্ষার নম্বর ও রিপোর্ট কার্ড | 9 | content-questions-exams |
 | Assessment & exams | `exam_custody` | Exam script custody | খাতা ও প্রশ্নের হস্তান্তর | 4 | content-questions-exams |
 | Assessment & exams | `mastery` | Learning mastery | শিখন-দক্ষতা | 8 | content-questions-exams |
-| Students & families | `students` | Students | শিক্ষার্থী | 3 | foundation-platform |
+| Students & families | `students` | Students | শিক্ষার্থী | 4 | foundation-platform |
 | Students & families | `guardians` | Guardians | অভিভাবক | 4 | foundation-platform |
 | Students & families | `student_profile` | Student profile | শিক্ষার্থী প্রোফাইল | 3 | trackers-classtest |
 | Students & families | `support_profile` | Student support profile | শিক্ষার্থী সহায়তা প্রোফাইল | 6 | students-support |
@@ -493,6 +493,7 @@ Learning-outcome mastery tracker (`docs/prd-mastery.md`, D-#775–#787). Registe
 | permission | EN | BN | what it allows | T | O | flags | replaces |
 |---|---|---|---|---|---|---|---|
 | `students:view_all` | Whole-school student list | সব শিক্ষার্থীর তালিকা দেখা | Student directory (class, শাখা, groups, guardian phones) | — | on | F-1 | roster:manage |
+| `students:directory` | See the student list | শিক্ষার্থী তালিকা দেখা (সব শ্রেণি) | Basic facts of every active student (name, ID, class, শাখা, boy/girl, class teacher, Quran and Arabic group); no phone, guardian, fee or marks; read only | on | on | | new |
 | `students:create` | Add a student | নতুন শিক্ষার্থী যোগ করা | Add to a class/শাখা | — | on | | roster:manage |
 | `students:edit` | Edit student details | শিক্ষার্থীর তথ্য ঠিক করা | Set/clear roll number; set the Bangla name (AI-4, D-#1131) | — | on | | roster:manage |
 

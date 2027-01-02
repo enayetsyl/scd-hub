@@ -98,6 +98,9 @@ Counts: 61 mutations (49 in (a), 12 in (e)), 76 queries (53 in (b), 23 in (e)), 
 | `server/src/modules/foundation/resolvers/scopeGrants.ts:247` | delegationGrants | access:manage (RESERVED) | `access_control:delegate` (LOCKED) |
 | `server/src/modules/foundation/resolvers/students.ts:76` | studentsInSection | authenticated; no staff check, no assertCanRead; exposes phone, address, DOB and guardian phones | no editor action; staff-only + assertCanRead row scope on the শাখা (F-1) |
 | `server/src/modules/foundation/resolvers/students.ts:129` | studentDirectory | roster:manage | `students:view_all` |
+| `server/src/modules/foundation/resolvers/studentList.ts:92` | studentListClasses | new (student list) | `students:directory`; every class on purpose; a guardian login is refused |
+| `server/src/modules/foundation/resolvers/studentList.ts:101` | studentListPage | new (student list) | `students:directory`; every class on purpose; a guardian login is refused |
+| `server/src/modules/foundation/resolvers/studentList.ts:117` | studentListCard | new (student list) | `students:directory`; every class on purpose; a guardian login is refused; `canOpenProfile` repeats the `student_profile:view` gate |
 | `server/src/modules/foundation/resolvers/users.ts:103` | teachers | authenticated; none (a GUARDIAN token can read teacher email/phone) | no editor action; staff-only (F-2) |
 | `server/src/modules/foundation/resolvers/users.ts:115` | users | user:manage | `staff_logins:view`; the name pickers that call it need a non-privileged staff-names read instead (F-25) |
 | `server/src/modules/access-control/resolvers/accessControl.ts:125` | userEffectiveAccess | access:manage (RESERVED) | `access_control:edit` (LOCKED) |
