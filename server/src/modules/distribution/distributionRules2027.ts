@@ -19,6 +19,7 @@ type Subject = (typeof SUBJECTS)[number][0];
 const OWN_SUBJECTS = [
   ["ban", "বাংলা"],
   ["eng", "ইংরেজি"],
+  ["mth", "Math"],
   ["mat", "গণিত"],
 ] as const;
 
@@ -51,7 +52,7 @@ const row = (given: Numbers): Numbers => ({ ...Object.fromEntries(ITEMS_2027.map
 
 /** Number per child by class level (-1 = Nursery, 0 = KG). o* = the school's own books. */
 export const NUMBERS_2027: Record<number, Numbers> = {
-  [-1]: row({ oban: 2, omat: 2, cw: 4, hw: 4, arabic: 1 }),
+  [-1]: row({ oban: 1, oeng: 1, omth: 1, omat: 1, cw: 4, hw: 4, arabic: 1 }),
   0: row({ oban: 1, oeng: 1, omat: 1, cw: 4, hw: 4, arabic: 1, qaida: 1 }),
   1: row({ ...books(C1_2), islam: 2, cw: 5, hw: 5, arabic: 1 }),
   2: row({ ...books(C1_2), cw: 5, hw: 5, arabic: 1 }),

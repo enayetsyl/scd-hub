@@ -47,7 +47,7 @@ beforeEach(async () => {
 
 // Written out here on purpose: a slip in the rules file must not pass by agreeing with itself.
 const SUBJECTS = ["ban", "eng", "mat", "bgs", "sci", "isl", "ban2", "eng2"];
-const KEYS = [...SUBJECTS.map((s) => `b${s}`), ...SUBJECTS.map((s) => `s${s}`), "oban", "oeng", "omat", "islam", "cw", "hw", "bag", "pot", "arabic", "qaida"];
+const KEYS = [...SUBJECTS.map((s) => `b${s}`), ...SUBJECTS.map((s) => `s${s}`), "oban", "oeng", "omth", "omat", "islam", "cw", "hw", "bag", "pot", "arabic", "qaida"];
 /** Every item, 0 unless given. */
 const all = (given: Record<string, number>) => ({ ...Object.fromEntries(KEYS.map((k) => [k, 0])), ...given });
 const books = (n: number, each = 1) =>
@@ -90,7 +90,7 @@ describe("fill", () => {
 
   test("every class gets its own numbers", async () => {
     const EXPECTED: Record<string, Record<string, number>> = {
-      "-1": all({ oban: 2, omat: 2, cw: 4, hw: 4, arabic: 1 }),
+      "-1": all({ oban: 1, oeng: 1, omth: 1, omat: 1, cw: 4, hw: 4, arabic: 1 }),
       "0": all({ oban: 1, oeng: 1, omat: 1, cw: 4, hw: 4, arabic: 1, qaida: 1 }),
       "1": all({ ...books(3), islam: 2, cw: 5, hw: 5, arabic: 1 }),
       "2": all({ ...books(3), cw: 5, hw: 5, arabic: 1 }),

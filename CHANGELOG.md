@@ -2078,3 +2078,4 @@ Versioning is by git tag; this file is the human-readable "what shipped" ledger.
 - 2027-01-02 | Fix | Giving out books and supplies: Nursery's 4 and KG's 3 books are the school's own (new item "স্কুলের বই"), not board books; an item that nobody in a section is to get or has is not offered when giving or on the child's page
 - 2027-01-02 | Feature | Giving out books and supplies: board and সহায়ক books are one item per subject, so a missing maths or English book is seen by name; lists show only what the section uses (hand-over form has "সব জিনিস দেখান"); after a save the give screen moves to the next open item
 - 2027-01-02 | Fix | Giving out books and supplies: the school's own books are one item per subject too (KG বাংলা, ইংরেজি, গণিত; Nursery বাংলা and গণিত, 2 each)
+- 2027-01-02 | Fix | Giving out books and supplies: Nursery's four school books are four items, 1 each (বাংলা, ইংরেজি, Math, গণিত)
