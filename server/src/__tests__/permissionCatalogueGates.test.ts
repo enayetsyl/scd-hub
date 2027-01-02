@@ -57,6 +57,8 @@ const appFiles = walk(APP_SRC).map((f) => ({ f: rel(f, APP_SRC), s: code(f) }));
 
 /** Fields open to any login, each with the reason it needs no catalogue action. */
 const OPEN_FIELDS: Record<string, string> = {
+  // AL-14: the dev-site clock; public (asked before sign-in), reveals only the shifted day, active=false on prod.
+  devClock: "public dev-clock status (no data)",
   // School-wide pause windows (D-#1655): dates + labels only, no PII; every routine / Today screen reads them.
   academicPauses: "school calendar", academicPausesInRange: "school calendar", academicPauseKinds: "fixed list",
   // Review voice clips (D-#1658): row-scoped in the service — own reviewer (drafts), plan author, matching manager.
@@ -105,10 +107,13 @@ const OPEN_FIELDS: Record<string, string> = {
   childLibraryLoans: "guardian plane",
   // A published meeting result: the guardian's own linked child, or meeting-view staff — checked in the body (D-#1634).
   guardianMeetingResults: "own child (guardian link) or meeting staff, checked in the body",
+  // AL-12 (D-#1676): the guardian's gentle homework-help note - the child's own linked guardian, checked in the body.
+  childHomeworkHelpNotes: "own child (guardian link), checked in the body",
 };
 
 /** Catalogue actions declared ahead of the slice that will gate them. */
 const DECLARED_AHEAD: Record<string, string> = {
+  // 2027 academic loop (docs/prd-academic-loop-2027.md §6): registered in the AL-0 contract PR, gated when built.
 };
 
 /** Role-based checks that remain on purpose (frozen; the count may only go DOWN):

@@ -15,6 +15,11 @@ export type HwEditItemParam = {
   poolRef: string | null;
   revItem: boolean;
   attachmentIds: string[];
+  /** AL-5: the item's HW paper and its free lines (the picker's edit-mode load). */
+  /** The paper's Mongo id (the print request) and its code (every mastery read / write). */
+  paperId?: string | null;
+  paperCode?: string | null;
+  freeLines?: { kind: string; textBn: string; estMinutes: number }[];
 };
 
 /** Staff landing dashboard (UX-4, D-#265) — registered FIRST so staff land here. */
@@ -74,6 +79,8 @@ export type ClassNotesStackParamList = {
   LessonProgress: undefined;
   /** LP-2: one শাখা × subject's sessions in book order. Never the stack's first screen (it needs params). */
   LessonTracker: { sectionId: string; subject: string; title?: string };
+  /** AL-11 (D-#1675): the Office's term target dates (lesson_progress:set_targets). */
+  SyllabusTargets: undefined;
 };
 
 export type ContentStackParamList = {
@@ -167,12 +174,17 @@ export type ReviewStackParamList = {
 
 export type HomeworkStackParamList = {
   StudentProfile: StudentProfileParams;
-  HomeworkHome: undefined;
+  /** `date` = the day to show: the homework just edited. */
+  HomeworkHome: { date?: string } | undefined;
   /** `date` carries Homework home's calendar pick downstream (UX-5 R-Context). */
-  DeclareHomework: { date?: string; editItem?: HwEditItemParam } | undefined;
+  /** `fromLesson` = opened from a class note: that শাখা and subject are picked. `at` makes every press a fresh form. */
+  /** `loadQuestions` = opened from the "already exists" notice: the lesson's questions are fetched on arrival. */
+  DeclareHomework: { date?: string; editItem?: HwEditItemParam; loadQuestions?: boolean; fromLesson?: { sectionId: string; subject: string; at: number } } | undefined;
   HomeworkReconcile: { date?: string } | undefined;
   /** RP-2 (D-#355): the roster-pass workspace replacing Records + Checking. */
   HomeworkWorkspace: undefined;
+  /** AL-5: a homework with only free lines — the "হয়নি" ticks (no sheet, no marks). */
+  HomeworkMarksGrid: { hwItemId: string };
   HomeworkRollups: undefined;
   SectionPicker: undefined;
 };
@@ -760,18 +772,26 @@ export type MasteryStackParamList = {
   /** M-2: param-free — the drawer leaf; the screen picks its own section and subject. */
   MasteryWork: undefined;
   /** PR-C: `classTestId` pre-picks the class test the CT sheet will own (opened from the class test). */
-  MasteryNewPaper: { sectionId: string; subject: string; classLevel: number; classTestId?: string; date?: string; /** PR-K: opened from the class-note link — load the lesson draft on arrival. */ fromLesson?: boolean };
+  MasteryNewPaper: { sectionId: string; subject: string; classLevel: number; classTestId?: string; date?: string; /** PR-K: opened from the class-note link — load the lesson draft on arrival. */ fromLesson?: boolean; /** AL-6b: open on the in-class work source. */ source?: "CW" };
   /** PR-D: extra homework for weak children of one শাখা × subject. */
   MasteryExtraHomework: { sectionId: string; subject: string };
   MasteryEntry: { paperId: string };
+  /** AL-5: the tick-wrong grid for the whole শাখা (one homework sheet). */
+  /** `paperId` is the paper CODE ("MP-…"). A homework with only free lines has no paper: it opens by `hwItemId`. */
+  HomeworkMarksGrid: { paperId?: string; hwItemId?: string };
   /** M-3: diagnosis views + quality report (all param-requiring — never register one first). */
   MasteryHeatmap: { sectionId: string; subject: string };
   MasteryStudent: { studentId: string; subject: string };
   MasteryOutcomeTrail: { studentId: string; loCode: string };
   MasteryQuality: { sectionId: string; subject: string };
   /** M-4: the weekly tailored assignment and one student's Part B. */
-  MasteryAssignment: { sectionId: string; subject: string };
+  MasteryAssignment: { sectionId: string; subject: string; dueDate?: string };
   MasteryAssignmentSheet: { assignmentId: string; studentId: string; subject: string };
+  /** AL-8: the weekly-assignment suggestion screens (all param-requiring or optional — never first). `dueDate` defaults to this week's Thursday. */
+  AssignmentWeekReview: { sectionId: string; dueDate?: string };
+  /** `assignmentId` alone is enough (a notification carries only it); the rest is a convenience. */
+  AssignmentDraftReview: { assignmentId: string; sectionId?: string; subject?: string };
+  AssignmentOfficeWeeks: { dueDate?: string } | undefined;
   /** M-5: the whole school's actions (param-free, drawer), a section's record, one action. */
   MasteryLeader: undefined;
   MasteryActions: { sectionId: string; subject: string };
@@ -988,6 +1008,8 @@ export type ReportsStackParamList = {
   LessonProgress: undefined;
   /** GH-3 (D-#1522): the Office homework-honesty queue. */
   HomeworkIntegrity: undefined;
+  /** AL-13: the loop-health page + the January readiness list. */
+  LoopHealth: undefined;
   QuestionReviewProgress: undefined;
   ReviewerEffectiveness: undefined;
   TeachingNoteOpenComments: undefined;

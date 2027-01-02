@@ -61,6 +61,10 @@ jest.mock("../modules/foundation/models/User", () => ({
 jest.mock("../modules/attendance/services/AttendanceReminderService", () => ({
   dispatchAttendanceReminders: (t: unknown, k: unknown) => mockDispatchAttendance(t, k),
 }));
+// A holiday tick asks for class openings; none here (own tests: classOpening.test.ts).
+jest.mock("../modules/routine/services/ClassOpeningService", () => ({
+  openGroupsOn: jest.fn().mockResolvedValue([]),
+}));
 jest.mock("../modules/library/services/LibraryReminderService", () => ({
   dispatchLibraryReminders: (n: unknown) => mockDispatchLibrary(n),
 }));
@@ -174,6 +178,24 @@ jest.mock("../modules/trackers/services/AssignmentAutoIssueService", () => ({
 // D-#890: the 09:30 unmarked-assignment escalation (covered in markSubmissionGuard.test.ts)
 // is DB-backed — stubbed so this suite stays DB-free.
 const mockMarkEscalation = jest.fn().mockResolvedValue(0);
+// AL-7: the ASDRAFT family (covered in al7AssignmentSuggestion.test.ts) is DB-backed — gated off here so this suite stays DB-free.
+const mockAsDraftReady = jest.fn().mockResolvedValue(false);
+const mockRunAsDraft = jest.fn().mockResolvedValue({ created: 0, existing: 0, manual: 0, failed: 0 });
+jest.mock("../modules/mastery/services/AssignmentSuggestionService", () => ({
+  asDraftReady: (now: unknown) => mockAsDraftReady(now),
+  runAsDraft: (now: unknown) => mockRunAsDraft(now),
+  deliverTailoredItems: () => Promise.resolve(0),
+}));
+// AL-10: the GWSUM family (covered in al10Guardian.test.ts) is DB-backed — gated off here so this suite stays DB-free.
+jest.mock("../modules/mastery/services/GuardianWeeklySummaryService", () => ({
+  guardianSummaryReady: () => Promise.resolve(false),
+  runGuardianWeeklySummary: () => Promise.resolve({ students: 0, notified: 0 }),
+}));
+// AL-11: the LPBEHIND family (covered in al11Targets.test.ts) is DB-backed — stubbed so this suite stays DB-free.
+jest.mock("../modules/lesson-progress/services/SyllabusTargetService", () => ({
+  LPBEHIND_MINUTES: 8 * 60 + 30,
+  runLessonBehind: () => Promise.resolve({ behind: 0, notified: 0 }),
+}));
 // Owner 29 Nov 2026: the exam-day seat notice reads real plans - stubbed (own tests: examSeatDayNotice.test.ts).
 jest.mock("../modules/exams/services/ExamSeatPlanService", () => ({
   emitExamSeatDayNotices: () => Promise.resolve(0),

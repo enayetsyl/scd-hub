@@ -25,7 +25,10 @@ import type { LifecycleState, HwSubject } from "@scd/shared";
 import { acceptClaimsForRecords, hasOpenClaim } from "./WorkClaimService";
 import { emitAssignmentFirstChase, emitWorkClaimResolved } from "../../notifications/services/emitters";
 import { recordMarkCorrection, sameDayPersonChase } from "./MarkCorrectionService";
-import { AS_WEEKLY_CEILING_MIN, classToken } from "@scd/shared";
+import { classToken } from "@scd/shared";
+import { weeklyCeilingMinutes } from "../assignmentCeiling";
+import { isLoop2027On } from "../../assessment/services/QuestionUseService";
+import { SECOND_ASSIGNMENT_MESSAGE } from "../../mastery/assignmentBudget";
 import { Types } from "mongoose";
 import { StoredFile } from "../../platform/models/StoredFile";
 import { AssignmentItem, type IAssignmentItem } from "../models/AssignmentItem";
@@ -137,6 +140,8 @@ export interface DeliverAssignmentResult {
   /** Roster tallies (from draftRoster — records spawn only at confirmAssignmentWeek). */
   presentCount: number;
   absentCount: number;
+  /** AL-6 (switch on): the item was delivered but its question sheet (AS paper) could not be made — Bangla reason. */
+  paperWarning?: string;
 }
 
 export async function deliverAssignmentItem(
@@ -170,8 +175,10 @@ export async function deliverAssignmentItem(
     sectionId: entry.sectionId,
     subject: entry.subject,
   }).lean();
+  const loop2027 = await isLoop2027On();
   if (existing) {
-    throw new Error(`Week ${input.weekNumber} ${entry.subject} for this section is already delivered`);
+    // AL-6 / AC-C12 (switch on): a second assignment for the cell points the teacher to the extra homework.
+    throw new Error(loop2027 ? SECOND_ASSIGNMENT_MESSAGE : `Week ${input.weekNumber} ${entry.subject} for this section is already delivered`);
   }
 
   if (!Array.isArray(input.roster) || input.roster.length === 0) {
@@ -267,6 +274,19 @@ export async function deliverAssignmentItem(
     sectionId: entry.sectionId,
     subject: entry.subject,
   });
+  // AL-6 (switch on): the item's AS paper — a tailored paper already sent for the week is linked, else one is made from
+  // the item's question set. The delivery itself never fails on it (the item exists; the paper can be re-synced on edit).
+  let paperWarning: string | undefined;
+  if (loop2027) {
+    try {
+      await (await import("../../mastery/services/AssignmentPaperService")).onAssignmentItemDelivered(item, input.actorId);
+    } catch (err) {
+      // The delivery stands; the failure is reported to Sentry AND shown to the teacher (the app shows `paperWarning`).
+      const { reportSilentFailure, reasonBn } = await import("../../../lib/reportError");
+      await reportSilentFailure("assignment.asPaperAtDelivery", err, { itemId: String(item._id) });
+      paperWarning = `প্রশ্নভিত্তিক শিট তৈরি হয়নি: ${reasonBn(err)}`;
+    }
+  }
 
   return {
     itemId: item._id.toString(),
@@ -279,7 +299,84 @@ export async function deliverAssignmentItem(
     estMinutes,
     presentCount: input.roster.filter((r) => r.present).length,
     absentCount: input.roster.filter((r) => !r.present).length,
+    ...(paperWarning ? { paperWarning } : {}),
   };
+}
+
+// ---------------------------------------------------------------------------
+// System delivery of a TAILORED weekly assignment (AL-7, docs/prd-academic-loop-2027.md §4.6)
+// ---------------------------------------------------------------------------
+
+export interface SystemDeliveryInput {
+  academicYearId: string;
+  weekNumber: number;
+  /** The rotation entry whose class / cycle / schedule ids the item takes: the subject's own cell, or — for a swapped-in
+   *  subject (§4.5) — the DROPPED subject's cell (the rotation table is unchanged). */
+  entryId: string;
+  /** The item's subject: the assignment's own (the swapped-in subject differs from the entry's). */
+  subject: HwSubject;
+  /** The subject teacher: the entry's teacher, or the routine slot holder for a swapped-in subject. */
+  teacherId: string;
+  roster: DeliveryRosterEntry[];
+  estMinutes: number;
+  doOnDay?: "FRI" | "SAT" | "BOTH";
+  minutesByDay?: { FRI: number; SAT: number };
+  description: string;
+  actorId: string;
+  at?: Date;
+}
+
+/**
+ * The SYSTEM delivery of a SENT tailored assignment's tracker item (release switch ON, Class 1–5; the caller checks). It is
+ * the twin of `deliverAssignmentItem` for a week the subject teacher already finalised: the item is DRAFT with the counted
+ * minutes and the Friday / Saturday split, the roster comes from the delivery-day attendance, and the D-#839 sweep then
+ * issues the week as usual.
+ *
+ * NO attachment is required here — a lead-approved exception to D-#713 ("an assignment is handed out WITH its sheet"): for a
+ * tailored week the AS paper (the per-child printed sheet) IS the sheet. Returns null when the cell already has an item.
+ */
+export async function deliverSystemAssignmentItem(input: SystemDeliveryInput): Promise<IAssignmentItem | null> {
+  const schedule = await AssignmentSchedule.findOne({ academicYearId: input.academicYearId });
+  if (!schedule) throw new Error("No AssignmentSchedule for this academic year — set the term anchor first");
+  const entry = schedule.entries.id(input.entryId);
+  if (!entry) throw new Error("Schedule entry not found in this year's rotation");
+  const resolved = await resolveScheduleWeek(schedule, input.weekNumber);
+  if (resolved.suspended || !resolved.deliveryDate || !resolved.dueDate) throw new Error(`Week ${input.weekNumber} is suspended — no assignment is expected`);
+  const existing = await AssignmentItem.findOne({ academicYearId: input.academicYearId, weekNumber: input.weekNumber, sectionId: entry.sectionId, subject: input.subject }).lean();
+  if (existing) return null;
+  const at = input.at ?? new Date();
+  const item = await createWithYearId({
+    idField: "asId",
+    seqModel: AssignmentSequence,
+    academicYearId: input.academicYearId,
+    key: { classLevel: entry.classLevel, subject: input.subject },
+    firstId: await generateAsId(input.academicYearId, entry.classLevel, input.subject),
+    makeId: () => generateAsId(input.academicYearId, entry.classLevel, input.subject),
+    create: (id) =>
+      AssignmentItem.create({
+        asId: id,
+        academicYearId: input.academicYearId,
+        scheduleEntryId: entry._id,
+        weekNumber: input.weekNumber,
+        cycleWeek: entry.cycleWeek,
+        classId: entry.classId,
+        classLevel: entry.classLevel,
+        sectionId: entry.sectionId,
+        subject: input.subject,
+        teacherId: input.teacherId,
+        deliveryDate: resolved.deliveryDate,
+        dueDate: resolved.dueDate,
+        description: input.description,
+        estMinutes: input.estMinutes,
+        status: "DRAFT",
+        ...(input.doOnDay ? { doOnDay: input.doOnDay } : {}),
+        ...(input.minutesByDay ? { minutesByDay: input.minutesByDay } : {}),
+        draftRoster: input.roster.map((r) => ({ studentId: r.studentId, present: r.present })),
+        deliveredBy: input.actorId,
+        deliveredAt: at,
+      }),
+  });
+  return item;
 }
 
 // ---------------------------------------------------------------------------
@@ -410,6 +507,8 @@ export async function updateAssignmentItem(
     if (!Number.isInteger(input.estMinutes) || input.estMinutes < 0) {
       throw new Error("estMinutes must be a non-negative integer");
     }
+    // AL-6 (switch on): a sheet-linked item's time is its marks × the policy rate — trim the questions, not the minutes.
+    if ((await isLoop2027On()) && (await linkedAsPaperOf(item._id))) throw new Error("প্রশ্নভিত্তিক শিটের সময় প্রশ্ন বদলে কমান");
     item.estMinutes = input.estMinutes;
   }
 
@@ -463,6 +562,10 @@ export async function updateAssignmentItem(
     item.attachmentIds = next;
   }
 
+  // AL-6 (switch on): a changed question set re-syncs the item's AS paper; a locked / worked paper refuses (§3.1 guard 4).
+  if (input.setId !== undefined && (await isLoop2027On())) {
+    await (await import("../../mastery/services/AssignmentPaperService")).syncAsPaperForItem(item, input.actorId);
+  }
   await item.save();
   // The Maruf incident (2026-07-23): a delivered assignment had no trace of who
   // touched it. Every after-the-fact edit is now on the audit log.
@@ -501,6 +604,11 @@ export async function updateAssignmentItem(
   };
 }
 
+/** AL-6: the AS paper linked to an item (switch-on callers only). */
+async function linkedAsPaperOf(itemId: Types.ObjectId) {
+  return (await import("../../mastery/paperLink")).linkedAsPaper(itemId);
+}
+
 export interface DeleteAssignmentItemInput {
   itemId: string;
   actorId: string;
@@ -529,6 +637,8 @@ export async function deleteAssignmentItem(
   }
 
   const asId = item.asId;
+  // AL-4 (AC-B11): an AL-4 AS paper goes with its DRAFT — rows withdrawn, evidence none yet.
+  await (await import("../../mastery/services/HomeworkPaperService")).removePaperOfAsItem(item._id);
   await AssignmentItem.deleteOne({ _id: item._id });
   await writeAudit({
     eventKind: "ASSIGNMENT_ITEM_DELETED",
@@ -550,6 +660,14 @@ export interface WeekLoadItem {
   subject: HwSubject;
   estMinutes: number;
   status: "DRAFT" | "ISSUED";
+  /** AL-6b (switch on): where the subject falls on the two home days; null on a 2026 item. */
+  doOnDay: "FRI" | "SAT" | "BOTH" | null;
+  friMinutes: number;
+  satMinutes: number;
+  /** AL-6b: the Bangla day label ("শুক্রবার" / "শনিবার" / "শুক্রবার: প্রশ্ন ১–৬ · শনিবার: প্রশ্ন ৭–১২"). */
+  dayLabel: string | null;
+  /** The same label in English (the app picks by language). */
+  dayLabelEn: string | null;
 }
 export interface WeekLoadResult {
   academicYearId: string;
@@ -562,6 +680,10 @@ export interface WeekLoadResult {
   overBy: number;
   withinCeiling: boolean;
   hasDrafts: boolean;
+  /** AL-6b (switch on): one home day's cap in minutes (`perDayHours` × 60) and the minutes the week puts on each day. 0 = no day budget (2026). */
+  dayCap: number;
+  friTotal: number;
+  satTotal: number;
   items: WeekLoadItem[];
 }
 
@@ -577,23 +699,42 @@ export async function assignmentWeekLoad(
     .lean()) as unknown as IAssignmentItem[];
   const totalMinutes = items.reduce((s, it) => s + (it.estMinutes ?? 0), 0);
   const draftMinutes = items.filter((it) => it.status === "DRAFT").reduce((s, it) => s + (it.estMinutes ?? 0), 0);
-  return {
-    academicYearId,
-    sectionId,
-    weekNumber,
-    ceiling: AS_WEEKLY_CEILING_MIN,
-    totalMinutes,
-    draftMinutes,
-    overBy: Math.max(0, totalMinutes - AS_WEEKLY_CEILING_MIN),
-    withinCeiling: totalMinutes <= AS_WEEKLY_CEILING_MIN,
-    hasDrafts: items.some((it) => it.status === "DRAFT"),
-    items: items.map((it) => ({
+  const ceiling = await weeklyCeilingMinutes(); // AL-6: the policy cap with the release switch on, else the 360 constant
+  const loop = await isLoop2027On();
+  const paperSvc = loop ? await import("../../mastery/services/AssignmentPaperService") : null;
+  const budget = loop ? await import("../../mastery/assignmentBudget") : null;
+  const dayCap = budget ? budget.dayCapMinutes(await budget.budgetPolicy()) : 0;
+  const rows: WeekLoadItem[] = [];
+  for (const it of items) {
+    rows.push({
       itemId: it._id.toString(),
       asId: it.asId,
       subject: it.subject,
       estMinutes: it.estMinutes ?? 0,
       status: it.status,
-    })),
+      doOnDay: loop ? (it.doOnDay ?? null) : null,
+      friMinutes: loop ? (it.minutesByDay?.FRI ?? 0) : 0,
+      satMinutes: loop ? (it.minutesByDay?.SAT ?? 0) : 0,
+      ...(await (async () => {
+        const l = paperSvc ? await paperSvc.dayLabelsOfItem(it) : null;
+        return { dayLabel: l?.bn ?? null, dayLabelEn: l?.en ?? null };
+      })()),
+    });
+  }
+  return {
+    academicYearId,
+    sectionId,
+    weekNumber,
+    ceiling,
+    totalMinutes,
+    draftMinutes,
+    overBy: Math.max(0, totalMinutes - ceiling),
+    withinCeiling: totalMinutes <= ceiling,
+    hasDrafts: items.some((it) => it.status === "DRAFT"),
+    dayCap,
+    friTotal: rows.reduce((n, r) => n + r.friMinutes, 0),
+    satTotal: rows.reduce((n, r) => n + r.satMinutes, 0),
+    items: rows,
   };
 }
 
@@ -611,6 +752,7 @@ export async function setAssignmentItemMinutes(
   if (item.status !== "DRAFT") {
     throw new Error("Only a DRAFT assignment's minutes can be changed (the week is already issued)");
   }
+  if ((await isLoop2027On()) && (await linkedAsPaperOf(item._id))) throw new Error("প্রশ্নভিত্তিক শিটের সময় প্রশ্ন বদলে কমান");
   item.estMinutes = estMinutes;
   await item.save();
   return { itemId: item._id.toString(), estMinutes };
@@ -651,12 +793,16 @@ export async function confirmAssignmentWeek(input: {
   }
 
   const totalMinutes = items.reduce((s, it) => s + (it.estMinutes ?? 0), 0);
-  if (totalMinutes > AS_WEEKLY_CEILING_MIN) {
+  const ceiling = await weeklyCeilingMinutes();
+  if (totalMinutes > ceiling) {
     throw new Error(
-      `Week ${input.weekNumber} total ${totalMinutes} min exceeds the ${AS_WEEKLY_CEILING_MIN}-min weekly ceiling — ` +
+      `Week ${input.weekNumber} total ${totalMinutes} min exceeds the ${ceiling}-min weekly ceiling — ` +
         `trim a subject before confirming (AS-T6)`,
     );
   }
+  // AL-6 / AC-C4 (switch on): the per-day budget — Friday + Saturday — and the day split of the items without one.
+  const loop2027 = await isLoop2027On();
+  if (loop2027) await (await import("../../mastery/services/AssignmentPaperService")).finaliseWeekDays(items);
 
   const at = input.at ?? new Date();
   let recordsIssued = 0;
@@ -672,6 +818,15 @@ export async function confirmAssignmentWeek(input: {
     );
     if (claimed.modifiedCount === 0) continue;
     itemsIssued += 1;
+    // AL-6 (switch on): the AS paper locks at issue and its §3.2 rows are written (guard 4); never fails the issue.
+    if (loop2027) {
+      try {
+        await (await import("../../mastery/services/AssignmentPaperService")).onAssignmentIssued(item._id);
+      } catch (err) {
+        // The issue stands (the paper's own fallback already wrote its AS ledger rows); report it.
+        await (await import("../../../lib/reportError")).reportSilentFailure("assignment.asPaperLockAtIssue", err, { itemId: String(item._id) });
+      }
+    }
     const roster = item.draftRoster ?? [];
     const records = roster.map((r) => {
       const state: LifecycleState = r.present ? "GIVEN" : "ABSENT_REDELIVER";
@@ -717,7 +872,7 @@ export async function confirmAssignmentWeek(input: {
     academicYearId: input.academicYearId,
     sectionId: input.sectionId,
     weekNumber: input.weekNumber,
-    ceiling: AS_WEEKLY_CEILING_MIN,
+    ceiling,
     totalMinutes,
     itemsIssued,
     recordsIssued,

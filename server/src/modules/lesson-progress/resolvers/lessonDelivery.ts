@@ -43,6 +43,7 @@ const LessonPlanSessionRef = builder.objectRef<LessonPlanSessionView>("LessonPla
     objectiveBn: t.string({ nullable: true, resolve: (s) => s.objectiveBn }),
     homeworkBn: t.string({ nullable: true, resolve: (s) => s.homeworkBn }),
     homeworkMinutes: t.int({ nullable: true, resolve: (s) => s.homeworkMinutes }),
+    homeworkNeedsPick: t.boolean({ nullable: true, resolve: (s) => s.homeworkNeedsPick }),
     topicCode: t.string({ nullable: true, resolve: (s) => s.topicCode }),
     isDraft: t.boolean({ nullable: true, resolve: (s) => s.isDraft }),
   }),

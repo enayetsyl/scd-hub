@@ -397,8 +397,11 @@ const PAPER_FIELDS = `
   subject
   date
   hwItemId
+  workNo
   classTestId
   extra
+  marksOnly
+  locked
   entryState
   totalMarks
   rubricLoCodes
@@ -433,10 +436,15 @@ export const MASTERY_PAPER_QUERY = gql`
       paper { ${PAPER_FIELDS} }
       classTest { classTestId ctId totalMarks examDate status }
       classTestMismatches { studentId name sheetStatus sheetMarks classTestStatus classTestMarks }
+      freeLines { kind textBn estMinutes }
       roster {
         studentId
         name
         rollNumber
+        schoolId
+        earnedMarks
+        availableMarks
+        freeLinesNotDone
         defaultStatus
         itemNos
         result {
@@ -490,6 +498,8 @@ export interface MasteryClassTestSheetLink {
   entryState: string | null;
   sectionId: string | null;
   classLevel: number | null;
+  /** AL-6b (AC-F1): mastery is on here but no question sheet is linked (switch on) — a warning, never a block. */
+  noSheetWarning?: boolean;
 }
 
 export const MASTERY_CLASS_TEST_SHEET_QUERY = gql`
@@ -500,6 +510,7 @@ export const MASTERY_CLASS_TEST_SHEET_QUERY = gql`
       entryState
       sectionId
       classLevel
+      noSheetWarning
     }
   }
 `;
@@ -607,10 +618,16 @@ export type MasteryPaperRow = {
   subject: string;
   date: string;
   hwItemId: string | null;
+  /** The homework's / assignment's own number (HW-… / AS-…), beside the sheet's MP-…. */
+  workNo?: string | null;
   /** PR-C: the class test whose totals this sheet writes (null when none). */
   classTestId?: string | null;
   /** PR-D: an extra homework for weak children (per-child items). */
   extra?: boolean;
+  /** AL-4 (R20): marks per question, no outcomes — confirming writes no evidence. */
+  marksOnly?: boolean;
+  /** AL-4: the items are locked (the sheet went to print or was issued). */
+  locked?: boolean;
   entryState: string;
   totalMarks: number;
   rubricLoCodes: string[];
@@ -640,6 +657,13 @@ export type MasteryRosterEntry = {
   studentId: string;
   name: string;
   rollNumber: string | null;
+  /** AL-4: the student ID — the grid's order and label (no roll numbers, D-#1463). */
+  schoolId?: string | null;
+  /** AL-4: the child's cached total from the last confirm / correction. */
+  earnedMarks?: number | null;
+  availableMarks?: number | null;
+  /** AL-4 (R22): the homework's free lines (0-based) the child did not do. */
+  freeLinesNotDone?: number[];
   defaultStatus: string;
   /** AS sheets (M-4): the items this student was given; null ⇒ every item. */
   itemNos: number[] | null;
@@ -666,6 +690,7 @@ const STATE_FIELDS = `
   reworkCount
   reasons
   nextRevisionAt
+  inSchoolPending
   level
   parentCode
   domainCode
@@ -691,6 +716,7 @@ const HEAT_COLUMN_FIELDS = `
   cells {
     state
     pct
+    inSchoolPending
   }
   level
   parentCode
@@ -760,8 +786,10 @@ export type ObjectiveLessonT = {
   taughtOn: string[];
   absentOn: string[];
   onLeave: boolean;
+  /** AL-10 (R11): missed that class with nothing marked since - read "ক্লাস মিস", not WEAK / not assessed (switch on only). */
+  classMissed?: boolean;
 };
-const OBJECTIVE_LESSON_FIELDS = `loCode status taughtOn absentOn onLeave`;
+const OBJECTIVE_LESSON_FIELDS = `loCode status taughtOn absentOn onLeave classMissed`;
 
 export const MASTERY_STUDENT_DIAGNOSIS_QUERY = gql`
   query MasteryStudentDiagnosis($studentId: String!, $subject: String!) {
@@ -927,6 +955,8 @@ export type MasteryOutcomeStateRow = {
   reworkCount: number;
   reasons: string[];
   nextRevisionAt: string | null;
+  /** AL-6b (§3.8): IMPROVING only because the good work was at home — "ক্লাসে যাচাই বাকি". */
+  inSchoolPending?: boolean;
   /** OT-3: OBJECTIVE | SUB (a flat row: OBJECTIVE, no parent, no domain). */
   level: string;
   parentCode: string | null;
@@ -989,7 +1019,7 @@ export type MasteryHeatColumn = {
   sectionMeanPct: number | null;
   actionId: string | null;
   actionStatus: string | null;
-  cells: { state: string; pct: number | null }[];
+  cells: { state: string; pct: number | null; inSchoolPending?: boolean }[];
   /** OT-3: TAGGED | OBJECTIVE | DOMAIN */
   level: string;
   parentCode: string | null;
@@ -1162,6 +1192,8 @@ const AS_QUESTION_FIELDS = `
   questionTypeCode
   marks
   band
+  reasonBn
+  repeat
 `;
 
 const ASSIGNMENT_FIELDS = `
@@ -1175,6 +1207,22 @@ const ASSIGNMENT_FIELDS = `
   status
   paperId
   asItemId
+  countedMinutes
+  dayLabel
+  dayLabelEn
+  mayEdit
+  mayFinalise
+  suggestion {
+    builtBy
+    at
+    noLessonMarks
+    chapters
+    excludedHw
+    excludedWindow
+    excludedSeen
+    edited
+    needsReviewCount
+  }
   layout { ${LAYOUT_FIELDS} }
   partA { ${AS_QUESTION_FIELDS} }
   sheets {
@@ -1221,6 +1269,7 @@ const SHEET_FIELDS = `
     labelBn
     marks
   }
+  mayEdit
 `;
 
 export const MASTERY_ASSIGNMENT_QUERY = gql`
@@ -1279,6 +1328,7 @@ export const EDIT_MASTERY_ASSIGNMENT_SHEET = gql`
     $loCode: String
     $questionTypeCode: String
     $textBn: String
+    $qid: String
   ) {
     editMasteryAssignmentSheet(
       assignmentId: $assignmentId
@@ -1288,6 +1338,7 @@ export const EDIT_MASTERY_ASSIGNMENT_SHEET = gql`
       loCode: $loCode
       questionTypeCode: $questionTypeCode
       textBn: $textBn
+      qid: $qid
     ) { ${SHEET_FIELDS} }
   }
 `;
@@ -1334,6 +1385,10 @@ export type MasteryAssignmentQuestionRow = {
   questionTypeCode: string;
   marks: number;
   band: string;
+  /** AL-7: why the engine picked it; null on a 2026 / teacher-written item. */
+  reasonBn?: string | null;
+  /** AL-7: a question the শাখা had before, outside the window — shown "আবার". */
+  repeat?: boolean | null;
 };
 
 export type MasteryAssignmentWarningRow = { code: string; loCode: string | null; labelBn: string | null };
@@ -1349,6 +1404,25 @@ export type MasteryAssignmentData = {
   status: string;
   paperId: string | null;
   asItemId: string | null;
+  /** AL-6b: counted minutes + the Bangla day label, set at finalise with the release switch on. */
+  countedMinutes?: number | null;
+  dayLabel?: string | null;
+  dayLabelEn?: string | null;
+  /** AL-8: set by assignmentForReview only (null on a mutation result) — the controls show when true. */
+  mayEdit?: boolean | null;
+  mayFinalise?: boolean | null;
+  /** AL-7: the engine's audit of a draft it built. */
+  suggestion?: {
+    builtBy: string;
+    at: string;
+    noLessonMarks: boolean;
+    chapters: number[];
+    excludedHw: number;
+    excludedWindow: number;
+    excludedSeen: number;
+    edited: boolean;
+    needsReviewCount: number;
+  } | null;
   layout: MasteryAssignmentLayout;
   partA: MasteryAssignmentQuestionRow[];
   sheets: {
@@ -1375,6 +1449,8 @@ export type MasteryAssignmentSheetData = {
   warnings: MasteryAssignmentWarningRow[];
   outcomeChoices: { loCode: string; labelBn: string; questionTypeCodes: string[] }[];
   typeChoices: { code: string; labelBn: string; marks: number }[];
+  /** AL-8: false = a read-only reader of the week. */
+  mayEdit?: boolean | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -1686,8 +1762,13 @@ export const CHILD_MASTERY_PROGRESS = gql`
         improving
         good
         unknown
+        classMissed
       }
       attention {
+        labelBn
+        homeTipBn
+      }
+      classMissed {
         labelBn
         homeTipBn
       }
@@ -1706,13 +1787,47 @@ export const CHILD_MASTERY_PROGRESS = gql`
   }
 `;
 
+/** AL-10: the guardian's "এই সপ্তাহ" card - this week's confirmed marks + level word and plain topic lines. */
+export const CHILD_WEEK_SUMMARY = gql`
+  query ChildWeekSummary($studentId: String!) {
+    childWeekSummary(studentId: $studentId) {
+      weekKey
+      subjects {
+        subject
+        earned
+        available
+        pct
+        levelBn
+        attentionBn
+        improvingBn
+        practiseBn
+        classMissedBn
+      }
+    }
+  }
+`;
+
+export type ChildWeekSubjectRow = {
+  subject: string;
+  earned: number;
+  available: number;
+  pct: number;
+  levelBn: string;
+  attentionBn: string[];
+  improvingBn: string[];
+  practiseBn: string[];
+  classMissedBn: string[];
+};
+
 export type ChildMasteryProgressRow = {
   subject: string;
   /** The level the counts are at (the objective word from পলিসি, D-#923 / #925). */
   levelWordBn: string;
   assignmentsSent: number;
-  counts: { attention: number; improving: number; good: number; unknown: number };
+  counts: { attention: number; improving: number; good: number; unknown: number; classMissed: number };
   attention: { labelBn: string; homeTipBn: string | null }[];
+  /** AL-10: topics the child missed in class with nothing marked since ("ক্লাস মিস"). */
+  classMissed: { labelBn: string; homeTipBn: string | null }[];
   improving: { labelBn: string }[];
   schoolDid: { date: string; kind: string; labelBn: string; status: string; present: boolean | null; retestPct: number | null }[];
 };
@@ -1730,6 +1845,8 @@ export interface MasteryHomeworkDraftItem {
   questionTypeCode: string;
   marks: number;
   fromBook: boolean;
+  /** R23 (AL-3): re-offered because no unused question was left ("আবার"). */
+  repeat?: boolean;
 }
 
 export interface MasteryHomeworkDraft {
@@ -1745,7 +1862,7 @@ export const MASTERY_HOMEWORK_DRAFT_QUERY = gql`
   query MasteryHomeworkDraft($sectionId: String!, $subject: String!, $dateKey: String!) {
     masteryHomeworkDraft(sectionId: $sectionId, subject: $subject, dateKey: $dateKey) {
       reason
-      items { origin artifactId qid textBn loCode questionTypeCode marks fromBook }
+      items { origin artifactId qid textBn loCode questionTypeCode marks fromBook repeat }
       rubricCodes
       gaps
       leftOut
@@ -1790,3 +1907,294 @@ export const MASTERY_SECTION_SWITCH_QUERY = gql`
     }
   }
 `;
+
+// ---------------------------------------------------------------------------
+// AL-5 — the 2027 homework screens (docs/prd-academic-loop-2027.md §5 B)
+// ---------------------------------------------------------------------------
+
+/** The school's release switch (§3.6) and the rate behind the running minutes (R26). While the switch is off the
+ *  homework screens look exactly as they did in 2026. mastery:view; a caller without it reads as "off". */
+export const MASTERY_LOOP_POLICY_QUERY = gql`
+  query MasteryLoopPolicy {
+    masteryPolicy {
+      resolved { academicLoop2027On minutesPerMark }
+    }
+  }
+`;
+
+export type MasteryLoopPolicy = { academicLoop2027On: boolean; minutesPerMark: number };
+
+/** AL-6b: the school-wide "সাপ্তাহিক চক্র" keys (§3.5, the S keys without the two integrity ones — those are AL-12). */
+export const MASTERY_CYCLE_KEYS = [
+  "academicLoop2027On", "weeklyAssignmentHoursCap", "perDayHours", "subjectsPerWeekMin", "subjectsPerWeekMax",
+  "minutesPerMark", "asDraftLeadDays", "asDraftHour", "hwMarkDeadlineDays", "asMarkDeadlineDow",
+  "termBehindAlertWeeks", "lateMarksMistakeFromTerm", "guardianSummaryDow", "guardianSummaryHour",
+] as const;
+export const MASTERY_CYCLE_QUERY = gql`
+  query MasteryCyclePolicy {
+    masteryPolicy {
+      resolved { ${MASTERY_CYCLE_KEYS.join(" ")} }
+    }
+  }
+`;
+
+/** The free-line done / not-done grid of one homework (R22): which children have a record, and the lines not done. */
+export const HOMEWORK_FREE_LINE_GRID_QUERY = gql`
+  query HomeworkFreeLineGrid($hwItemId: String!) {
+    homeworkFreeLineGrid(hwItemId: $hwItemId) {
+      hwItemId
+      hwId
+      freeLines { kind textBn estMinutes }
+      rows { recordId studentId name schoolId state notDone }
+    }
+  }
+`;
+
+export type HomeworkFreeLineGridRow = { recordId: string; studentId: string; name: string; schoolId: string | null; state: string; notDone: number[] };
+
+export const SAVE_HOMEWORK_FREE_LINE_TICKS = gql`
+  mutation SaveHomeworkFreeLineTicks($hwItemId: String!, $rows: [HomeworkFreeLineTickInput!]!) {
+    saveHomeworkFreeLineTicks(hwItemId: $hwItemId, rows: $rows)
+  }
+`;
+
+/** AL-5: the questions the picker may swap in or add — the homework draft's own exclusions already applied
+ *  (window, seen, homework share), unused first, an older repeat last. Empty while the release switch is off. */
+export const MASTERY_HOMEWORK_CANDIDATES_QUERY = gql`
+  query MasteryHomeworkCandidates($sectionId: String!, $subject: String!, $dateKey: String!, $loCodes: [String!]!) {
+    masteryHomeworkCandidates(sectionId: $sectionId, subject: $subject, dateKey: $dateKey, loCodes: $loCodes) {
+      qid
+      textBn
+      loCode
+      marks
+      repeat
+    }
+  }
+`;
+
+// ---------------------------------------------------------------------------
+// AL-8 — the weekly-assignment suggestion screens (docs/prd-academic-loop-2027.md §4.5, §4.6)
+// ---------------------------------------------------------------------------
+
+export const ASSIGNMENT_SUGGESTION_WEEK_QUERY = gql`
+  query AssignmentSuggestionWeek($sectionId: String!, $dueDate: String!) {
+    assignmentSuggestionWeek(sectionId: $sectionId, dueDate: $dueDate) {
+      week
+      dueDate
+      deliveryDate
+      weekNumber
+      hasWeek
+      suspended
+      canAcceptSwap
+      subjects {
+        subject
+        subjectBn
+        teacherId
+        teacherName
+        state
+        assignmentId
+        builtBy
+        edited
+        needsReviewCount
+        minutes
+        doOnDay
+        noLessonMarks
+        inRotation
+        chapterChoices { chapterNumber objectives }
+      }
+      swapCard { dropSubject dropSubjectBn addSubject addSubjectBn addWeakPct addWeakRows dropWeakRows }
+      dayPlan { FRI SAT overBy dayCap }
+    }
+  }
+`;
+
+export const ASSIGNMENT_LOAD_QUERY = gql`
+  query AssignmentLoad($sectionId: String!, $dueDate: String!) {
+    assignmentLoad(sectionId: $sectionId, dueDate: $dueDate) {
+      week
+      dayCap
+      thursdayHomework { subject minutes description }
+      children {
+        studentId
+        name
+        schoolId
+        fri
+        sat
+        extraFri
+        extraSat
+        overFri
+        overSat
+        warn
+        subjects { subject fri sat }
+      }
+    }
+  }
+`;
+
+export const SUGGEST_ASSIGNMENT = gql`
+  mutation SuggestAssignment($sectionId: String!, $dueDate: String!, $subject: String, $rebuild: Boolean) {
+    suggestAssignment(sectionId: $sectionId, dueDate: $dueDate, subject: $subject, rebuild: $rebuild) {
+      manualSubjects
+      items { subject state noLessonMarks needsReviewCount assignment { id } }
+    }
+  }
+`;
+
+export const ACCEPT_ASSIGNMENT_SWAP = gql`
+  mutation AcceptAssignmentSwap($sectionId: String!, $dueDate: String!, $dropSubject: String!, $addSubject: String!, $confirmEdited: Boolean) {
+    acceptAssignmentSwap(sectionId: $sectionId, dueDate: $dueDate, dropSubject: $dropSubject, addSubject: $addSubject, confirmEdited: $confirmEdited) {
+      subject
+      state
+    }
+  }
+`;
+
+export const ASSIGNMENT_FOR_REVIEW_QUERY = gql`
+  query AssignmentForReview($assignmentId: String!) {
+    assignmentForReview(assignmentId: $assignmentId) { ${ASSIGNMENT_FIELDS} }
+  }
+`;
+
+export const EDIT_MASTERY_ASSIGNMENT_PART_A = gql`
+  mutation EditMasteryAssignmentPartA($assignmentId: String!, $op: String!, $index: Int, $qid: String) {
+    editMasteryAssignmentPartA(assignmentId: $assignmentId, op: $op, index: $index, qid: $qid) { ${ASSIGNMENT_FIELDS} }
+  }
+`;
+
+export const ASSIGNMENT_OFFICE_WEEKS_PAGE_QUERY = gql`
+  query AssignmentOfficeWeeksPage($dueDate: String!, $page: Int, $pageSize: Int) {
+    assignmentOfficeWeeksPage(dueDate: $dueDate, page: $page, pageSize: $pageSize) {
+      total
+      page
+      pageSize
+      rows {
+        assignmentId
+        sectionId
+        sectionLabelBn
+        subject
+        subjectBn
+        status
+        builtBy
+        edited
+        needsReviewCount
+        minutes
+        commentCount
+        dueDate
+      }
+    }
+  }
+`;
+
+export const ASSIGNMENT_COMMENTS_QUERY = gql`
+  query AssignmentComments($assignmentId: String!) {
+    assignmentComments(assignmentId: $assignmentId) { id authorName textBn createdAt }
+  }
+`;
+
+export const ADD_ASSIGNMENT_COMMENT = gql`
+  mutation AddAssignmentComment($assignmentId: String!, $text: String!) {
+    addAssignmentComment(assignmentId: $assignmentId, text: $text) { id authorName textBn createdAt }
+  }
+`;
+
+export type AssignmentWeekSubject = {
+  subject: string;
+  subjectBn: string;
+  teacherId: string | null;
+  teacherName: string | null;
+  state: "NONE" | "DRAFT" | "SENT" | "MANUAL" | "NIL" | "DELIVERED";
+  assignmentId: string | null;
+  builtBy: string | null;
+  edited: boolean;
+  needsReviewCount: number;
+  minutes: number | null;
+  doOnDay: "FRI" | "SAT" | "BOTH" | null;
+  noLessonMarks: boolean;
+  inRotation: boolean;
+  chapterChoices: { chapterNumber: number; objectives: number }[];
+};
+
+export type AssignmentSwapCard = {
+  dropSubject: string;
+  dropSubjectBn: string;
+  addSubject: string;
+  addSubjectBn: string;
+  addWeakPct: number;
+  addWeakRows: number;
+  dropWeakRows: number;
+};
+
+export type AssignmentSuggestionWeek = {
+  week: string;
+  dueDate: string;
+  deliveryDate: string | null;
+  weekNumber: number | null;
+  hasWeek: boolean;
+  suspended: boolean;
+  canAcceptSwap: boolean;
+  subjects: AssignmentWeekSubject[];
+  swapCard: AssignmentSwapCard | null;
+  dayPlan: { FRI: number; SAT: number; overBy: number; dayCap: number };
+};
+
+export type AssignmentChildLoad = {
+  studentId: string;
+  name: string;
+  schoolId: string | null;
+  fri: number;
+  sat: number;
+  extraFri: number;
+  extraSat: number;
+  overFri: boolean;
+  overSat: boolean;
+  warn: boolean;
+  subjects: { subject: string; fri: number; sat: number }[];
+};
+
+export type AssignmentLoad = {
+  week: string;
+  dayCap: number;
+  thursdayHomework: { subject: string; minutes: number; description: string | null }[];
+  children: AssignmentChildLoad[];
+};
+
+export type AssignmentOfficeWeekRow = {
+  assignmentId: string;
+  sectionId: string;
+  sectionLabelBn: string;
+  subject: string;
+  subjectBn: string;
+  status: string;
+  builtBy: string | null;
+  edited: boolean;
+  needsReviewCount: number;
+  minutes: number | null;
+  commentCount: number;
+  dueDate: string;
+};
+
+export type AssignmentCommentRow = { id: string; authorName: string; textBn: string; createdAt: string };
+
+export const ASSIGNMENT_ADD_CANDIDATES_QUERY = gql`
+  query AssignmentAddCandidates($assignmentId: String!, $studentId: String, $filter: String) {
+    assignmentAddCandidates(assignmentId: $assignmentId, studentId: $studentId, filter: $filter) {
+      qid
+      textBn
+      loCode
+      labelBn
+      questionTypeCode
+      marks
+      repeat
+    }
+  }
+`;
+
+export type AssignmentAddCandidate = {
+  qid: string;
+  textBn: string | null;
+  loCode: string;
+  labelBn: string;
+  questionTypeCode: string;
+  marks: number;
+  repeat: boolean;
+};

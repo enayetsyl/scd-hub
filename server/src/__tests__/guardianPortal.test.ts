@@ -30,6 +30,11 @@ const oid = () => new mongoose.Types.ObjectId();
 // ---------------------------------------------------------------------------
 
 const mockGuardianFindById = jest.fn();
+// A holiday asks for class openings; none here (own tests: classOpening.test.ts).
+jest.mock("../modules/routine/services/ClassOpeningService", () => ({
+  openGroupsOn: () => Promise.resolve([]),
+  openingsBetween: () => Promise.resolve(() => []),
+}));
 jest.mock("../modules/foundation/models/Guardian", () => ({
   Guardian: { findById: (id: unknown) => ({ lean: () => mockGuardianFindById(id) }) },
 }));
@@ -664,6 +669,14 @@ describe("childRoutineRange", () => {
 // childClassNotes
 // ===========================================================================
 
+// Typed by a teacher: every task must reach the guardian, bank mentions and all.
+const TYPED = [
+  "প্রশ্নভান্ডারের ১–৪ নম্বর করবে, বইয়ের ২০ পৃষ্ঠা পড়বে।",
+  "প্রশ্নভান্ডারের ৫ নম্বর, হাতের লেখা ১ পৃষ্ঠা",
+  "হাতের লেখা ১ পৃষ্ঠা — প্রশ্নভান্ডারের ৫ নম্বর",
+  "৭-এর নামতা লিখবে, প্রশ্নভান্ডারের ৩ নম্বর, সূরা ফীল মুখস্থ করবে",
+];
+
 describe("childClassNotes", () => {
   test("returns the section's published notes with period + linked homework", async () => {
     const slotId = oid();
@@ -711,6 +724,19 @@ describe("childClassNotes", () => {
       },
       attachments: [], // a note with no files carries an empty list, never undefined
     });
+  });
+
+  test.each(TYPED)("a summary and homework saved by a teacher arrive whole: %s", async (text) => {
+    const itemId = oid();
+    const note = { _id: oid(), slotId: oid(), groupType: "section", groupId: SECTION_ID, date: TUESDAY, subject: "BAN", publishedBy: TEACHER_ID, publishedAt: TUESDAY, homeworkItemId: itemId };
+    mockClassNotesForDate.mockImplementation(async (groupType: string) => (groupType === "section" ? [{ ...note, taughtSummaryBn: text }] : []));
+    mockRoutineSlotFind.mockResolvedValue([]);
+    mockHwItemFind.mockResolvedValue([{ _id: itemId, hwId: "HW-C2-BAN-0001", subject: "BAN", dateGiven: TUESDAY, timeDecl: 20, description: text }]);
+
+    const [got] = await childClassNotes(STUDENT_ID.toString(), TUESDAY);
+
+    expect(got.taughtSummaryBn).toBe(text);
+    expect(got.homework?.description).toBe(text);
   });
 
   test("a note's attachments surface with name + mime, resolved in one batched load", async () => {
@@ -982,6 +1008,14 @@ describe("childHomework", () => {
       questionFileId: null, // GP-A fills these
       answerFileId: null,
     });
+  });
+
+  test("homework saved by a teacher arrives whole", async () => {
+    const ids = TYPED.map(() => oid());
+    mockHwRecordFind.mockResolvedValue(ids.map((hwItemId) => ({ _id: oid(), hwItemId, hwId: "HW-C2-MATH-0002", studentId: STUDENT_ID, state: "GIVEN", stateDates: [], chaseCount: 0, topupFlag: false, topupQids: [] })));
+    mockHwItemFind.mockResolvedValue(ids.map((_id, i) => ({ _id, subject: "MATH", dateGiven: new Date(2026, 5, 2), timeDecl: 20, description: TYPED[i] })));
+    const records = await childHomework(STUDENT_ID.toString(), FROM, TO);
+    expect(records.map((r) => r.description).sort()).toEqual([...TYPED].sort());
   });
 
   test("no records → empty list", async () => {

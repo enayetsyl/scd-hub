@@ -22,6 +22,7 @@ import { dispatchAttendanceReminders } from "../modules/attendance/services/Atte
 import { overdueCounts, overdueChaseList, recordLateClassTestMarks } from "../modules/trackers/services/ClassTestSummaryService";
 import { runObservationEscalation } from "../modules/classroom-observation/services/ObservationEscalationService";
 import { dispatchLessonMissed } from "../modules/lesson-progress/services/GuardianLessonService";
+import { runLessonBehind } from "../modules/lesson-progress/services/SyllabusTargetService";
 
 const boom = (): never => {
   throw new Error("DB touched inside a paused day");
@@ -77,5 +78,6 @@ describe("TEACHING_NUDGES", () => {
   it("missed-lesson notices and behind-target alerts send nothing", async () => {
     jest.spyOn(LessonDelivery, "find").mockImplementation(boom as never);
     expect(await dispatchLessonMissed(now)).toBe(0);
+    expect(await runLessonBehind(now)).toEqual({ behind: 0, notified: 0 });
   });
 });

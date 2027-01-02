@@ -191,6 +191,8 @@ const FROZEN_GUARDIAN: typeof FROZEN_STAFF = {
 };
 
 const NEW_STAFF_LEAVES = [
+  // AL-13: the loop-health page (reports:loop_health) is a new Reports leaf.
+  "ReportsTab:LoopHealth",
   "AdminTab:Import",
   "AdminTab:MessageTemplates",
   "AdminTab:AiSettings",
@@ -214,6 +216,7 @@ const NEW_STAFF_LEAVES = [
   "TripTab:", // trip day mode (picnic planner) — trip:view
   "GamesTab:", // owner 26 Dec 2026: the game list as its own page — main admin only for now
   "PhonicsTab:", // owner 24 Dec 2026: phonics sound buttons in English Drive's old slot — phonics:view
+  "MasteryTab:AssignmentOfficeWeeks", // AL-8: the Office's way into every শাখা's weekly assignments (switch on)
 ];
 // "AdminTab:" (its gate is now split into the four section rows, whose union is the old gate plus routine:edit_calendar —
 // asserted below); "AdminTab:YearChange" lives in Admin ③ (the Admin hub card) now.
@@ -262,7 +265,7 @@ describe("sidebar groups (D-#1654): staff", () => {
       "RoutineTab:", "ContentTab:", "ClassNotesTab:MyClassNotes", "ClassNotesTab:AllClassNotes", "ClassNotesTab:LessonProgress",
       "ReportsTab:LessonProgress", "AttendanceTab:", "TeachingNotesTab:", "VocabTab:", "PhonicsTab:",
     ]);
-    expect(keys("navGHomework")).toEqual(["TrackersTab:", "HomeworkTab:", "AssignmentTab:", "RevisionTab:", "WinterTaskTab:"]);
+    expect(keys("navGHomework")).toEqual(["TrackersTab:", "HomeworkTab:", "AssignmentTab:", "MasteryTab:AssignmentOfficeWeeks", "RevisionTab:", "WinterTaskTab:"]);
     expect(keys("navGBooks")).toEqual([
       "ClassBooksTab:", "BookLcTeacherTab:", "LibraryTab:", "StorybooksTab:", "ActivityTab:", "BookLcTab:",
       "SupportBookTab:BookImport", "SupportBookTab:BookPolicy", "SupportBookTab:BookImageQueue", "SupportBookTab:BookReview",
@@ -286,14 +289,14 @@ describe("sidebar groups (D-#1654): staff", () => {
     expect(analysis).toEqual([
       "ClassTestTab:StudentProgress", "ReportsTab:StudentProgress", "MasteryTab:MasteryWork", "MasteryTab:MasteryLeader",
       "ReportsTab:MarksDrivers", "ReportsTab:ClassTestDashboard", "ReportsTab:AttendanceRanking", "ReportsTab:RevisionDashboard",
-      "ReportsTab:MasteryBankCoverage", "ReportsTab:GuardianEngagement", "ReportsTab:DailyReport", "DataAssistantTab:",
+      "ReportsTab:MasteryBankCoverage", "ReportsTab:LoopHealth", "ReportsTab:GuardianEngagement", "ReportsTab:DailyReport", "DataAssistantTab:",
     ]);
     const pending = groupOf(STAFF, "navGPending").map(key);
     expect(pending).toHaveLength(23);
     expect(pending.every((k) => k.startsWith("ReportsTab:"))).toBe(true);
     const oldReports = Object.keys(FROZEN_STAFF).filter((k) => k.startsWith("ReportsTab:"));
     expect(oldReports).toHaveLength(34);
-    const placed = flat(STAFF).map((x) => key(x.leaf)).filter((k) => k.startsWith("ReportsTab:"));
+    const placed = flat(STAFF).map((x) => key(x.leaf)).filter((k) => k.startsWith("ReportsTab:") && k !== "ReportsTab:LoopHealth");
     expect([...placed].sort()).toEqual([...oldReports].sort());
   });
 

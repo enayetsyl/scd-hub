@@ -16,6 +16,7 @@ export type AuditEventKind =
   | "ROUTINE_VERSION_CREATED"   // a routine version draft made — meta.effectiveFrom/title
   | "ROUTINE_VERSION_PUBLISHED" // a routine version frozen and numbered — meta.number/effectiveFrom/title
   | "LESSON_PLAN_QUESTION_SET" // the class note's lesson-plan question switched on/off (D-#952) — meta.on
+  | "SYLLABUS_TARGETS_SET" // term target dates saved / cleared (AL-11, D-#1675) — meta.saved/cleared/classLevels
   | "HOME_GUIDES_IMPORTED" // session home guides loaded for guardians (GH-4, D-#1528) — meta.created/updated/dryRun=false only
   | "SCOPE_GRANT_ASSIGN"
   | "SCOPE_GRANT_REVOKE"
@@ -377,6 +378,7 @@ export type AuditEventKind =
   | "MASTERY_EXCLUSION_REVOKED"  // that exclusion undone; the evidence counts again
   | "MASTERY_ASSIGNMENT_BUILT"   // a weekly tailored assignment built / rebuilt from the teacher's layout (M-4)
   | "MASTERY_ASSIGNMENT_SENT"    // sent: one AS work sheet written with each student's own items (D-#809)
+  | "AS_SUGGESTION_EDIT"          // AL-7: a teacher swapped / removed / added a question on an engine draft (before / after qid, who; PRD 4.6)
   | "MASTERY_ACTION_PROPOSED"    // a section crossed the trigger on an outcome; one PROPOSED action opened (M-5, D-#811)
   | "MASTERY_ACTION_DECIDED"     // an approver planned an extra class / re-teach, or rejected the proposal
   | "MASTERY_EXTRA_CLASS_HELD"   // the teacher recorded the class and who came
@@ -401,6 +403,8 @@ export type AuditEventKind =
   | "AI_PROJECT_FILE_CHANGED" // AI Workspace file added / re-read / pinned / removed (W-1) — meta.action/fileId/name; never the text
   | "AI_DRAFT_CHANGED"        // AI Workspace draft created / new version / approved / sent to a pipeline (W-3) — meta.action/version/pipeline/ok
   | "QUESTION_HINTS_IMPORTED" // guardian question hints loaded (GH-1, D-#1520) - meta.total/created/updated/unchanged/refused
+  | "HOMEWORK_INTEGRITY_NOTE" // an investigator added a note to a homework-honesty case (AL-12, D-#1676) - meta.studentId/loCode
+  | "HOMEWORK_INTEGRITY_SETTINGS" // the Principal changed the gap / recurring count (AL-12, D-#1676) - meta.integrityGapPoints/integrityRecurringCases
   | "HOMEWORK_INTEGRITY_RECORDED" // Office recorded the outcome of a homework-honesty case (GH-3, D-#1522) - meta.studentId/loCode/outcome/gap
   | "AI_JOB_CHANGED"          // AI Workspace batch job created / cancelled (W-4) — meta.action/items/runAt/model/estimateUsd
   | "AI_MCP_AUTHORIZED"       // the Principal allowed an MCP client (Claude) into the AI Workspace (W-5) — meta.client/clientId

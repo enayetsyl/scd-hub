@@ -84,6 +84,9 @@ export interface IContentArtifact extends Document {
   retiredAt?: Date | null;
   retiredBy?: Types.ObjectId;
   retireReason?: string;
+  /** Session plans only: reviewed guardian wording of bank questions (shape: `GuardianQuestions`). Outside the
+   *  envelope, so no content query sends it. A re-import carries it over; each text is tied to its bank line. */
+  guardianQuestions?: Record<string, unknown>;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -121,6 +124,7 @@ const ContentArtifactSchema = new Schema<IContentArtifact>(
     retiredAt: { type: Date, default: null },
     retiredBy: { type: Schema.Types.ObjectId },
     retireReason: { type: String },
+    guardianQuestions: { type: Schema.Types.Mixed },
   },
   { timestamps: true },
 );

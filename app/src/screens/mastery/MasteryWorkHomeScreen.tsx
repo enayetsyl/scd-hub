@@ -11,7 +11,9 @@ import { View } from "react-native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useQuery } from "urql";
 import { HW_SUBJECTS, subjectsForClassLevel } from "@scd/shared";
-import { MASTERY_PAPERS_PAGE_QUERY, type MasteryPaperRow } from "../../graphql/mastery";
+import { MASTERY_LOOP_POLICY_QUERY, MASTERY_PAPERS_PAGE_QUERY, type MasteryPaperRow } from "../../graphql/mastery";
+import { MY_ROUTINE_QUERY } from "../../graphql/operations";
+import { firstTaughtSection, taughtSubject } from "../../lib/taughtPair";
 import { Screen, Card, Body, Muted, Badge, Button, Chip, ChipRow, Loader, EmptyState, Notice } from "../../components/ui";
 import { useAccessibleClasses } from "../../components/ClassSectionDashboard";
 import { useMasteryLevelLabels } from "../../lib/useMasteryLevelLabels";
@@ -40,16 +42,23 @@ export default function MasteryWorkHomeScreen({ navigation }: Props): React.Reac
     [myClasses],
   );
   const [sectionId, setSectionId] = useState<string | null>(null);
-  const [subject, setSubject] = useState<string>("MATH");
+  const [pickedSubject, setSubject] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  // AL-6b: the in-class work sheet ("ক্লাসের কাজ") exists only with the 2027 release switch on (§3.6).
+  const [loopQ] = useQuery({ query: MASTERY_LOOP_POLICY_QUERY });
+  const loopOn = loopQ.data?.masteryPolicy?.resolved?.academicLoop2027On === true;
   const [printMsg, setPrintMsg] = useState<string | null>(null);
-  const active = sectionId ?? sections[0]?.id ?? null;
+  // Until the caller picks, start on a section × subject their own routine gives them.
+  const [routineQ] = useQuery({ query: MY_ROUTINE_QUERY });
+  const slots = routineQ.data?.myRoutineSlots ?? [];
+  const active = sectionId ?? firstTaughtSection(sections, (s) => subjectsForClassLevel(HW_SUBJECTS, s.level), slots) ?? sections[0]?.id ?? null;
   const activeLevel = sections.find((s) => s.id === active)?.level ?? null;
+  const subject: string = pickedSubject ?? (active ? taughtSubject(active, subjectsForClassLevel(HW_SUBJECTS, activeLevel), slots) : null) ?? "MATH";
 
   const [{ data, fetching, error }, refetch] = useQuery({
     query: MASTERY_PAPERS_PAGE_QUERY,
     variables: { sectionId: active ?? "", subject, page, pageSize: 20 },
-    pause: !active,
+    pause: !active || routineQ.fetching,
     requestPolicy: "cache-and-network",
   });
   const pg = data?.masteryPapersPage as { rows: MasteryPaperRow[]; total: number; page: number; pageSize: number } | undefined;
@@ -62,7 +71,7 @@ export default function MasteryWorkHomeScreen({ navigation }: Props): React.Reac
   const rows = pg?.rows ?? [];
   const pages = pg ? Math.max(1, Math.ceil(pg.total / pg.pageSize)) : 1;
 
-  if (classesFetching) {
+  if (classesFetching || routineQ.fetching) {
     return (
       <Screen>
         <Loader />
@@ -102,6 +111,15 @@ export default function MasteryWorkHomeScreen({ navigation }: Props): React.Reac
         </View>
       ) : null}
 
+      {/* AL-8: the weekly suggestion for this শাখা (every subject teacher of the week, the class teacher, the Office),
+          and the Office / Principal's view of every শাখা. Only with the 2027 release switch on (§3.6). */}
+      {loopOn && active && (can("assignment:suggest") || can("assignment:view_all")) ? (
+        <View style={{ flexDirection: "row", gap: space(2), flexWrap: "wrap" }}>
+          <Button title={STR.al8WeekButton} variant="secondary" onPress={() => navigation.navigate("AssignmentWeekReview", { sectionId: active })} />
+          {can("assignment:view_all") ? <Button title={STR.al8OfficeButton} variant="secondary" onPress={() => navigation.navigate("AssignmentOfficeWeeks")} /> : null}
+        </View>
+      ) : null}
+
       {canCreate && active && activeLevel !== null ? (
         <View style={{ flexDirection: "row", gap: space(2), flexWrap: "wrap" }}>
           <Button
@@ -110,6 +128,10 @@ export default function MasteryWorkHomeScreen({ navigation }: Props): React.Reac
           />
           {/* PR-D (D-#1322): an extra tailored homework for the weak children of this শাখা × subject. */}
           <Button title={STR.msExtraButton} variant="secondary" onPress={() => navigation.navigate("MasteryExtraHomework", { sectionId: active, subject })} />
+          {/* AL-6b: in-class work, marked in the period — never printed for home, never a tracker item. */}
+          {loopOn ? (
+            <Button title={STR.al6CwButton} variant="secondary" onPress={() => navigation.navigate("MasteryNewPaper", { sectionId: active, subject, classLevel: activeLevel, source: "CW" })} />
+          ) : null}
         </View>
       ) : null}
 
@@ -131,10 +153,15 @@ export default function MasteryWorkHomeScreen({ navigation }: Props): React.Reac
             </View>
           </View>
           <Muted>
+            {p.workNo ? `${p.workNo} · ` : ""}
             {p.paperId} · {p.source === "RUBRIC" ? `${levelFill(STR.msRubricLos, lv)}: ${bnNum(p.rubricLoCodes.length)}` : `${STR.msItems}: ${bnNum(p.items.length)} · ${bnNum(p.totalMarks)}`}
           </Muted>
           <View style={{ flexDirection: "row", gap: space(2), flexWrap: "wrap" }}>
             <Button title={STR.msEntry} variant="secondary" onPress={() => navigation.navigate("MasteryEntry", { paperId: p.paperId })} />
+            {/* AL-6b: an AS / in-class sheet's marks go on the grid (each child only their own questions). */}
+            {(p.source === "AS" && loopOn) || p.source === "CW" ? (
+              <Button title={STR.al5GridOpen} variant="secondary" onPress={() => navigation.navigate("HomeworkMarksGrid", { paperId: p.paperId })} />
+            ) : null}
             {/* PR-J (D-#1420): the extra sheet as printed — one page per child. */}
             {p.extra ? <Button title={STR.msPrint} variant="secondary" onPress={() => { setPrintMsg(null); void openPdf(`/pdf/mastery-extra/${p.paperId}`).catch(() => setPrintMsg(STR.errGeneric)); }} /> : null}
           </View>

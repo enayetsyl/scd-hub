@@ -10,6 +10,7 @@ export interface PlanFillSession {
   objectiveBn?: string | null;
   homeworkBn?: string | null;
   homeworkMinutes?: number | null;
+  homeworkNeedsPick?: boolean | null;
   topicCode?: string | null;
 }
 
@@ -19,6 +20,12 @@ export interface PlanFill {
   /** null = some homework states no clear total. */
   minutes: number | null;
   topics: string[];
+}
+
+/** Why the teacher has to write (part of) the homework, over the finished picked sessions. */
+export function planHomeworkHints(sessions: readonly PlanFillSession[]): { pick: boolean; none: boolean } {
+  const done = sessions.filter((s) => s.finished);
+  return { pick: done.some((s) => s.homeworkNeedsPick), none: done.some((s) => !s.homeworkBn && !s.homeworkNeedsPick) };
 }
 
 export interface NoteForm {
@@ -168,6 +175,24 @@ const CHECK_WORK = new RegExp(nfc("দেখে\\s*নিন|জমা\\s*নি
 const TEACHER_SUBJECT = new RegExp(nfc("(?<![\\u0980-\\u09FF])শিক্ষক(?![\\u0980-\\u09FF])"));
 /** A sentence about the guardian ("অভিভাবক … দেবেন") is meant for them; "অভিভাবককে …" is still to the teacher. */
 const TO_GUARDIAN = new RegExp(nfc("অভিভাবক(?!(?:দের)?(?:কে| জানা))"));
+/** Other grown-ups at home as the doer. A whole word only: "মাকে", "বাবার", "বাড়ির একজনকে" are not the doer. */
+const NOT_BN = "(?![\\u0980-\\u09FF])";
+const KIN = "(?:মা|বাবা|দাদা|দাদি|দাদী|নানা(?!\\s+(?:রকম|ধরন|রং|রঙ))|নানি|নানী)";
+const HOME_DOER = new RegExp(
+  nfc(
+    [
+      `(?<![\\u0980-\\u09FF-])(?:${KIN}(?:(?:\\s*-\\s*|\\s+(?:বা|ও)\\s+)${KIN})*(?!-|\\s+(?:বা|ও)\\s)|তিনি|তাঁরা)${NOT_BN}`,
+      `(?:বাড়ির|একজন)\\s+বড়ো?${NOT_BN}`,
+      `বাড়ির\\s+(?:একজন|কেউ)${NOT_BN}(?!\\s+বড়)`,
+      `(?<![\\u0980-\\u09FF])বড়ো?(?:\\s+কেউ|রা)${NOT_BN}`,
+      // "বড় টিক দেবেন": a bare "বড়" opening the sentence is the grown-up, unless it says how big to write.
+      `^(?:\\([^)]*\\)\\s*)?বড়ো?${NOT_BN}(?!\\s+(?:করে|অক্ষর|হরফ|হাতে|ঘর))`,
+      `কাজ(?:টি)?\\s+বড়ো?\\s+করবেন`,
+    ].join("|"),
+  ),
+);
+/** "আপনি শুধু পাশে বসে দেখবেন": homework is done at home, so this "আপনি" is the guardian. */
+const SIT_BESIDE = new RegExp(nfc("পাশে\\s*বসে"));
 
 /** R1: the homework sentences that address the teacher — marked for removal, never removed. */
 export function teacherLines(text: string): string[] {
@@ -176,6 +201,8 @@ export function teacherLines(text: string): string[] {
     .map((s) => s.trim())
     .filter((s) => {
       const n = nfc(s);
-      return YOU.test(n) || TEACHER_SUBJECT.test(n) || ((POLITE_VERB.test(n) || CHECK_WORK.test(n)) && !TO_GUARDIAN.test(n));
+      if (TEACHER_SUBJECT.test(n)) return true;
+      if (SIT_BESIDE.test(n)) return false;
+      return YOU.test(n) || ((POLITE_VERB.test(n) || CHECK_WORK.test(n)) && !TO_GUARDIAN.test(n) && !HOME_DOER.test(n));
     });
 }

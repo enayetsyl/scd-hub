@@ -16,8 +16,10 @@
  */
 import React, { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { TrackerItemT, TrackerPanelT } from "../../../graphql/studentProfile";
+import type { ProfileOutsideHelpT, TrackerItemT, TrackerPanelT } from "../../../graphql/studentProfile";
+import { OutsideHelpCard } from "./OutsideHelpCard";
 import { Badge, Body, Button, Card, Chip, ChipRow, Loader, Muted, Notice } from "../../../components/ui";
+import { marksLine } from "../../../lib/marksDisplay";
 import { STR, bnNum, hwResultLabel, hwSubjectLabel, isoDateLabel, lifecycleStateLabel } from "../../../lib/labels";
 import { space, useColors } from "../../../theme";
 import { DataTable, SectionTitle, StatTile, TileRow, ToneText, pctText, toneForCount, toneForPct, withN } from "./parts";
@@ -53,9 +55,8 @@ function ItemRow({ it, isAssignment }: { it: TrackerItemT; isAssignment: boolean
     ? it.marks != null && it.totalMarks
       ? `${bnNum(it.marks)}/${bnNum(it.totalMarks)}`
       : null
-    : it.result
-      ? hwResultLabel(it.result)
-      : null;
+    : // AL-5 (AC-B12, R35): a homework with a sheet shows its marks "৭/১০ · ৭০%" — never the CORRECT / PARTIAL / WRONG word.
+      (marksLine(it.earnedMarks, it.availableMarks, bnNum) ?? (it.result ? hwResultLabel(it.result) : null));
   return (
     <Pressable
       onPress={() => setOpen((o) => !o)}
@@ -114,6 +115,7 @@ export function TrackerTab({
   error,
   narrowed,
   rangeControl,
+  outsideHelp,
 }: {
   kind: "homework" | "assignment";
   panel: TrackerPanelT | null;
@@ -121,6 +123,8 @@ export function TrackerTab({
   error: string | null;
   narrowed: boolean;
   rangeControl: React.ReactNode;
+  /** AL-12: the live outside-help term tags on the child (staff). */
+  outsideHelp?: readonly ProfileOutsideHelpT[] | null;
 }): React.ReactElement {
   const isAssignment = kind === "assignment";
   const [subject, setSubject] = useState<string | null>(null);
@@ -311,6 +315,7 @@ export function TrackerTab({
     <View style={{ gap: space(3) }}>
       {rangeControl}
       {narrowed ? <Muted>{STR.spMySubjectsNote}</Muted> : null}
+      <OutsideHelpCard tags={outsideHelp} />
       {body}
     </View>
   );

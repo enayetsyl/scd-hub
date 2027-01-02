@@ -21,6 +21,8 @@ export interface PrintRequestT {
   fileIds: string[];
   files: PrintFileT[];
   linkUrl: string | null;
+  /** AL-4: the homework paper of a MASTERY_PAPER job — opens /pdf/mastery-homework/:id. */
+  masteryPaperId: string | null;
   /** EF-5: the FINAL exam paper for an EXAM_PAPER job — opens /pdf/exam-paper/:id. */
   examPaperDraftId: string | null;
   /** EF-5: the paper was reopened after this job printed — the printed copies are stale. */
@@ -62,7 +64,7 @@ export interface PrintRequestT {
 }
 
 const PRINT_REQUEST_FIELDS = `
-  id title purpose sourceType setId contentArtifactId fileIds linkUrl
+  id title purpose sourceType setId contentArtifactId fileIds linkUrl masteryPaperId
   examPaperDraftId examPaperStale envelopeName storageLocation
   copiesChanges { from to reason at }
   files { id name mime }
@@ -116,6 +118,8 @@ export interface CreatePrintRequestVars {
   contentArtifactId?: string | null;
   fileIds?: string[] | null;
   linkUrl?: string | null;
+  /** AL-5: a class homework paper (sourceType MASTERY_PAPER) — "প্রিন্টে পাঠান"; locks its items. */
+  masteryPaperId?: string | null;
   /** Mandatory — the Office cannot start a job without these. */
   colour: string;
   sides: string;
@@ -133,14 +137,14 @@ export interface CreatePrintRequestVars {
 export const CREATE_PRINT_REQUEST = gql<{ createPrintRequest: PrintRequestT }, CreatePrintRequestVars>`
   mutation CreatePrintRequest(
     $title: String!, $purpose: String!, $sourceType: String!,
-    $setId: String, $contentArtifactId: String, $fileIds: [String!], $linkUrl: String,
+    $setId: String, $contentArtifactId: String, $fileIds: [String!], $linkUrl: String, $masteryPaperId: String,
     $colour: String!, $sides: String!, $copies: Int!, $copiesMode: String, $copiesClassId: String,
     $neededByKey: String!,
     $classId: String, $sectionId: String, $subject: String, $notes: String
   ) {
     createPrintRequest(
       title: $title, purpose: $purpose, sourceType: $sourceType,
-      setId: $setId, contentArtifactId: $contentArtifactId, fileIds: $fileIds, linkUrl: $linkUrl,
+      setId: $setId, contentArtifactId: $contentArtifactId, fileIds: $fileIds, linkUrl: $linkUrl, masteryPaperId: $masteryPaperId,
       colour: $colour, sides: $sides, copies: $copies, copiesMode: $copiesMode, copiesClassId: $copiesClassId,
       neededByKey: $neededByKey,
       classId: $classId, sectionId: $sectionId, subject: $subject, notes: $notes

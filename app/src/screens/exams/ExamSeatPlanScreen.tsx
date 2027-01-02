@@ -5,6 +5,8 @@
  * and a girls' support teacher. A badge lists same-paper neighbours; the envelope table says how many
  * of each question paper go into each room's envelope. Publishing tells the invigilators and the
  * guardians of seated children. Opened from the exam hub with an `examId`.
+ * 3 Dec 2026: every teacher (exam_routine:view) opens it READ-ONLY (published days, no editing, no
+ * check comments) and can search a student by name/ID to see the room, table and seat.
  */
 import React, { useState } from "react";
 import { Pressable, RefreshControl, Switch, Text, View, useWindowDimensions } from "react-native";
@@ -17,6 +19,7 @@ import {
   EXAM_ENVELOPE_STATUS,
   EXAM_SEAT_PLAN,
   EXAM_SEAT_PLANS,
+  EXAM_SEAT_SEARCH,
   EXAM_SEAT_STAFF,
   IMPORT_EXAM_SEAT_PLANS,
   PUBLISH_EXAM_SEAT_PLAN,
@@ -26,12 +29,14 @@ import {
   type SeatImportReportT,
   type SeatPlanT,
   type SeatRoomT,
+  type SeatSearchHitT,
   type SeatT,
   type SeatTableT,
 } from "../../graphql/examSeatPlan";
 import { CURRENT_EXAM_ID_QUERY } from "../../graphql/operations";
 import { Badge, Body, Button, Card, Chip, EmptyState, Field, H2, Muted, Notice, Screen, Select } from "../../components/ui";
 import { QueryGate } from "../../components/QueryGate";
+import { useAuth } from "../../auth/AuthContext";
 import { usePullRefresh } from "../../lib/useRefresh";
 import { friendlyError } from "../../lib/errors";
 import { STR, bnNum, fullDateLabel } from "../../lib/labels";
@@ -58,11 +63,13 @@ function SeatCell({
   seat,
   selected,
   flagged,
+  highlighted,
   onPress,
 }: {
   seat: SeatT;
   selected: boolean;
   flagged: boolean;
+  highlighted: boolean;
   onPress: () => void;
 }): React.ReactElement {
   const colors = useColors();
@@ -70,9 +77,9 @@ function SeatCell({
     <Pressable
       onPress={onPress}
       style={{
-        borderWidth: selected ? 2 : 1,
-        borderColor: selected ? colors.primary : flagged ? colors.warning : colors.border,
-        backgroundColor: selected ? colors.primaryContainer : flagged ? colors.warningContainer : colors.surface,
+        borderWidth: selected || highlighted ? 2 : 1,
+        borderColor: selected || highlighted ? colors.primary : flagged ? colors.warning : colors.border,
+        backgroundColor: selected || highlighted ? colors.primaryContainer : flagged ? colors.warningContainer : colors.surface,
         borderRadius: 8,
         padding: space(2),
         minHeight: 48,
@@ -98,12 +105,14 @@ function TableCard({
   table,
   picked,
   flagged,
+  highlightId,
   onSeat,
 }: {
   room: SeatRoomT;
   table: SeatTableT;
   picked: Picked | null;
   flagged: Set<string>;
+  highlightId: string | null;
   onSeat: (t: SeatTableT, i: number) => void;
 }): React.ReactElement {
   const colors = useColors();
@@ -115,6 +124,7 @@ function TableCard({
         seat={s}
         selected={!!picked && picked.roomNo === room.no && picked.t === table.t && picked.i === i}
         flagged={flagged.has(`${room.no}|${table.t}|${i}`)}
+        highlighted={!!highlightId && s.studentId === highlightId}
         onPress={() => onSeat(table, i)}
       />
     </View>
@@ -140,11 +150,13 @@ function RoomGrid({
   room,
   picked,
   flagged,
+  highlightId,
   onSeat,
 }: {
   room: SeatRoomT;
   picked: Picked | null;
   flagged: Set<string>;
+  highlightId: string | null;
   onSeat: (t: SeatTableT, i: number) => void;
 }): React.ReactElement {
   const { width } = useWindowDimensions();
@@ -152,7 +164,7 @@ function RoomGrid({
     return (
       <View style={{ gap: space(2) }}>
         {room.tables.map((t) => (
-          <TableCard key={t.t} room={room} table={t} picked={picked} flagged={flagged} onSeat={onSeat} />
+          <TableCard key={t.t} room={room} table={t} picked={picked} flagged={flagged} highlightId={highlightId} onSeat={onSeat} />
         ))}
       </View>
     );
@@ -166,7 +178,7 @@ function RoomGrid({
         return (
           <View key={row} style={{ flexDirection: narrow ? "column" : "row", gap: space(2) }}>
             {ts.map((t) => (
-              <TableCard key={t.t} room={room} table={t} picked={picked} flagged={flagged} onSeat={onSeat} />
+              <TableCard key={t.t} room={room} table={t} picked={picked} flagged={flagged} highlightId={highlightId} onSeat={onSeat} />
             ))}
           </View>
         );
@@ -273,6 +285,78 @@ function CommentsCard({
   );
 }
 
+const sideLabel = (side: string): string => (side === "R" ? STR.espSideR : side === "C" ? STR.espSideC : STR.espSideL);
+
+/** "ছাত্র/ছাত্রীর নাম বা আইডি" — which room and table does this child sit at (published days). */
+function SeatSearchCard({
+  examId,
+  refreshKey,
+  onOpen,
+}: {
+  examId: string;
+  /** Bumped when the plan changes or the screen is pulled, so a result never shows an old seat. */
+  refreshKey: number;
+  onOpen: (planId: string, roomNo: number, studentId: string) => void;
+}): React.ReactElement {
+  const colors = useColors();
+  const [text, setText] = useState("");
+  const [q, setQ] = useState("");
+  React.useEffect(() => {
+    const h = setTimeout(() => setQ(text.trim()), 300);
+    return () => clearTimeout(h);
+  }, [text]);
+  const active = q.length >= 2;
+  const [res, reSearch] = useQuery({
+    query: EXAM_SEAT_SEARCH,
+    variables: { examId, q },
+    pause: !active || !examId,
+    requestPolicy: "cache-and-network",
+  });
+  React.useEffect(() => {
+    if (refreshKey > 0 && active && examId) reSearch({ requestPolicy: "network-only" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshKey]);
+  const hits: SeatSearchHitT[] = active ? res.data?.examSeatSearch ?? [] : [];
+  return (
+    <Card>
+      <H2>{STR.espSearchTitle}</H2>
+      <Field value={text} onChangeText={setText} placeholder={STR.espSearchHint} autoCapitalize="none" />
+      {text.trim().length === 1 ? <Muted>{STR.espSearchMin}</Muted> : null}
+      {active && res.error ? <Notice tone="danger" message={friendlyError(res.error)} /> : null}
+      {active && !res.fetching && !res.error && hits.length === 0 ? <Muted>{STR.espSearchNone}</Muted> : null}
+      {hits.map((h) => (
+        <View key={h.studentId} style={{ gap: space(1), marginTop: space(3), borderTopWidth: 1, borderTopColor: colors.border, paddingTop: space(2) }}>
+          <Text style={{ ...typeScale.bodyStrong, color: colors.textPrimary }}>{h.name}</Text>
+          <Muted>
+            {h.schoolId ? `${bnNum(h.schoolId)} · ` : ""}
+            {fill(STR.espSearchClass, { cls: h.classLabelBn, sec: h.sectionLabelBn || "—" })}
+          </Muted>
+          {h.days.length === 0 ? <Muted>{STR.espSearchNoDays}</Muted> : null}
+          {h.days.map((d) => (
+            <View key={d.planId} style={{ gap: space(1), marginTop: space(1) }}>
+              <Body>
+                {fullDateLabel(d.dateKey)}
+                {d.published ? "" : ` (${STR.espDraftBadge})`}
+              </Body>
+              <Muted>
+                {d.roomTitle ? `${d.roomTitle} · ` : ""}
+                {STR.espGuardianLine
+                  .replace("{room}", bnNum(d.roomNo))
+                  .replace("{table}", bnNum(d.tableNo))
+                  .replace("{side}", sideLabel(d.tableSide))
+                  .replace("{seat}", bnNum(d.seatNo))}
+              </Muted>
+              <View style={{ flexDirection: "row" }}>
+                <Button title={STR.espSearchOpen} variant="ghost" onPress={() => onOpen(d.planId, d.roomNo, h.studentId)} />
+              </View>
+            </View>
+          ))}
+        </View>
+      ))}
+    </Card>
+  );
+}
+
 function EnvelopeTable({ plan }: { plan: SeatPlanT }): React.ReactElement {
   const colors = useColors();
   // "খাম দিন": where each room envelope stands (given / accepted / scripts back / received).
@@ -332,6 +416,10 @@ function EnvelopeTable({ plan }: { plan: SeatPlanT }): React.ReactElement {
 }
 
 export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement {
+  const { can } = useAuth();
+  // Only Office/Principal edit; any other teacher (exam_routine:view) reads published days and searches.
+  const canManage = can("exam_routine:manage");
+  const [highlightId, setHighlightId] = useState<string | null>(null);
   const paramExamId = route.params?.examId ?? null;
   const [curQ] = useQuery({ query: CURRENT_EXAM_ID_QUERY, pause: paramExamId !== null });
   const examId = paramExamId ?? curQ.data?.currentExamId ?? "";
@@ -340,7 +428,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
   const [chosen, setChosen] = useState<string | null>(null);
   const planId = chosen && plans.some((p) => p.id === chosen) ? chosen : plans[0]?.id ?? null;
   const [planQ, replan] = useQuery({ query: EXAM_SEAT_PLAN, variables: { id: planId ?? "" }, pause: !planId });
-  const [staffQ] = useQuery({ query: EXAM_SEAT_STAFF });
+  const [staffQ] = useQuery({ query: EXAM_SEAT_STAFF, pause: !canManage });
   const [, swap] = useMutation(SWAP_EXAM_SEATS);
   const [, setInv] = useMutation(SET_EXAM_ROOM_INVIGILATOR);
   const [, setSupport] = useMutation(SET_EXAM_SEAT_SUPPORT);
@@ -350,6 +438,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
   const [commenting, addComment] = useMutation(ADD_EXAM_SEAT_PLAN_COMMENT);
   const [, resolveComment] = useMutation(RESOLVE_EXAM_SEAT_PLAN_COMMENT);
   const [editingRoom, setEditingRoom] = useState(false);
+  const [searchKey, setSearchKey] = useState(0);
 
   // Mutations return the whole updated plan; keep it so the grid redraws at once.
   const [override, setOverride] = useState<SeatPlanT | null>(null);
@@ -363,6 +452,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
   const [report, setReport] = useState<SeatImportReportT | null>(null);
 
   const refetch = React.useCallback(() => {
+    setSearchKey((k) => k + 1);
     setOverride(null);
     relist({ requestPolicy: "network-only" });
     if (planId) replan({ requestPolicy: "network-only" });
@@ -372,7 +462,8 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
   const staff = (staffQ.data?.examSeatStaffCandidates ?? []).map((u) => ({ label: u.name, value: u.userId }));
   const room = plan?.rooms.find((r) => r.no === roomNo) ?? plan?.rooms[0] ?? null;
   const flagged = new Set<string>();
-  for (const f of plan?.flags ?? []) {
+  // Same-paper neighbours are an office check; viewers have no legend for the amber.
+  for (const f of canManage ? plan?.flags ?? [] : []) {
     flagged.add(`${f.roomNo}|${f.a.t}|${f.a.i}`);
     flagged.add(`${f.roomNo}|${f.b.t}|${f.b.i}`);
   }
@@ -380,7 +471,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
     setMsg({ tone: "danger", text: friendlyError(err as Parameters<typeof friendlyError>[0]) });
 
   const onSeat = async (table: SeatTableT, i: number) => {
-    if (!plan || !room) return;
+    if (!canManage || !plan || !room) return;
     const seat = table.seats[i];
     if (!picked) {
       setPicked({ roomNo: room.no, t: table.t, i, name: seat?.name || STR.espEmptySeat });
@@ -395,6 +486,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
     setPicked(null);
     if (r.error) return fail(r.error);
     if (r.data) setOverride(r.data.swapExamSeats);
+    setSearchKey((k) => k + 1);
     relist({ requestPolicy: "network-only" });
   };
 
@@ -423,6 +515,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
     const r = await publish({ planId: plan.id, publish: value });
     if (r.error) return fail(r.error);
     if (r.data) setOverride(r.data.publishExamSeatPlan);
+    setSearchKey((k) => k + 1);
     relist({ requestPolicy: "network-only" });
   };
 
@@ -473,6 +566,16 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
     }
   };
 
+  const openFromSearch = (pid: string, rno: number, sid: string) => {
+    setChosen(pid);
+    setOverride(null);
+    setRoomNo(rno);
+    setPicked(null);
+    setAsking(false);
+    setEditingRoom(false);
+    setHighlightId(sid);
+  };
+
   if (!examId) {
     return (
       <Screen scroll>
@@ -487,8 +590,13 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
         <View style={{ gap: space(3) }}>
           {msg ? <Notice tone={msg.tone} message={msg.text} /> : null}
 
+          {!canManage ? <Muted>{STR.espReadOnly}</Muted> : null}
+
+          <SeatSearchCard examId={examId} refreshKey={searchKey} onOpen={openFromSearch} />
+
           {plans.length === 0 ? <EmptyState message={STR.espNoPlans} /> : null}
 
+          {canManage ? (
           <Card>
             <Pressable onPress={() => setShowImport((v) => !v)}>
               <Body style={{ ...typeScale.bodyStrong }}>{STR.espImportTitle}</Body>
@@ -522,6 +630,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
               </View>
             ) : null}
           </Card>
+          ) : null}
 
           {plans.length > 0 ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
@@ -532,6 +641,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
                   selected={p.id === planId}
                   onPress={() => {
                     setChosen(p.id);
+                    setHighlightId(null);
                     setOverride(null);
                     setRoomNo(null);
                     setPicked(null);
@@ -555,6 +665,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
                     })}
                   </Muted>
                 </View>
+                {canManage ? (
                 <View style={{ marginTop: space(3), gap: space(2) }}>
                   <Select
                     label={STR.espSupportBoys}
@@ -573,7 +684,17 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
                     onChange={(v) => onSupport("girls", v)}
                   />
                 </View>
-                {asking ? (
+                ) : (
+                  <View style={{ marginTop: space(2), gap: space(1) }}>
+                    <Muted>
+                      {STR.espSupportBoys}: {plan.supportBoysName || STR.espSupportNone}
+                    </Muted>
+                    <Muted>
+                      {STR.espSupportGirls}: {plan.supportGirlsName || STR.espSupportNone}
+                    </Muted>
+                  </View>
+                )}
+                {!canManage ? null : asking ? (
                   <View style={{ gap: space(2), marginTop: space(3) }}>
                     <Notice tone="warn" message={STR.espPublishAsk} />
                     <Button title={STR.espPublishYes} onPress={() => onPublish(true)} loading={publishing.fetching} />
@@ -590,6 +711,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
                 )}
               </Card>
 
+              {canManage ? (
               <Card>
                 <Body style={{ ...typeScale.bodyStrong }}>{fill(STR.espFlagsTitle, { n: bnNum(plan.flags.length) })}</Body>
                 {plan.flags.length === 0 ? (
@@ -602,6 +724,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
                   ))
                 )}
               </Card>
+              ) : null}
 
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2) }}>
                 {plan.rooms.map((r) => (
@@ -624,7 +747,7 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
                     {fill(STR.espRoom, { n: bnNum(room.no) })}
                     {room.title ? ` — ${room.title}` : ""}
                   </Body>
-                  {editingRoom ? (
+                  {!canManage ? null : editingRoom ? (
                     <RoomRenameEditor key={room.no} room={room} saving={renaming.fetching} onSave={onRename} onCancel={() => setEditingRoom(false)} />
                   ) : (
                     <View style={{ flexDirection: "row", marginTop: space(1) }}>
@@ -632,16 +755,22 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
                     </View>
                   )}
                   <View style={{ marginVertical: space(2) }}>
-                    <Select
-                      label={STR.espInvigilator}
-                      value={room.invigilatorUserId || null}
-                      options={staff}
-                      placeholder={STR.espNoInvigilator}
-                      searchable
-                      onChange={onInvigilator}
-                    />
+                    {canManage ? (
+                      <Select
+                        label={STR.espInvigilator}
+                        value={room.invigilatorUserId || null}
+                        options={staff}
+                        placeholder={STR.espNoInvigilator}
+                        searchable
+                        onChange={onInvigilator}
+                      />
+                    ) : (
+                      <Muted>
+                        {STR.espInvigilator}: {room.invigilatorName || STR.espNoInvigilator}
+                      </Muted>
+                    )}
                   </View>
-                  <Muted>{STR.espSwapHint}</Muted>
+                  {canManage ? <Muted>{STR.espSwapHint}</Muted> : null}
                   {picked ? (
                     <View style={{ gap: space(2), marginVertical: space(2) }}>
                       <Notice tone="info" message={fill(STR.espPicked, { name: picked.name })} />
@@ -649,14 +778,18 @@ export default function ExamSeatPlanScreen({ route }: Props): React.ReactElement
                     </View>
                   ) : null}
                   <View style={{ marginTop: space(2) }}>
-                    <RoomGrid room={room} picked={picked} flagged={flagged} onSeat={onSeat} />
+                    <RoomGrid room={room} picked={picked} flagged={flagged} highlightId={highlightId} onSeat={onSeat} />
                   </View>
                 </Card>
               ) : null}
 
-              <CommentsCard key={plan.id} plan={plan} sending={commenting.fetching} onSend={onSendComment} onResolve={onResolveComment} />
+              {canManage ? (
+                <>
+                  <CommentsCard key={plan.id} plan={plan} sending={commenting.fetching} onSend={onSendComment} onResolve={onResolveComment} />
 
-              <EnvelopeTable plan={plan} />
+                  <EnvelopeTable plan={plan} />
+                </>
+              ) : null}
             </>
           ) : null}
         </View>

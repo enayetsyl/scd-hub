@@ -13,6 +13,7 @@ import { createYoga } from "graphql-yoga";
 import { clientIpFrom } from "./clientIp";
 import { graphqlDevToolsOptions } from "./graphqlDevTools";
 import { connectDb } from "./db";
+import { installDevClock, devClockState } from "./lib/devClockInstall";
 import { refreshAiConfig } from "./modules/platform/services/AiSettingService";
 import { seedAiPolicies } from "./modules/platform/services/AiPolicyService";
 import { startWorkspaceQueue } from "./modules/ai-workspace/services/workspaceQueue";
@@ -42,6 +43,7 @@ import { setPdfRouter } from "./modules/assessment/routes/setPdf";
 import { worksheetPdfRouter } from "./modules/worksheets/routes/worksheetPdf";
 import { masteryAssignmentPdfRouter } from "./modules/mastery/routes/masteryAssignmentPdf";
 import { masteryExtraPdfRouter } from "./modules/mastery/routes/masteryExtraPdf";
+import { masteryHomeworkPdfRouter } from "./modules/mastery/routes/masteryHomeworkPdf";
 import { examPaperPdfRouter } from "./modules/exam-papers/routes/examPaperPdf";
 import { englishDrivePdfRouter } from "./modules/english-drive/routes/englishDrivePdf";
 import { archiveCoverPdfRouter } from "./modules/archive/routes/archiveCoverPdf";
@@ -95,8 +97,17 @@ app.get("/readyz", async (_req, res) => {
   const { isBookDbReady } = await import("./bookDb");
   // The book plane is optional (D-#404): reported, never a reason to fail readiness.
   const book = isBookDbReady() ? "[book] plane connected" : "[book] plane not connected";
-  if (state === 1) res.json({ ok: true, book });
-  else res.status(503).json({ ok: false, dbState: state, book });
+  // AL-1: outgoing switch + which secrets are PRESENT (booleans only). Extra fields only: deploy/CI health
+  // checks use `curl -f` on the status code, never the body shape. The key list shows only while outgoing is
+  // OFF (the dev site, behind its basic auth) — a public prod /readyz does not advertise which keys it holds.
+  const { outgoingState, outgoingKeysPresent } = await import("./lib/outgoing");
+  const outgoing = outgoingState().state;
+  const keys = outgoing === "OFF" ? outgoingKeysPresent() : undefined;
+  // AL-14: only while the dev clock is active; undefined (key dropped by JSON) everywhere else, so prod's body is unchanged.
+  const clock = devClockState();
+  const devClock = clock.active ? clock : undefined;
+  if (state === 1) res.json({ ok: true, book, outgoing, keys, devClock });
+  else res.status(503).json({ ok: false, dbState: state, book, outgoing, keys, devClock });
 });
 // MON-4: notification-ticker heartbeat (no PII). MON-5's off-box monitor watches
 // `ageSeconds` and alerts when the ticker stalls (past ~2× the 60s interval).
@@ -200,6 +211,7 @@ app.use("/pdf/monthly-report", monthlyReportPdfRouter);
 // Mastery weekly tailored assignment (M-4, D-#809) — under the allowlisted /pdf prefix.
 app.use("/pdf/mastery-assignment", masteryAssignmentPdfRouter);
 app.use("/pdf/mastery-extra", masteryExtraPdfRouter);
+app.use("/pdf/mastery-homework", masteryHomeworkPdfRouter);
 // FINAL exam paper as printed (EF-5, D-#1694) — under the allowlisted /pdf prefix.
 app.use("/pdf/exam-paper", examPaperPdfRouter);
 app.use("/export/monthly-comments", monthlyCommentExportRouter);
@@ -248,6 +260,9 @@ const PORT = Number(process.env.PORT ?? 4000);
 
 async function start() {
   await connectDb();
+  // AL-14: the dev-site clock. Inert unless DEV_CLOCK_ALLOWED=1 AND the database name ends in `_dev` (never on prod).
+  // First thing after the connection, before any route, ticker or service reads the time.
+  await installDevClock();
   // PM (D-#792): publish the Principal's role-template edits before the first request.
   await loadRoleTemplateOverrides();
   startRoleTemplateRefresh();

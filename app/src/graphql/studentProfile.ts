@@ -112,6 +112,9 @@ export interface TrackerItemT {
   result: string | null;
   marks: number | null;
   totalMarks: number | null;
+  /** AL-5: a linked homework's total (½ marks) — shown "৭/১০ · ৭০%"; null when the homework has no sheet. */
+  earnedMarks?: number | null;
+  availableMarks?: number | null;
   feedback: string | null;
   description: string | null;
   chaseCount: number;
@@ -142,7 +145,7 @@ const PANEL_FIELDS = `
   totals { ${COUNTER_FIELDS} }
   bySubject { subject counters { ${COUNTER_FIELDS} } }
   items {
-    recordId refId subject dateGiven dueDate state result marks totalMarks
+    recordId refId subject dateGiven dueDate state result marks totalMarks earnedMarks availableMarks
     feedback description chaseCount isResubmission resubmissions overdue
   }
 `;
@@ -156,6 +159,24 @@ export interface PanelVars {
 export const STUDENT_PROFILE_HOMEWORK_QUERY = gql<{ studentProfileHomework: TrackerPanelT }, PanelVars>`
   query StudentProfileHomework($studentId: String!, $fromKey: String!, $toKey: String!) {
     studentProfileHomework(studentId: $studentId, fromKey: $fromKey, toKey: $toKey) { ${PANEL_FIELDS} }
+  }
+`;
+
+/** AL-12 (AC-H4): a live outside-help term tag on the child (staff). */
+export interface ProfileOutsideHelpT {
+  caseId: string;
+  subject: string;
+  loCode: string;
+  loLabelBn: string;
+  outcome: string;
+  tagUntil: string;
+  recurring: boolean;
+  markBn: string;
+}
+
+export const STUDENT_PROFILE_OUTSIDE_HELP_QUERY = gql<{ studentProfileOutsideHelp: ProfileOutsideHelpT[] }, { studentId: string }>`
+  query StudentProfileOutsideHelp($studentId: String!) {
+    studentProfileOutsideHelp(studentId: $studentId) { caseId subject loCode loLabelBn outcome tagUntil recurring markBn }
   }
 `;
 

@@ -15,6 +15,7 @@
  * D-#786) sees and decides every action; the routine holder (or `mastery:edit_all`) works their
  * own section's (held, re-test, close) — the M-2 row rule, never a role check (D-#799).
  */
+import { appNow } from "../../../lib/devClock";
 import { Types } from "mongoose";
 import { callerHasPermission } from "@scd/shared";
 import type { MasteryActionOutcome, MasteryAttendeeSet, MasterySubject } from "@scd/shared";
@@ -32,8 +33,10 @@ import { MasteryWorkError, assertMayWork, dayOf, nextPaperId, rosterOf, sectionC
 import { computeSection, liveSectionRows, sectionLabel } from "./MasteryDiagnosisService";
 import { goldBank, marksTable } from "./MasteryAssignmentService";
 import { pickTyped } from "../assignmentBuilder";
-import { sectionOutcomeSummary, type DiagnosisPolicy } from "../diagnosis";
+import { inSchoolSectionSummary, requireInSchool, sectionOutcomeSummary, type DiagnosisPolicy } from "../diagnosis";
 import { notifyExtraClass, notifyProposal, outcomeNaming } from "../notify";
+import { recordUsesSafe, usesOfPaper } from "../../assessment/services/QuestionUseService";
+import { dhakaDayKey } from "../../../lib/dhakaDay";
 
 const oid = (s: string) => new Types.ObjectId(s);
 const DAY = 86_400_000;
@@ -47,7 +50,7 @@ const canApprove = (auth: Auth) => callerHasPermission(auth, "mastery:approve");
 
 async function mayWork(auth: Auth, a: IMasteryAction): Promise<boolean> {
   try {
-    await assertMayWork(auth, a.sectionId, a.subject, new Date());
+    await assertMayWork(auth, a.sectionId, a.subject, appNow());
     return true;
   } catch {
     return false;
@@ -64,16 +67,26 @@ async function loadAction(id: string): Promise<IMasteryAction> {
 /** Approver, or the routine holder of the section × subject. */
 async function assertCanSee(auth: Auth, a: IMasteryAction): Promise<void> {
   if (canApprove(auth)) return;
-  await assertMayWork(auth, a.sectionId, a.subject, new Date());
+  await assertMayWork(auth, a.sectionId, a.subject, appNow());
 }
 
 /** The section's states for one outcome right now, plus its summary. */
 async function outcomeNow(a: Pick<IMasteryAction, "sectionId" | "subject" | "classToken" | "loCode">) {
   const [rows, policy] = await Promise.all([liveSectionRows(a.sectionId, a.subject, a.loCode), getPolicy(a.classToken, a.subject)]);
-  const sec = computeSection(rows, policy.resolved, new Date());
+  const sec = computeSection(rows, policy.resolved, appNow());
   const per = sec.states.get(a.loCode) ?? new Map();
-  const summary = sectionOutcomeSummary([...per.values()].map((s) => s.state), sec.assessments.get(a.loCode) ?? 0, policy.resolved);
-  return { per, summary, policy: policy.resolved };
+  let summary: { weak: number; verdicts: number; weakPct: number | null; triggered: boolean } = sectionOutcomeSummary(
+    [...per.values()].map((s) => s.state), sec.assessments.get(a.loCode) ?? 0, policy.resolved,
+  );
+  // R17 (AL-6, switch + masteredNeedsInSchool): the section's numbers — before / after grading, attendees — read the
+  // in-school summary, the same one the trigger used. The child's own state stays as it is. Off → the 2026 summary.
+  let schoolRule = false;
+  if (requireInSchool(policy.resolved)) {
+    schoolRule = true;
+    const s = inSchoolSectionSummary(rows, policy.resolved, (await rosterOf(a.sectionId)).length);
+    summary = { weak: s.weak, verdicts: s.verdicts, weakPct: s.weakPct, triggered: s.triggered };
+  }
+  return { per, summary, policy: policy.resolved, schoolRule };
 }
 
 const meanOf = (xs: (number | null)[]) => {
@@ -90,13 +103,27 @@ export async function evaluateSectionTriggers(sectionId: Types.ObjectId, subject
   const ctx = await sectionContext(String(sectionId));
   if (!(await isMasteryEnabled(ctx.academicYearId, ctx.classToken, subject))) return 0;
   const [rows, policy] = await Promise.all([liveSectionRows(ctx.sectionId, subject), getPolicy(ctx.classToken, subject)]);
-  const sec = computeSection(rows, policy.resolved, new Date());
+  const sec = computeSection(rows, policy.resolved, appNow());
+  // §3.8 (switch on + masteredNeedsInSchool): the trigger reads in-school evidence only; the child's own state (WEAK from
+  // homework) is unchanged by this. Off → the 2026 summary over every child's state, exactly as before.
+  const schoolRule = requireInSchool(policy.resolved);
+  const rosterSize = schoolRule ? (await rosterOf(ctx.sectionId)).length : 0;
   let opened = 0;
   for (const [loCode, per] of sec.states) {
-    const s = sectionOutcomeSummary([...per.values()].map((x) => x.state), sec.assessments.get(loCode) ?? 0, policy.resolved);
+    let s: { weak: number; verdicts: number; weakPct: number | null; triggered: boolean };
+    let weakIds = [...per.entries()].filter(([, x]) => x.state === "WEAK").map(([sid]) => sid);
+    let papers = sec.assessments.get(loCode) ?? 0;
+    if (schoolRule) {
+      const inS = inSchoolSectionSummary(rows.filter((r) => r.loCode === loCode), policy.resolved, rosterSize);
+      s = inS;
+      weakIds = inS.weakStudentIds;
+      papers = inS.inSchoolAssessments;
+    } else {
+      s = sectionOutcomeSummary([...per.values()].map((x) => x.state), papers, policy.resolved);
+    }
     if (!s.triggered) continue;
     if (await MasteryAction.exists({ sectionId: ctx.sectionId, subject, loCode, status: { $in: OPEN } })) continue;
-    const now = new Date();
+    const now = appNow();
     try {
       const a = await MasteryAction.create({
         scope: "SECTION",
@@ -109,8 +136,8 @@ export async function evaluateSectionTriggers(sectionId: Types.ObjectId, subject
         kind: "EXTRA_CLASS",
         status: "PROPOSED",
         trigger: {
-          at: now, weakPct: s.weakPct ?? 0, weak: s.weak, verdicts: s.verdicts, assessments: sec.assessments.get(loCode) ?? 0,
-          weakStudentIds: [...per.entries()].filter(([, x]) => x.state === "WEAK").map(([sid]) => oid(sid)),
+          at: now, weakPct: s.weakPct ?? 0, weak: s.weak, verdicts: s.verdicts, assessments: papers,
+          weakStudentIds: weakIds.map((sid) => oid(sid)),
         },
         events: [{ at: now, kind: "PROPOSED" }],
       });
@@ -156,7 +183,7 @@ export async function decideAction(id: string, input: DecideInput, auth: Auth): 
   const a = await loadAction(id);
   if (a.status !== "PROPOSED") throw new MasteryWorkError("এই প্রস্তাবের সিদ্ধান্ত আগেই হয়ে গেছে।");
   const note = (input.note ?? "").trim() || undefined;
-  const now = new Date();
+  const now = appNow();
 
   if (input.decision === "REJECT") {
     if (!note) throw new MasteryWorkError("ফেরত দেওয়ার কারণ লিখুন।");
@@ -174,10 +201,13 @@ export async function decideAction(id: string, input: DecideInput, auth: Auth): 
       }
     }
     const attendees: MasteryAttendeeSet = input.attendees ?? "WEAK";
-    const { per, summary, policy } = await outcomeNow(a);
+    const { per, summary, policy, schoolRule } = await outcomeNow(a);
     const roster = await rosterOf(a.sectionId);
-    const want = (st: string) => (attendees === "SECTION" ? true : attendees === "WEAK_IMPROVING" ? st === "WEAK" || st === "IMPROVING" : st === "WEAK");
-    const studentIds = roster.map((s) => String(s._id)).filter((sid) => want(per.get(sid)?.state ?? "NOT_ASSESSED"));
+    // R17: with the in-school rule the default attendees are the trigger's in-school weak children.
+    const triggerWeak = new Set((a.trigger?.weakStudentIds ?? []).map(String));
+    const isWeak = (sid: string, st: string) => (schoolRule ? triggerWeak.has(sid) : st === "WEAK");
+    const want = (sid: string, st: string) => (attendees === "SECTION" ? true : attendees === "WEAK_IMPROVING" ? isWeak(sid, st) || st === "IMPROVING" : isWeak(sid, st));
+    const studentIds = roster.map((s) => String(s._id)).filter((sid) => want(sid, per.get(sid)?.state ?? "NOT_ASSESSED"));
     if (studentIds.length === 0) throw new MasteryWorkError("এই বাছাইয়ে কোনো শিক্ষার্থী নেই।");
     const base = date ?? dayOf(ymd(now)!);
     const retestDate = input.retestDate ? dayOf(input.retestDate) : new Date(base.getTime() + policy.retestAfterDays * DAY);
@@ -245,7 +275,7 @@ export async function recordHeld(id: string, attendance: { studentId: string; pr
   a.attendance = [...planned].map((sid) => ({ studentId: oid(sid), present: marked.get(sid) ?? false }));
   if (!a.attendance.some((x) => x.present)) throw new MasteryWorkError("অন্তত একজন উপস্থিত থাকলে ক্লাস হয়েছে ধরা হয়।");
   a.status = "IN_PROGRESS";
-  a.events.push({ at: new Date(), kind: "HELD", by: byOf(auth), note: `${a.attendance.filter((x) => x.present).length}/${a.attendance.length}` });
+  a.events.push({ at: appNow(), kind: "HELD", by: byOf(auth), note: `${a.attendance.filter((x) => x.present).length}/${a.attendance.length}` });
   await a.save();
   void writeAudit({
     eventKind: "MASTERY_EXTRA_CLASS_HELD",
@@ -313,7 +343,7 @@ export async function buildRetest(id: string, auth: Auth): Promise<ActionDetail>
     academicYearId: a.academicYearId,
     classToken: a.classToken,
     subject: a.subject,
-    date: a.plan?.retestDate ?? dayOf(ymd(new Date())!),
+    date: a.plan?.retestDate ?? dayOf(ymd(appNow())!),
     links: { actionId: a._id },
     items,
     perStudentItems,
@@ -321,9 +351,11 @@ export async function buildRetest(id: string, auth: Auth): Promise<ActionDetail>
     entryState: "OPEN",
     createdBy: byOf(auth),
   });
+  // AL-3: the re-test sheet went to the sitting children — per-child ledger rows (RETEST).
+  await recordUsesSafe(usesOfPaper(paper, "RETEST", { givenOn: dhakaDayKey(appNow()) }));
   a.retestPaperId = paper._id;
   a.status = "CHECKING";
-  a.events.push({ at: new Date(), kind: "RETEST_BUILT", by: byOf(auth), note: paper.paperId });
+  a.events.push({ at: appNow(), kind: "RETEST_BUILT", by: byOf(auth), note: paper.paperId });
   await a.save();
   void writeAudit({
     eventKind: "MASTERY_RETEST_BUILT",
@@ -383,7 +415,7 @@ export async function closeAction(id: string, outcome: MasteryActionOutcome, not
   a.after = { weakPct: after.weakPct, meanPct: after.meanPct };
   a.outcome = outcome;
   a.status = "CLOSED";
-  a.closedAt = new Date();
+  a.closedAt = appNow();
   a.closedBy = byOf(auth);
   a.events.push({ at: a.closedAt, kind: "CLOSED", by: byOf(auth), note: (note ?? "").trim() || undefined });
   await a.save();
@@ -540,6 +572,7 @@ async function weakChildrenOf(
   objectiveCode: string,
   policy: DiagnosisPolicy,
 ): Promise<ActionDetail["weakChildren"]> {
+  const rosterSize = requireInSchool(policy) ? (await rosterOf(a.sectionId)).length : 0;
   const kids = await MasteryOutcome.find({ parentCode: objectiveCode, status: "LOCKED", tagged: { $ne: false } })
     .select("code labelBn order")
     .sort({ order: 1, code: 1 })
@@ -547,11 +580,13 @@ async function weakChildrenOf(
   if (kids.length === 0) return [];
   const codes = new Set(kids.map((k) => k.code));
   const rows = (await liveSectionRows(a.sectionId, a.subject)).filter((r) => codes.has(r.loCode));
-  const sec = computeSection(rows, policy, new Date());
+  const sec = computeSection(rows, policy, appNow());
   return kids
     .map((k) => {
       const per = sec.states.get(k.code);
-      const s = sectionOutcomeSummary(per ? [...per.values()].map((x) => x.state) : [], sec.assessments.get(k.code) ?? 0, policy);
+      const s = requireInSchool(policy)
+        ? inSchoolSectionSummary(rows.filter((r) => r.loCode === k.code), policy, rosterSize)
+        : sectionOutcomeSummary(per ? [...per.values()].map((x) => x.state) : [], sec.assessments.get(k.code) ?? 0, policy);
       return { code: k.code, labelBn: k.labelBn, weak: s.weak, verdicts: s.verdicts, weakPct: s.weakPct, triggered: s.triggered };
     })
     .filter((k) => k.weak > 0)
@@ -596,7 +631,7 @@ export async function actionsPage(
     if (where.subject) q.subject = where.subject;
     if (!canApprove(auth)) {
       if (!where.subject) throw new MasteryWorkError("বিষয় বাছুন।");
-      await assertMayWork(auth, ctx.sectionId, where.subject, new Date());
+      await assertMayWork(auth, ctx.sectionId, where.subject, appNow());
     }
   } else if (!canApprove(auth)) {
     throw new MasteryWorkError("পুরো স্কুলের পদক্ষেপ দেখার অনুমতি আপনার নেই।");

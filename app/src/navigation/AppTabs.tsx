@@ -93,7 +93,9 @@ import MyClassNotesScreen from "../screens/classnotes/MyClassNotesScreen";
 import AllClassNotesScreen from "../screens/classnotes/AllClassNotesScreen";
 import LessonProgressScreen from "../screens/lessonprogress/LessonProgressScreen";
 import LessonTrackerScreen from "../screens/lessonprogress/LessonTrackerScreen";
+import SyllabusTargetsScreen from "../screens/lessonprogress/SyllabusTargetsScreen";
 import HomeworkIntegrityScreen from "../screens/trackers/HomeworkIntegrityScreen";
+import LoopHealthScreen from "../screens/reports/LoopHealthScreen";
 import PrintHomeScreen from "../screens/printing/PrintHomeScreen";
 import WorkBoardScreen from "../screens/workboard/WorkBoardScreen";
 import TaskDetailScreen from "../screens/workboard/TaskDetailScreen";
@@ -387,12 +389,16 @@ import MasteryWorkHomeScreen from "../screens/mastery/MasteryWorkHomeScreen";
 import MasteryNewPaperScreen from "../screens/mastery/MasteryNewPaperScreen";
 import MasteryExtraHomeworkScreen from "../screens/mastery/MasteryExtraHomeworkScreen";
 import MasteryEntryScreen from "../screens/mastery/MasteryEntryScreen";
+import HomeworkMarksGridScreen from "../screens/mastery/HomeworkMarksGridScreen";
 import MasteryHeatmapScreen from "../screens/mastery/MasteryHeatmapScreen";
 import MasteryStudentScreen from "../screens/mastery/MasteryStudentScreen";
 import MasteryOutcomeTrailScreen from "../screens/mastery/MasteryOutcomeTrailScreen";
 import MasteryQualityScreen from "../screens/mastery/MasteryQualityScreen";
 import MasteryAssignmentScreen from "../screens/mastery/MasteryAssignmentScreen";
 import MasteryAssignmentSheetScreen from "../screens/mastery/MasteryAssignmentSheetScreen";
+import AssignmentWeekReviewScreen from "../screens/mastery/AssignmentWeekReviewScreen";
+import AssignmentDraftReviewScreen from "../screens/mastery/AssignmentDraftReviewScreen";
+import AssignmentOfficeWeeksScreen from "../screens/mastery/AssignmentOfficeWeeksScreen";
 import MasteryActionsScreen from "../screens/mastery/MasteryActionsScreen";
 import MasteryActionScreen from "../screens/mastery/MasteryActionScreen";
 import MasteryReviewsScreen from "../screens/mastery/MasteryReviewsScreen";
@@ -954,6 +960,8 @@ function ClassNotesNavigator(): React.ReactElement {
       <ClassNotesStack.Screen name="AllClassNotes" component={AllClassNotesScreen} options={{ title: STR.cnAllNotesTitle }} />
       <ClassNotesStack.Screen name="LessonProgress" component={LessonProgressScreen} options={{ title: STR.lpNavTitle }} />
       <ClassNotesStack.Screen name="LessonTracker" component={LessonTrackerScreen} options={{ title: STR.lpNavTitle }} />
+      {/* AL-11 (D-#1675): the Office's term target dates. */}
+      <ClassNotesStack.Screen name="SyllabusTargets" component={SyllabusTargetsScreen} options={{ title: STR.ltNavTitle }} />
     </ClassNotesStack.Navigator>
   );
 }
@@ -1055,6 +1063,7 @@ function HomeworkNavigator(): React.ReactElement {
       <HomeworkStack.Screen name="DeclareHomework" component={DeclareHomeworkScreen} options={{ title: STR.hwDeclareTitle }} />
       <HomeworkStack.Screen name="HomeworkReconcile" component={HomeworkReconcileScreen} options={{ title: STR.hwReconcileTitle }} />
       <HomeworkStack.Screen name="HomeworkWorkspace" component={HomeworkWorkspaceScreen} options={{ title: STR.hwWorkspaceTitle }} />
+      <HomeworkStack.Screen name="HomeworkMarksGrid" component={HomeworkMarksGridScreen} options={{ title: STR.al5GridFreeTitle }} />
       <HomeworkStack.Screen name="HomeworkRollups" component={HomeworkRollupsScreen} options={{ title: STR.hwRollupsTitle }} />
       <HomeworkStack.Screen name="SectionPicker" component={SectionPickerScreen} options={{ title: STR.pickSection }} />
       <HomeworkStack.Screen name="StudentProfile" component={StudentProfileScreen} options={{ title: STR.spTitle }} />
@@ -1611,12 +1620,16 @@ function MasteryNavigator(): React.ReactElement {
       <MasteryStack.Screen name="MasteryNewPaper" component={MasteryNewPaperScreen} options={{ title: STR.msNewSheet }} />
       <MasteryStack.Screen name="MasteryExtraHomework" component={MasteryExtraHomeworkScreen} options={{ title: STR.msExtraTitle }} />
       <MasteryStack.Screen name="MasteryEntry" component={MasteryEntryScreen} options={{ title: STR.msEntry }} />
+      <MasteryStack.Screen name="HomeworkMarksGrid" component={HomeworkMarksGridScreen} options={{ title: STR.al5GridTitle }} />
       <MasteryStack.Screen name="MasteryHeatmap" component={MasteryHeatmapScreen} options={{ title: STR.msHeatmap }} />
       <MasteryStack.Screen name="MasteryStudent" component={MasteryStudentScreen} options={{ title: STR.msStudent }} />
       <MasteryStack.Screen name="MasteryOutcomeTrail" component={MasteryOutcomeTrailScreen} options={{ title: STR.msTrail }} />
       <MasteryStack.Screen name="MasteryQuality" component={MasteryQualityScreen} options={{ title: STR.msQuality }} />
       <MasteryStack.Screen name="MasteryAssignment" component={MasteryAssignmentScreen} options={{ title: STR.msAssignment }} />
       <MasteryStack.Screen name="MasteryAssignmentSheet" component={MasteryAssignmentSheetScreen} options={{ title: STR.msAsSheet }} />
+      <MasteryStack.Screen name="AssignmentWeekReview" component={AssignmentWeekReviewScreen} options={{ title: STR.al8WeekTitle }} />
+      <MasteryStack.Screen name="AssignmentDraftReview" component={AssignmentDraftReviewScreen} options={{ title: STR.al8DraftTitle }} />
+      <MasteryStack.Screen name="AssignmentOfficeWeeks" component={AssignmentOfficeWeeksScreen} options={{ title: STR.al8OfficeTitle }} />
       <MasteryStack.Screen name="MasteryLeader" component={MasteryActionsScreen} options={{ title: STR.msLeader }} />
       <MasteryStack.Screen name="MasteryActions" component={MasteryActionsScreen} options={{ title: STR.msActions }} />
       <MasteryStack.Screen name="MasteryAction" component={MasteryActionScreen} options={{ title: STR.msAction }} />
@@ -1839,6 +1852,8 @@ function ReportsNavigator(): React.ReactElement {
       <ReportsStack.Screen name="LessonProgress" component={LessonProgressScreen} options={{ title: STR.lpNavTitle }} />
       {/* GH-3 (D-#1522): the Office homework-honesty queue. */}
       <ReportsStack.Screen name="HomeworkIntegrity" component={HomeworkIntegrityScreen} options={{ title: STR.hiNavTitle }} />
+      {/* AL-13: the loop-health page + the January readiness list (reports:loop_health). */}
+      <ReportsStack.Screen name="LoopHealth" component={LoopHealthScreen} options={{ title: STR.lhTitle }} />
       <ReportsStack.Screen name="QuestionReviewProgress" component={QuestionReviewProgressScreen} options={{ title: STR.qpTitle }} />
       <ReportsStack.Screen name="ReviewerEffectiveness" component={ReviewerEffectivenessScreen} options={{ title: STR.obsReviewerEffTitle }} />
       <ReportsStack.Screen name="TeachingNoteOpenComments" component={TeachingNoteOpenCommentsScreen} options={{ title: STR.tnOpenComments }} />

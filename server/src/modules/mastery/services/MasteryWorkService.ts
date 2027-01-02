@@ -10,6 +10,7 @@
  * the routine names them on this section × subject on that date. Never a role check (D-#799).
  * And the add-on must be switched on for the year × class × subject (D-#775).
  */
+import { appNow } from "../../../lib/devClock";
 import { Types } from "mongoose";
 import { untaggedRefusal } from "../taggedGuard";
 import { callerHasPermission, MASTERY_CLASS_TOKENS, MASTERY_RUBRIC_STEPS } from "@scd/shared";
@@ -29,6 +30,7 @@ import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { HomeworkItem } from "../../trackers/models/HomeworkItem";
 import { HomeworkStudentRecord } from "../../trackers/models/HomeworkStudentRecord";
 import { AssignmentStudentRecord } from "../../trackers/models/AssignmentStudentRecord";
+import { AssignmentItem } from "../../trackers/models/AssignmentItem";
 import { resolveSubjectTeacher } from "../../trackers/subjectTeacher";
 import { writeAudit } from "../../platform/services/AuditService";
 import { queryPage, type Page, type PageArgs } from "../../../lib/paging";
@@ -41,6 +43,11 @@ import { reapplyExclusions } from "../exclusions";
 import { recordPlaceMistake } from "../../staff-mistakes/services/StaffMistakeNoteService";
 import { ClassTest } from "../../trackers/models/ClassTest";
 import { heldRefusal } from "../examHold";
+import { assertCtAddable, CtBlockError, isLoop2027On, recordUsesSafe, usesOfPaper, withdrawUsesSafe } from "../../assessment/services/QuestionUseService";
+import { dhakaDayKey } from "../../../lib/dhakaDay";
+import { isTrackerLinked } from "../paperLink";
+import { bySchoolId } from "../../year-change/setup";
+import { PrintRequest } from "../../printing/models/PrintRequest";
 import {
   classTestMismatches,
   ctOutcomeOf,
@@ -55,9 +62,13 @@ import {
 export type Auth = AccessProfile & { userId: string; role: string };
 
 export class MasteryWorkError extends Error {
-  constructor(message: string) {
+  /** `{ code: "FORBIDDEN" }` on a refusal of the caller (not of the input); it reaches the client (errorMask). */
+  readonly extensions?: { code: "FORBIDDEN" };
+
+  constructor(message: string, code?: "FORBIDDEN") {
     super(message);
     this.name = "MasteryWorkError";
+    if (code) this.extensions = { code };
   }
 }
 
@@ -119,7 +130,13 @@ export async function assertMayWork(auth: Auth, sectionId: Types.ObjectId, subje
   if (callerHasPermission(auth, "mastery:edit_all")) return;
   const teacherId = await resolveSubjectTeacher(String(sectionId), subject, on);
   if (teacherId && String(teacherId) === String(auth.userId)) return;
-  throw new MasteryWorkError("রুটিন অনুযায়ী এই শাখা ও বিষয়ের দায়িত্ব আপনার নয়।");
+  // AL-4 / AC-S1 (switch on): today's substitute for the absent subject teacher reaches the শাখা × subject for the
+  // day — pick, enter marks, finalise — the same rule the mark reminders use (§7). Off → exactly the 2026 rule.
+  if (dhakaDayKey(on) === dhakaDayKey(appNow()) && (await isLoop2027On())) {
+    const { isTodaySubstituteFor } = await import("./HomeworkPaperService");
+    if (await isTodaySubstituteFor(String(auth.userId), sectionId, subject)) return;
+  }
+  throw new MasteryWorkError("রুটিন অনুযায়ী এই শাখা ও বিষয়ের দায়িত্ব আপনার নয়।", "FORBIDDEN");
 }
 
 export async function assertEnabled(ctx: SectionCtx, subject: MasterySubject): Promise<void> {
@@ -138,6 +155,13 @@ export async function loadPaperFor(paperId: string, auth: Auth): Promise<IMaster
 // ---------------------------------------------------------------------------
 // Create / delete a sheet
 // ---------------------------------------------------------------------------
+
+/** AL-4: the row rule for a paper named by its Mongo id (the print request carries the id, not the paperId code). */
+export async function assertMayWorkPaperId(id: string, auth: Auth): Promise<void> {
+  const paper = Types.ObjectId.isValid(id) ? await MasteryPaper.findById(id).select("sectionId subject date").lean() : null;
+  if (!paper) throw new MasteryWorkError("এই কাজটি পাওয়া যায়নি।");
+  await assertMayWork(auth, paper.sectionId, paper.subject, paper.date);
+}
 
 export interface PaperItemInput {
   origin: "BANK" | "TEACHER" | "TEACHER_AI";
@@ -174,8 +198,15 @@ export async function createPaper(input: CreatePaperInput, auth: Auth): Promise<
   await assertEnabled(ctx, input.subject);
   await assertMayWork(auth, ctx.sectionId, input.subject, date);
 
-  if (!["HW", "CT", "RUBRIC"].includes(input.source)) {
+  if (!["HW", "CT", "RUBRIC", "CW"].includes(input.source)) {
     throw new MasteryWorkError("অ্যাসাইনমেন্টের কাজ সাপ্তাহিক অ্যাসাইনমেন্ট পাঠালে তৈরি হয়।");
+  }
+  if (input.source === "CW") {
+    // AL-6 (§3.8): the in-class work sheet exists only with the 2027 release switch on; it was done in class, so
+    // it is dated today or earlier, and it is never a tracker item (no hwItemId, no classTestId).
+    if (!(await isLoop2027On())) throw new MasteryWorkError("এই সুবিধা এখনো চালু হয়নি।");
+    if (input.hwItemId || input.classTestId) throw new MasteryWorkError("ক্লাসের কাজ বাড়ির কাজ বা ক্লাস টেস্টের সাথে যুক্ত হয় না।");
+    if (dhakaDayKey(date) > dhakaDayKey(appNow())) throw new MasteryWorkError("ক্লাসের কাজের তারিখ আজকের পরে হতে পারে না।");
   }
   const isRubric = input.source === "RUBRIC";
   const rubricCodes = [...new Set(input.rubricLoCodes ?? [])];
@@ -268,6 +299,17 @@ export async function createPaper(input: CreatePaperInput, auth: Auth): Promise<
     }
   }
 
+  // R19 (AL-3, switch on): a class-test sheet takes no question the শাখा or a roster child had as homework /
+  // extra homework / assignment in the no-repeat window. Off → no-op (§3.6).
+  if (input.source === "CT") {
+    try {
+      await assertCtAddable({ sectionId: ctx.sectionId, qids: items.flatMap((i) => (i.qid ? [i.qid] : [])), classToken: ctx.classToken, subject: input.subject });
+    } catch (err) {
+      if (err instanceof CtBlockError) throw new MasteryWorkError(err.message);
+      throw err;
+    }
+  }
+
   let hwItemId: Types.ObjectId | undefined;
   if (input.hwItemId) {
     const hw = Types.ObjectId.isValid(input.hwItemId)
@@ -296,8 +338,15 @@ export async function createPaper(input: CreatePaperInput, auth: Auth): Promise<
   }).catch((err: unknown) => {
     // The unique index on links.classTestId closes the race of two sheets for one test.
     if ((err as { code?: number }).code === 11000 && test) throw new MasteryWorkError(ONE_SHEET_PER_TEST);
+    // AL-4: the partial unique index on `links.hwItemId` (built by the backfill script) — one class paper per item.
+    if ((err as { code?: number }).code === 11000 && hwItemId) throw new MasteryWorkError("এই বাড়ির কাজের প্রশ্নভিত্তিক শিট আগেই তৈরি হয়েছে।");
     throw err;
   });
+  // AL-3 (§3.2): a CT sheet linked to its class test is given on the exam date; a hand-made HW sheet on its date.
+  // (A CT sheet with no test, a rubric: nothing was given yet.) Written regardless of the release switch.
+  // (AL-4: a hand-made paper stays a 2026 paper — only the declare path sets `trackerLinked`.)
+  if (paper.source === "HW") await recordUsesSafe(usesOfPaper(paper, "HW", { givenOn: dhakaDayKey(paper.date) }));
+  else if (paper.source === "CT" && test) await recordUsesSafe(usesOfPaper(paper, "CT", { givenOn: dhakaDayKey(paper.date) }));
   void writeAudit({
     eventKind: "MASTERY_PAPER_CREATED",
     actorId: auth.userId,
@@ -339,7 +388,15 @@ export async function deletePaper(paperId: string, auth: Auth): Promise<boolean>
   if (paper.source === "AS" || paper.source === "RETEST") throw new MasteryWorkError("অ্যাসাইনমেন্ট বা রি-টেস্টের কাজ এখান থেকে মোছা যায় না।");
   if (paper.entryState === "CONFIRMED") throw new MasteryWorkError("নিশ্চিত করা কাজ মুছে ফেলা যায় না।");
   if (await MasteryResult.exists({ paperId: paper._id })) throw new MasteryWorkError("নম্বর তোলা শুরু হয়েছে — মুছে ফেলা যায় না।");
+  // AL-4 (switch on): a paper sent to print is deleted only after the print request is cancelled (§3.1 guard 4).
+  if (isTrackerLinked(paper) && (await isLoop2027On()) && (await PrintRequest.exists({ masteryPaperId: paper._id, status: { $ne: "CANCELLED" } }))) {
+    throw new MasteryWorkError("এই কাজের প্রিন্টের অনুরোধ এখনো চালু আছে — আগে সেটি বাতিল করুন।");
+  }
   await MasteryPaper.deleteOne({ _id: paper._id, entryState: "OPEN" });
+  // AL-3 / AC-B11: the questions were never worked — withdrawn, and offered again.
+  await withdrawUsesSafe("MASTERY_PAPER", paper._id);
+  // AL-4: the tracker row no longer points at a paper that is gone.
+  if (paper.links?.hwItemId) await HomeworkItem.updateOne({ _id: paper.links.hwItemId, paperId: paper._id }, { $unset: { paperId: "" } });
   // PR-D: a deleted extra homework takes its per-child record rows with it (nothing was given).
   if (paper.extra) await MasteryAction.deleteMany({ kind: "EXTRA_HOMEWORK", "plan.note": { $regex: `^${paper.paperId}:` } });
   void writeAudit({
@@ -366,10 +423,16 @@ export interface PaperView {
   subject: string;
   date: string;
   hwItemId: string | null;
+  /** The homework's or assignment's own number (HW-… / AS-…); filled by the sheet list and the marks page only. */
+  workNo?: string | null;
   /** PR-C: the class test this sheet owns the totals of (null when none). */
   classTestId: string | null;
   /** PR-D: an extra homework for weak children (per-student items). */
   extra: boolean;
+  /** AL-4 (R20): a marks-only paper — per-question marks, no outcomes, no evidence on confirm. */
+  marksOnly: boolean;
+  /** AL-4 (§3.1 guard 4): the items are locked — the sheet went to print or was issued. */
+  locked: boolean;
   entryState: string;
   totalMarks: number;
   items: {
@@ -400,6 +463,8 @@ export function paperView(p: IMasteryPaper): PaperView {
     hwItemId: p.links?.hwItemId ? String(p.links.hwItemId) : null,
     classTestId: p.links?.classTestId ? String(p.links.classTestId) : null,
     extra: Boolean(p.extra),
+    marksOnly: Boolean(p.marksOnly),
+    locked: Boolean(p.lockedAt),
     entryState: p.entryState,
     totalMarks: p.items.reduce((s, i) => s + i.marks, 0),
     items: p.items.map((i) => ({
@@ -411,6 +476,22 @@ export function paperView(p: IMasteryPaper): PaperView {
   };
 }
 
+/** Each sheet with its homework's / assignment's own number: one read per kind for the whole list. */
+async function withWorkNos(docs: IMasteryPaper[]): Promise<PaperView[]> {
+  const ids = (key: "hwItemId" | "asItemId") => docs.flatMap((d) => d.links?.[key] ?? []);
+  const hwIds = ids("hwItemId");
+  const asIds = ids("asItemId");
+  const [homework, assignments] = await Promise.all([
+    hwIds.length ? HomeworkItem.find({ _id: { $in: hwIds } }).select("hwId").lean() : [],
+    asIds.length ? AssignmentItem.find({ _id: { $in: asIds } }).select("asId").lean() : [],
+  ]);
+  const noOf = new Map<string, string>([
+    ...homework.map((h) => [String(h._id), h.hwId] as const),
+    ...assignments.map((a) => [String(a._id), a.asId] as const),
+  ]);
+  return docs.map((d) => ({ ...paperView(d), workNo: noOf.get(String(d.links?.hwItemId ?? d.links?.asItemId)) ?? null }));
+}
+
 export async function listPapersPage(
   sectionId: string,
   subject: MasterySubject,
@@ -418,9 +499,9 @@ export async function listPapersPage(
   auth: Auth,
 ): Promise<Page<PaperView>> {
   const ctx = await sectionContext(sectionId);
-  await assertMayWork(auth, ctx.sectionId, subject, new Date());
+  await assertMayWork(auth, ctx.sectionId, subject, appNow());
   return queryPage(MasteryPaper, { sectionId: ctx.sectionId, subject }, { date: -1, _id: -1 }, args, (docs) =>
-    (docs as unknown as IMasteryPaper[]).map(paperView),
+    withWorkNos(docs as unknown as IMasteryPaper[]),
   );
 }
 
@@ -428,6 +509,13 @@ export interface RosterRow {
   studentId: string;
   name: string;
   rollNumber: string | null;
+  /** AL-4: the student ID — the grid's order and label (D-#1463), never the roll number. */
+  schoolId: string | null;
+  /** AL-4 (switch on, linked paper): the child's cached total from the last confirm / correction. */
+  earnedMarks: number | null;
+  availableMarks: number | null;
+  /** AL-4 (R22): the free lines (0-based) the child did not do. */
+  freeLinesNotDone: number[];
   /** What the student counts as if nothing is entered: the homework record, else PRESENT. */
   defaultStatus: "PRESENT" | "ABSENT" | "NOT_SUBMITTED";
   /** AS papers: the items this student was given; null ⇒ every item. */
@@ -444,6 +532,8 @@ export interface RosterRow {
 
 export interface PaperDetail {
   paper: PaperView;
+  /** AL-4 (R22): the linked homework's free lines (none otherwise). */
+  freeLines: { kind: string; textBn: string; estMinutes: number }[];
   roster: RosterRow[];
   /** PR-C: the linked class test (null when none). */
   classTest: { classTestId: string; ctId: string; totalMarks: number; examDate: string; status: string } | null;
@@ -453,8 +543,8 @@ export interface PaperDetail {
 }
 
 export async function rosterOf(sectionId: Types.ObjectId) {
-  return Student.find({ sectionId, active: true }).select("name nameBn rollNumber").sort({ rollNumber: 1, name: 1 }).lean() as Promise<
-    { _id: Types.ObjectId; name?: string; nameBn?: string; rollNumber?: string }[]
+  return Student.find({ sectionId, active: true }).select("name nameBn rollNumber schoolId").sort({ rollNumber: 1, name: 1 }).lean() as Promise<
+    { _id: Types.ObjectId; name?: string; nameBn?: string; rollNumber?: string; schoolId?: string }[]
   >;
 }
 
@@ -498,20 +588,60 @@ async function trackerDefaults(paper: IMasteryPaper): Promise<Map<string, "PRESE
     : paper.links?.asItemId
       ? await AssignmentStudentRecord.find({ asItemId: paper.links.asItemId, resubOf: null }).select("studentId state").lean()
       : [];
+  // AL-4 §3.1 guard 2 (switch on, a tracker-linked paper): SUBMITTED / CHECKED / RETURNED / RESUBMIT → PRESENT, CHASE →
+  // NOT_SUBMITTED, ABSENT_REDELIVER → ABSENT. A GIVEN / DUE record is refused at confirm, so it reads as not handed in
+  // here — the 2026 map below counted GIVEN as PRESENT (the hole). Off → the 2026 map, unchanged.
+  const strict = isTrackerLinked(paper) && (await isLoop2027On());
+  // AL-6: an in-class work sheet defaults a child the register shows absent that day to ABSENT — no in-school evidence.
+  if (paper.source === "CW" && (await isLoop2027On())) {
+    const { absentOnRegister } = await import("../../trackers/services/deliveryAttendanceCheck");
+    const roster = await Student.find({ sectionId: paper.sectionId, active: true }).select("_id").lean(); // bounded: one section
+    for (const id of await absentOnRegister(roster.map((s) => String(s._id)), dhakaDayKey(paper.date))) out.set(id, "ABSENT");
+  }
   for (const r of recs) {
     const s = r.state as string;
+    if (strict) {
+      out.set(String(r.studentId), s === "ABSENT_REDELIVER" ? "ABSENT" : s === "CHASE" || s === "GIVEN" || s === "DUE" ? "NOT_SUBMITTED" : "PRESENT");
+      continue;
+    }
     out.set(String(r.studentId), s === "ABSENT_REDELIVER" ? "ABSENT" : s === "DUE" || s === "CHASE" ? "NOT_SUBMITTED" : "PRESENT");
   }
   return out;
 }
 
+/** AL-4: is this a tracker-linked paper under the 2027 rules (switch on)? One read of the switch per call. */
+async function trackerMode(paper: IMasteryPaper): Promise<boolean> {
+  return isTrackerLinked(paper) && (await isLoop2027On());
+}
+
+/** The children the paper covers. 2026 / unlinked: the whole roster. Tracker mode: those with a tracker record (§3.1 guard 2). */
+async function paperRoster<T extends { _id: Types.ObjectId; schoolId?: string }>(paper: IMasteryPaper, students: T[]): Promise<T[]> {
+  if (!(await trackerMode(paper))) return students;
+  const { onPaperStudents } = await import("./HomeworkPaperService");
+  const keep = new Set(await onPaperStudents(paper, students.map((s) => String(s._id))));
+  return students.filter((s) => keep.has(String(s._id))).sort((a, b) => bySchoolId(a.schoolId ?? "", b.schoolId ?? ""));
+}
+
 export async function paperDetail(paperId: string, auth: Auth): Promise<PaperDetail> {
   const paper = await loadPaperFor(paperId, auth);
-  const [students, results, defaults] = await Promise.all([
+  const [allStudents, results, defaults] = await Promise.all([
     rosterOf(paper.sectionId),
     MasteryResult.find({ paperId: paper._id }).lean(),
     trackerDefaults(paper),
   ]);
+  // AL-4: tracker mode (switch on) lists only the children with a tracker record, in student-ID order.
+  const students = await paperRoster(paper, allStudents);
+  const cache = new Map<string, { earned: number | null; available: number | null; notDone: number[] }>();
+  if (paper.links?.hwItemId) {
+    for (const r of await HomeworkStudentRecord.find({ hwItemId: paper.links.hwItemId, resubOf: null }).select("studentId earnedMarks availableMarks freeLinesNotDone").lean()) {
+      cache.set(String(r.studentId), { earned: r.earnedMarks ?? null, available: r.availableMarks ?? null, notDone: r.freeLinesNotDone ?? [] });
+    }
+  } else if (paper.links?.asItemId) {
+    for (const r of await AssignmentStudentRecord.find({ asItemId: paper.links.asItemId, resubOf: null }).select("studentId marks availableMarks").lean()) {
+      cache.set(String(r.studentId), { earned: r.marks ?? null, available: r.availableMarks ?? null, notDone: [] });
+    }
+  }
+  const hwFree = paper.links?.hwItemId && !paper.extra ? await HomeworkItem.findById(paper.links.hwItemId).select("freeLines").lean() : null;
   const byStudent = new Map(results.map((r) => [String(r.studentId), r]));
   const given = studentItemsOf(paper);
   const test = await linkedTestOf(paper);
@@ -525,13 +655,18 @@ export async function paperDetail(paperId: string, auth: Auth): Promise<PaperDet
         }
       : null,
     classTestMismatches: mismatches.map((m) => ({ ...m, name: nameOf.get(m.studentId) ?? "" })),
-    paper: paperView(paper),
+    paper: (await withWorkNos([paper]))[0],
+    freeLines: (hwFree?.freeLines ?? []).map((l) => ({ kind: l.kind, textBn: l.textBn, estMinutes: l.estMinutes })),
     roster: students.filter((s) => !given || given.has(String(s._id))).map((s) => {
       const r = byStudent.get(String(s._id));
       return {
         studentId: String(s._id),
         name: personName(s),
         rollNumber: s.rollNumber ?? null,
+        schoolId: s.schoolId ?? null,
+        earnedMarks: cache.get(String(s._id))?.earned ?? null,
+        availableMarks: cache.get(String(s._id))?.available ?? null,
+        freeLinesNotDone: cache.get(String(s._id))?.notDone ?? [],
         defaultStatus: defaults.get(String(s._id)) ?? "PRESENT",
         itemNos: given ? [...(given.get(String(s._id)) ?? [])].sort((a, b) => a - b) : null,
         result: r
@@ -644,6 +779,9 @@ function isEmptyResult(r: ResultInput): boolean {
 
 async function writeEvidenceFor(paper: IMasteryPaper, studentIds: string[]): Promise<{ rows: number; skipped: number; behaviour: number }> {
   if (studentIds.length === 0) return { rows: 0, skipped: 0, behaviour: 0 };
+  // AL-4 (R20): a marks-only paper records marks per question but writes NO MasteryEvidence — so no weak-objective state,
+  // no re-teach trigger and no GH-3 case can come from it.
+  if (paper.marksOnly) return { rows: 0, skipped: 0, behaviour: 0 };
   const [results, defaults, tags, policy, live] = await Promise.all([
     MasteryResult.find({ paperId: paper._id, studentId: { $in: studentIds.map(oid) } }).lean(),
     trackerDefaults(paper),
@@ -673,7 +811,7 @@ async function writeEvidenceFor(paper: IMasteryPaper, studentIds: string[]): Pro
     liveCodes: new Set(live.map((o) => o.code)),
     studentItems: studentItemsOf(paper) ?? undefined,
   });
-  const now = new Date();
+  const now = appNow();
   await MasteryEvidence.updateMany(
     { paperId: paper._id, studentId: { $in: studentIds.map(oid) }, supersededAt: null },
     { $set: { supersededAt: now } },
@@ -705,6 +843,7 @@ async function writeEvidenceFor(paper: IMasteryPaper, studentIds: string[]): Pro
  * allowed to fail the save — the next confirmation evaluates again.
  */
 export async function afterEvidence(paper: IMasteryPaper): Promise<void> {
+  if (paper.marksOnly) return; // AL-4: no evidence was written, so nothing to evaluate
   try {
     const { evaluateSectionTriggers } = await import("./MasteryActionService");
     await evaluateSectionTriggers(paper.sectionId, paper.subject);
@@ -728,7 +867,8 @@ export async function afterEvidence(paper: IMasteryPaper): Promise<void> {
  */
 export async function saveResults(paperId: string, rows: ResultInput[], auth: Auth): Promise<{ saved: number; evidenceRows: number }> {
   const paper = await loadPaperFor(paperId, auth);
-  const roster = new Set((await rosterOf(paper.sectionId)).map((s) => String(s._id)));
+  const tracker = await trackerMode(paper); // AL-4: switch on + a tracker-linked paper
+  const roster = new Set((await paperRoster(paper, await rosterOf(paper.sectionId))).map((s) => String(s._id)));
   const tags = new Map((await liveTags()).map((t) => [t.code, t as TagLike & { appliesTo: string }]));
   for (const r of rows) {
     const bad = validateResult(paper, r, roster, tags);
@@ -777,6 +917,8 @@ export async function saveResults(paperId: string, rows: ResultInput[], auth: Au
     evidenceRows = (await writeEvidenceFor(paper, rows.map((r) => r.studentId))).rows;
     await afterEvidence(paper);
     if (ctNext && paper.links?.classTestId) await syncClassTestResults(paper.links.classTestId, ctNext, auth.userId);
+    // AL-4 (§3.1): a correction rewrites ONLY these children's totals on the tracker.
+    if (tracker) await (await import("./HomeworkPaperService")).writeBackTrackers(paper, rows.map((r) => r.studentId), auth.userId);
   }
   void writeAudit({
     eventKind: "MASTERY_RESULTS_SAVED",
@@ -788,13 +930,18 @@ export async function saveResults(paperId: string, rows: ResultInput[], auth: Au
   });
   const perEntrant = new Map<string, number>();
   for (const p of priorEntrants) if (p.enteredBy) perEntrant.set(String(p.enteredBy), (perEntrant.get(String(p.enteredBy)) ?? 0) + 1);
+  // AL-4 (AC-B5): a child who was at full marks has no entrant of their own — the confirmer owns that correction.
+  if (tracker && paper.entryState === "CONFIRMED" && paper.confirmedBy) {
+    const unowned = rows.length - priorEntrants.filter((p) => p.enteredBy).length;
+    if (unowned > 0 && perEntrant.size === 0) perEntrant.set(String(paper.confirmedBy), unowned);
+  }
   for (const [owner, n] of perEntrant) {
     await recordPlaceMistake({
       kind: "MASTERY_CORRECTION",
       refKey: String(paper._id),
       ownerId: owner,
       correctedBy: auth.userId,
-      at: new Date(),
+      at: appNow(),
       line: `নিশ্চিত করার পর ${n} জন শিক্ষার্থীর ফল বদলানো হয়েছে`,
     });
   }
@@ -813,7 +960,12 @@ export interface ConfirmSummary {
 export async function confirmPaper(paperId: string, auth: Auth): Promise<ConfirmSummary> {
   const paper = await loadPaperFor(paperId, auth);
   if (paper.entryState === "CONFIRMED") throw new MasteryWorkError("এই কাজটি আগেই নিশ্চিত করা হয়েছে।");
-  const ids = (await rosterOf(paper.sectionId)).map((s) => String(s._id));
+  // AL-4 (switch on, a tracker-linked paper): §3.1 guard 1 — every original record must have left GIVEN / DUE first.
+  const tracker = await trackerMode(paper);
+  const hp = tracker ? await import("./HomeworkPaperService") : null;
+  if (hp) await hp.assertRecordsAccountedFor(paper);
+  const everyone = await rosterOf(paper.sectionId);
+  const ids = (await paperRoster(paper, everyone)).map((s) => String(s._id));
   // PR-C: a linked sheet first checks the test is printed and its day has come, and that no submitted /
   // published result would change; after confirming it writes every roster student's total.
   let ctNext: Map<string, CtOutcome> | null = null;
@@ -828,10 +980,12 @@ export async function confirmPaper(paperId: string, auth: Auth): Promise<Confirm
   }
   const res = await writeEvidenceFor(paper, ids);
   paper.entryState = "CONFIRMED";
-  paper.confirmedAt = new Date();
+  paper.confirmedAt = appNow();
   paper.confirmedBy = Types.ObjectId.isValid(auth.userId) ? oid(auth.userId) : undefined;
   await paper.save();
   await afterEvidence(paper);
+  // AL-4 (§3.1): the totals, SUBMITTED → CHECKED and the internal result go back to the tracker records.
+  if (hp) await hp.writeBackTrackers(paper, ids, auth.userId);
   const ctWritten = ctNext && paper.links?.classTestId ? await syncClassTestResults(paper.links.classTestId, ctNext, auth.userId) : 0;
   void writeAudit({
     eventKind: "MASTERY_PAPER_CONFIRMED",
@@ -858,7 +1012,7 @@ export interface HomeworkLinkOption {
 /** The section × subject's homework items of the last 21 days — to link a sheet to its tracker row. */
 export async function homeworkLinkOptions(sectionId: string, subject: MasterySubject, auth: Auth): Promise<HomeworkLinkOption[]> {
   const ctx = await sectionContext(sectionId);
-  await assertMayWork(auth, ctx.sectionId, subject, new Date());
+  await assertMayWork(auth, ctx.sectionId, subject, appNow());
   const since = new Date(Date.now() - 21 * 86_400_000);
   const rows = await HomeworkItem.find({ sectionId: ctx.sectionId, subject, dateGiven: { $gte: since } })
     .select("hwId dateGiven description")
@@ -891,7 +1045,7 @@ export interface ClassTestLinkOption {
  */
 export async function classTestLinkOptions(sectionId: string, subject: MasterySubject, auth: Auth): Promise<ClassTestLinkOption[]> {
   const ctx = await sectionContext(sectionId);
-  await assertMayWork(auth, ctx.sectionId, subject, new Date());
+  await assertMayWork(auth, ctx.sectionId, subject, appNow());
   const since = new Date(Date.now() - 30 * 86_400_000);
   const tests = await ClassTest.find({
     sectionId: ctx.sectionId, subjectGroupId: null, subject, status: { $in: ["REQUESTED", "PRINTED"] }, examDate: { $gte: since },
@@ -919,13 +1073,15 @@ export interface ClassTestSheetLink {
   entryState: string | null;
   sectionId: string | null;
   classLevel: number | null;
+  /** AL-6 (AC-F1): a mastery-ON class test of a শাখা with no linked question sheet (switch on) — the screen warns, it never blocks. */
+  noSheetWarning: boolean;
 }
 
 /** The class-test screens' read: is mastery on here, and which sheet (if any) owns this test's totals. */
 export async function classTestSheetLink(classTestId: string): Promise<ClassTestSheetLink> {
-  const none: ClassTestSheetLink = { enabled: false, paperId: null, entryState: null, sectionId: null, classLevel: null };
+  const none: ClassTestSheetLink = { enabled: false, paperId: null, entryState: null, sectionId: null, classLevel: null, noSheetWarning: false };
   if (!Types.ObjectId.isValid(classTestId)) return none;
-  const test = await ClassTest.findById(classTestId).select("sectionId subjectGroupId subject").lean();
+  const test = await ClassTest.findById(classTestId).select("sectionId subjectGroupId subject status").lean();
   if (!test || !test.sectionId || test.subjectGroupId) return none;
   const ctx = await sectionContext(String(test.sectionId)).catch(() => null);
   if (!ctx) return none;
@@ -938,5 +1094,7 @@ export async function classTestSheetLink(classTestId: string): Promise<ClassTest
     entryState: paper?.entryState ?? null,
     sectionId: String(ctx.sectionId),
     classLevel: (cls?.level as number | undefined) ?? null,
+    // The warning is for a live test (not cancelled) the sheet could still be linked to; only with the release switch on.
+    noSheetWarning: enabled && !paper && (test.status === "REQUESTED" || test.status === "PRINTED") && (await isLoop2027On()),
   };
 }

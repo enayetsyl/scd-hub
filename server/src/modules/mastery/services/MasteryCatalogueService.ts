@@ -25,6 +25,9 @@ import {
   MASTERY_CLASS_TOKENS,
   MASTERY_SUBJECTS,
   checkTreeInvariants,
+  MASTERY_POLICY_INTEGRITY_KEYS,
+  MASTERY_POLICY_LOOP2027_KEYS,
+  MASTERY_POLICY_SCHOOL_KEYS,
   formatTreeViolation,
   isObjectiveTreeFile,
   masteryPartnerSubject,
@@ -1085,8 +1088,11 @@ export async function getPolicy(classToken?: MasteryClassToken | null, subject?:
 
 /**
  * Save the school row, or one class × subject override. `values` replaces the scope's own
- * keys wholesale (send {} to make an override inherit everything again). Validated on the
- * RESOLVED result, so an override cannot create an inconsistent set with what it inherits.
+ * keys wholesale (send {} to make an override inherit everything again) — except that a SCHOOL
+ * save keeps any stored 2027-loop key it was not sent (AL-0), so those return to a default only
+ * by sending the default value. School-wide keys are refused on an override; the integrity keys
+ * change only through their own screen. Validated on the RESOLVED result, so an override cannot
+ * create an inconsistent set with what it inherits.
  */
 export async function savePolicy(
   classToken: MasteryClassToken | null,
@@ -1095,9 +1101,29 @@ export async function savePolicy(
   actor: Actor,
 ): Promise<PolicyView> {
   const key = policyScopeKey(classToken, subject);
-  const clean = cleanPolicyValues(values);
+  let clean = cleanPolicyValues(values);
   const school = await MasteryPolicy.findOne({ scopeKey: "SCHOOL" }).lean();
+  // 2027 loop (PRD-academic-loop-2027 §3.5, AL-0). School-wide keys live on the SCHOOL row only.
+  if (key !== "SCHOOL") {
+    const named = MASTERY_POLICY_SCHOOL_KEYS.filter((k) => k in clean);
+    if (named.length) throw new MasteryCatalogueError(`এগুলো পুরো স্কুলের নিয়ম, শ্রেণি-বিষয়ে আলাদা করা যায় না: ${named.join(", ")}`);
+  } else {
+    // A SCHOOL save keeps every stored 2027-loop key the caller did not send, so a screen that does not list
+    // them (or an older app build) never resets them — the release switch above all. Older keys stay wholesale.
+    const stored = cleanPolicyValues((school?.values ?? {}) as Record<string, unknown>);
+    const keep: Record<string, unknown> = {};
+    for (const k of MASTERY_POLICY_LOOP2027_KEYS) if (k in stored && !(k in clean)) keep[k] = stored[k];
+    clean = { ...(keep as Partial<MasteryPolicyValues>), ...clean };
+    // The integrity keys change only through homework_integrity:settings (AL-12), never this mutation.
+    const resolvedStored = resolvePolicy(stored, null);
+    const touched = MASTERY_POLICY_INTEGRITY_KEYS.filter((k) => k in values && values[k] !== null && values[k] !== undefined && values[k] !== resolvedStored[k]);
+    if (touched.length) throw new MasteryCatalogueError("হোমওয়ার্ক যাচাইয়ের নিয়ম হোমওয়ার্ক যাচাই পাতা থেকে বদলান।");
+  }
   const resolved = key === "SCHOOL" ? resolvePolicy(clean, null) : resolvePolicy(school?.values, clean);
+  // The release switch (PRD §3.6: "the Principal turns it on"): only the Principal may change it, here or anywhere.
+  const switchWas = resolvePolicy(school?.values, null).academicLoop2027On === true;
+  const switchNow = key === "SCHOOL" ? resolved.academicLoop2027On === true : switchWas;
+  if (key === "SCHOOL" && switchNow !== switchWas && actor.role !== "PRINCIPAL") throw new MasteryCatalogueError(SWITCH_PRINCIPAL_ONLY);
   const complaint = validatePolicy(resolved);
   if (complaint) throw new MasteryCatalogueError(complaint);
   if (key === "SCHOOL") {
@@ -1122,8 +1148,28 @@ export async function savePolicy(
     targetKind: "MasteryPolicy",
     meta: { scopeKey: key, values: clean },
   });
+  // OFF → ON: every state is recomputed once so a section whose in-school evidence now crosses the line gets its
+  // proposal (PRD §3.6). In the background — the save returns first; a failure is reported, never thrown.
+  if (!switchWas && switchNow) {
+    recomputeRun = (async () => {
+      try {
+        await (await import("./Loop2027Recompute")).recomputeForSwitch({ apply: true });
+      } catch (err) {
+        await (await import("../../../lib/reportError")).reportSilentFailure("masteryPolicy.loop2027Recompute", err, {});
+      }
+    })();
+  }
   return getPolicy(classToken, subject);
 }
+
+let recomputeRun: Promise<void> | null = null;
+/** Resolves when the background recompute of the last OFF → ON save is done (tests; nothing in production waits on it). */
+export async function settleLoopRecompute(): Promise<void> {
+  await recomputeRun;
+}
+
+/** Shown when anyone but the Principal tries to change the 2027 release switch. */
+export const SWITCH_PRINCIPAL_ONLY = "২০২৭ শিক্ষাচক্রের মূল সুইচ শুধু প্রধান শিক্ষক বদলাতে পারেন।";
 
 // ---------------------------------------------------------------------------
 // Domains (D-#921)

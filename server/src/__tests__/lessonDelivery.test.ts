@@ -13,6 +13,7 @@
 import mongoose, { Types } from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import { LessonProgressConfig } from "../modules/lesson-progress/models/LessonProgressConfig";
+import { bankLineHash } from "../modules/lesson-progress/planBankHomework";
 
 jest.mock("../modules/notifications/services/emitters", () => ({
   emitClassNotePublished: jest.fn(async () => undefined),
@@ -215,13 +216,59 @@ describe("class-note auto-fill: what the card gets from the plan (DB)", () => {
     const view = await lessonPlanForSlot(s, new Date("2027-03-07"));
     expect(view.sessions[0]).toMatchObject({
       objectiveBn: "শিশুরা গল্পটি পড়বে।",
-      homeworkBn: "প্রায় ১৫ মিনিটের কাজ: গল্পটি পড়বে।",
+      homeworkBn: "গল্পটি পড়বে।",
       homeworkMinutes: 15,
       isDraft: true,
       topicCode: "TOP-BAN-C3-GEN",
     });
     await HomeworkTopic.create([{ classLevel: 3, subject: "BAN", code: "TOP-BAN-C3-07", labelBn: "গল্প", order: 1 }]);
     expect((await lessonPlanForSlot(s, new Date("2027-03-07"))).sessions[0].topicCode).toBe("TOP-BAN-C3-07");
+  });
+
+  it("teacher notes and bank numbers are left out; the minutes are still read from the plan's own text", async () => {
+    const withHomework = (homework: string) => ({
+      envelopeJson: { payload: { session_plan: { period_index: 1, period_of: 1, session_header: { homework, objective: "গল্পটি পড়া। সময় ডিফল্ট।" } } } },
+    });
+    await plan(8, 1, 1, "নোট", { subject: "BAN", ...withHomework("গল্পটি পড়বে। প্রশ্নভান্ডারের 11–14 নম্বর। মোট প্রায় ২০ মিনিট; সময় ডিফল্ট।") });
+    await plan(9, 1, 1, "শুধু নোট", { subject: "BAN", ...withHomework("প্রশ্নভান্ডারের 1–8 নম্বর; শিক্ষক প্রয়োজনে সময় বাড়াতে পারেন।") });
+    const view = await lessonPlanForSlot(await slot("BAN", 2), new Date("2027-03-07"));
+    const at = (chapter: string) => view.sessions.find((x) => x.chapter === chapter);
+    expect(at("8")).toMatchObject({ objectiveBn: "গল্পটি পড়া।", homeworkBn: "গল্পটি পড়বে।", homeworkMinutes: 20 });
+    expect(at("9")).toMatchObject({ homeworkBn: null });
+  });
+
+  it("only the class-note card loads the question banks and writes the questions in", async () => {
+    await plan(11, 1, 1, "ভান্ডার", {
+      subject: "BAN",
+      envelopeJson: {
+        payload: {
+          session_plan: {
+            period_index: 1,
+            period_of: 1,
+            session_header: { homework: "গল্পটি পড়বে। প্রশ্নভান্ডারের ১ নম্বর লিখবে।" },
+            flex_zone: { example_banks: [{ heading: "প্রশ্নভান্ডার", items: ["১. গল্পের নাম কী? উত্তর: নদী"] }] },
+          },
+        },
+      },
+    });
+    const select = jest.spyOn(mongoose.Query.prototype, "select");
+    const loaded = () => select.mock.calls.some((c) => String(JSON.stringify(c[0])).includes("example_banks"));
+    const other = (await sessionPlansFor(3, "BAN")).find((x) => x.chapter === "11");
+    expect(loaded()).toBe(false);
+    expect(other).toMatchObject({ homeworkBn: "গল্পটি পড়বে।", homeworkNeedsPick: false });
+
+    const view = await lessonPlanForSlot(await slot("BAN", 3), new Date("2027-03-07"));
+    expect(loaded()).toBe(true);
+    expect(view.sessions.find((x) => x.chapter === "11")?.homeworkBn).toBe("গল্পটি পড়বে। নিচের প্রশ্নটি লিখবে।\nপ্রশ্ন:\n• গল্পের নাম কী?");
+    select.mockRestore();
+
+    // reviewed guardian questions stored beside the plan are read with it
+    await ContentArtifact.updateOne(
+      { subject: "BAN", "address.number": 11 },
+      { $set: { guardianQuestions: { status: "READY", questions: { "1": { text: "গল্পটির নাম বলো।", lineHash: bankLineHash("১. গল্পের নাম কী? উত্তর: নদী") } } } } },
+    );
+    const after = await lessonPlanForSlot(await slot("BAN", 4), new Date("2027-03-07"));
+    expect(after.sessions.find((x) => x.chapter === "11")?.homeworkBn).toBe("গল্পটি পড়বে। নিচের প্রশ্নটি লিখবে।\nপ্রশ্ন:\n• গল্পটির নাম বলো।");
   });
 
   it("a plan without header texts gives nulls", async () => {

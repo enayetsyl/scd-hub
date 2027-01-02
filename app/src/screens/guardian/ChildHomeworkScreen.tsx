@@ -51,11 +51,13 @@ import { LoadOlder } from "../../components/LoadOlder";
 import { ChildSwitcher } from "../../components/ChildSwitcher";
 import { useGuardianChild } from "../../state/GuardianChildContext";
 import { useRecordView } from "../../lib/useRecordView";
-import { STR, bnNum, lifecycleStateLabel, hwGuardianStatusLabel, subjectLabel, hwResultLabel, hwNilReasonLabel } from "../../lib/labels";
+import { STR, bnNum, getActiveLang, lifecycleStateLabel, hwGuardianStatusLabel, subjectLabel, hwResultLabel, hwNilReasonLabel } from "../../lib/labels";
+import { guardianMarksLine, marksLevelTone, marksPercent } from "../../lib/marksDisplay";
 import { openStoredFile, FILE_VIEW_SUPPORTED, FileUploadError } from "../../lib/files";
 import { useFileOpen } from "../../lib/useFileOpen";
 import { WorkClaimBlock } from "../../components/WorkClaimBlock";
 import { ChildQuestionHints } from "../../components/ChildQuestionHints";
+import { ChildHomeworkHelpNote } from "../../components/ChildHomeworkHelpNote";
 import { HandBackBadges, handBackOnly } from "../../components/HandBackBadges";
 import { usePullRefresh } from "../../lib/useRefresh";
 import { space } from "../../theme/tokens";
@@ -274,7 +276,14 @@ function RecordBlock({
       {/* What CAME of the work. The chase count moved up into the status row
           (D-#686) — it describes what is happening now, not the outcome. */}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space(2), marginTop: space(2) }}>
-        {r.result ? (
+        {/* AL-5 (R32, R35, AC-B6): a homework with a sheet shows marks + a level word ("৮/১০ — ভালো") — never the
+            CORRECT / PARTIAL / WRONG word, never the answer. */}
+        {guardianMarksLine(r.earnedMarks, r.availableMarks, bnNum, getActiveLang()) ? (
+          <Badge
+            text={guardianMarksLine(r.earnedMarks, r.availableMarks, bnNum, getActiveLang()) as string}
+            tone={marksLevelTone(marksPercent(r.earnedMarks, r.availableMarks) ?? 0)}
+          />
+        ) : r.result ? (
           <Badge text={hwResultLabel(r.result)} tone={r.result === "CORRECT" ? "ok" : r.result === "WRONG" ? "danger" : "warn"} />
         ) : null}
         {r.topupFlag ? (
@@ -649,6 +658,8 @@ export default function ChildHomeworkScreen({
           </View>
         </View>
         {fileError ? <Notice message={fileError} tone="danger" /> : null}
+        {/* AL-12 (R32): the gentle "let the child do it alone" note, only after the outcome "the guardian did it". */}
+        {selected ? <ChildHomeworkHelpNote studentId={selected.studentId} /> : null}
 
         {/* GP-10 (owner ask): what is still OUTSTANDING, before the day-by-day log.
             A parent opens this screen to find out what the child still owes; making

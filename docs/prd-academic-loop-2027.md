@@ -418,8 +418,9 @@ Today `diagnosis.ts` replays `EvidenceLike` rows that carry no source, although 
   layout keys `assignmentPartAMarks : assignmentPartBMarks` (default 5 : 10 → one third common) or the teacher's
   remembered layout. The subject's **counted minutes** = (Part A marks + the **median** child's Part B marks) ×
   `minutesPerMark`.
-- **Day split:** subjects are placed largest first on the lighter day; a subject that does not fit whole **spans both
-  days** (`doOnDay = BOTH`, `minutesByDay`) — the sheet prints "শুক্রবার: প্রশ্ন ১–৬ · শনিবার: প্রশ্ন ৭–১২".
+- **Day split:** subjects are placed largest first, filling Friday first, then Saturday (as AC-C9; corrected 22 Nov
+  2026 — the earlier "on the lighter day" wording contradicted AC-C9); a subject that does not fit whole in what is left
+  of Friday **spans both days** (`doOnDay = BOTH`, `minutesByDay`) — the sheet prints "শুক্রবার: প্রশ্ন ১–৬ · শনিবার: প্রশ্ন ৭–১২".
   Each day's counted minutes ≤ `perDayHours` × 60.
 - **Common part:** (100 − `suggestRevisionPct`) % from recent chapters, the rest from older chapters; inside a chapter,
   objectives ranked by the শাখা's WEAK + IMPROVING count, then least evidence.
@@ -873,6 +874,7 @@ app slices ride the next promotion + one OTA. Dates are "merged to dev by".
     doc is taken from it (the repo is public).
 
 ### 9.3 Fake 2027 activity (frame in AL-2, one scenario per later slice)
+> **Dev-wide clock (AL-14, owner 23 Nov 2026):** the owner chose a dev-wide clock for the DEV SITE ONLY (overrides R36 / Q17 for dev): `DEV_CLOCK_ALLOWED=1` (dev VM env only) + a `_dev` database, offset set by `server/scripts/dev-clock.ts`, banner in the app. Prod is unchanged (see `server/scripts/dev-copy-runbook.md`, "Dev clock").
 `server/scripts/dev-fake-2027.ts` — dev only (same refusals as the mask script), **Nursery to Class 5**, **8 school
 weeks**, dry run by default, `--apply`, `--remove <runId>`.
 - **Through the services, back-dated:** every write passes an explicit `at` / date to the service (the back-dated
@@ -893,7 +895,10 @@ weeks**, dry run by default, `--apply`, `--remove <runId>`.
   subject with a locked tree; the others get marks-only homework (R20), lessons and attendance.
 - Dates: **8 school weeks from Sun 3 Jan 2027** (to the end of February) on the 2027 calendar (holidays, pauses and the
   rotation as copied by the year change). These dates are in the future while testing in December, so the "today"
-  screens and real-time jobs are checked with `dev-tick.ts --at <date>` (§8.1 flag 4; no dev clock in v1, Q17, R36). Classes
+  screens and real-time jobs are checked with `dev-tick.ts --at <date>` (§8.1 flag 4; no dev-wide clock in v1, Q17, R36).
+  *Note 23 Nov 2026:* the generator itself sets a process-local clock (`server/src/lib/devClock.ts`, `_dev` databases
+  only, set and cleared per fake day inside the `dev-fake-2027` CLI) so its writes pass the services' "today" guards; the
+  dev API and testers never see it, so R36 still holds. Classes
   Nursery–Class 5 only (Class 6 is new in 2027 and not part of these scenarios).
 - **Scenarios** (added by the slice that makes them testable; each names the children it used, picked at random):
   0 (AL-2, run on the 2026 year until the rehearsal, then re-run on 2027) lessons, attendance and absences; 1 (AL-3)

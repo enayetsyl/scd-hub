@@ -15,6 +15,8 @@ export interface PrintSourceRef {
   setId: string | null;
   contentArtifactId: string | null;
   linkUrl: string | null;
+  /** AL-4: a class homework sheet — rendered by `/pdf/mastery-homework/:id` (the Mongo id). */
+  masteryPaperId?: string | null;
   /** EF-5: a FINAL exam paper — rendered by `/pdf/exam-paper/:id`. */
   examPaperDraftId?: string | null;
 }
@@ -34,6 +36,10 @@ export async function openPrintSource(r: PrintSourceRef): Promise<boolean> {
   // pdfkit + NotoSansBengali pipeline the question sets use.
   if (r.sourceType === "CONTENT_ARTIFACT" && r.contentArtifactId) {
     await openPdf(`/pdf/artifact/${r.contentArtifactId}`);
+    return true;
+  }
+  if (r.sourceType === "MASTERY_PAPER" && r.masteryPaperId) {
+    await openPdf(`/pdf/mastery-homework/${r.masteryPaperId}`);
     return true;
   }
   if (r.sourceType === "EXAM_PAPER" && r.examPaperDraftId) {

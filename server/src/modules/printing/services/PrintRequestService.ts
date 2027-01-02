@@ -17,6 +17,7 @@ import { MAX_PRINT_UPLOADS, PLAN_DOC_TYPES, PRINT_COLOURS, PRINT_PURPOSES, PRINT
 import type { PrintColour, PrintPurpose, PrintRequestStatus, PrintSides, PrintSource } from "@scd/shared";
 import { PrintRequest, type IPrintRequest } from "../models/PrintRequest";
 import { AssessmentSet } from "../../assessment/models/AssessmentSet";
+import { assertSetCtAllowed, CtBlockError, isLoop2027On, withdrawForCancelledPrint, writeSetUses } from "../../assessment/services/QuestionUseService";
 import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { StoredFile } from "../../platform/models/StoredFile";
 import { writeAudit } from "../../platform/services/AuditService";
@@ -51,6 +52,8 @@ export interface CreatePrintRequestInput {
   contentArtifactId?: string | null;
   fileIds?: string[] | null;
   linkUrl?: string | null;
+  /** AL-4: the class homework / assignment paper ("প্রিন্টে পাঠান"), for sourceType MASTERY_PAPER. */
+  masteryPaperId?: string | null;
   /** EF-5: the FINAL exam paper draft, for sourceType EXAM_PAPER (internal `trusted` path only). */
   examPaperDraftId?: string | null;
   /** Mandatory on a teacher's request; defaulted on the internal (trusted) path. */
@@ -138,6 +141,11 @@ export function validateSource(input: CreatePrintRequestInput): void {
       if (!input.linkUrl) throw new PrintRequestError("A LINK request needs a linkUrl");
       if (!isPrintableUrl(input.linkUrl)) throw new PrintRequestError("linkUrl must be an http(s) URL");
       break;
+    case "MASTERY_PAPER":
+      if (!input.masteryPaperId || !Types.ObjectId.isValid(input.masteryPaperId)) {
+        throw new PrintRequestError("A MASTERY_PAPER request needs a masteryPaperId");
+      }
+      break;
     case "EXAM_PAPER":
       if (!input.examPaperDraftId || !Types.ObjectId.isValid(input.examPaperDraftId)) {
         throw new PrintRequestError("An EXAM_PAPER request needs an examPaperDraftId");
@@ -161,6 +169,14 @@ async function assertSourceResolves(input: CreatePrintRequestInput): Promise<voi
       if (!set) throw new PrintRequestError("Question set not found");
       if (set.status !== "assembled") {
         throw new PrintRequestError("Only an ASSEMBLED set can be sent for printing");
+      }
+      // R19 (AL-3, switch on): re-check a class-test set at print — a question may have been given as homework since.
+      try {
+        await assertSetCtAllowed(input.setId!, input.classTestId);
+      } catch (err) {
+        // Only a real R19 block stops the print; an internal failure is logged and the print is allowed.
+        if (err instanceof CtBlockError) throw new PrintRequestError(err.message);
+        console.error("[question-use] class-test check failed (print allowed):", err);
       }
       break;
     }
@@ -186,9 +202,42 @@ async function assertSourceResolves(input: CreatePrintRequestInput): Promise<voi
     }
     case "LINK":
       break; // an external link cannot be verified — validated syntactically above
+    case "MASTERY_PAPER":
+      break; // resolved (and the tagging defaulted from the paper) by `resolveMasteryPaperSource` below
     case "EXAM_PAPER":
       break; // internal only (`trusted`) — the exam-paper service has already checked the draft is FINAL
   }
+}
+
+/**
+ * AL-4 (§3.1, AC-B3): a class homework / assignment paper sent to print. Switch on only; the paper must exist, be a
+ * tracker paper (HW or AS, never an extra-homework sheet), not yet confirmed. The purpose follows the paper (HOMEWORK /
+ * ASSIGNMENT); the class, শাখা and subject default from it, and the copies follow the class's present count.
+ * Returns the paper so the caller can lock it once the request exists.
+ */
+async function resolveMasteryPaperSource(input: CreatePrintRequestInput): Promise<void> {
+  if (!(await isLoop2027On())) {
+    throw new PrintRequestError("এই সুবিধা এখনো চালু হয়নি — প্রশ্নভিত্তিক শিট এখনো প্রিন্টে পাঠানো যায় না।");
+  }
+  const { MasteryPaper } = await import("../../mastery/models/MasteryPaper");
+  const paper = await MasteryPaper.findById(input.masteryPaperId).lean();
+  if (!paper) throw new PrintRequestError("প্রশ্নভিত্তিক শিটটি পাওয়া যায়নি।");
+  if (paper.extra || (paper.source !== "HW" && paper.source !== "AS")) {
+    throw new PrintRequestError("শুধু বাড়ির কাজ বা অ্যাসাইনমেন্টের শিট প্রিন্টে পাঠানো যায়।");
+  }
+  if (paper.entryState === "CONFIRMED") throw new PrintRequestError("নম্বর নিশ্চিত হয়ে যাওয়া শিট আর প্রিন্টে পাঠানো যায় না।");
+  if (paper.items.length === 0) throw new PrintRequestError("শিটে কোনো প্রশ্ন নেই।");
+  // A second tap (or a second device) must not file a second live request for the same sheet.
+  if (await PrintRequest.exists({ masteryPaperId: paper._id, status: "REQUESTED" })) {
+    throw new PrintRequestError("এই শিটের প্রিন্টের অনুরোধ আগেই পাঠানো হয়েছে — ছাপার অপেক্ষায় আছে। আরেকটি পাঠাতে হলে আগেরটি বাতিল করুন।");
+  }
+  const want = paper.source === "HW" ? "HOMEWORK" : "ASSIGNMENT";
+  if (input.purpose !== want) throw new PrintRequestError(`এই শিটের প্রিন্টের উদ্দেশ্য "${want}" হতে হবে।`);
+  input.classId = input.classId || String(paper.classId);
+  input.sectionId = input.sectionId || String(paper.sectionId);
+  input.subject = input.subject || paper.subject;
+  if (!input.copiesMode) input.copiesMode = "CLASS_PRESENT";
+  if (input.copiesMode === "CLASS_PRESENT") input.copiesClassId = input.copiesClassId || String(paper.classId);
 }
 
 export async function createPrintRequest(input: CreatePrintRequestInput): Promise<IPrintRequest> {
@@ -200,6 +249,10 @@ export async function createPrintRequest(input: CreatePrintRequestInput): Promis
   // EF-5: an exam paper is queued by the server when the reviewer approves it — never from a request arg.
   if (input.sourceType === "EXAM_PAPER" && !input.trusted) {
     throw new PrintRequestError("An exam paper is sent to print automatically when it is final");
+  }
+  if (input.sourceType === "MASTERY_PAPER") {
+    input = { ...input };
+    await resolveMasteryPaperSource(input);
   }
   if (!input.trusted) await assertSourceResolves(input);
   if (input.purpose === "ASSIGNMENT") {
@@ -256,6 +309,7 @@ export async function createPrintRequest(input: CreatePrintRequestInput): Promis
       : {}),
     ...(source === "UPLOAD" ? { fileIds: input.fileIds!.map((id) => new Types.ObjectId(id)) } : {}),
     ...(source === "LINK" ? { linkUrl: input.linkUrl! } : {}),
+    ...(source === "MASTERY_PAPER" ? { masteryPaperId: new Types.ObjectId(input.masteryPaperId!) } : {}),
     ...(source === "EXAM_PAPER" ? { examPaperDraftId: new Types.ObjectId(input.examPaperDraftId!) } : {}),
     colour,
     sides,
@@ -272,6 +326,27 @@ export async function createPrintRequest(input: CreatePrintRequestInput): Promis
     requestedBy: new Types.ObjectId(input.requestedBy),
     requestedAt: new Date(),
   });
+
+  // AL-3 (§3.2, AC-U3): the set's questions go to the children — ledger rows at print (CT: the exam date when a
+  // class test names the set; a group-anchored test writes one row per member শাখা). Never blocks the request.
+  if (source === "SET") {
+    try {
+      await writeSetUses(input.setId!, { classTestId: input.classTestId });
+    } catch (err) {
+      console.error("[question-use] set print write failed:", err);
+    }
+  }
+
+  // AL-4 (§3.1 guard 4, §3.2): the paper went to the children's side — its items lock, its ledger rows are written now.
+  if (source === "MASTERY_PAPER") {
+    try {
+      const { MasteryPaper } = await import("../../mastery/models/MasteryPaper");
+      const paper = await MasteryPaper.findById(input.masteryPaperId);
+      if (paper) await (await import("../../mastery/services/HomeworkPaperService")).lockPaper(paper, doc._id);
+    } catch (err) {
+      console.error("[homework-paper] lock at print failed:", err);
+    }
+  }
 
   await writeAudit({
     eventKind: "PRINT_REQUEST_CREATED",
@@ -523,6 +598,12 @@ export async function cancelPrintRequest(
     await recordPlaceMistake({ kind: "PRINT_CANCELLED", tier: 2, refKey: doc._id.toString(), ownerId: doc.requestedBy, correctedBy: actorId, at: new Date(), line: `প্রিন্টের অনুরোধ অফিস বাতিল করেছে${opts.reason ? `: "${opts.reason}"` : ""}` });
   }
   await mirrorToClassTest(doc, "CANCELLED", actorId);
+  // AL-3: a cancelled SET print means its questions did not go to the children.
+  if (doc.sourceType === "SET" && doc.setId) await withdrawForCancelledPrint(doc.setId, doc._id);
+  // AL-4: a cancelled paper print unlocks the items and withdraws the rows — unless the homework was issued meanwhile.
+  if (doc.sourceType === "MASTERY_PAPER" && doc.masteryPaperId) {
+    await (await import("../../mastery/services/HomeworkPaperService")).onPrintCancelled(doc.masteryPaperId, doc._id);
+  }
   publishRealtime("print_queue", { op: "cancelled", id: doc._id.toString() });
   return doc;
 }
@@ -901,6 +982,9 @@ export function historyKey(doc: IPrintRequest): string {
     case "LINK":
       src = `link:${doc.linkUrl ?? ""}`;
       break;
+    case "MASTERY_PAPER":
+      src = `paper:${doc.masteryPaperId?.toString() ?? ""}`;
+      break;
     case "EXAM_PAPER":
       src = `exam-paper:${doc.examPaperDraftId?.toString() ?? ""}`;
       break;
@@ -1082,7 +1166,7 @@ async function groupPrintHistory(docs: IPrintRequest[]): Promise<PrintHistoryRow
 /** What the grouping reads off a job. The paged scan projects to these, so reading the
  *  whole printed history stays light; only a page's `latest` jobs are loaded in full. */
 const HISTORY_GROUP_FIELDS =
-  "sourceType setId contentArtifactId fileIds linkUrl examPaperDraftId classId copiesClassId sectionId subject purpose printedAt requestedAt requestedBy";
+  "sourceType setId contentArtifactId fileIds linkUrl masteryPaperId examPaperDraftId classId copiesClassId sectionId subject purpose printedAt requestedAt requestedBy";
 
 export interface PrintHistoryPageFilter extends Omit<PrintHistoryFilter, "limit"> {
   /** The Office's teacher chip: documents this person printed AT LEAST ONCE. Row-level,
@@ -1478,6 +1562,7 @@ export async function reprintPrintRequest(input: ReprintInput): Promise<IPrintRe
     ...(source === "CONTENT_ARTIFACT" ? { contentArtifactId: original.contentArtifactId } : {}),
     ...(source === "UPLOAD" ? { fileIds: original.fileIds } : {}),
     ...(source === "LINK" ? { linkUrl: original.linkUrl } : {}),
+    ...(source === "MASTERY_PAPER" ? { masteryPaperId: original.masteryPaperId } : {}),
     ...(source === "EXAM_PAPER" ? { examPaperDraftId: original.examPaperDraftId } : {}),
     colour: original.colour,
     sides: original.sides,
@@ -1525,7 +1610,7 @@ export async function reprintPrintRequest(input: ReprintInput): Promise<IPrintRe
 /** Existence-only source check for a reprint (the ownership/status rules that apply to a
  *  FRESH request were already satisfied when the original was printed). */
 async function assertReprintSourceExists(
-  original: Pick<IPrintRequest, "sourceType" | "setId" | "contentArtifactId" | "fileIds" | "examPaperDraftId">,
+  original: Pick<IPrintRequest, "sourceType" | "setId" | "contentArtifactId" | "fileIds" | "masteryPaperId" | "examPaperDraftId">,
 ): Promise<void> {
   switch (original.sourceType as PrintSource) {
     case "SET": {
@@ -1548,6 +1633,13 @@ async function assertReprintSourceExists(
     }
     case "LINK":
       break; // external by nature; nothing to verify
+    case "MASTERY_PAPER": {
+      const { MasteryPaper } = await import("../../mastery/models/MasteryPaper");
+      if (!(await MasteryPaper.exists({ _id: original.masteryPaperId }))) {
+        throw new PrintRequestError("প্রশ্নভিত্তিক শিটটি আর নেই — নতুন অনুরোধ করুন");
+      }
+      break;
+    }
     case "EXAM_PAPER": {
       const { ExamPaperDraft } = await import("../../exam-papers/models/ExamPaperDraft");
       if (!(await ExamPaperDraft.exists({ _id: original.examPaperDraftId }))) {

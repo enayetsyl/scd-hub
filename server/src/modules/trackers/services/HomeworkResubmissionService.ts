@@ -28,6 +28,9 @@ import { listDailyItems } from "./HomeworkService";
 import { hasQuestions } from "../homeworkQCount";
 import { emitHwResubmitIssued } from "../../notifications/services/emitters";
 import { heldRefusal } from "../../mastery/examHold";
+import { recordUsesSafe, classTokenOfLevel } from "../../assessment/services/QuestionUseService";
+import { dhakaDayKey } from "../../../lib/dhakaDay";
+import { manualCheckRefusal } from "../../mastery/paperLink";
 
 export interface TopupInput {
   /** Pool question ids selected (never authored) for the top-up (§5.1). */
@@ -122,6 +125,11 @@ export async function checkRecord(input: CheckRecordInput): Promise<CheckRecordR
   // The check happens at SUBMITTED → CHECKED (handoff §3 stage 5).
   assertTransition(rec.state, "CHECKED"); // throws unless rec is SUBMITTED
 
+  // AL-4 (§3.1 guard 3, switch on): a record whose homework has a linked question sheet takes no hand-typed result —
+  // only the sheet's confirm / correction writes it. No linked paper / switch off: checks as today.
+  const sheetRefusal = await manualCheckRefusal("HOMEWORK", rec.hwItemId);
+  if (sheetRefusal) throw new Error(sheetRefusal);
+
   const at = input.at ?? new Date();
 
   // WRONG always spawns a resubmission; PARTIAL only at the teacher's judgment;
@@ -188,6 +196,23 @@ export async function checkRecord(input: CheckRecordInput): Promise<CheckRecordR
     // it. Best-effort inside the emitter: a notification problem must never
     // fail the teacher's check.
     const item = await HomeworkItem.findById(rec.hwItemId).lean();
+    // AL-3: a top-up question went to this one child — a per-child ledger row (HW).
+    if (item && created.topupQids.length > 0) {
+      await recordUsesSafe(
+        created.topupQids.map((qid) => ({
+          qid,
+          kind: "HW" as const,
+          sourceType: "HOMEWORK_ITEM" as const,
+          sourceId: item._id,
+          academicYearId: item.academicYearId,
+          sectionId: item.sectionId,
+          classToken: classTokenOfLevel(item.classLevel),
+          subject: item.subject,
+          studentIds: [rec.studentId],
+          givenOn: dhakaDayKey(at),
+        })),
+      );
+    }
     await emitHwResubmitIssued({
       recordId: created._id,
       hwItemId: rec.hwItemId,

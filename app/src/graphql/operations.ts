@@ -2883,6 +2883,10 @@ export interface HwDayItemT {
   topTags?: string[];
   poolRef?: string | null;
   attachmentIds?: string[];
+  /** AL-5: the item's HW paper and free lines (the edit form's picker; null / empty when none). */
+  paperId?: string | null;
+  paperCode?: string | null;
+  freeLines?: { kind: string; textBn: string; estMinutes: number }[];
 }
 
 export interface HwDayTallyT {
@@ -2952,7 +2956,7 @@ export const HOMEWORK_DAY_TALLY = gql<
       overBy
       withinCeiling
       state
-      items { itemId hwId subject topicLabelBn description timeDecl qCount revItem status bandWarning topTags poolRef attachmentIds declaredBy }
+      items { itemId hwId subject topicLabelBn description timeDecl qCount revItem status bandWarning topTags poolRef attachmentIds declaredBy paperId paperCode freeLines { kind textBn estMinutes } }
       bandWarnings
     }
   }
@@ -3106,6 +3110,9 @@ export interface HwOpenRecordT {
   answerFileId: string | null;
   dueDate: string | null;
   result: string | null;
+  /** AL-5: a linked homework's total (½ marks); null when it has no sheet. */
+  earnedMarks?: number | null;
+  availableMarks?: number | null;
   /** D-#338: stamps on the record — আনডু is only offered when > 1 (entry never pops). */
   stampCount: number;
   /** D-#338: ISO `at` of the newest stamp — same-Dhaka-day undo hint. */
@@ -3115,7 +3122,7 @@ export interface HwOpenRecordT {
 }
 
 const HW_OPEN_RECORD_FIELDS = `
-  id hwId hwItemId subject topicLabelBn description dateGiven studentId studentName state chaseCount hasAnswerFile hasGuardianClaim answerFileId dueDate result stampCount lastStateAt resubOf
+  id hwId hwItemId subject topicLabelBn description dateGiven studentId studentName state chaseCount hasAnswerFile hasGuardianClaim answerFileId dueDate result earnedMarks availableMarks stampCount lastStateAt resubOf
 `;
 
 /** D-#761: `skipFinishedItems` leaves out finished items (all returned, none today) —
@@ -3172,6 +3179,12 @@ export interface HwItemTallyT {
   returned: number;
   pendingSubmission: number;
   absent: number;
+  /** AL-5: the item's HW paper (MasteryPaper Mongo id) — the card's way into the marks grid; null when none. */
+  paperId?: string | null;
+  /** AL-5: that paper's code ("MP-…") — what the mastery reads and writes take (the grid's route param). */
+  paperCode?: string | null;
+  /** AL-5: the item's free lines — a free-lines-only homework has no paper but still has "হয়নি" ticks. */
+  freeLineCount?: number;
 }
 
 export const HOMEWORK_ITEM_TALLIES = gql<
@@ -3180,7 +3193,7 @@ export const HOMEWORK_ITEM_TALLIES = gql<
 >`
   query HomeworkItemTallies($sectionId: String!, $classId: String!) {
     homeworkItemTallies(sectionId: $sectionId, classId: $classId) {
-      hwItemId total submitted checked returned pendingSubmission absent
+      hwItemId total submitted checked returned pendingSubmission absent paperId paperCode freeLineCount
     }
   }
 `;
@@ -3213,6 +3226,17 @@ export interface HwItemT {
   questionFileId: string | null;
   /** Declare-form multi-attachments (≤5) — empty when none. */
   attachmentIds: string[];
+  /** AL-4: the HW paper carrying the per-question marks, and the free lines (R22). */
+  paperId?: string | null;
+  paperCode?: string | null;
+  freeLines?: HwFreeLineT[];
+}
+
+/** AL-4 (R22): a homework line with no marks — tracked done / not done per child. */
+export interface HwFreeLineT {
+  kind: string;
+  textBn: string;
+  estMinutes: number;
 }
 
 export const HOMEWORK_ITEMS = gql<
@@ -3221,7 +3245,8 @@ export const HOMEWORK_ITEMS = gql<
 >`
   query HomeworkItems($sectionId: String!, $classId: String!, $dateGiven: String) {
     homeworkItems(sectionId: $sectionId, classId: $classId, dateGiven: $dateGiven) {
-      id hwId classLevel subject dateGiven topTags timeDecl qCount revItem status questionFileId attachmentIds
+      id hwId classLevel subject dateGiven topTags timeDecl qCount revItem status questionFileId attachmentIds paperId paperCode
+      freeLines { kind textBn estMinutes }
     }
   }
 `;
@@ -3247,6 +3272,12 @@ export const HOMEWORK_TOPICS_QUERY = gql<
   }
 `;
 
+/** AL-5: a teacher's own marked homework item (text + marks). */
+export interface HwTeacherItemInput {
+  textBn: string;
+  marks: number;
+}
+
 export const DECLARE_HOMEWORK_ITEM = gql<
   { declareHomeworkItem: HwItemT },
   {
@@ -3263,19 +3294,25 @@ export const DECLARE_HOMEWORK_ITEM = gql<
     revItem?: boolean | null;
     description: string;
     attachmentIds?: string[] | null;
+    /** AL-5 (switch on): picked bank questions, the teacher's own marked items, and free lines. */
+    selectedQids?: string[] | null;
+    teacherItems?: HwTeacherItemInput[] | null;
+    freeLines?: HwFreeLineT[] | null;
   }
 >`
   mutation DeclareHomeworkItem(
     $academicYearId: String!, $classId: String!, $classLevel: Int!, $sectionId: String!,
     $subject: String!, $dateGiven: String!, $topTags: [String!]!, $timeDecl: Int,
-    $qCount: Int!, $poolRef: String, $revItem: Boolean, $description: String!, $attachmentIds: [String!]
+    $qCount: Int!, $poolRef: String, $revItem: Boolean, $description: String!, $attachmentIds: [String!],
+    $selectedQids: [String!], $teacherItems: [HomeworkTeacherItemInput!], $freeLines: [HomeworkFreeLineInput!]
   ) {
     declareHomeworkItem(
       academicYearId: $academicYearId, classId: $classId, classLevel: $classLevel, sectionId: $sectionId,
       subject: $subject, dateGiven: $dateGiven, topTags: $topTags, timeDecl: $timeDecl,
-      qCount: $qCount, poolRef: $poolRef, revItem: $revItem, description: $description, attachmentIds: $attachmentIds
+      qCount: $qCount, poolRef: $poolRef, revItem: $revItem, description: $description, attachmentIds: $attachmentIds,
+      selectedQids: $selectedQids, teacherItems: $teacherItems, freeLines: $freeLines
     ) {
-      id hwId classLevel subject dateGiven topTags timeDecl qCount revItem status questionFileId attachmentIds
+      id hwId classLevel subject dateGiven topTags timeDecl qCount revItem status questionFileId attachmentIds paperId
     }
   }
 `;
@@ -3305,17 +3342,23 @@ export const UPDATE_HOMEWORK_ITEM = gql<
     clearPoolRef?: boolean | null;
     revItem?: boolean | null;
     attachmentIds?: string[] | null;
+    /** AL-5 (switch on): replace the picked questions / own items / free lines. */
+    selectedQids?: string[] | null;
+    teacherItems?: HwTeacherItemInput[] | null;
+    freeLines?: HwFreeLineT[] | null;
   }
 >`
   mutation UpdateHomeworkItem(
     $itemId: String!, $description: String, $topTags: [String!], $timeDecl: Int,
-    $qCount: Int, $poolRef: String, $clearPoolRef: Boolean, $revItem: Boolean, $attachmentIds: [String!]
+    $qCount: Int, $poolRef: String, $clearPoolRef: Boolean, $revItem: Boolean, $attachmentIds: [String!],
+    $selectedQids: [String!], $teacherItems: [HomeworkTeacherItemInput!], $freeLines: [HomeworkFreeLineInput!]
   ) {
     updateHomeworkItem(
       itemId: $itemId, description: $description, topTags: $topTags, timeDecl: $timeDecl,
-      qCount: $qCount, poolRef: $poolRef, clearPoolRef: $clearPoolRef, revItem: $revItem, attachmentIds: $attachmentIds
+      qCount: $qCount, poolRef: $poolRef, clearPoolRef: $clearPoolRef, revItem: $revItem, attachmentIds: $attachmentIds,
+      selectedQids: $selectedQids, teacherItems: $teacherItems, freeLines: $freeLines
     ) {
-      id hwId classLevel subject dateGiven topTags timeDecl qCount revItem status questionFileId attachmentIds
+      id hwId classLevel subject dateGiven topTags timeDecl qCount revItem status questionFileId attachmentIds paperId
     }
   }
 `;
@@ -4750,6 +4793,9 @@ export interface GuardianHwRecordT {
   chaseCount: number;
   result: string | null;
   resultLabelBn: string | null;
+  /** AL-5: a linked homework's total (½ marks) — "৮/১০ — ভালো"; null when it has no sheet. */
+  earnedMarks?: number | null;
+  availableMarks?: number | null;
   description: string | null;
   qCount: number | null;
   timeDecl: number;
@@ -4792,7 +4838,7 @@ export const CHILD_HOMEWORK_QUERY = gql<
     childHomework(studentId: $studentId, from: $from, to: $to) {
       recordId hwId subject subjectLabelBn dateGiven itemDateGiven redelivered state stateLabelBn
       givenAt dueDate submittedAt checkedAt returnedAt
-      chaseCount result resultLabelBn description qCount timeDecl resubOf
+      chaseCount result resultLabelBn earnedMarks availableMarks description qCount timeDecl resubOf
       topupFlag topupQCount topupTimeMin
       questionFileId answerFileId attachmentIds
       canClaim claimHoldBn
@@ -4905,12 +4951,12 @@ export interface LessonPlanSessionT {
   artifactId: string;
   finishedOn: string[];
   startedOn: string[];
-  /** OT-5: the objective codes this session teaches ([] = none). */
-  loCodes: string[];
   /** Class-note auto-fill: from the plan header; null = the plan has none / not clearly stated. */
   objectiveBn: string | null;
   homeworkBn: string | null;
   homeworkMinutes: number | null;
+  /** A question-bank task was left out of the plan's homework: the teacher writes it. */
+  homeworkNeedsPick: boolean | null;
   topicCode: string | null;
   isDraft: boolean | null;
 }
@@ -4949,7 +4995,6 @@ export const LESSON_PLAN_FOR_SLOT_QUERY = gql<
       sessions: LessonPlanSessionT[];
       suggestedKey: string | null;
       delivery: LessonDeliveryT | null;
-      objectives: LessonObjectiveRowT[];
     };
   },
   { slotId: string; date: string }
@@ -4957,9 +5002,8 @@ export const LESSON_PLAN_FOR_SLOT_QUERY = gql<
   query LessonPlanForSlot($slotId: String!, $date: String!) {
     lessonPlanForSlot(slotId: $slotId, date: $date) {
       applies suggestedKey
-      sessions { key chapter anchorWord chapterTitle sessionIndex sessionOf titleBn artifactId finishedOn startedOn loCodes objectiveBn homeworkBn homeworkMinutes topicCode isDraft }
+      sessions { key chapter anchorWord chapterTitle sessionIndex sessionOf titleBn artifactId finishedOn startedOn objectiveBn homeworkBn homeworkMinutes homeworkNeedsPick topicCode isDraft }
       delivery { ${LESSON_DELIVERY_FIELDS} }
-      objectives { ${LESSON_OBJECTIVE_ROW_FIELDS} }
     }
   }
 `;
@@ -5004,6 +5048,17 @@ export interface LessonProgressRowT {
   lagSessions: number;
   /** LP-4 (D-#827): catch-up tasks raised here that are not done. */
   openCatchups: number;
+  /** AL-11 (D-#1675): ON_TRACK | BEHIND | NO_TARGET against the class × subject's term target. */
+  targetState: "ON_TRACK" | "BEHIND" | "NO_TARGET" | string;
+  targetTerm: string | null;
+  targetDate: string | null;
+  targetSessions: number;
+  expectedByToday: number;
+  behindBy: number;
+  /** Null when the শাখা has no routine period for the subject. */
+  weeksBehind: number | null;
+  /** The year has at least one target; with none both screens hide the on-track line. */
+  yearHasTargets: boolean;
 }
 
 export interface LessonTrackerSessionT {
@@ -5111,6 +5166,7 @@ export const CHILD_MISSED_LESSONS_PAGE_QUERY = gql<
 const LESSON_PROGRESS_ROW_FIELDS = `
   sectionId classLevel classNameBn sectionNameBn subject total finished pct finishedLast4Weeks pacePerWeek
   projectedFinishKey lastFinishedKey daysSinceLastFinished skipped reasons { revision test other } unansweredNotes lagSessions openCatchups
+  targetState targetTerm targetDate targetSessions expectedByToday behindBy weeksBehind yearHasTargets
 `;
 
 export const LESSON_PROGRESS_OVERVIEW_QUERY = gql<
@@ -5138,6 +5194,66 @@ export const LESSON_SECTION_TRACKER_QUERY = gql<
       sessions { key chapter anchorWord chapterTitle sessionIndex sessionOf titleBn artifactId status finishedOn startedOn teacherNames absentCount attendanceComplete }
       catchups { ${LESSON_CATCHUP_FIELDS} }
     }
+  }
+`;
+
+/** AL-11 (D-#1675): the Office's term target dates, one class level at a time. */
+export interface SyllabusTargetViewT {
+  term: string;
+  targetDate: string;
+  endChapter: string;
+  endSessionIndex: number;
+  endKey: string;
+}
+export interface SyllabusTargetBoardRowT {
+  subject: string;
+  sessions: Array<{ key: string; chapter: string; chapterTitle: string | null; sessionIndex: number; sessionOf: number; titleBn: string }>;
+  halfYearly: SyllabusTargetViewT | null;
+  annual: SyllabusTargetViewT | null;
+}
+export interface SyllabusTargetInputT {
+  classLevel: number;
+  subject: string;
+  term: "HALF_YEARLY" | "ANNUAL";
+  targetDate?: string | null;
+  endChapter?: string | null;
+  endSessionIndex?: number | null;
+}
+
+export interface SyllabusTargetYearT {
+  id: string;
+  label: string;
+  current: boolean;
+  startKey: string;
+  endKey: string;
+}
+
+export const SYLLABUS_TARGET_YEARS_QUERY = gql<{ syllabusTargetYears: SyllabusTargetYearT[] }, Record<string, never>>`
+  query SyllabusTargetYears {
+    syllabusTargetYears { id label current startKey endKey }
+  }
+`;
+
+export const SYLLABUS_TARGET_BOARD_QUERY = gql<
+  { syllabusTargetBoard: SyllabusTargetBoardRowT[] },
+  { classLevel: number; academicYearId?: string | null }
+>`
+  query SyllabusTargetBoard($classLevel: Int!, $academicYearId: String) {
+    syllabusTargetBoard(classLevel: $classLevel, academicYearId: $academicYearId) {
+      subject
+      sessions { key chapter chapterTitle sessionIndex sessionOf titleBn }
+      halfYearly { term targetDate endChapter endSessionIndex endKey }
+      annual { term targetDate endChapter endSessionIndex endKey }
+    }
+  }
+`;
+
+export const SET_SYLLABUS_TARGETS = gql<
+  { setSyllabusTargets: { saved: number; cleared: number } },
+  { inputs: SyllabusTargetInputT[]; academicYearId?: string | null }
+>`
+  mutation SetSyllabusTargets($inputs: [SyllabusTargetInput!]!, $academicYearId: String) {
+    setSyllabusTargets(inputs: $inputs, academicYearId: $academicYearId) { saved cleared }
   }
 `;
 
@@ -6382,13 +6498,20 @@ export interface AsRosterEntryIn {
 }
 
 export const DELIVER_ASSIGNMENT = gql<
-  { deliverAssignment: { itemId: string; asId: string; deliveryDate: string; dueDate: string; status: string; estMinutes: number; presentCount: number; absentCount: number } },
+  { deliverAssignment: { itemId: string; asId: string; deliveryDate: string; dueDate: string; status: string; estMinutes: number; presentCount: number; absentCount: number; paperWarning?: string | null } },
   { academicYearId: string; weekNumber: number; entryId: string; sectionId: string; roster: AsRosterEntryIn[]; description: string; setId?: string | null; totalMarks?: number | null; estMinutes?: number | null; attachmentIds?: string[] | null }
 >`
   mutation DeliverAssignment($academicYearId: String!, $weekNumber: Int!, $entryId: String!, $sectionId: String!, $roster: [AssignmentRosterEntryInput!]!, $description: String!, $setId: String, $totalMarks: Int, $estMinutes: Int, $attachmentIds: [String!]) {
     deliverAssignment(academicYearId: $academicYearId, weekNumber: $weekNumber, entryId: $entryId, sectionId: $sectionId, roster: $roster, description: $description, setId: $setId, totalMarks: $totalMarks, estMinutes: $estMinutes, attachmentIds: $attachmentIds) {
-      itemId asId deliveryDate dueDate status estMinutes presentCount absentCount
+      itemId asId deliveryDate dueDate status estMinutes presentCount absentCount paperWarning
     }
+  }
+`;
+
+/** AL-6b: rebuild a delivered, unlocked item's question sheet from its question set (release switch on). */
+export const RESYNC_ASSIGNMENT_PAPER = gql<{ resyncAssignmentPaper: boolean }, { itemId: string }>`
+  mutation ResyncAssignmentPaper($itemId: String!) {
+    resyncAssignmentPaper(itemId: $itemId)
   }
 `;
 
@@ -6399,6 +6522,12 @@ export interface AsWeekLoadItemT {
   subject: string;
   estMinutes: number;
   status: string;
+  /** AL-6b (switch on): FRI / SAT / BOTH, and the minutes on each day; null / 0 on a 2026 week. */
+  doOnDay?: string | null;
+  friMinutes?: number;
+  satMinutes?: number;
+  dayLabel?: string | null;
+  dayLabelEn?: string | null;
 }
 export interface AsWeekLoadT {
   academicYearId: string;
@@ -6410,6 +6539,10 @@ export interface AsWeekLoadT {
   overBy: number;
   withinCeiling: boolean;
   hasDrafts: boolean;
+  /** AL-6b: one home day's cap in minutes and what the week puts on each day; 0 = no day budget (2026). */
+  dayCap?: number;
+  friTotal?: number;
+  satTotal?: number;
   items: AsWeekLoadItemT[];
 }
 
@@ -6419,8 +6552,8 @@ export const AS_WEEK_LOAD = gql<
 >`
   query AssignmentWeekLoad($academicYearId: String!, $sectionId: String!, $weekNumber: Int!) {
     assignmentWeekLoad(academicYearId: $academicYearId, sectionId: $sectionId, weekNumber: $weekNumber) {
-      academicYearId sectionId weekNumber ceiling totalMinutes draftMinutes overBy withinCeiling hasDrafts
-      items { itemId asId subject estMinutes status }
+      academicYearId sectionId weekNumber ceiling totalMinutes draftMinutes overBy withinCeiling hasDrafts dayCap friTotal satTotal
+      items { itemId asId subject estMinutes status doOnDay friMinutes satMinutes dayLabel dayLabelEn }
     }
   }
 `;
@@ -6549,6 +6682,9 @@ export interface AsItemTallyT {
   returned: number;
   pendingSubmission: number;
   absent: number;
+  /** AL-6b: the item's AS paper code (MP-…) and whether the sheet is locked. */
+  paperCode?: string | null;
+  paperLocked?: boolean;
 }
 
 export const ASSIGNMENT_ITEM_TALLIES = gql<
@@ -6557,7 +6693,7 @@ export const ASSIGNMENT_ITEM_TALLIES = gql<
 >`
   query AssignmentItemTallies($sectionId: String!, $classId: String!) {
     assignmentItemTallies(sectionId: $sectionId, classId: $classId) {
-      asItemId total submitted checked returned pendingSubmission absent
+      asItemId total submitted checked returned pendingSubmission absent paperCode paperLocked
     }
   }
 `;
@@ -7161,6 +7297,8 @@ export interface ChildAssignmentT {
   deliveryDate: string;
   dueDate: string | null;
   marks: number | null;
+  /** AL-10 (R32, R35): the child's own sheet total; set → show "৮/১০ — ভালো", never the result word. */
+  availableMarks?: number | null;
   totalMarks: number | null;
   result: string | null;
   feedback: string | null;
@@ -7187,7 +7325,7 @@ export const CHILD_ASSIGNMENTS = gql<
       recordId asId subject weekNumber state pending daysLate deliveryDate dueDate
       canClaim claimHoldBn
       claim { ${WORK_CLAIM_FIELDS} }
-      marks totalMarks result feedback isResubmission description attachmentIds
+      marks availableMarks totalMarks result feedback isResubmission description attachmentIds
     }
   }
 `;
@@ -7265,6 +7403,7 @@ export interface NotificationRefsT {
   masteryActionId: string | null;
   /** OT-2 — deep-links the reviewer / Principal to the objective-list review round. */
   masteryReviewId: string | null;
+  masteryAssignmentId: string | null;
   /** D-#1032 — the exam paper to review ("list" when one notice covers several). */
   examPaperId: string | null;
   /** D-#1072 — a school notice's page, "Tab/Screen" (the pop-up OPEN_SCREEN convention). */
@@ -7293,17 +7432,17 @@ const NOTIFICATION_FIELDS = `
     workClaimId workClaimTracker
     classTestId ctId taskId
     syllabusId examId classId subject academicYearId weekNumber month weekOfMonth
-    improvementActionId masteryActionId masteryReviewId examPaperId
+    improvementActionId masteryActionId masteryReviewId masteryAssignmentId examPaperId
     screenTarget bookId bookDraftId
   }
 `;
 
 export const MY_NOTIFICATIONS_QUERY = gql<
   { myNotifications: NotificationT[] },
-  { unreadOnly?: boolean | null; limit?: number | null }
+  { unreadOnly?: boolean | null; limit?: number | null; kinds?: string[] | null }
 >`
-  query MyNotifications($unreadOnly: Boolean, $limit: Int) {
-    myNotifications(unreadOnly: $unreadOnly, limit: $limit) {
+  query MyNotifications($unreadOnly: Boolean, $limit: Int, $kinds: [String!]) {
+    myNotifications(unreadOnly: $unreadOnly, limit: $limit, kinds: $kinds) {
       ${NOTIFICATION_FIELDS}
     }
   }
@@ -10230,6 +10369,8 @@ export interface QuestionUseT {
   setId: string;
   setName: string | null;
   setType: string;
+  /** HW | AS | CT | EXTRA_HW | RETEST — the use-history kind (AL-3). */
+  kind: string;
   status: string;
   classLevel: number | null;
   className: string | null;
@@ -10239,11 +10380,11 @@ export interface QuestionUseT {
 
 /** Badge counts for a whole bank page — one query, not one per row. */
 export const QUESTION_USAGE_COUNTS = gql<
-  { questionUsageCounts: { qid: string; count: number }[] },
+  { questionUsageCounts: { qid: string; count: number; hwCount: number; asCount: number; ctCount: number }[] },
   { qids: string[] }
 >`
   query QuestionUsageCounts($qids: [String!]!) {
-    questionUsageCounts(qids: $qids) { qid count }
+    questionUsageCounts(qids: $qids) { qid count hwCount asCount ctCount }
   }
 `;
 
@@ -10251,7 +10392,7 @@ export const QUESTION_USAGE_COUNTS = gql<
 export const QUESTION_USAGE = gql<{ questionUsage: QuestionUseT[] }, { qid: string }>`
   query QuestionUsage($qid: String!) {
     questionUsage(qid: $qid) {
-      setId setName setType status classLevel className sectionName usedOn
+      setId setName setType kind status classLevel className sectionName usedOn
     }
   }
 `;

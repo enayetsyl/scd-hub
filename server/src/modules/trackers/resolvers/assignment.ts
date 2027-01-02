@@ -446,6 +446,7 @@ interface DeliverResultShape {
   estMinutes: number;
   presentCount: number;
   absentCount: number;
+  paperWarning?: string;
 }
 const DeliverResultRef = builder.objectRef<DeliverResultShape>("DeliverAssignmentResult");
 DeliverResultRef.implement({
@@ -460,6 +461,11 @@ DeliverResultRef.implement({
     estMinutes: t.exposeInt("estMinutes"),
     presentCount: t.exposeInt("presentCount"),
     absentCount: t.exposeInt("absentCount"),
+    paperWarning: t.string({
+      nullable: true,
+      description: "AL-6: set when the item was delivered but its question sheet could not be made — show it (Bangla, 'প্রশ্নভিত্তিক শিট তৈরি হয়নি: …').",
+      resolve: (r) => r.paperWarning ?? null,
+    }),
   }),
 });
 
@@ -797,6 +803,7 @@ interface ChildAssignmentShape {
   deliveryDate: string;
   dueDate: string | null;
   marks: number | null;
+  availableMarks?: number | null;
   totalMarks: number | null;
   result: string | null;
   feedback: string | null;
@@ -823,7 +830,9 @@ ChildAssignmentRef.implement({
     daysLate: t.exposeInt("daysLate"),
     deliveryDate: t.exposeString("deliveryDate"),
     dueDate: t.string({ nullable: true, resolve: (r) => r.dueDate }),
-    marks: t.int({ nullable: true, resolve: (r) => r.marks }),
+    // Float: a paper-written total can carry a half mark (AL-4); a whole mark still prints whole.
+    marks: t.float({ nullable: true, resolve: (r) => r.marks }),
+    availableMarks: t.float({ nullable: true, resolve: (r) => r.availableMarks ?? null }),
     totalMarks: t.int({ nullable: true, resolve: (r) => r.totalMarks }),
     result: t.string({ nullable: true, resolve: (r) => r.result }),
     feedback: t.string({ nullable: true, resolve: (r) => r.feedback }),
@@ -1264,6 +1273,25 @@ builder.mutationField("updateAssignmentItem", (t) =>
   }),
 );
 
+builder.mutationField("resyncAssignmentPaper", (t) =>
+  t.field({
+    type: "Boolean",
+    description:
+      "AL-6: rebuild a delivered, not-yet-locked assignment's question sheet (AS paper) from its question set — after the set's " +
+      "questions changed. A locked / worked / confirmed sheet is refused in Bangla. Same gate as editing the item. Returns true when the sheet changed.",
+    authScopes: { hasPermission: "assignment:declare" },
+    args: { itemId: t.arg.string({ required: true }) },
+    resolve: async (_root, args, ctx) => {
+      if (!ctx.auth) throw new ForbiddenError("Unauthenticated");
+      await assertCanWriteOnItem(ctx, args.itemId, { allowRecordSections: true });
+      const { isLoop2027On } = await import("../../assessment/services/QuestionUseService");
+      if (!(await isLoop2027On())) throw new Error("এই সুবিধা এখনো চালু হয়নি।");
+      const { resyncAssignmentPaper } = await import("../../mastery/services/AssignmentPaperService");
+      return (await resyncAssignmentPaper(args.itemId, ctx.auth.userId as string)).changed;
+    },
+  }),
+);
+
 builder.mutationField("deleteAssignmentItem", (t) =>
   t.field({
     type: "Boolean",
@@ -1349,6 +1377,11 @@ interface WeekLoadItemShape {
   subject: string;
   estMinutes: number;
   status: string;
+  doOnDay: string | null;
+  friMinutes: number;
+  satMinutes: number;
+  dayLabel: string | null;
+  dayLabelEn: string | null;
 }
 const WeekLoadItemRef = builder.objectRef<WeekLoadItemShape>("AssignmentWeekLoadItem");
 WeekLoadItemRef.implement({
@@ -1358,6 +1391,11 @@ WeekLoadItemRef.implement({
     subject: t.exposeString("subject"),
     estMinutes: t.exposeInt("estMinutes"),
     status: t.exposeString("status"),
+    doOnDay: t.string({ nullable: true, description: "AL-6b: FRI / SAT / BOTH (release switch on), else null.", resolve: (r) => r.doOnDay }),
+    friMinutes: t.exposeInt("friMinutes"),
+    satMinutes: t.exposeInt("satMinutes"),
+    dayLabel: t.string({ nullable: true, description: "AL-6b: the Bangla day label for the screen.", resolve: (r) => r.dayLabel }),
+    dayLabelEn: t.string({ nullable: true, description: "AL-6b: the same label in English.", resolve: (r) => r.dayLabelEn }),
   }),
 });
 
@@ -1371,6 +1409,9 @@ interface WeekLoadShape {
   overBy: number;
   withinCeiling: boolean;
   hasDrafts: boolean;
+  dayCap: number;
+  friTotal: number;
+  satTotal: number;
   items: WeekLoadItemShape[];
 }
 const WeekLoadRef = builder.objectRef<WeekLoadShape>("AssignmentWeekLoad");
@@ -1386,6 +1427,9 @@ WeekLoadRef.implement({
     overBy: t.exposeInt("overBy"),
     withinCeiling: t.exposeBoolean("withinCeiling"),
     hasDrafts: t.exposeBoolean("hasDrafts"),
+    dayCap: t.exposeInt("dayCap", { description: "AL-6b: one home day's cap in minutes (release switch on); 0 when there is no day budget." }),
+    friTotal: t.exposeInt("friTotal"),
+    satTotal: t.exposeInt("satTotal"),
     items: t.field({ type: [WeekLoadItemRef], resolve: (r) => r.items }),
   }),
 });
@@ -1861,6 +1905,8 @@ AsItemTallyRef.implement({
     returned: t.exposeInt("returned"),
     pendingSubmission: t.exposeInt("pendingSubmission"),
     absent: t.exposeInt("absent"),
+    paperCode: t.string({ nullable: true, description: "AL-6b: the item's AS paper code (MP-…) for the mastery grid.", resolve: (r) => r.paperCode ?? null }),
+    paperLocked: t.boolean({ description: "AL-6b: that sheet is locked — no resync.", resolve: (r) => r.paperLocked ?? false }),
   }),
 });
 

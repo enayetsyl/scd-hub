@@ -11,6 +11,7 @@ jest.mock("../modules/content/models/ContentArtifact", () => ({ ContentArtifact:
 
 import { matchingLayout, seededPermutation } from "@scd/shared";
 import { renderQuestion } from "../modules/assessment/routes/setPdf";
+import { bankQuestionBody } from "../modules/mastery/services/MasteryHomeworkPdf";
 
 const pairs = [
   { left: "আম", right: "ফল" },
@@ -65,5 +66,15 @@ describe("setPdf renderQuestion for matching", () => {
     renderQuestion(doc, 1, 4, payload, { showAnswers: true, showMarks: false } as never);
     expect(lines.filter((l) => KEY_LINE.test(l)).length).toBe(4);
     expect(lines.join("\n")).not.toContain("→");
+  });
+});
+
+describe("mastery bank body", () => {
+  test("matching and mcq items carry what the child needs", () => {
+    const m = bankQuestionBody(payload);
+    for (const p of pairs) { expect(m).toContain(p.left); expect(m).toContain(p.right); }
+    const q = bankQuestionBody({ question_type: "mcq", options: [{ option_id: "A", text: "এক" }, { option_id: "B", text: "দুই" }] });
+    expect(q).toContain("A. এক");
+    expect(bankQuestionBody({ question_type: "short_answer" })).toBe("");
   });
 });

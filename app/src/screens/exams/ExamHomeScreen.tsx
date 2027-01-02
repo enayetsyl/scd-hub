@@ -93,8 +93,9 @@ export function ExamHomeBody({ mode, examId: examIdProp, onOpenScripts }: ExamHo
   const canPublish = can("exam_results:publish");
   const canCustody = can("exam_custody:view");
   const canAcknowledge = can("exam_custody:acknowledge");
-  // EF-1: the day-by-day room and seat plan is the Office/Principal's (exam_routine:manage).
-  const canSeatPlan = can("exam_routine:manage");
+  // EF-1: the day-by-day room and seat plan is edited by the Office/Principal (exam_routine:manage);
+  // every teacher (exam_routine:view) may open it read-only and search a student (3 Dec 2026).
+  const canSeatPlan = can("exam_routine:manage") || can("exam_routine:view");
   // EF-2: papers from the routine, checker/rechecker per paper, recheck mode.
   // The paper tracker (খাতার অবস্থা): who holds which paper's scripts — the exam office (exam_results:assign).
   const canAssign = can("exam_results:assign");

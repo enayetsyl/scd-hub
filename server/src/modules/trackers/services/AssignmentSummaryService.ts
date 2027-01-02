@@ -13,6 +13,8 @@
  *     + assertGuardianOfStudent in the resolver (AJ-8 — nothing about any
  *     other student).
  */
+import { Types } from "mongoose";
+import { MasteryPaper } from "../../mastery/models/MasteryPaper";
 import { AssignmentSchedule } from "../models/AssignmentSchedule";
 import { GuardianWorkClaim } from "../models/GuardianWorkClaim";
 import {
@@ -51,6 +53,8 @@ interface RecordLean {
   resubOf?: unknown;
   dueDate?: Date;
   marks?: number;
+  /** AL-4: the child's own sheet total (switch on); set = the marks line reads "earned/available — level word". */
+  availableMarks?: number;
   result?: string;
   feedback?: string;
   asId: string;
@@ -261,6 +265,8 @@ export interface ChildAssignmentEntry {
   deliveryDate: string;
   dueDate: string | null;
   marks: number | null;
+  /** AL-10 (R32, R35): the child's own sheet total - set → the guardian sees marks + level word and no result word. */
+  availableMarks: number | null;
   totalMarks: number | null;
   result: string | null;
   feedback: string | null;
@@ -354,6 +360,7 @@ async function buildChildAssignmentEntries(records: RecordLean[], asOf: Date): P
       deliveryDate: item ? dateOnlyISO(new Date(item.deliveryDate)) : "",
       dueDate: r.dueDate ? dateOnlyISO(new Date(r.dueDate)) : null,
       marks: r.marks ?? null,
+      availableMarks: r.availableMarks ?? null,
       totalMarks: item?.totalMarks ?? null,
       result: r.result ?? null,
       feedback: r.feedback ?? null,
@@ -385,6 +392,10 @@ export interface AssignmentItemTally {
   returned: number;
   pendingSubmission: number;
   absent: number;
+  /** AL-6b: the item's AS paper code ("MP-…") when it has a linked question sheet — the card's way into the marks grid. */
+  paperCode?: string | null;
+  /** AL-6b: that sheet is locked (printed / issued / confirmed) — "শিট আবার মেলান" is offered only while it is not. */
+  paperLocked?: boolean;
 }
 
 const AS_PENDING_SUBMISSION_STATES = new Set(["GIVEN", "DUE", "CHASE"]);
@@ -423,6 +434,18 @@ export async function assignmentItemTallies(
     if (stamped.has("RETURNED")) t.returned += 1;
     if (AS_PENDING_SUBMISSION_STATES.has(r.state)) t.pendingSubmission += 1;
     if (r.state === "ABSENT_REDELIVER") t.absent += 1;
+  }
+  // AL-6b: read-only — which of these items carry a linked AS paper (one bounded query over the section's items).
+  if (byItem.size > 0) {
+    const papers = await MasteryPaper.find({ "links.asItemId": { $in: [...byItem.keys()].map((k) => new Types.ObjectId(k)) }, trackerLinked: true })
+      .select("paperId links.asItemId lockedAt entryState")
+      .lean(); // bounded: one AS paper per item of one section
+    for (const p of papers) {
+      const t = byItem.get(String(p.links?.asItemId));
+      if (!t) continue;
+      t.paperCode = p.paperId;
+      t.paperLocked = Boolean(p.lockedAt) || p.entryState === "CONFIRMED";
+    }
   }
   return [...byItem.values()];
 }

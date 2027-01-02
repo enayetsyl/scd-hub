@@ -65,6 +65,16 @@ export interface EmitResult {
   dedupeKey: string;
 }
 
+/**
+ * DEV-SCRIPT-ONLY mute (AL-2, docs/prd-academic-loop-2027.md section 9.3): while on, `emit()` writes no
+ * row and runs no channel, so the fake-2027 generator leaves no Notification behind. Only the dev
+ * generator calls this; the server never turns it on.
+ */
+let devMute = false;
+export function setDevNotificationMute(on: boolean): void {
+  devMute = on;
+}
+
 /** Channels are independent of each other — deliver in parallel. Never throws. */
 function deliverToChannels(row: INotification): Promise<void> {
   return Promise.all(
@@ -106,6 +116,7 @@ export async function drainPendingDeliveries(timeoutMs = 10000): Promise<void> {
 
 export async function emit(input: EmitInput): Promise<EmitResult> {
   assertExactlyOneRecipient("emit()", input.recipientUserId, input.recipientGuardianId);
+  if (devMute) return { created: false, dedupeKey: input.dedupeKey };
   if (!(NOTIFICATION_KINDS as readonly string[]).includes(input.kind)) {
     throw new Error(`emit(): unknown notification kind: ${input.kind}`);
   }
@@ -172,6 +183,8 @@ function ownRowFilter(recipient: RecipientRef): Record<string, unknown> {
 export interface ListOptions {
   unreadOnly?: boolean;
   limit?: number;
+  /** AL-8: only these kinds (read on the server, so the newest-N cut is taken AFTER the filter). */
+  kinds?: string[];
 }
 
 export async function myNotifications(
@@ -180,6 +193,7 @@ export async function myNotifications(
 ): Promise<INotification[]> {
   const filter = ownRowFilter(recipient);
   if (opts.unreadOnly) filter.readAt = null; // matches missing readAt too
+  if (opts.kinds && opts.kinds.length > 0) filter.kind = { $in: opts.kinds };
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   return Notification.find(filter)
     .sort({ createdAt: -1 })

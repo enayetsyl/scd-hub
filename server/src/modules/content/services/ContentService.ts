@@ -323,6 +323,8 @@ async function persistEnvelope(
     // Held for exams (PR-I, D-#1408) follows the qid the same way.
     examPoolAt: prior && envelope.doc_type === "question" ? (prior.examPoolAt ?? null) : null,
     examPoolBy: prior && envelope.doc_type === "question" ? prior.examPoolBy : undefined,
+    // A plan's reviewed guardian questions follow it; a text whose bank line changed is ignored when read.
+    guardianQuestions: prior && envelope.doc_type === "session_plan" ? prior.guardianQuestions : undefined,
     importBatchId: parentBatchId,
     importedBy: actorId,
     importedAt: new Date(),

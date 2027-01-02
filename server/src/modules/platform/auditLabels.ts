@@ -147,6 +147,7 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   ROUTINE_VERSION_CREATED: { bn: "রুটিনের নতুন সংস্করণের খসড়া করেছেন", en: "Drafted a routine version", group: "ROUTINE" },
   ROUTINE_VERSION_PUBLISHED: { bn: "রুটিনের সংস্করণ প্রকাশ করেছেন", en: "Published a routine version", group: "ROUTINE" },
   LESSON_PLAN_QUESTION_SET: { bn: "ক্লাস নোটে পাঠ পরিকল্পনার প্রশ্ন চালু/বন্ধ করেছেন", en: "Switched the class note's lesson-plan question", group: "ROUTINE" },
+  SYLLABUS_TARGETS_SET: { bn: "মেয়াদের লক্ষ্য তারিখ ঠিক করেছেন", en: "Set term target dates", group: "ROUTINE" },
   HOME_GUIDES_IMPORTED: { bn: "অভিভাবকের বাড়ির গাইড ইম্পোর্ট করেছেন", en: "Imported guardian home guides", group: "ROUTINE" },
 
   // --- Homework -------------------------------------------------------------
@@ -496,6 +497,7 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   MASTERY_EXCLUSION_REVOKED: { bn: "বাদ দেওয়া প্রশ্ন ফিরিয়েছেন", en: "Brought an excluded question back", group: "MASTERY" },
   MASTERY_ASSIGNMENT_BUILT: { bn: "সাপ্তাহিক অ্যাসাইনমেন্ট তৈরি করেছেন", en: "Built a weekly assignment", group: "MASTERY" },
   MASTERY_ASSIGNMENT_SENT: { bn: "সাপ্তাহিক অ্যাসাইনমেন্ট পাঠিয়েছেন", en: "Sent a weekly assignment", group: "MASTERY" },
+  AS_SUGGESTION_EDIT: { bn: "অ্যাসাইনমেন্টের প্রস্তাবিত প্রশ্ন বদলেছেন", en: "Changed a suggested assignment question", group: "MASTERY" },
   MASTERY_ACTION_PROPOSED: { bn: "অতিরিক্ত ক্লাসের প্রস্তাব এসেছে", en: "Extra-class proposal opened", group: "MASTERY" },
   MASTERY_ACTION_DECIDED: { bn: "অতিরিক্ত ক্লাসের সিদ্ধান্ত দিয়েছেন", en: "Decided an extra-class proposal", group: "MASTERY" },
   MASTERY_EXTRA_CLASS_HELD: { bn: "অতিরিক্ত ক্লাস নিয়েছেন", en: "Held an extra class", group: "MASTERY" },
@@ -522,6 +524,8 @@ export const AUDIT_KIND_LABELS: Record<AuditEventKind, AuditKindLabel> = {
   AI_PROJECT_FILE_CHANGED: { bn: "এআই প্রকল্পের ফাইল বদলেছেন", en: "Changed an AI workspace project file", group: "ACCESS" },
   AI_DRAFT_CHANGED: { bn: "এআই কর্মক্ষেত্রের খসড়া বদলেছেন", en: "Changed an AI workspace draft", group: "ACCESS" },
   QUESTION_HINTS_IMPORTED: { bn: "প্রশ্নের ইঙ্গিত লোড করেছেন", en: "Loaded question hints", group: "CONTENT" },
+  HOMEWORK_INTEGRITY_NOTE: { bn: "হোমওয়ার্ক যাচাইয়ের কেসে নোট লিখেছেন", en: "Added a homework check note", group: "CONTENT" },
+  HOMEWORK_INTEGRITY_SETTINGS: { bn: "হোমওয়ার্ক যাচাইয়ের সেটিং বদলেছেন", en: "Changed the homework check settings", group: "CONTENT" },
   HOMEWORK_INTEGRITY_RECORDED: { bn: "হোমওয়ার্ক যাচাইয়ের ফলাফল লিখেছেন", en: "Recorded a homework check outcome", group: "CONTENT" },
   AI_JOB_CHANGED: { bn: "এআই ব্যাচ কাজ শুরু / বাতিল করেছেন", en: "Started or cancelled an AI batch job", group: "ACCESS" },
   AI_MCP_AUTHORIZED: { bn: "Claude-কে এআই কর্মক্ষেত্রে ঢোকার অনুমতি দিয়েছেন", en: "Allowed Claude into the AI workspace", group: "ACCESS" },

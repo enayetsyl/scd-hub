@@ -62,6 +62,7 @@ import { slotsForDate } from "../../routine/services/RoutineSlotService";
 import { classNotesForDate, classNotesForRange } from "../../routine/services/RoutineTriggerService";
 import type { IClassNote } from "../../routine/models/ClassNote";
 import { periodsOn, revisionOn } from "../../routine/periods";
+import { openGroupsOn, openingsBetween, type OpenGroup } from "../../routine/services/ClassOpeningService";
 import {
   studentAttendanceHistory,
   type StudentHistory,
@@ -182,6 +183,9 @@ export interface GuardianHomeworkRecord {
   chaseCount: number;
   result: HwResult | null;
   resultLabelBn: string | null;
+  /** AL-5: a linked homework's total (½ marks) — the card shows "৮/১০ — ভালো"; null when it has no sheet. Never an answer. */
+  earnedMarks?: number | null;
+  availableMarks?: number | null;
   /** What was assigned (mandatory since D-#317; null on legacy rows). */
   description: string | null;
   /** Declared question count + estimated minutes — lets the lesson history show the day's load. */
@@ -407,6 +411,32 @@ export async function myChildren(guardianId: string): Promise<GuardianChild[]> {
   });
 }
 
+/** A holiday with a class opening: the one block of an open Quran group the child belongs to. */
+const openBlock = (
+  open: OpenGroup,
+  slot: { subject: RoutineSubject; periodNumber: number },
+  classLevel: number | undefined,
+): GuardianSlot => ({
+  subject: slot.subject,
+  subjectLabelBn: subjectLabel(slot.subject, classLevel),
+  periodNumber: slot.periodNumber,
+  startHHMM: open.startTime,
+  endHHMM: open.endTime,
+});
+
+async function holidaySlots(studentId: string, date: Date): Promise<GuardianSlot[]> {
+  const openToday = await openGroupsOn(localDayKey(date));
+  if (openToday.length === 0) return [];
+  const quran = (await groupsOf(studentId, date)).find((g) => g.track === "quran");
+  const open = openToday.find((g) => g.groupId === quran?._id.toString());
+  if (!open) return [];
+  const first = (await slotsForDate("subjectgroup", open.groupId, date)).find((s) => !s.isBreak);
+  if (!first) return [];
+  const student = await requireStudent(studentId);
+  const cls = await Class.findById(student.classId).lean();
+  return [openBlock(open, first, cls?.level)];
+}
+
 // ---------------------------------------------------------------------------
 // childRoutine (GP-1 §4.2) — the child's resolved day, NARROW slots (D-#69)
 // ---------------------------------------------------------------------------
@@ -420,8 +450,10 @@ export async function childRoutine(studentId: string, date: Date): Promise<Guard
     holidayNameBn: holiday ? holiday.nameBn : null,
     slots: [],
   };
-  // OFF / HOLIDAY: day-type + label, empty slot list (GP-J3 holiday case).
-  if (dayType === "OFF" || dayType === "HOLIDAY") return base;
+  // OFF: day-type + label, empty slot list. HOLIDAY: the same (GP-J3), unless a class
+  // opening covers the child's Quran group that day.
+  if (dayType === "OFF") return base;
+  if (dayType === "HOLIDAY") return { ...base, slots: await holidaySlots(studentId, date) };
 
   const student = await requireStudent(studentId);
   const groups = await groupsOf(studentId, date);
@@ -535,6 +567,7 @@ export async function childRoutineRange(
     effectiveTo?: Date | null;
   }>;
   const holidays = await holidaysForRange(from, to);
+  const openOn = holidays.length ? await openingsBetween(localDayKey(from), localDayKey(to)) : () => [];
   const cls = await Class.findById(student.classId).lean();
   const { windows, gridBySeason } = cls
     ? await periodTimesBySeasonFor(cls.level)
@@ -604,6 +637,21 @@ export async function childRoutineRange(
           endHHMM: times!.get(s.periodNumber)?.endHHMM ?? null,
         }))
         .sort((a, b) => a.periodNumber - b.periodNumber);
+    } else if (dayType === "HOLIDAY") {
+      const quran = history.on(date).find((g) => g.track === "quran");
+      const open = openOn(day.dateKey).find((g) => g.groupId === quran?._id.toString());
+      if (open) {
+        const first = slotDocs
+          .filter(
+            (s) =>
+              !s.isBreak &&
+              String(s.groupId) === open.groupId &&
+              s.dayOfWeek === DAYS_OF_WEEK[date.getDay()] &&
+              isLiveOn(s, date),
+          )
+          .sort((a, b) => a.periodNumber - b.periodNumber)[0];
+        if (first) day.slots = [openBlock(open, first, cls?.level)];
+      }
     }
 
     out.push(day);
@@ -840,6 +888,8 @@ export async function childHomework(
       chaseCount: r.chaseCount,
       result: r.result ?? null,
       resultLabelBn: r.result ? HW_RESULT_LABELS_BN[r.result] ?? null : null,
+      earnedMarks: r.earnedMarks ?? null,
+      availableMarks: r.availableMarks ?? null,
       description: item.description ?? null,
       qCount: item.qCount ?? null,
       timeDecl: item.timeDecl,

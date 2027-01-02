@@ -27,7 +27,7 @@ import { copyRetiredGroupAttendance, recordGroupDeparture } from "../modules/rou
 import { rosterForUnit, resolveUnitsForIds, quranGroupByStudent } from "../modules/attendance/attendanceUnit";
 import { absentNoApplication, studentAttendanceHistory } from "../modules/attendance/services/AttendanceReportService";
 import { rankStudents, rankStudentsByGroupBreakdown } from "../modules/attendance/services/AttendanceRankingService";
-import { presentOnRegister } from "../modules/trackers/services/deliveryAttendanceCheck";
+import { absentOnRegister } from "../modules/trackers/services/deliveryAttendanceCheck";
 
 jest.setTimeout(120_000);
 
@@ -170,7 +170,7 @@ describe("a child moved from A to B on 3 January", () => {
     expect((await resolveUnitsForIds([x], "2027-01-02")).get(x)?.unitId).toBe(a);
     expect((await resolveUnitsForIds([x], EFFECTIVE)).get(x)?.unitId).toBe(b);
     expect((await quranGroupByStudent([x])).get(x)).toBe(b);
-    expect(await presentOnRegister([x], "2026-12-20")).toEqual([]);
+    expect(await absentOnRegister([x], "2026-12-20")).toEqual([x]);
   });
 });
 

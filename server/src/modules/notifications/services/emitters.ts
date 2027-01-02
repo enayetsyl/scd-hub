@@ -183,6 +183,17 @@ const dedupeKeys = {
    *  rung anywhere in the week is a no-op for the inbox; next Sunday's key is new. */
   hwWeeklyDigest: (weekStartKey: string, studentId: string, guardianId: string) =>
     `HWWD:${weekStartKey}:${studentId}:${guardianId}`,
+  /** AL-10 (R31, D-#1674): the separate weekly message per child — week + child + GUARDIAN, so a guardian linked
+   *  mid-week is never swallowed by the first's key and the D-#452 digest key is never shared. */
+  guardianWeeklySummary: (weekKey: string, studentId: string, guardianId: string) =>
+    `GWS:${weekKey}:${studentId}:${guardianId}`,
+  /** AL-11 (R14, D-#1675): the Principal's weekly "behind the term target" notice — school week + শাখা × subject +
+   *  RECIPIENT, so a second run that week sends nothing and a second Principal login is never swallowed by the first. */
+  lessonBehind: (weekKey: string, sectionId: string, subject: string, recipientId: string) =>
+    `LPB:${weekKey}:${sectionId}:${subject}:${recipientId}`,
+  /** AL-12 (R16/R18, D-#1676): a NEW homework-honesty case → each class teacher of the child's শাখা + each Principal.
+   *  The CASE and the RECIPIENT, so a recompute of the same case sends nothing and a second login is never swallowed. */
+  integrityCase: (caseId: string, recipientId: string) => `INTC:${caseId}:${recipientId}`,
   /** Per syllabus + guardian (D-#644). Per-GUARDIAN, not per-syllabus: an
    *  entity-only key would swallow the re-emit to a guardian who was linked to the
    *  class after the first publish (the recorded dedupe-scope trap). NOT versioned —
@@ -1400,6 +1411,118 @@ export async function emitHomeworkWeeklyDigest(ev: HomeworkWeeklyDigestEvent): P
   return notified;
 }
 
+// ---------------------------------------------------------------------------
+// AL-10 (R31, D-#1674) — GWSUM: the weekly message for ONE child → each login-enabled guardian of that child.
+// Title + body are built by the caller (self-clamped). Returns notified guardian ids.
+// ---------------------------------------------------------------------------
+
+export interface GuardianWeeklySummaryEvent {
+  studentId: IdLike;
+  sectionId: IdLike;
+  /** dateKey of the school week's Sunday — the dedupe scope. */
+  weekKey: string;
+  titleBn: string;
+  messageBn: string;
+}
+
+export async function emitGuardianWeeklySummary(ev: GuardianWeeklySummaryEvent): Promise<string[]> {
+  const notified: string[] = [];
+  await bestEffort("guardian weekly summary", async () => {
+    if (!(NOTIFICATION_KINDS as readonly string[]).includes("GUARDIAN_WEEKLY_SUMMARY")) return;
+    const links = (await GuardianLink.find({ studentId: ev.studentId, active: { $ne: false } })
+      .select("guardianId")
+      .lean()) as unknown as Array<{ guardianId: IdLike }>;
+    const guardianIds = [...new Set(links.map((l) => l.guardianId.toString()))];
+    if (guardianIds.length === 0) return;
+    const guardians = (await Guardian.find({ _id: { $in: guardianIds }, loginEnabled: true, active: true })
+      .select("_id")
+      .lean()) as unknown as Array<{ _id: IdLike }>;
+    await Promise.all(
+      guardians.map(async (g) => {
+        await emit({
+          recipientGuardianId: g._id.toString(),
+          kind: "GUARDIAN_WEEKLY_SUMMARY",
+          titleBn: ev.titleBn,
+          bodyBn: ev.messageBn,
+          refs: { date: ev.weekKey, studentId: ev.studentId.toString(), sectionId: ev.sectionId.toString() },
+          dedupeKey: dedupeKeys.guardianWeeklySummary(ev.weekKey, ev.studentId.toString(), g._id.toString()),
+        });
+        notified.push(g._id.toString());
+      }),
+    );
+  });
+  return notified;
+}
+
+// ---------------------------------------------------------------------------
+// AL-11 (R14, D-#1675) — LPBEHIND: a শাখা × subject is 2+ weeks behind its term target → each given Principal.
+// Title + body are built by the caller. Returns how many NEW notices were written (a re-run writes none).
+// ---------------------------------------------------------------------------
+
+export interface LessonBehindEvent {
+  recipientUserIds: IdLike[];
+  sectionId: IdLike;
+  subject: string;
+  /** dateKey of the school week's Sunday — the dedupe scope. */
+  weekKey: string;
+  titleBn: string;
+  messageBn: string;
+}
+
+export async function emitLessonBehind(ev: LessonBehindEvent): Promise<number> {
+  let written = 0;
+  await bestEffort("lesson behind target", async () => {
+    if (!(NOTIFICATION_KINDS as readonly string[]).includes("LESSON_BEHIND")) return;
+    for (const r of ev.recipientUserIds) {
+      const res = await emit({
+        recipientUserId: r.toString(),
+        kind: "LESSON_BEHIND",
+        titleBn: ev.titleBn,
+        bodyBn: ev.messageBn,
+        refs: { date: ev.weekKey, sectionId: ev.sectionId.toString(), subject: ev.subject },
+        dedupeKey: dedupeKeys.lessonBehind(ev.weekKey, ev.sectionId.toString(), ev.subject, r.toString()),
+      });
+      if (res.created) written++;
+    }
+  });
+  return written;
+}
+
+// ---------------------------------------------------------------------------
+// AL-12 (R16, D-#1676) — INTEGRITY_CASE: a new outside-help case → the class teacher(s) of the শাখা + the Principal.
+// The notice names the child + subject and opens the case; it carries no mark detail. Returns how many NEW notices
+// were written (a recompute of the same case writes none).
+// ---------------------------------------------------------------------------
+
+export interface IntegrityCaseEvent {
+  recipientUserIds: IdLike[];
+  caseId: IdLike;
+  studentId: IdLike;
+  sectionId: IdLike;
+  subject: string;
+  titleBn: string;
+  messageBn: string;
+}
+
+export async function emitIntegrityCase(ev: IntegrityCaseEvent): Promise<number> {
+  let written = 0;
+  await bestEffort("homework integrity case", async () => {
+    if (!(NOTIFICATION_KINDS as readonly string[]).includes("INTEGRITY_CASE")) return;
+    for (const r of ev.recipientUserIds) {
+      const res = await emit({
+        recipientUserId: r.toString(),
+        kind: "INTEGRITY_CASE",
+        titleBn: ev.titleBn,
+        bodyBn: ev.messageBn,
+        refs: { studentId: ev.studentId.toString(), sectionId: ev.sectionId.toString(), subject: ev.subject },
+        dedupeKey: dedupeKeys.integrityCase(ev.caseId.toString(), r.toString()),
+      });
+      if (res.created) written++;
+    }
+  });
+  return written;
+}
+
 export async function emitRevisionDelivery(ev: RevisionDeliveryEvent): Promise<string[]> {
   const notified: string[] = [];
   await bestEffort("saturday-revision delivery", async () => {
@@ -2487,12 +2610,18 @@ export async function emitMarkSubmissionEscalation(ev: {
   dateKey: string;
   teacherCount: number;
   itemCount: number;
+  /** AL-9: how many of `itemCount` are papers whose per-question marks are not entered (0 / absent = the 2026 text). */
+  marksItemCount?: number;
 }): Promise<number> {
   let created = 0;
   await bestEffort("mark submission escalation", async () => {
     const recipients = await holderIdsOf("mark_submission:alerts");
-    const titleBn = "অ্যাসাইনমেন্টের জমার হিসাব বাকি";
-    const bodyBn = `${bnNum(ev.teacherCount)} জন শিক্ষক ${bnNum(ev.itemCount)}টি অ্যাসাইনমেন্টের জমার হিসাব এখনো দেননি। তালিকা দেখতে অ্যাপ খুলুন।`;
+    const marksN = ev.marksItemCount ?? 0;
+    const titleBn = marksN > 0 ? "জমার হিসাব ও নম্বর বাকি" : "অ্যাসাইনমেন্টের জমার হিসাব বাকি";
+    const bodyBn =
+      marksN > 0
+        ? `${bnNum(ev.teacherCount)} জন শিক্ষকের ${bnNum(ev.itemCount)}টি কাজের জমার হিসাব বা প্রশ্নভিত্তিক নম্বর এখনো দেওয়া হয়নি (এর মধ্যে ${bnNum(marksN)}টি নম্বরের)। তালিকা দেখতে অ্যাপ খুলুন।`
+        : `${bnNum(ev.teacherCount)} জন শিক্ষক ${bnNum(ev.itemCount)}টি অ্যাসাইনমেন্টের জমার হিসাব এখনো দেননি। তালিকা দেখতে অ্যাপ খুলুন।`;
     for (const rid of recipients) {
       const res = await emit({
         recipientUserId: rid,

@@ -17,6 +17,7 @@ import { AssessmentSet } from "../models/AssessmentSet";
 import { ContentArtifact } from "../../content/models/ContentArtifact";
 import { heldRefusal } from "../../mastery/examHold";
 import { CorpusEvent } from "../../corpus/models/CorpusEvent";
+import { assertCtAddable, classTokenOfLevel } from "./QuestionUseService";
 import { groupByPassage, placeInPassage } from "./SetPassages";
 import { stimulusRefOf } from "../../mastery/parts";
 import { TrackerRecord } from "../../trackers/models/TrackerRecord";
@@ -156,6 +157,12 @@ export async function addQuestionToSet(
   const qid = (payload.qid as string | undefined) ?? artifactId;
   const marks = typeof payload.marks === "number" ? payload.marks : 1;
 
+  // R19 (AL-3, release switch on): a class-test basket takes no question the শাখা or a roster child had as
+  // homework / extra homework / assignment in the no-repeat window. Off → no-op (§3.6).
+  if (set.setType === "CT") {
+    await assertCtAddable({ sectionId: set.sectionId, qids: [qid], classToken: classTokenOfLevel(artifact.classLevel), subject: artifact.subject });
+  }
+
   const item = { artifactId: artifact._id as Types.ObjectId, qid, marks };
   // Quick taps overlap. Each round reads the draft as it is now; a question already there is not added again.
   for (let tries = 1; !set.basketItems.some((i) => i.artifactId.toString() === artifactId); tries++) {
@@ -184,6 +191,7 @@ export async function addQuestionToSet(
       }
       set = appended;
     }
+    await resyncAssignmentsOfSet(set, actorId);
     break;
   }
 
@@ -260,6 +268,14 @@ export async function createSetWithQuestions(
       classLevel: artifact.classLevel,
     };
   });
+
+  // R19 (AL-3): the whole basket of a new CT set is checked together, so nothing is half-written.
+  if (input.setType === "CT") {
+    await assertCtAddable({
+      sectionId: input.sectionId, qids: items.map((i) => i.qid),
+      classToken: classTokenOfLevel(items[0]?.classLevel), subject: items[0]?.subject,
+    });
+  }
 
   const totalMarks = items.reduce((sum, item) => sum + item.marks, 0);
   /**
@@ -408,6 +424,23 @@ export async function renameSet(setId: string, name: string): Promise<void> {
   await set.save();
 }
 
+/**
+ * AL-6 (release switch on): an AS set's basket changed — the delivered, not-yet-locked assignment items that use it get
+ * their question sheet rebuilt. A failure is reported (Sentry), never thrown: the set edit stands; the teacher can use
+ * `resyncAssignmentPaper` on the item. Off → nothing.
+ */
+async function resyncAssignmentsOfSet(set: { _id: Types.ObjectId; setType: string }, actorId: string): Promise<void> {
+  if (set.setType !== "AS") return;
+  try {
+    const { isLoop2027On } = await import("./QuestionUseService");
+    if (!(await isLoop2027On())) return;
+    const r = await (await import("../../mastery/services/AssignmentPaperService")).resyncItemsOfSet(set._id, actorId);
+    for (const f of r.failed) await (await import("../../../lib/reportError")).reportSilentFailure("assessmentSet.resyncAssignmentPaper", new Error(f.reason), { itemId: f.itemId });
+  } catch (err) {
+    await (await import("../../../lib/reportError")).reportSilentFailure("assessmentSet.resyncAssignmentPaper", err, { setId: String(set._id) });
+  }
+}
+
 export interface RemoveQuestionResult {
   setId: string;
   itemCount: number;
@@ -428,6 +461,7 @@ export async function removeQuestionFromSet(
   if (idx >= 0) {
     set.basketItems.splice(idx, 1);
     await set.save();
+    await resyncAssignmentsOfSet(set, String(set.createdBy));
   }
   return { setId: set._id.toString(), itemCount: set.basketItems.length };
 }
@@ -439,6 +473,10 @@ export async function assembleSet(input: AssembleInput): Promise<AssembleResult>
   if (!set) throw new Error("AssessmentSet not found");
   if (set.status !== "draft") throw new Error("Set is already assembled");
   if (set.basketItems.length === 0) throw new Error("Cannot assemble an empty set");
+  // R19 (AL-3): re-checked at finalise — a question may have been given as homework since it was added.
+  if (set.setType === "CT") {
+    await assertCtAddable({ sectionId: set.sectionId, qids: set.basketItems.map((b) => b.qid) });
+  }
 
   const totalMarks = set.basketItems.reduce((sum, item) => sum + item.marks, 0);
   const now = new Date();

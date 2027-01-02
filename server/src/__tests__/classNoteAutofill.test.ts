@@ -8,6 +8,7 @@ type Session = { finished: boolean; objectiveBn?: string | null; homeworkBn?: st
 type Item = { topTags: string[]; description: string; qCount: number | null; timeDecl: number };
 type Fill = { taught: string; homework: string; minutes: number | null; topics: string[] };
 const lib = require("../../../app/src/lib/lessonAutofill") as {
+  planHomeworkHints: (s: Array<Session & { homeworkNeedsPick?: boolean }>) => { pick: boolean; none: boolean };
   planFill: (s: Session[]) => Fill;
   applyPlanFill: (f: Form, fill: Fill, touched: ReadonlySet<keyof Form>, homeworkToo: boolean) => Form;
   refillFromPlan: (f: Form, fill: Fill) => Form;
@@ -24,6 +25,23 @@ const lib = require("../../../app/src/lib/lessonAutofill") as {
 describe("homework minutes", () => {
   test.each([
     ["প্রায় ২৫ মিনিটের কাজ। বই পড়বে।", 25],
+    ["১০–১৫ মিনিটের কাজ", 15],
+    ["মোট প্রায় ২৫–৩০ মিনিট (৪০ মিনিটের বেশি নয়)। লিখবে।", 30],
+    ["খাতায় ও মুখে — প্রায় কুড়ি মিনিটের কাজ: লিখবে।", 20],
+    ["প্রায় পঁচিশ মিনিটের কাজ।", 25],
+    ["প্রায় পনেরো মিনিটের কাজ।", 15],
+    ["প্রায় ত্রিশ মিনিটের কাজ।", 30],
+    ["প্রায় ২১ মিনিটের কাজ, ৪ ভাগে। (১) মুখের কাজ, ৪ মিনিট: বলবে।", 21],
+    ["২৫ মিনিটের মতো, তিন ভাগে। (১) লিখবে, ১০ মিনিট।", 25],
+    ["খাতায়, প্রায় ১৮ মিনিট: ১) লিখবে (৫ মিনিট)।", 18],
+    ["মোট ৩০ মিনিট। নামতা (এ সময় মোট ৪০ মিনিটের ভেতরেই ধরা) বলবে।", 30],
+    ["প্রায় পঁয়ত্রিশ মিনিটের কাজ।", 35],
+    ["প্রায় ছত্রিশ মিনিটের কাজ।", 36],
+    // a headed time beside part times: at the head and not less than the parts
+    ["প্রায় ২৫ মিনিটের কাজ: পড়বে (১০ মিনিট), লিখবে (১৫ মিনিট)।", 25],
+    // numbered parts: sub-parts and a time that is the subject matter are not added again
+    ["২০ মিনিটের মতো, দুই ভাগে। (১) লিখিত, ১৬ মিনিট: প্রথমটি, ৮ মিনিট; পরেরটি, ৮ মিনিট। (২) পড়া, ৪ মিনিট: পড়বে।", 20],
+    ["প্রায় কুড়ি মিনিটের কাজ: (১) বাকি কাজ। (২) মুখে বলবে: ১৩০ মিনিট কত ঘণ্টা।", 20],
     ["মোট প্রায় ২৪ মিনিট — পড়া ১০ মিনিট, লেখা ১৪ মিনিট।", 24],
     ["পড়া ও লেখা; মোট 18 মিনিট", 18],
   ])("a stated total: %s", (text, want) => {
@@ -31,14 +49,22 @@ describe("homework minutes", () => {
   });
   test("a decomposed য় reads the same", () => {
     expect(parseHomeworkMinutes("প্রায় ২৫ মিনিটের কাজ".normalize("NFD"))).toBe(25);
+    // কুড়ি with ড় as one character
+    expect(parseHomeworkMinutes("প্রায় কু\u09DCি মিনিটের কাজ")).toBe(20);
   });
   test.each([
     ["পড়া ১০ মিনিট, লেখা ১৪ মিনিট"],
     ["অংশ ১: ৮ মিনিটের কাজ। অংশ ২: ১০ মিনিটের কাজ।"],
-    ["১০–১৫ মিনিটের কাজ"],
     ["Listening task (about 10–15 min)"],
     ["মোট ২০ মিনিট। বাড়তি সহ মোট ৩০ মিনিট।"],
     ["মুখে (৬ মিনিট): গুনবে"],
+    ["পড়া, প্রায় ৫ মিনিটের কাজ: গল্প পড়বে। লেখা (১৫ মিনিট): লিখবে।"],
+    ["প্রায় ১০ মিনিট: গল্প পড়বে। তারপর ১৫ মিনিট লিখবে।"],
+    ["প্রায় ১০ মিনিটের কাজ: (১) পড়া, ৮ মিনিট: পড়বে। (২) লেখা, ৮ মিনিট: লিখবে।"],
+    ["প্রায় আটত্রিশ মিনিটের কাজ।"],
+    ["প্রায় ২৫ মিনিটের কাজ — তিন রাত, প্রতি রাতে প্রায় ২৫ মিনিট।"],
+    ["মোট প্রায় ২৫ মিনিট, প্রতিদিন।"],
+    ["প্রায় ২০ মিনিটের কাজ, প্রতি রাতে।"],
     ["গল্পটি একবার পড়া"],
     [""],
   ])("unclear: %s", (text) => {
@@ -212,8 +238,52 @@ describe("lines addressed to the teacher (R1)", () => {
   });
 });
 
+describe("a grown-up at home as the doer (R1)", () => {
+  test.each([
+    "রং চেনার খেলাটি একজন বড়কে দেখাবে; বড় টিক দেবেন।",
+    "বাড়ির একজন বড় গল্পটি শুনবেন।",
+    "বাড়ির একজন কয়েকটি শব্দ বলবেন।",
+    "বড়ো কেউ কাঁচি ধরবেন।",
+    "বাড়ির বড়োরা শুনবেন।",
+    "মা বা বাবা খাতায় সই করবেন।",
+    "মা-বাবা তিনটি ফলের নাম বলবেন।",
+    "দাদি একটি ছড়া শোনাবেন।",
+    "তিনি শুনে টিক দেবেন।",
+    "আপনি শুধু পাশে বসে দেখবেন।",
+  ])("not marked: %s", (line) => {
+    expect(lib.teacherLines(line)).toEqual([]);
+  });
+  test.each([
+    "বোর্ডে বড় করে লিখবেন।",
+    "বড় অক্ষরে নাম লিখে দেবেন।",
+    "ছোট থেকে বড় সাজিয়ে দেখাবেন।",
+    "মাকে জানিয়ে দেবেন।",
+    "মা-বাবার সই দেখবেন।",
+    "বাড়ির একজনকে বলতে দেবেন।",
+    "নানা রকম ছবি দেখাবেন।",
+    "শিক্ষক মা-বাবাকে ডাকবেন।",
+  ])("marked: %s", (line) => {
+    expect(lib.teacherLines(line)).toEqual([line]);
+  });
+  test("both in one text: only the teacher's lines", () => {
+    expect(lib.teacherLines("বড় টিক দেবেন। পরদিন ক্লাসে দেখবেন। মা শুনবেন; শিক্ষক খাতা দেখবেন।")).toEqual([
+      "পরদিন ক্লাসে দেখবেন।",
+      "শিক্ষক খাতা দেখবেন।",
+    ]);
+  });
+});
+
 describe("question count not given (R3)", () => {
   test("still counts as homework; only a stated 0 is zeroed", () => {
     expect([undefined, null, 3, 0].map(hasQuestions)).toEqual([true, true, true, false]);
+  });
+});
+
+describe("planHomeworkHints", () => {
+  it("speaks only for finished sessions", () => {
+    const pick = { ...s1, homeworkNeedsPick: true, homeworkBn: null };
+    expect(lib.planHomeworkHints([s1, pick])).toEqual({ pick: true, none: false });
+    expect(lib.planHomeworkHints([{ ...s1, homeworkBn: null }])).toEqual({ pick: false, none: true });
+    expect(lib.planHomeworkHints([{ ...pick, finished: false }])).toEqual({ pick: false, none: false });
   });
 });

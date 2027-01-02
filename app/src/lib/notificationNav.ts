@@ -289,6 +289,20 @@ export function notificationTarget(
     case "MASTERY_EXTRA_HOMEWORK":
       // PR-D: the guardian's child progress page lists it under "what the school did".
       return guardian ? { tab: "GuardianHomeTab", screen: "ChildMastery" } : { tab: "MasteryTab", screen: "MasteryWork" };
+    // AL-8: the weekly-assignment suggestion. The draft-ready notice and a comment open the draft by id; the swap card
+    // (to the class teacher, the Office and both subject teachers) opens the শাখা's week, where it is accepted or ignored.
+    case "AS_DRAFT_READY":
+    case "AS_COMMENT":
+      return refs?.masteryAssignmentId
+        ? { tab: "MasteryTab", screen: "AssignmentDraftReview", params: { assignmentId: refs.masteryAssignmentId } }
+        : refs?.sectionId
+          ? { tab: "MasteryTab", screen: "AssignmentWeekReview", params: refs.date ? { sectionId: refs.sectionId, dueDate: refs.date } : { sectionId: refs.sectionId } }
+          : { tab: "MasteryTab", screen: "MasteryWork" };
+    case "AS_SWAP_SUGGESTED":
+      // The week's date rides on the notice, so the screen opens THAT week (a swap card is for one week).
+      return refs?.sectionId
+        ? { tab: "MasteryTab", screen: "AssignmentWeekReview", params: refs.date ? { sectionId: refs.sectionId, dueDate: refs.date } : { sectionId: refs.sectionId } }
+        : { tab: "MasteryTab", screen: "MasteryWork" };
     case "MASTERY_ASSIGNMENT_SENT":
       // Guardian-only: the week's assignment sits on the Assignments tab (M-4b).
       return guardian
@@ -328,12 +342,26 @@ export function notificationTarget(
       return refs?.workClaimTracker === "HOMEWORK"
         ? { tab: "GuardianHomeworkTab", screen: "ChildHomework" }
         : { tab: "GuardianAssignmentsTab", screen: "ChildAssignments" };
+    // AL-10 (R31): the weekly message for one child lands on that child's home, where the "এই সপ্তাহ" card is.
+    case "GUARDIAN_WEEKLY_SUMMARY":
+      return guardian
+        ? { tab: "GuardianHomeTab", screen: "GuardianHome", params: refs?.studentId ? { studentId: refs.studentId } : undefined }
+        : { tab: "HomeTab", screen: "Today" };
     // LP-4 (D-#828): guardian-only — the child's missed-lessons list.
     case "LESSON_MISSED":
       // GH-4: open the notice's own child (refs.studentId), as HW_WEEKLY_DIGEST does.
       return guardian
         ? { tab: "GuardianHomeTab", screen: "ChildMissedLessons", params: refs?.studentId ? { studentId: refs.studentId } : undefined }
         : { tab: "HomeTab", screen: "Today" };
+    // AL-11 (R14, D-#1675): the Principal's "behind the term target" notice opens that শাখা × subject's tracker
+    // (the session list + the on-track line); with no ids it opens the overview.
+    case "LESSON_BEHIND":
+      return refs?.sectionId && refs?.subject
+        ? { tab: "ClassNotesTab", screen: "LessonTracker", params: { sectionId: refs.sectionId, subject: refs.subject } }
+        : { tab: "ClassNotesTab", screen: "LessonProgress" };
+    // AL-12 (R16, D-#1676): "a new homework check case" opens that case on the হোমওয়ার্ক যাচাই screen (staff only).
+    case "INTEGRITY_CASE":
+      return guardian ? null : { tab: "ReportsTab", screen: "HomeworkIntegrity" };
     // Student support profile (D-#1546): staff only; the notice names no child (§9.7).
     case "SUPPORT_PROFILE":
       return guardian ? null : { tab: "HomeTab", screen: "SupportHome" };

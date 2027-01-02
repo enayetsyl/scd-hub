@@ -56,7 +56,11 @@ import { emitExamSeatDayNotices } from "../../exams/services/ExamSeatPlanService
 import { syncExamAttendance } from "../../exams/services/ExamAttendanceService";
 import { resumeResultNotices } from "../../exams/services/ExamPublishService";
 import { dateKeyOf } from "../../attendance/dates";
-import { dispatchAttendanceReminders } from "../../attendance/services/AttendanceReminderService";
+import {
+  dispatchAttendanceReminders,
+  openGroupReminderTimes,
+} from "../../attendance/services/AttendanceReminderService";
+import { openGroupsOn } from "../../routine/services/ClassOpeningService";
 import { dispatchLibraryReminders } from "../../library/services/LibraryReminderService";
 import { runDueOffboardingRevocations } from "../../hr/services/OffboardingService";
 import { sweepYear as sweepHomeworkIntegrity } from "../../homework-integrity/services/IntegrityService";
@@ -88,6 +92,9 @@ import {
   HW_AUTO_ISSUE_END_HOUR,
 } from "../../trackers/services/HomeworkAutoIssueService";
 import { sweepAssignmentAutoIssue } from "../../trackers/services/AssignmentAutoIssueService";
+import { asDraftReady, deliverTailoredItems, runAsDraft } from "../../mastery/services/AssignmentSuggestionService";
+import { guardianSummaryReady, runGuardianWeeklySummary } from "../../mastery/services/GuardianWeeklySummaryService";
+import { LPBEHIND_MINUTES, runLessonBehind } from "../../lesson-progress/services/SyllabusTargetService";
 import { MARK_ESCALATION_MINUTES, runMarkEscalation } from "../../trackers/services/MarkReminderService";
 import { captureNetSnapshot, captureDailyHealth } from "../../platform/services/SystemHealthService";
 import { captureReviewSnapshots } from "../../review-program/services/ReviewProgressService";
@@ -292,6 +299,12 @@ export interface TickSummary {
   hwAutoIssued: number;
   /** Assignment (section × week)s confirmed+issued by the D-#839 sweep this pass. */
   asAutoIssued: number;
+  /** AL-7 (ASDRAFT): weekly-assignment drafts the suggestion engine built this pass (release switch on only). */
+  asDraftCreated: number;
+  /** AL-10 (GWSUM): the separate weekly message per child — guardian notifications emitted this pass (switch on only). */
+  gwSummaryEmitted: number;
+  /** AL-11 (LPBEHIND): "behind the term target" notices written to the Principal this pass (runs regardless of the switch). */
+  lessonBehindEmitted: number;
   /** End-of-due-day system chases (owner ruling 2026-08-04). */
   hwAutoChased: number;
   /** Weekly guardian homework-digest notifications emitted (D-#452). */
@@ -389,6 +402,9 @@ export async function runSchedulerTick(now = new Date()): Promise<TickSummary> {
     hwDueFlipped: 0,
     hwAutoIssued: 0,
     asAutoIssued: 0,
+    asDraftCreated: 0,
+    gwSummaryEmitted: 0,
+    lessonBehindEmitted: 0,
     hwAutoChased: 0,
     hwWeeklyDigestEmitted: 0,
     ctOverdueDigestEmitted: 0,
@@ -533,6 +549,22 @@ export async function runSchedulerTick(now = new Date()): Promise<TickSummary> {
     startTelegramNoticeSweep(); // "your ticket is fixed" notices (TB-1; throttled, not awaited)
     // The lesson-plan countdown still goes on OFF/HOLIDAY days (owner 17 Dec 2026), pace-only.
     await reviewBacklogFamily(now, dateKey, dayType, summary);
+    // A class opening on a holiday: the teacher of a still-unmarked open group is reminded,
+    // timed from the opening's start. Nothing else is added to the holiday.
+    if (dayType === "HOLIDAY") {
+      await family("attendance reminder (class opening)", async () => {
+        const open = await openGroupsOn(dateKey);
+        if (open.length === 0) return;
+        const due = openGroupReminderTimes(open);
+        for (const dueMin of new Set(due.map((g) => g.dueMin))) {
+          if (!windowOpen(minutesOfDay(now), dueMin)) continue;
+          const ran = await runOnce(dateKey, `ATT-OPEN:${dueMin}`, async () => {
+            await dispatchAttendanceReminders("T1210", dateKey, now);
+          });
+          if (ran) summary.attendanceTiersRun.push("T1210");
+        }
+      });
+    }
     return summary; // N2.5 — silent otherwise
   }
   const nowMin = minutesOfDay(now);
@@ -583,11 +615,46 @@ export async function runSchedulerTick(now = new Date()): Promise<TickSummary> {
   // becomes ready whenever its last delivery/nil lands. Idempotent: confirm claims
   // each draft atomically; an uncovered or over-cap week simply waits.
   await family("assignment auto-issue", async () => {
+    // AL-7: a SENT tailored assignment's tracker item is delivered by the system first (switch on, delivery day reached), so
+    // the sweep below sees every rotation cell delivered and issues the week. A failure here never blocks the sweep.
+    try {
+      await deliverTailoredItems(now);
+    } catch (err) {
+      console.error("[scheduler] tailored assignment delivery failed (next tick retries):", err);
+    }
     const res = await sweepAssignmentAutoIssue(now);
     summary.asAutoIssued = res.issued;
     if (res.issued > 0) {
       console.log(`[scheduler] assignment auto-issue: ${res.issued} section-week(s) confirmed+issued`);
     }
+  });
+
+  // --- ASDRAFT (AL-7, prd-academic-loop-2027 §4.1) — `asDraftLeadDays` school days before the resolved delivery day, from
+  // `asDraftHour`: one DRAFT weekly assignment per rotation subject (Class 1–5, mastery on), a notice to each subject teacher,
+  // the swap card to the class teacher + Office. Skips a SUSPENDED week and an ASSIGNMENT_GENERATION pause. The cheap gate
+  // (switch on, hour reached) runs every tick; the pass itself once per process per day and is idempotent (a second run
+  // finds the drafts and creates nothing). With the switch OFF nothing runs.
+  await family("assignment draft (ASDRAFT)", async () => {
+    if (!(await asDraftReady(now))) return;
+    await runOnce(dateKey, "ASDRAFT", async () => {
+      const res = await runAsDraft(now);
+      summary.asDraftCreated = res.created;
+      if (res.created > 0) console.log(`[scheduler] ASDRAFT: ${res.created} weekly assignment draft(s) built`);
+    });
+  });
+
+  // --- GWSUM (AL-10, prd-academic-loop-2027 §5 D5, R31) — `guardianSummaryDow` from `guardianSummaryHour` (Wed 18:00; a holiday
+  // rolls it to the first open day): ONE message PER CHILD per guardian with that week's confirmed marks + level words,
+  // weak / improving topics and what to practise; a child with no confirmed marks gets nothing. The D-#452 digest (Thursday
+  // 17:00) is a different family, untouched. The cheap gate runs every tick; the pass once per process per day, idempotent by
+  // its `GWS:<week>:<student>:<guardian>` dedupe key. With the switch OFF nothing runs.
+  await family("guardian weekly summary (GWSUM)", async () => {
+    if (!(await guardianSummaryReady(now))) return;
+    await runOnce(dateKey, "GWSUM", async () => {
+      const res = await runGuardianWeeklySummary(now);
+      summary.gwSummaryEmitted = res.notified;
+      if (res.notified > 0) console.log(`[scheduler] GWSUM: ${res.students} child(ren), ${res.notified} guardian notification(s)`);
+    });
   });
 
   // --- Mark-submission escalation (D-#890) — 09:30 on an assignment due day: snapshot
@@ -1008,6 +1075,24 @@ export async function runSchedulerTick(now = new Date()): Promise<TickSummary> {
       if (!windowOpen(nowMin, LESSON_MISSED_MINUTES)) return;
       await runOnce(dateKey, "LPMISS", async () => {
         summary.lessonMissedEmitted = await dispatchLessonMissed(now);
+      });
+    });
+
+    // --- LPBEHIND (AL-11, prd-academic-loop-2027 §3.3 / journey A5, R14) — weekly, 08:30 on the FIRST open school day of the
+    // week (a holiday Sunday rolls it to Monday): the Principal gets one notice per শাখা × subject that is
+    // `termBehindAlertWeeks`+ weeks behind its term target. A class × subject with no target is never listed. Runs
+    // REGARDLESS of the release switch (§3.6). runOnce guards the reads; the dedupe key (week, শাখা × subject, recipient)
+    // guards the rows, so a second run that week sends nothing.
+    await family("lesson behind target (LPBEHIND)", async () => {
+      if (!windowOpen(nowMin, LPBEHIND_MINUTES)) return;
+      for (let back = now.getDay(); back > 0; back--) {
+        const earlier = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
+        if ((await resolveDayType(earlier)) === "FULL") return; // an earlier open day of this week already carried it
+      }
+      await runOnce(dateKey, "LPBEHIND", async () => {
+        const res = await runLessonBehind(now);
+        summary.lessonBehindEmitted = res.notified;
+        if (res.notified > 0) console.log(`[scheduler] LPBEHIND: ${res.behind} section x subject behind target, ${res.notified} notice(s)`);
       });
     });
   }

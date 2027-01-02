@@ -27,6 +27,12 @@ import { isSameDhakaDay } from "../../../lib/dhakaDay";
 import { writeAudit } from "../../platform/services/AuditService";
 import { recordMarkCorrection, sameDayPersonChase } from "./MarkCorrectionService";
 import { recordWorkRevert } from "./WorkMistakeService";
+import { dhakaDayKey } from "../../../lib/dhakaDay";
+import { withdrawUsesSafe } from "../../assessment/services/QuestionUseService";
+import { manualCheckRefusal } from "../../mastery/paperLink";
+
+/** AL-4: shown when someone tries to undo the CHECKED step of a record whose marks come from a question sheet. */
+const SHEET_REVERT_MESSAGE = "এই কাজের নম্বর প্রশ্নভিত্তিক শিট থেকে এসেছে — শিটে বদলান; এখানে ফেরানো যায় না।";
 
 export interface HwRevertInput {
   recordId: string;
@@ -81,10 +87,16 @@ export async function revertHomeworkRecord(input: HwRevertInput): Promise<HwReve
           }
           deletedResubmissionId = spawn._id.toString();
           await HomeworkStudentRecord.deleteOne({ _id: spawn._id });
+          // AL-3: the top-up the spawn carried was never worked — its per-child ledger rows are withdrawn.
+          if ((spawn.topupQids ?? []).length > 0) {
+            await withdrawUsesSafe("HOMEWORK_ITEM", rec.hwItemId, { studentIds: [rec.studentId], qids: spawn.topupQids, givenOn: dhakaDayKey(new Date(spawn.createdAt)) });
+          }
         }
         break;
       }
       case "CHECKED":
+        // AL-4 (switch on): a CHECKED stamp on a sheet-linked record is the sheet's confirm — undo it there.
+        if (await manualCheckRefusal("HOMEWORK", rec.hwItemId)) throw new Error(SHEET_REVERT_MESSAGE);
         rec.result = undefined;
         break;
       case "CHASE":
