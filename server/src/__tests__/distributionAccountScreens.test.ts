@@ -107,7 +107,10 @@ describe("child's record", () => {
   });
 
   test("a switched-off item the child has can be corrected too", () => {
-    expect(child).toMatch(/\{cells\.map\(\(c\) => \(\s*<Chip/);
+    expect(child).toMatch(/\{fixable\.map\(\(c\) => \(\s*<Chip/);
+    // An item the child has is never filtered out; who hands out keeps every item.
+    expect(child).toContain("cells.filter((c) => c.planned > 0 || c.given > 0 || usedInSection(mates, c.itemKey))");
+    expect(child).toContain('const fixable = can("distribution:hand_over") ? cells : shown;');
   });
 
   test("a switched-off item is marked on the child's page", () => {

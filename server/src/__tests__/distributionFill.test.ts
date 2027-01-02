@@ -45,7 +45,7 @@ beforeEach(async () => {
   }
 });
 
-const TOTALS = { book: 12, support: 6, islam: 2, cw: 18, hw: 18, bag: 2, pot: 2, arabic: 4, qaida: 2 };
+const TOTALS = { book: 6, support: 6, own: 6, islam: 2, cw: 18, hw: 18, bag: 2, pot: 2, arabic: 4, qaida: 2 };
 
 describe("fill", () => {
   test("a dry run counts and writes nothing", async () => {
@@ -64,7 +64,7 @@ describe("fill", () => {
     expect(r).toMatchObject({ status: "applied", totals: TOTALS, problems: [] });
     expect(await counts()).toEqual([1, 2, 2]);
     const plan = (await DistributionPlan.findOne().lean())!;
-    expect(plan.items.map((i) => i.key)).toEqual(["book", "support", "islam", "cw", "hw", "bag", "pot", "arabic", "qaida"]);
+    expect(plan.items.map((i) => i.key)).toEqual(["book", "support", "own", "islam", "cw", "hw", "bag", "pot", "arabic", "qaida"]);
     expect(plan.fillRunId).toBe(r.runId);
     const records = await DistributionChildRecord.find().lean();
     expect(records.map((c) => c.overrides)).toEqual(
@@ -83,16 +83,16 @@ describe("fill", () => {
 
   // Written out here on purpose: a slip in the rules file must not pass by agreeing with itself.
   test("every class gets its own numbers", async () => {
-    const KEYS = ["book", "support", "islam", "cw", "hw", "bag", "pot", "arabic", "qaida"];
+    const KEYS = ["book", "support", "own", "islam", "cw", "hw", "bag", "pot", "arabic", "qaida"];
     const EXPECTED: Record<string, number[]> = {
-      "-1": [4, 0, 0, 4, 4, 0, 0, 1, 0],
-      "0": [3, 0, 0, 4, 4, 0, 0, 1, 1],
-      "1": [3, 3, 2, 5, 5, 0, 0, 1, 0],
-      "2": [3, 3, 0, 5, 5, 0, 0, 1, 0],
-      "3": [6, 6, 0, 7, 7, 0, 0, 1, 0],
-      "4": [6, 6, 0, 7, 7, 0, 0, 1, 0],
-      "5": [6, 6, 0, 7, 7, 0, 0, 1, 0],
-      "6": [8, 8, 0, 7, 7, 0, 0, 1, 0],
+      "-1": [0, 0, 4, 0, 4, 4, 0, 0, 1, 0],
+      "0": [0, 0, 3, 0, 4, 4, 0, 0, 1, 1],
+      "1": [3, 3, 0, 2, 5, 5, 0, 0, 1, 0],
+      "2": [3, 3, 0, 0, 5, 5, 0, 0, 1, 0],
+      "3": [6, 6, 0, 0, 7, 7, 0, 0, 1, 0],
+      "4": [6, 6, 0, 0, 7, 7, 0, 0, 1, 0],
+      "5": [6, 6, 0, 0, 7, 7, 0, 0, 1, 0],
+      "6": [8, 8, 0, 0, 7, 7, 0, 0, 1, 0],
     };
     for (const level of [-1, 1, 3, 4, 5, 6]) {
       const cls = await Class.create({ level, nameBn: String(level), academicYearId: yearId });

@@ -31,6 +31,15 @@ function openChildren(children: Child[], itemKey: string): Child[] {
   return children.filter((child) => cellFor(child, itemKey).missing > 0);
 }
 
+/** False when nobody here is to get this item and nobody has it: then it is not offered. */
+function usedInSection(children: Child[], itemKey: string): boolean {
+  if (children.length === 0) return true;
+  return children.some((child) => {
+    const { planned, given } = cellFor(child, itemKey);
+    return planned > 0 || given > 0;
+  });
+}
+
 function isFirstRound(children: Child[], itemKey: string): boolean {
   return children.every((child) => cellFor(child, itemKey).given === 0);
 }
@@ -178,6 +187,7 @@ export {
   parseCount,
   cellFor,
   openChildren,
+  usedInSection,
   isFirstRound,
   startPicks,
   togglePick,

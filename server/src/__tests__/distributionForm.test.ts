@@ -6,6 +6,7 @@ const dist = require("../../../app/src/lib/distributionForm") as {
   parseCount: (text: string, max: number) => number | null;
   cellFor: (child: any, itemKey: string) => any;
   openChildren: (children: any[], itemKey: string) => any[];
+  usedInSection: (children: any[], itemKey: string) => boolean;
   isFirstRound: (children: any[], itemKey: string) => boolean;
   startPicks: (children: any[], itemKey: string) => Record<string, number>;
   togglePick: (picks: Record<string, number>, child: any, itemKey: string) => Record<string, number>;
@@ -287,5 +288,16 @@ describe("encodePending / decodePending", () => {
     const raw = JSON.stringify(validPending);
     dist.decodePending(raw);
     expect(raw).toBe(JSON.stringify(validPending));
+  });
+});
+
+describe("usedInSection", () => {
+  const kid = (planned: number, given: number) => ({ studentId: "s", name: "n", cells: [{ itemKey: BOOK, planned, given, missing: 0 }] });
+
+  test("hidden only when nobody is to get it and nobody has it", () => {
+    expect(dist.usedInSection([kid(0, 0), kid(0, 0)], BOOK)).toBe(false);
+    expect(dist.usedInSection([kid(0, 0), kid(1, 0)], BOOK)).toBe(true);
+    expect(dist.usedInSection([kid(0, 0), kid(0, 1)], BOOK)).toBe(true);
+    expect(dist.usedInSection([], BOOK)).toBe(true);
   });
 });

@@ -32,6 +32,7 @@ import {
   pickSummary,
   startPicks,
   togglePick,
+  usedInSection,
   type Pending,
 } from "../../lib/distributionForm";
 import { makeKeyKeeper, makeSubmitLock } from "../../lib/financeInput";
@@ -86,7 +87,7 @@ export default function DistributionGiveScreen({ route, navigation }: Props): Re
   const children = view?.children ?? [];
   /** Only to be corrected on their own page: never in `children`, so never ticked or counted. */
   const leftChildren = view?.leftChildren ?? [];
-  const items = (view?.items ?? []).filter((i) => i.active);
+  const items = (view?.items ?? []).filter((i) => i.active && usedInSection(children, i.key));
   const canGive = can("distribution:give") && view?.canWrite === true;
 
   const [chosen, setChosen] = useState<string | null>(null);
